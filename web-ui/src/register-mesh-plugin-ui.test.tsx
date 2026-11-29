@@ -1,4 +1,4 @@
-import { act } from '@testing-library/react'
+import { act, fireEvent, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CHAT_CONTRIBUTION_ID,
@@ -81,5 +81,40 @@ describe('registerMeshPluginUi', () => {
     })
     expect(element.textContent).toBe('focus:exch-1')
     await act(async () => handle!.unmount())
+  })
+
+  it('serves the Logs inspector contribution independently of the Evidence page', async () => {
+    const navigate = vi.fn()
+    const standaloneHost = createStandaloneHost({ navigate })
+    const fetchPlugin = vi.fn().mockResolvedValue(
+      Response.json({ found: true, exchange_key: 'exchange key', capsule_id: 'capsule-1' })
+    )
+    const host = { ...standaloneHost, network: { ...standaloneHost.network, fetchPlugin } }
+    const element = document.createElement('div')
+    const registration = await registerMeshPluginUi(host)
+    const mount = registration.contributions![LOGS_CONTRIBUTION_ID]!
+    let handle: Awaited<ReturnType<typeof mount>>
+    await act(async () => {
+      handle = await mount({
+        element,
+        host,
+        contribution: {
+          id: LOGS_CONTRIBUTION_ID,
+          slot: 'logs_request',
+          label: 'Evidence',
+          bundle_id: 'main',
+          entry_script: 'register-mesh-plugin-ui.js'
+        },
+        subject: { slot: 'logs_request', requestId: 'request-1', exchangeId: 'exchange key' }
+      })
+    })
+
+    expect(fetchPlugin).toHaveBeenCalledWith('http/lookup?exchange_id=exchange%20key')
+    const link = within(element).getByRole('link', { name: 'Sealed on this node · see the record' })
+    fireEvent.click(link)
+    expect(navigate).toHaveBeenCalledWith('/plugins/capsules/evidence?focusExchangeKey=exchange%20key')
+
+    await act(async () => handle.unmount())
+    expect(element.childElementCount).toBe(0)
   })
 })

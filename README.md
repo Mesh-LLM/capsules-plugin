@@ -81,7 +81,7 @@ host feature; none names this plugin.
 | Path | What |
 | --- | --- |
 | `crates/evidence-plugin/` | the plugin (Rust, `mesh-llm-plugin`) |
-| `web-ui/` | the Evidence page, built into one ES module (`bundle/register-mesh-plugin-ui.js`) |
+| [`web-ui/`](web-ui/README.md) | the Evidence page and Chat and Logs contributions, built into one ES module (`bundle/register-mesh-plugin-ui.js`) |
 | `vectors/` | pinned test vectors; `vectors/SOURCES.md` says where each set comes from |
 | `docs/` | sharing policy, verification chain, split-stage records, protocol notes, real-host tests |
 | `plugin.toml`, `plugin.package.json` | the package marker and the reviewed plugin manifest |
