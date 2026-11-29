@@ -1,0 +1,126 @@
+---
+title: Sharing Policy and Settings
+description: Every capsules setting, its default, and what the plugin sends to whom.
+---
+
+# Sharing policy and settings
+
+`capsules` keeps your record on your node; what leaves it is decided by
+settings. With defaults, the only things the plugin sends a peer on its own
+are your sealed record of a completed exchange (to the other side of that
+exchange) and a referee verdict the referee signed, to the nodes it judges.
+Everything else that reaches a peer is off until you turn it on.
+
+## The shortest useful example
+
+Settings live in the console under **Configuration › Plugins › Capsules**,
+which saves them in mesh-llm's config file under this plugin's `[[plugin]]`
+entry (`[plugin.settings]`). To send and accept no pushed record at all:
+
+```toml
+[[plugin]]
+name = "capsules"
+
+[plugin.settings]
+share_record_at_completion = "off"
+```
+
+Save it in the console, or set the environment variable the same name as
+upper snake case (`CAPSULES_SHARE_RECORD_AT_COMPLETION=off`); settings in the
+environment win over the console.
+
+## Where settings are read from
+
+The plugin reads what you save in the console from mesh-llm's config file,
+found the way mesh-llm finds it: the file the node was started with
+(`mesh-llm serve --config <path>`; on Linux the plugin reads it from the
+node's command line and logs which file it uses), else the file a non-empty
+`MESH_LLM_CONFIG` names, else `~/.mesh-llm/config.toml`. On other systems, a
+node started with `--config <path>` also needs `MESH_LLM_CONFIG=<path>` in
+its environment, or your console settings don't reach the plugin.
+
+The value the plugin is acting on is written to `sharing-effective.json` in
+its data directory, with the `source` (`env`, `console` or `default`) and
+`written_at`. A value the plugin does not know is `off`, with the value you
+set shown as `raw_value`. The file is the node's own report, unsigned, and is
+never sent to a peer.
+
+## Three rules every switch follows
+
+1. **Filter, never rank.** Every switch answers or refuses; none orders or
+   weights a peer.
+2. **Counts, not sums.** Where counts are reported, they are counts; nothing
+   is totalled or averaged into a standing.
+3. **Relationship, never proximity.** Every default keys on whether this node
+   has actually exchanged with the other node.
+
+## What is sent, to whom, by default
+
+| What | To whom | Default | Switch to change it |
+| --- | --- | --- | --- |
+| This node's sealed record of a completed exchange (a push) | the peer in that exchange | **on** | `share_record_at_completion` |
+| A verdict a referee signed, delivered to the nodes it judges (cannot be recalled) | those nodes | **on** | `share_adjudications` |
+| Whether this node holds its half of one exchange, asked by the exchange's nonce (ids and digests only, never the other side) | the asking node | **on** | `share_exchange_corroboration` |
+| One of this node's records, when a peer asks for it by id | the peer that record names as the other side | answer, never a push | `share_history_segments` |
+| Service History (`service_history/3`: exchanges served per model and week, counts under 5 withheld) and the verdicts this node holds (`service_history/4`, `verdict_held/1`) | a counterparty always; others only when on | **off** for others | `share_standard_history` |
+| Asking a referee when twins of a client-marked pair answered differently — sends the twins' request and both answers to the referee | one eligible peer | **off** | `adjudicate_differing_twins` |
+| Stopping routing to a peer after N contradictions | a request to your own host | **off** | `stop_routing_after_contradictions` (needs `allow_peer_blocks = true` for this plugin in mesh-llm's config) |
+| Signed checkpoints of the log | the witness services you name | **on**: Action State's hosted witness | `witness` (set `off` to contact none) |
+| A signed commitment to public Nostr relays (latest checkpoint and history card) | public relays | **off** | `advertise_evidence_requests` |
+| Each deal's receipt carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
+
+All peer traffic uses mesh-llm's own peer connections. Nothing goes to any
+third party except checkpoint hashes, sizes and times to the witness.
+[docs/SHARING-POLICY.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SHARING-POLICY.md)
+explains each switch.
+
+## Every setting and its default
+
+All settings are applied when the plugin loads (`static_on_load`); the
+witness and the checkpoint cadence are read at start, so restart the node
+after changing them. Defaults below are from the reviewed manifest
+[plugin.package.json](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.package.json).
+
+| Setting | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `share_history_segments` | enum | `"counterparties"` | Who may read your records and correlations: past counterparties, any peer (`"peers"`), or nobody (`"off"`). `"prospective"` is deprecated and read as `"counterparties"`. A refusal says nothing about the peer asking. |
+| `share_standard_history` | enum | `"off"` | Answer a node you've never dealt with when it asks what you serve (`service_history/3`, `/4`, `verdict_held/1`). Checkpoints and the history card go to anyone who asks regardless. |
+| `share_exchange_corroboration` | enum | `"on"` | Tell a stranger whether you hold your half of one exchange, by its nonce. Ids and digests only. |
+| `share_record_at_completion` | enum | `"counterparty"` | Push your sealed record of each exchange to the counterparty. Symmetric: `"off"` means you don't receive theirs either. Asks are checked and held either way. |
+| `share_adjudications` | enum | `"deliver_to_subjects"` | Deliver referee verdicts to the nodes they judge, who can ack or dispute on their own side. A delivered verdict cannot be recalled. |
+| `share_settlement_receipts` | enum | `"off"` | Let the settlement report carry each deal's receipt. |
+| `advertise_evidence_requests` | enum | `"off"` | Publish your signed commitment to public Nostr relays. Asks sent there are not read yet. |
+| `adjudicate_differing_twins` | enum | `"off"` | Send the prompt and both answers to a third node to re-answer. Once per pair, never retried. |
+| `stop_routing_after_contradictions` | integer | unset (`0`/empty: never) | Stop routing to a peer after this many contradictions you asked for and that signature-checked, once per referee and pair. With N of 2 or more, no single referee can trigger it. Needs the host's `allow_peer_blocks = true` for this plugin. |
+| `stop_routing_window_days` | integer | `30` | The window, in days, contradictions must fall in. |
+| `referee_bar_days` | integer | `30` | After a referee-signed contradiction for a model, don't ask that node to referee that model for this many days. |
+| `split_margin_threshold` | float | `4.41` | A referee only names a node as wrong if the model was sure, at the word where the answers split, by at least this margin. |
+| `witness` | array | unset | Witness services to offer checkpoints to (URL, and public key if you have it). Unset means the default witness, run by Action State — not independent of us — which sees checkpoint hashes, sizes and times, never content. |
+| `join_network` | enum | `"off"` | Add this node to the evidence network: it may be asked (usually daily) for a history summary, never for request, answer or payment content. |
+| `admission_allow` | string | unset | Peers to admit, as mesh node ids (64 hex characters), comma-separated. Used only when "Peers on neither list" is no. |
+| `admission_default` | enum | `"go"` | What to do with a peer on neither list: `"go"` (the default) or `"no"`. |
+| `settlement_report_dir` | path | unset | The folder `scripts/settlement-report.sh` keeps your reporting book and settlement report in. Read on each press of the EvidenceBook report button; empty: the button says no report is set up. |
+
+## What commonly goes wrong
+
+- **Console settings not reaching the plugin** on macOS or Windows when the
+  node was started with `--config <path>` — set `MESH_LLM_CONFIG=<path>` too.
+- **A push you thought was off.** `share_record_at_completion` governs pushes
+  only: a record you ask the other side for is checked and held either way,
+  under `share_history_segments` on the holder's side.
+- **A verdict that won't go away.** `share_adjudications` delivery cannot be
+  recalled by turning the switch off; what was delivered was delivered.
+- **Routing not stopping.** `stop_routing_after_contradictions` also needs
+  `allow_peer_blocks = true` for this plugin in mesh-llm's config.
+- **Old settings names.** Settings saved under the pre-0.1.3 plugin name
+  `capsule-emit-mesh` are not read; save them again under `capsules`.
+
+## Exact options and defaults
+
+The authoritative list is
+[plugin.package.json](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.package.json)
+(the reviewed manifest, which must equal what the executable prints at
+package time) and
+[docs/SHARING-POLICY.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SHARING-POLICY.md).
+Environment variables are the same names in upper snake case with the
+`CAPSULES_` prefix (for example `CAPSULES_SHARE_HISTORY_SEGMENTS`).

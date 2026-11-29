@@ -1,0 +1,143 @@
+---
+title: How It Works
+description: The capsule format, the verification chain, record sharing, the referee, and the capsules CLI.
+---
+
+# How it works
+
+## What it is, in one paragraph
+
+Every exchange a node serves or asks for is sealed into an Agent Action
+Capsule — JCS-canonical JSON signed as an Ed25519 COSE_Sign1 — and appended
+to a hash-chained, checkpointed Merkle log on that node's own disk. The
+Evidence page reads that log; peers can ask for records under the sharing
+policy; and the whole log can be verified offline at any time.
+
+## The shortest useful example
+
+Seal something, then check it without the node running:
+
+```sh
+capsules ledger-check --data-dir ~/.local/share/capsules
+```
+
+`ledger-check` verifies the log's chain, digests and checkpoints and prints
+what it finds. (`capsules` is the plugin's executable; with the plugin
+installed through mesh-llm, run the binary from the plugin's install
+directory, or build it from `crates/evidence-plugin/`.)
+
+## The verification chain
+
+[docs/VERIFICATION-CHAIN.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/VERIFICATION-CHAIN.md)
+is the source of record. Each link proves one thing:
+
+| Link | What it proves |
+| --- | --- |
+| 0. Canonicalization | Everything digests over JCS-canonical JSON — the foundation. |
+| 1. `capsule_id` | Integrity: the record's id is its content address. |
+| 2. Field digests | Disclosed bodies match what was sealed. |
+| 3. Signed statement | Attribution and non-repudiation (Ed25519 COSE_Sign1). |
+| 4. Hash chain | Order within one node's log. |
+| 5. Local accumulator | Inclusion and append-only (a Merkle Mountain Range). |
+| 6. Signed checkpoint | A committed snapshot of the whole log. |
+| 7. Witness receipt | Tamper-evidence and non-equivocation: a third party holds the checkpoint. |
+
+The docs are equally clear about what the chain does **not** prove — read
+its "What the whole chain still does not prove" section before relying on it
+in an argument.
+
+## Records on the node
+
+- The log lives in one SQLite file, `<data dir>/ledger/shelf.db`, holding
+  each record's `capsule_id` in order, the checkpoints, and each record with
+  its signed statement. A node upgraded from an earlier release migrates the
+  old flat files into the shelf at start, a few seconds per start, moving the
+  originals to `<data dir>/archive/pre-store/` — nothing is deleted, and a
+  start cut short finishes at the next start.
+- The node's log id is `capsules/<key id>` (the first 16 hex characters of
+  the SHA-256 of its public key), chosen at first start and kept in
+  `<data dir>/log_id`. A log never changes its id after a checkpoint exists;
+  `CAPSULES_LOG_ID` names one yourself before the first checkpoint.
+- Keys are under `<data dir>/keys/` and never leave the node.
+
+## Sharing between nodes
+
+- **Push at completion.** With `share_record_at_completion = "counterparty"`
+  (the default), when mesh-llm identifies the other side of an exchange, the
+  node sends its sealed record at completion. Symmetric: `"off"` stops
+  receiving too. What arrives is checked in-process — the signing key,
+  signature, claims, and a bundle's proof and checkpoint — and held only if
+  every check passes; anything else gets a signed refusal.
+- **Answering asks.** Records by id (`share_history_segments`),
+  corroboration by nonce (`share_exchange_corroboration`), the Service
+  History card `service_history/3`, self-verdicts `service_history/4` and
+  `verdict_held/1` (`share_standard_history`) — see
+  [Sharing policy and settings](/configuration/).
+- **The referee.** A pair exists only when a client marks two requests as
+  one, with the `x-mesh-twin-bracket` header. When the twins' answers differ
+  and `adjudicate_differing_twins = "on"`, an eligible peer — chosen by
+  yes/no eligibility rules
+  ([docs/TWIN-REFEREE-SELECTION.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/TWIN-REFEREE-SELECTION.md))
+  — re-answers the twins' request and signs a verdict. A referee only names a
+  node as wrong if the model was sure at the split word by at least
+  `split_margin_threshold` (default 4.41). Every pair with no verdict reads
+  "Not adjudicated" with the reason, and is never counted against either
+  twin.
+- **Checkpoints and witnesses.** Signed checkpoints go to the witness
+  services in `witness` (by default Action State's hosted witness), which
+  keeps one history per log id — so two nodes can never share one.
+- **Admission.** `admission_default` (`go`/`no`) and `admission_allow` decide
+  which peers this node deals with; the environment adds
+  `CAPSULES_ADMISSION_DENY` and `CAPSULES_ADMISSION_PROFILE`.
+- [docs/SERVICE-HISTORY.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SERVICE-HISTORY.md),
+  [docs/AGREEMENTS.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/AGREEMENTS.md)
+  and [docs/FAILED-EXCHANGES.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/FAILED-EXCHANGES.md)
+  specify the history card, the evidence agreement and what is sealed when an
+  exchange fails.
+
+## The `capsules` CLI
+
+The plugin executable answers a few owner commands (exit `0` on success, `2`
+for a bad argument, `1` when it refuses or cannot read the log):
+
+| Command | What it does |
+| --- | --- |
+| `ledger-check` | Verify the log offline (chain, digests, checkpoints). |
+| `chain-lines [--data-dir <dir>] [--from <i>] [--to <j>]` | Print records as `capsules.jsonl` lines; works while the node runs. |
+| `chain-checkpoints [--data-dir <dir>]` | Print checkpoints, oldest first. |
+| `export-flat [--data-dir <dir>]` | Rebuild the pre-shelf flat files, for going back to an earlier release; takes the data directory's lock, so it refuses while the node runs. |
+| `deal-receipts` | Print each deal's receipt bundle for the settlement report, or `held` when the share policy keeps receipts off; reads without the lock. |
+| `--print-package-manifest` | Print the package manifest (must equal the reviewed `plugin.package.json`). |
+| `--print-join-quickstart` | Print the join walkthrough. |
+
+The `ledger-check` checks in detail, the `received-provenance.jsonl` sidecar and
+the checkpoint route are specified in
+[docs/LEDGER-CHECKPOINTS.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/LEDGER-CHECKPOINTS.md).
+
+## What commonly goes wrong
+
+- **Starting an old release on a migrated directory.** After the shelf move,
+  an earlier release finds no `capsules.jsonl` and starts a new, empty log
+  under the same id — run `capsules export-flat` first (node stopped).
+- **Changing the log id.** `CAPSULES_LOG_ID` set to a different id than the
+  log was checkpointed under makes the plugin refuse to start.
+- **Expecting a referee verdict from nowhere.** Without a client marking the
+  pair, nothing is called and the page reads "Not adjudicated: no client
+  marked these as a pair".
+- **Reading the chain as more than it is.** The verification chain proves
+  integrity and attribution of what was sealed, not the truth of an answer.
+- **Split-inference requests.** Records for multi-stage requests are a
+  design, not shipped behavior
+  ([docs/DESIGN-split-stage-records.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/DESIGN-split-stage-records.md)).
+
+## Exact options and defaults
+
+Settings and their defaults:
+[plugin.package.json](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.package.json)
+and [Sharing policy and settings](/configuration/). Behavior specifications:
+the files under [docs/](https://github.com/Mesh-LLM/capsules-plugin/tree/main/docs),
+which stay the source of record. The sealing primitives come from
+[`capsule-emit`](https://crates.io/crates/capsule-emit),
+[`checkpointed-local-log`](https://crates.io/crates/checkpointed-local-log)
+and [`evidencebook`](https://crates.io/crates/evidencebook), developed and
+tested in their own repositories.

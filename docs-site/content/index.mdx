@@ -1,0 +1,116 @@
+---
+title: Mesh capsules plugin
+description: A mesh-llm plugin that keeps a signed, hash-chained record of every exchange and adds an Evidence page to the console.
+---
+
+# Introducing the capsules plugin
+
+`capsules` is a [mesh-llm](https://github.com/Mesh-LLM/mesh-llm) plugin that
+keeps a signed, hash-chained record of every exchange a node serves or asks
+for, on that node's own disk, and adds an **Evidence** page to the mesh-llm
+console. The page shows the peers this node exchanged with, each exchange,
+and whether the node's log still verifies. It lives at
+`/plugins/capsules/evidence`, as a primary console tab.
+
+Records follow the Agent Action Capsule format: JCS-canonical JSON, Ed25519
+COSE_Sign1 signatures, and a checkpointed Merkle log. The plugin is Rust; the
+page is a TypeScript bundle the plugin serves through mesh-llm's plugin web
+UI. It requires mesh-llm 0.78.0 or newer (`min_host_version` in
+[plugin.toml](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.toml));
+the current release is 0.1.25.
+
+## Why use it
+
+- **A record you can check later.** Every exchange is sealed when it happens,
+  into a log you can verify offline and pin with witness-signed checkpoints
+  ([How it works](/architecture/)).
+- **Sharing under your control.** By default the only thing the plugin sends
+  a peer on its own is your sealed record of a completed exchange, to the
+  other side of that exchange. Everything else — standard history,
+  advertising, settlement receipts, referee adjudication — is off until you
+  turn it on ([Sharing policy and settings](/configuration/)).
+- **A way to settle disagreements.** When a client marks two requests as one
+  twin pair and their answers differ, a referee can re-answer the request and
+  sign a verdict. Off by default; only you turn it on.
+- **It runs on an unmodified host.** The plugin installs with
+  `mesh-llm plugins install`, starts with the node, and depends on no host
+  changes beyond what mesh-llm 0.78 ships.
+
+## The shortest useful example
+
+Install a release package, then start your node:
+
+```sh
+VERSION=0.1.25
+TARGET=aarch64-apple-darwin # or x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc
+BASE=https://github.com/Mesh-LLM/capsules/releases/download/v$VERSION
+curl -fLO "$BASE/capsules-$VERSION-$TARGET.tar.gz"
+mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.tar.gz" \
+  --name capsules --version "$VERSION"
+```
+
+Start `mesh-llm serve` and open the Evidence page in the console at
+`/plugins/capsules/evidence`. From a checkout of this repository, `make
+install` builds the page and the plugin and installs the package — see
+[Getting started](/getting-started/).
+
+## What the plugin does internally
+
+- `crates/evidence-plugin/` is the plugin: a Rust binary speaking
+  mesh-llm's plugin protocol. It listens only on `127.0.0.1`, at a random
+  port the node reaches it through; all peer traffic uses mesh-llm's own peer
+  connections.
+- Records are sealed by the
+  [`capsule-emit`](https://crates.io/crates/capsule-emit) crate on top of
+  [`checkpointed-local-log`](https://crates.io/crates/checkpointed-local-log).
+  The answers to evidence requests and the log of requests made of this node
+  come from the [`evidencebook`](https://crates.io/crates/evidencebook)
+  crate, developed and tested in their own repositories.
+- The log lives in one SQLite file, `<data dir>/ledger/shelf.db`, under the
+  plugin's data directory (`CAPSULES_DATA_DIR`, else `$XDG_DATA_HOME/capsules`,
+  else `~/.local/share/capsules`). The node's signing key is under
+  `<data dir>/keys/`; it never leaves the node.
+- With default settings, when mesh-llm identifies the other side of an
+  exchange, the node pushes its sealed record to it at completion
+  (`share_record_at_completion = "counterparty"`). A record pushed by the
+  other side is checked in-process — key, signature, claims, and a bundle's
+  proof and checkpoint — and held only if every check passes; anything else
+  gets a signed refusal.
+- The only third party by default is Action State's hosted witness, which
+  sees checkpoint hashes, sizes and times — never content.
+
+[How it works](/architecture/) walks the verification chain, the referee and
+the CLI. What commonly goes wrong: an older host (mesh-llm 0.77 or earlier —
+each node then holds only its own record), console settings not reaching the
+plugin on non-Linux hosts without `MESH_LLM_CONFIG`, and the install name —
+the plugin installs as `capsules`, and release packages are published on the
+[Mesh-LLM/capsules releases page](https://github.com/Mesh-LLM/capsules/releases)
+while the sources live in this repository.
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `crates/evidence-plugin/` | The plugin (Rust, `mesh-llm-plugin`). |
+| `web-ui/` | The Evidence page, built into one ES module (`bundle/register-mesh-plugin-ui.js`). |
+| `vectors/` | Pinned test vectors; `vectors/SOURCES.md` says where each set comes from. |
+| `docs/` | Sharing policy, verification chain, split-stage records, protocol notes, real-host tests — the source of record for behavior. |
+| `plugin.toml`, `plugin.package.json` | The package marker and the reviewed plugin manifest (settings and defaults). |
+| `scripts/` | Packaging and repository checks, including the pre-push `check.sh`. |
+| `gates/` | The plugin's mutant table, run by `scripts/mutants.sh`. |
+| `.github/workflows/` | CI (two tiers), release, DCO and neutrality checks. |
+
+## Where to look next
+
+| Page | Answers |
+| --- | --- |
+| [Getting started](/getting-started/) | Build and test the plugin from a checkout; install it into a node. |
+| [Sharing policy and settings](/configuration/) | Every setting, its default, and what is sent to whom. |
+| [How it works](/architecture/) | The verification chain, record push, the referee, and the `capsules` CLI. |
+| [Releases](/releasing/) | How tags become deterministic packages, and what is in them. |
+
+The authoritative reference for behavior is the repository's own
+[README](https://github.com/Mesh-LLM/capsules-plugin/blob/main/README.md),
+[INSTALL.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/INSTALL.md)
+and [docs/](https://github.com/Mesh-LLM/capsules-plugin/tree/main/docs);
+this site summarizes them.
