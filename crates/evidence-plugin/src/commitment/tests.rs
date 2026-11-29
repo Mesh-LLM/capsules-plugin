@@ -1117,3 +1117,174 @@ fn past_the_cap_the_range_and_the_second_card_are_still_answered() {
         }
     ));
 }
+
+/// Run `f` and return what it logged at info or above.
+pub(crate) fn logged(f: impl FnOnce()) -> String {
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Buf {
+        type Writer = Buf;
+        fn make_writer(&'a self) -> Buf {
+            self.clone()
+        }
+    }
+    let buf = Buf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buf.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    let out = buf.0.lock().unwrap().clone();
+    String::from_utf8(out).unwrap()
+}
+
+/// A fit that turns false is logged once, with the new `stranger_safe`, the
+/// counts, the reason and the sizes; asking again repeats nothing (#442).
+#[test]
+fn a_fit_that_turns_false_logs_why_once() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 500);
+    let out = logged(|| {
+        answers_fit(dir.path(), &key(), NOW);
+        answers_fit(dir.path(), &key(), NOW);
+    });
+    assert_eq!(
+        out.matches("the measured answer fit changed").count(),
+        1,
+        "{out}"
+    );
+    assert!(out.contains("500 checkpoints, "), "{out}");
+    assert!(
+        out.contains("history_card/1: declined (refused as policy_declined"),
+        "{out}"
+    );
+    assert!(out.contains("history_card/2"), "{out}");
+    assert!(
+        !out.contains("\"history_card/1\""),
+        "dropped from the list: {out}"
+    );
+}
+
+/// A fit that stays true logs its first measurement with the answers' sizes
+/// against the cap, and a re-measure at a new stamp that changes nothing
+/// logs no second line.
+#[test]
+fn a_fit_that_stays_true_logs_no_repeat() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 50);
+    let first = logged(|| {
+        assert_eq!(answers_fit(dir.path(), &key(), NOW), Fit::ALL);
+    });
+    assert_eq!(
+        first.matches("the measured answer fit changed").count(),
+        1,
+        "{first}"
+    );
+    assert!(first.contains("50 checkpoints"), "{first}");
+    assert!(
+        first.contains(&format!("of {MAX_ANSWER_BYTES} bytes")),
+        "{first}"
+    );
+    assert!(first.contains("history_card/1: fits ("), "{first}");
+    assert!(first.contains("checkpoints: fits ("), "{first}");
+    // A stale stamp makes the next call measure again, as a new checkpoint would.
+    CACHE
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .insert(dir.path().to_path_buf(), ((49, 0), Fit::ALL));
+    let again = logged(|| {
+        assert_eq!(answers_fit(dir.path(), &key(), NOW), Fit::ALL);
+    });
+    assert!(
+        again.is_empty(),
+        "a measurement that changed nothing logged: {again}"
+    );
+}
+
+/// A ledger that cannot be read is logged once, and on recovery the log
+/// states the last measurement, not the broad list the unread call returned,
+/// even though the cached early return answers the recovery call.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_ledger_is_logged_once_and_recovery_restates_the_measurement() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 500);
+    let narrow = logged(|| {
+        let fit = answers_fit(dir.path(), &key(), NOW);
+        assert!(!fit.history_card_1 && !fit.checkpoints);
+    });
+    assert!(narrow.contains("history_card/1: declined"), "{narrow}");
+    let set = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode));
+    set(0o000).unwrap();
+    let out = logged(|| {
+        for _ in 0..2 {
+            assert_eq!(answers_fit(dir.path(), &key(), NOW), Fit::ALL);
+        }
+    });
+    set(0o755).unwrap();
+    assert_eq!(
+        out.matches("the ledger could not be read").count(),
+        1,
+        "{out}"
+    );
+    let recovered = logged(|| {
+        for _ in 0..2 {
+            let fit = answers_fit(dir.path(), &key(), NOW);
+            assert!(!fit.history_card_1 && !fit.checkpoints);
+        }
+    });
+    assert_eq!(
+        recovered.matches("the ledger can be read again").count(),
+        1,
+        "{recovered}"
+    );
+    assert!(
+        recovered.contains("history_card/1: declined"),
+        "{recovered}"
+    );
+    assert!(
+        recovered.contains(r#"stranger_safe=["history_card/2", "checkpoint_range"]"#),
+        "{recovered}"
+    );
+}
+
+/// A fit that was true and turns false logs exactly one further line, with
+/// the narrowed list and the refusal reason.
+#[test]
+fn a_fit_that_was_true_and_turns_false_logs_one_more_line() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 50);
+    let first = logged(|| {
+        assert_eq!(answers_fit(dir.path(), &key(), NOW), Fit::ALL);
+    });
+    assert_eq!(
+        first.matches("the measured answer fit changed").count(),
+        1,
+        "{first}"
+    );
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 500);
+    let grown = logged(|| {
+        assert!(!answers_fit(dir.path(), &key(), NOW).history_card_1);
+    });
+    assert_eq!(
+        grown.matches("the measured answer fit changed").count(),
+        1,
+        "{grown}"
+    );
+    assert!(grown.contains("500 checkpoints, "), "{grown}");
+    assert!(grown.contains("history_card/1: declined"), "{grown}");
+    assert!(!grown.contains(r#""history_card/1""#), "{grown}");
+}

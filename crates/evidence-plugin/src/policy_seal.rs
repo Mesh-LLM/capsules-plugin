@@ -131,6 +131,15 @@ pub fn seal_policy(
     }
     let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": policy.body()});
     let id = crate::ask_book::record_policy(capsules, now, statement)?;
+    tracing::info!(
+        record_id = %id,
+        policy_digest = %digest,
+        stranger_safe = %policy.body()["stranger_safe"],
+        "a disclosure policy version was sealed; last fit measurement: {}",
+        crate::commitment::last_fit_line(capsules.ledger_dir())
+            .as_deref()
+            .unwrap_or("none yet")
+    );
     Ok(Some(id))
 }
 

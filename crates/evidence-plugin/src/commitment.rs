@@ -47,7 +47,7 @@ use evidence_request::registry::{SubjectForm, DERIVATION_HISTORY_CARD};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::evidence_answer::{self, Outcome, Responder};
+use crate::evidence_answer::{self, Outcome, Responder, MAX_ANSWER_BYTES};
 use crate::share_policy;
 
 pub const COMMITMENT_PROFILE: &str = "evidence-commitment/1";
@@ -479,8 +479,11 @@ pub fn answers_fit(ledger_dir: &std::path::Path, key: &SigningKey, now: &str) ->
                 .sum::<usize>(),
         )
     }) else {
+        // A ledger that cannot be read keeps both named; say so once.
+        note_unreadable(ledger_dir);
         return Fit::ALL;
     };
+    note_readable(ledger_dir);
     let len = stamp.0;
     let mut cache = CACHE
         .lock()
@@ -513,43 +516,244 @@ pub fn answers_fit(ledger_dir: &std::path::Path, key: &SigningKey, now: &str) ->
         node_id: None,
         policy_digest: None,
     };
-    let fits = |known: bool, request: Value| {
-        known
-            && (len == 0
-                || !matches!(
-                    crate::evidence_answer::answer(
-                        &serde_json::to_vec(&request).expect("a JSON value serializes"),
-                        &responder,
-                    ),
-                    Outcome::Refused {
-                        reason: Reason::CapacityExceeded | Reason::PolicyDeclined,
-                        ..
-                    }
-                ))
+    let probe = |known: bool, request: Value| -> Probe {
+        if !known {
+            return Probe::new(false, Why::Latched, None);
+        }
+        if len == 0 {
+            return Probe::new(true, Why::Empty, None);
+        }
+        match crate::evidence_answer::answer(
+            &serde_json::to_vec(&request).expect("a JSON value serializes"),
+            &responder,
+        ) {
+            Outcome::Refused {
+                reason: Reason::CapacityExceeded,
+                ..
+            } => Probe::new(false, Why::OverCap, None),
+            Outcome::Refused {
+                reason: Reason::PolicyDeclined,
+                ..
+            } => Probe::new(false, Why::Declined, None),
+            Outcome::Refused { reason, .. } => Probe::new(true, Why::Refused(reason.token()), None),
+            Outcome::Unanswerable(_) => Probe::new(true, Why::Unanswered, None),
+            Outcome::Answered { wire, .. } => Probe::new(
+                true,
+                Why::Fits,
+                serde_json::to_vec(&wire).ok().map(|b| b.len()),
+            ),
+        }
     };
+    let card = probe(
+        known.history_card_1,
+        json!({
+            "coverage": {"min_freshness": 1},
+            "profile": evidence_request::envelope::PROFILE,
+            "subject": {"full_history": null},
+            "derivation": DERIVATION_HISTORY_CARD,
+        }),
+    );
+    let list = probe(
+        known.checkpoints,
+        json!({
+            "coverage": {"min_freshness": 1},
+            "profile": evidence_request::envelope::PROFILE,
+            "subject": {CHECKPOINTS: null},
+        }),
+    );
     let fit = Fit {
-        history_card_1: fits(
-            known.history_card_1,
-            json!({
-                "coverage": {"min_freshness": 1},
-                "profile": evidence_request::envelope::PROFILE,
-                "subject": {"full_history": null},
-                "derivation": DERIVATION_HISTORY_CARD,
-            }),
-        ),
-        checkpoints: fits(
-            known.checkpoints,
-            json!({
-                "coverage": {"min_freshness": 1},
-                "profile": evidence_request::envelope::PROFILE,
-                "subject": {CHECKPOINTS: null},
-            }),
-        ),
+        history_card_1: card.fits,
+        checkpoints: list.fits,
     };
+    note_fit(ledger_dir, stamp, fit, card, list);
     cache
         .get_or_insert_with(Default::default)
         .insert(ledger_dir.to_path_buf(), (stamp, fit));
     fit
+}
+
+/// Why a full answer is or is not named, as [`answers_fit`] measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    /// Built and under the cap.
+    Fits,
+    /// Refused for size (or the checkpoint count cap): the answer is not
+    /// returned, so its size is not known.
+    OverCap,
+    /// Refused as `policy_declined`, the `/0` name of the same refusal.
+    Declined,
+    /// Refused for another reason; still counted as fitting.
+    Refused(&'static str),
+    /// No answer could be built; still counted as fitting.
+    Unanswered,
+    /// The log has no checkpoint, so nothing was measured.
+    Empty,
+    /// Refused at an earlier measurement and not measured again.
+    Latched,
+}
+
+/// One answer's measurement.
+#[derive(Clone, Debug)]
+struct Probe {
+    fits: bool,
+    why: Why,
+    /// The built answer's serialized size, when one was built.
+    bytes: Option<usize>,
+}
+
+impl Probe {
+    fn new(fits: bool, why: Why, bytes: Option<usize>) -> Self {
+        Self { fits, why, bytes }
+    }
+
+    fn describe(&self) -> String {
+        match (self.why, self.bytes) {
+            (Why::Fits, Some(b)) => format!("fits ({b} of {MAX_ANSWER_BYTES} bytes)"),
+            (Why::Fits, None) => "fits".into(),
+            (Why::OverCap, _) => format!(
+                "over cap (refused for size: more than {MAX_ANSWER_BYTES} bytes or the checkpoint count cap; its size is not measured)"
+            ),
+            (Why::Declined, _) => format!(
+                "declined (refused as policy_declined: the answer is over {MAX_ANSWER_BYTES} bytes or the checkpoint count cap, which a /0 or /1 refusal names this way, or the policy does not serve it; its size is not measured)"
+            ),
+            (Why::Refused(token), _) => format!("fits (refused as {token}, which does not count)"),
+            (Why::Unanswered, _) => "fits (no answer could be built, which does not count)".into(),
+            (Why::Empty, _) => "fits (no checkpoint yet, nothing measured)".into(),
+            (Why::Latched, _) => "over cap (refused at an earlier measurement, not measured again)".into(),
+        }
+    }
+}
+
+/// The last measurement per ledger, as it was logged.
+struct Report {
+    stamp: (usize, usize),
+    fit: Fit,
+    card: Probe,
+    checkpoints: Probe,
+}
+
+/// What was logged for one ledger: its last measurement, and whether the
+/// ledger is now reported unreadable.
+#[derive(Default)]
+struct Logged {
+    report: Option<Report>,
+    unreadable: bool,
+}
+
+impl Report {
+    /// The `stranger_safe` list this fit leaves.
+    fn stranger_safe(&self) -> Vec<&'static str> {
+        STRANGER_SAFE
+            .iter()
+            .copied()
+            .filter(|d| match *d {
+                DERIVATION_HISTORY_CARD => self.fit.history_card_1,
+                CHECKPOINTS => self.fit.checkpoints,
+                _ => true,
+            })
+            .collect()
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "{} checkpoints, {} witness receipts; history_card/1: {}; checkpoints: {}",
+            self.stamp.0,
+            self.stamp.1,
+            self.card.describe(),
+            self.checkpoints.describe()
+        )
+    }
+}
+
+static REPORTED: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Logged>>> =
+    std::sync::Mutex::new(None);
+
+/// Log at info, once per change, what [`answers_fit`] measured: when the fit
+/// or a reason differs from the last line logged for this ledger (a new
+/// checkpoint that changes only a size logs nothing). Sizes, counts, names
+/// and reasons only.
+fn note_fit(
+    ledger_dir: &std::path::Path,
+    stamp: (usize, usize),
+    fit: Fit,
+    card: Probe,
+    checkpoints: Probe,
+) {
+    let report = Report {
+        stamp,
+        fit,
+        card,
+        checkpoints,
+    };
+    with_logged(ledger_dir, |logged| {
+        let changed = logged.report.as_ref().is_none_or(|last| {
+            last.fit != report.fit
+                || last.card.why != report.card.why
+                || last.checkpoints.why != report.checkpoints.why
+        });
+        if changed {
+            tracing::info!(
+                stranger_safe = ?report.stranger_safe(),
+                "the measured answer fit changed: {}",
+                report.describe()
+            );
+        }
+        logged.report = Some(report);
+    });
+}
+
+fn with_logged(ledger_dir: &std::path::Path, f: impl FnOnce(&mut Logged)) {
+    let mut reported = REPORTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(reported
+        .get_or_insert_with(Default::default)
+        .entry(ledger_dir.to_path_buf())
+        .or_default());
+}
+
+/// The ledger could not be read, so [`answers_fit`] names everything; logged
+/// once until a read succeeds. The last measurement is kept, since the
+/// returned fit is the broad one only for as long as the ledger is unreadable.
+fn note_unreadable(ledger_dir: &std::path::Path) {
+    with_logged(ledger_dir, |logged| {
+        if !logged.unreadable {
+            logged.unreadable = true;
+            tracing::info!(
+                stranger_safe = ?STRANGER_SAFE,
+                "the measured answer fit is unknown: the ledger could not be read, so every answer stays named"
+            );
+        }
+    });
+}
+
+/// A read succeeded again after [`note_unreadable`]: say what the cached or
+/// fresh measurement leaves, whichever way [`answers_fit`] goes on to return.
+fn note_readable(ledger_dir: &std::path::Path) {
+    with_logged(ledger_dir, |logged| {
+        if std::mem::take(&mut logged.unreadable) {
+            match &logged.report {
+                Some(r) => tracing::info!(
+                    stranger_safe = ?r.stranger_safe(),
+                    "the ledger can be read again; the last measurement stands: {}",
+                    r.describe()
+                ),
+                None => tracing::info!("the ledger can be read again; measuring"),
+            }
+        }
+    });
+}
+
+/// The last measurement for `ledger_dir` as one line, for the log line that
+/// seals a policy version ([`crate::policy_seal`]).
+pub(crate) fn last_fit_line(ledger_dir: &std::path::Path) -> Option<String> {
+    REPORTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|m| m.get(ledger_dir))
+        .and_then(|l| l.report.as_ref())
+        .map(Report::describe)
 }
 
 /// Why no commitment was built, and whether building it again from the same
