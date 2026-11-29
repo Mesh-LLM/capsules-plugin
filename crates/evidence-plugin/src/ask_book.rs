@@ -188,7 +188,7 @@ impl Book for AskBook<'_> {
 
 /// The header members the crate reads back (`record_type`, `links`,
 /// `statement`, `committed_at`), plus the entry's epistemic type.
-fn header(entry: &Entry, committed_at: &str) -> Map<String, Value> {
+pub(crate) fn header(entry: &Entry, committed_at: &str) -> Map<String, Value> {
     let links: Vec<Value> = entry
         .links
         .iter()

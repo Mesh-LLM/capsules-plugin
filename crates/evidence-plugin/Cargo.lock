@@ -800,7 +800,7 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=27dd1172a5ee1d6bce09a0557a20a28e25220bf8#27dd1172a5ee1d6bce09a0557a20a28e25220bf8"
+source = "git+https://github.com/action-state-group/evidencebook?rev=45a87a926c8bbae35c2a2e1a443907961556f6d3#45a87a926c8bbae35c2a2e1a443907961556f6d3"
 dependencies = [
  "agent-action-capsule 0.13.0",
  "base64 0.22.1",

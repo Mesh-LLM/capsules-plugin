@@ -1040,7 +1040,7 @@ mod tests {
         let req = format!(r#"{{"model":"m","messages":[{{"role":"user","content":"hi {n}"}}]}}"#);
         let exchange = crate::capsule_emit::ExchangeRecord {
             model: "m",
-            client_nonce: Some("n"),
+            client_nonce: None,
             request_bytes: req.as_bytes(),
             response_bytes:
                 br#"{"id":"x","choices":[{"message":{"role":"assistant","content":"y"}}]}"#,

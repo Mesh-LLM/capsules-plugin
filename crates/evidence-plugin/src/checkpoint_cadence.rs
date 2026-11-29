@@ -450,10 +450,19 @@ impl CheckpointHandle {
         &self,
         capsules: &CapsuleState,
         records: u64,
+        nonce: Option<&str>,
         seal: impl FnOnce(&CapsuleState) -> anyhow::Result<EmittedCapsule>,
     ) -> anyhow::Result<(EmittedCapsule, Option<Coverage>)> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let _turn = capsules.hold_appends();
+        // The policy version and the exchange's subject root go on first
+        // when the ledger holds none, so they are not among the `records` the
+        // padding counts for the half: they land before the padding, and the
+        // half is still the last record. A failure here fails the seal below
+        // the same way (or, for the policy, withholds the half's push).
+        if let Err(error) = capsules.seal_exchange_prelude(nonce) {
+            tracing::warn!(%error, "the policy version or subject root was not sealed ahead of the half");
+        }
         // Padding that fails never keeps the half from being sealed: the cut
         // then pads after it instead.
         if let Err(error) = capsules.pad_ahead_of(records, self.pad_bucket) {
@@ -483,11 +492,17 @@ pub fn seal_half(
     checkpoints: Option<&CheckpointHandle>,
     capsules: &CapsuleState,
     records: u64,
+    nonce: Option<&str>,
     seal: impl FnOnce(&CapsuleState) -> anyhow::Result<EmittedCapsule>,
 ) -> anyhow::Result<EmittedCapsule> {
     match checkpoints {
-        Some(handle) => Ok(handle.seal_and_cover(capsules, records, seal)?.0),
-        None => seal(capsules),
+        Some(handle) => Ok(handle.seal_and_cover(capsules, records, nonce, seal)?.0),
+        None => {
+            if let Err(error) = capsules.seal_exchange_prelude(nonce) {
+                tracing::warn!(%error, "the policy version or subject root was not sealed ahead of the half");
+            }
+            seal(capsules)
+        }
     }
 }
 
@@ -1185,7 +1200,7 @@ mod tests {
                     (0..5)
                         .map(|_| {
                             let (half, coverage) = handle
-                                .seal_and_cover(&capsules, 1, |c| {
+                                .seal_and_cover(&capsules, 1, Some("nonce-1"), |c| {
                                     c.emit_for_exchange(
                                         &crate::capsule_emit::tests::sample_exchange("node-a"),
                                     )
@@ -1262,7 +1277,7 @@ mod tests {
         state.set_padding_sink(Box::new(Refuses));
         let handle = CheckpointHandle::new(state, capsules.signing_key().clone());
         let (half, coverage) = handle
-            .seal_and_cover(&capsules, 1, |c| {
+            .seal_and_cover(&capsules, 1, Some("nonce-1"), |c| {
                 c.emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
             })
             .unwrap();

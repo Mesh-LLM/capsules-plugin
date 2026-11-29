@@ -59,13 +59,15 @@ impl Node {
                 Seal::Cut => crate::deal_receipt::tests::cut(state),
             }
         }
+        // `id(i)` is the i-th thing sealed: an exchange's subject root, which
+        // the first half of a nonce seals ahead of itself, is not one of
+        // them.
         self.ids = crate::chain_store::read_chain_string(state.ledger_dir())
             .unwrap()
             .lines()
-            .map(|l| {
-                let line: Value = serde_json::from_str(l).unwrap();
-                line["capsule_id"].as_str().unwrap().to_string()
-            })
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|line| crate::subject_seal::root_subject_id(line).is_none())
+            .map(|line| line["capsule_id"].as_str().unwrap().to_string())
             .collect();
     }
 
@@ -210,8 +212,9 @@ fn a_counterparty_gets_the_half_to_the_earliest_covering_checkpoint_as_a_bundle(
         .map(|r| r["capsule_id"].as_str().unwrap())
         .collect();
     assert_eq!(carried, [node.id(1), node.id(2), node.id(3)]);
-    assert_eq!(bundle["completeness_certificate"]["first_seq"], 2);
-    assert_eq!(bundle["completeness_certificate"]["last_seq"], 4);
+    // Leaf 0 is the exchange's subject root, sealed ahead of the first half.
+    assert_eq!(bundle["completeness_certificate"]["first_seq"], 3);
+    assert_eq!(bundle["completeness_certificate"]["last_seq"], 5);
     // Headers as sealed, nothing disclosed beyond them.
     assert!(bundle.get("disclosures").is_none());
     let strict = verify_bundle_strict(
@@ -228,7 +231,7 @@ fn a_counterparty_gets_the_half_to_the_earliest_covering_checkpoint_as_a_bundle(
     let checked = node
         .check(&sent, &wire)
         .expect("the requester's check holds");
-    assert_eq!(checked.records, [1, 2, 3]);
+    assert_eq!(checked.records, [2, 3, 4]);
     assert_eq!(checked.anchor, node.anchors()[1]);
     assert_eq!(checked.artifact_digest, env.artifact_digest);
 }
@@ -248,10 +251,11 @@ fn a_pinned_or_fresher_anchor_extends_the_interval_and_another_party_refuses_it(
     let node = node();
     for coverage in [
         json!({"expected_pin": node.anchors()[2]}),
-        json!({"min_freshness": 5}),
+        json!({"min_freshness": 6}),
     ] {
         let sent = signed("node-a", for_record(&node, 1, coverage.clone()));
-        // Leaf 4 is node-b's: never to node-a under the default policy.
+        // Leaf 5 is node-b's (leaf 0 is the subject root): never to node-a
+        // under the default policy.
         assert_eq!(
             refused(&node.ask(&sent, "counterparties")),
             Some(Reason::NotAuthorized),
@@ -261,7 +265,7 @@ fn a_pinned_or_fresher_anchor_extends_the_interval_and_another_party_refuses_it(
         let checked = node
             .check(&sent, &wire)
             .expect("the requester's check holds");
-        assert_eq!(checked.records, [1, 2, 3, 4, 5], "{coverage}");
+        assert_eq!(checked.records, [2, 3, 4, 5, 6], "{coverage}");
         assert_eq!(checked.anchor, node.anchors()[2]);
     }
 }
@@ -449,7 +453,7 @@ fn a_time_freshness_is_served_under_the_earliest_covering_checkpoint_it_allows()
         .check(&since, &wire)
         .expect("the requester's check holds");
     assert_eq!(checked.anchor, node.anchors()[1]);
-    assert_eq!(checked.records, [1, 2, 3]);
+    assert_eq!(checked.records, [2, 3, 4]);
     // No checkpoint is that fresh.
     let future = signed(
         "node-a",
@@ -492,6 +496,6 @@ fn an_interval_over_the_record_limit_is_declined() {
     let wire = wire_of(node.ask(&last, "counterparties"));
     assert_eq!(
         node.check(&last, &wire).unwrap().records,
-        [limit as u64 + 1]
+        [limit as u64 + 2]
     );
 }

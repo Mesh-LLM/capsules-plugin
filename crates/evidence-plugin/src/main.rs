@@ -84,6 +84,7 @@ mod share_policy;
 mod sharing_effective;
 mod split_stage;
 mod strict_json;
+mod subject_seal;
 #[cfg(test)]
 mod two_node_e2e;
 mod verdict_counts;
@@ -491,7 +492,7 @@ fn seal_unsealed_failures(
             }),
         }),
     };
-    match checkpoint_cadence::seal_half(checkpoints, capsules, 1, |capsules| {
+    match checkpoint_cadence::seal_half(checkpoints, capsules, 1, None, |capsules| {
         capsules.emit_for_observed_host_exchange(&observed)
     }) {
         Ok(emitted) => {
@@ -593,11 +594,16 @@ fn seal_observed(
     };
     // A split's stage-exchange records are sealed just before its main record.
     let records = split.map_or(1, |plan| plan.exchanges.len() as u64 + 1);
-    let emitted =
-        checkpoint_cadence::seal_half(checkpoints, capsules, records, |capsules| match split {
+    let emitted = checkpoint_cadence::seal_half(
+        checkpoints,
+        capsules,
+        records,
+        envelope.nonce.as_deref(),
+        |capsules| match split {
             Some(plan) => capsules.emit_for_observed_split_exchange(&observed, plan),
             None => capsules.emit_for_observed_host_exchange(&observed),
-        });
+        },
+    );
     match emitted {
         Ok(emitted) => {
             tracing::info!(
@@ -1476,21 +1482,27 @@ async fn chat_completions(
             let exchange_id_for_seal = exchange_id.clone();
             let body_for_seal = body.clone();
             let emit_result = tokio::task::spawn_blocking(move || {
-                checkpoint_cadence::seal_half(checkpoints.as_ref(), &capsules, 1, |capsules| {
-                    capsules.emit_for_exchange(&capsule_emit::ExchangeRecord {
-                        model: &model_for_seal,
-                        client_nonce: client_nonce.as_deref(),
-                        request_bytes: &body_for_seal,
-                        response_bytes: &response_bytes,
-                        latency_ms,
-                        exchange_id: Some(&exchange_id_for_seal),
-                        // The requesting party beyond the client nonce is not
-                        // carried on this direct-serve path — recorded as
-                        // "unknown", not invented.
-                        requesting_party: None,
-                        host_provenance,
-                    })
-                })
+                checkpoint_cadence::seal_half(
+                    checkpoints.as_ref(),
+                    &capsules,
+                    1,
+                    client_nonce.as_deref(),
+                    |capsules| {
+                        capsules.emit_for_exchange(&capsule_emit::ExchangeRecord {
+                            model: &model_for_seal,
+                            client_nonce: client_nonce.as_deref(),
+                            request_bytes: &body_for_seal,
+                            response_bytes: &response_bytes,
+                            latency_ms,
+                            exchange_id: Some(&exchange_id_for_seal),
+                            // The requesting party beyond the client nonce is not
+                            // carried on this direct-serve path — recorded as
+                            // "unknown", not invented.
+                            requesting_party: None,
+                            host_provenance,
+                        })
+                    },
+                )
             })
             .await;
             match emit_result {
@@ -2061,13 +2073,6 @@ async fn main() -> anyhow::Result<()> {
     )?;
     tracing::info!(log_id = %log_id, "checkpoint log id");
     let capsules = Arc::new(CapsuleState::open(&data_dir, PLUGIN_ID)?);
-    // The policy this node starts under is a sealed version before anything
-    // is decided under it; the same settings as the last start seal nothing.
-    if let Err(error) =
-        policy_seal::seal_if_changed(&capsules, &producer::timestamp::utc_now_iso8601())
-    {
-        tracing::warn!(%error, "the disclosure policy was NOT sealed at start; pushes stay withheld until it is");
-    }
     // A deal with a baseline and no close is closed `open`: its legs were
     // held in memory, which this restart lost.
     capsules
@@ -3398,8 +3403,16 @@ mod failed_exchange_tests {
             .await
         }
 
+        /// The exchange records sealed, without the policy version and the
+        /// subject roots sealed ahead of the first of them.
         fn sealed(&self) -> Vec<Value> {
             evidence_panes::read_capsule_records(self.capsules.ledger_dir())
+                .into_iter()
+                .filter(|r| {
+                    subject_seal::root_subject_id(r).is_none()
+                        && policy_seal::version_of(r).is_none()
+                })
+                .collect()
         }
     }
 

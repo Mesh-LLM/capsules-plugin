@@ -8,8 +8,9 @@
 //! commitment's `lcap.policy_digest` and `policy` its `policy` member, both
 //! from [`crate::commitment::effective_policy`], the one value answers and
 //! the commitment are built from. A version is sealed when the effective
-//! policy's digest differs from the latest sealed one: at start, and before
-//! each push decision, so a change of a switch, of the answers that fit or of
+//! policy's digest differs from the latest sealed one: before the first half
+//! this node seals ([`crate::capsule_emit::CapsuleState::seal_exchange_prelude`], so
+//! an idle node has no record of its own) and before each push decision, so a change of a switch, of the answers that fit or of
 //! the node's key is sealed before anything is decided under it. The same
 //! settings after a restart seal nothing.
 //!
@@ -51,7 +52,7 @@ pub struct Version {
 static SEALING: Mutex<()> = Mutex::new(());
 
 /// `record` as a sealed version, when it is one.
-fn version_of(record: &Value) -> Option<Version> {
+pub(crate) fn version_of(record: &Value) -> Option<Version> {
     let id = record.get("capsule_id")?.as_str()?;
     let header = crate::ask_book::entry_block(record)?;
     if header.get("record_type")?.as_str()? != RECORD_TYPE {

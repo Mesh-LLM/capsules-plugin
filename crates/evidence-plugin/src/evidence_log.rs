@@ -200,12 +200,15 @@ fn is_deal_capsule(record: &Value) -> bool {
 }
 
 /// Whether `record` never leaves this node, whoever asks: a local routing
-/// choice, a record of the node's asks, a deal's report or an owner-maintenance
+/// choice, a record of the node's asks (but not an exchange's `subject_root`,
+/// which holds the digest of the client nonce the node already serves, and
+/// must not make an interval of served halves unanswerable), a deal's report or an owner-maintenance
 /// record. Every path that serves a ledger record to another node checks this
 /// one predicate (the index's [`Leaf::never_leaves`] is it).
 pub(crate) fn never_leaves(record: &Value) -> bool {
     crate::evidence_panes::is_local_routing_choice(record)
-        || crate::ask_book::is_ask_record(record)
+        || (crate::ask_book::is_ask_record(record)
+            && crate::subject_seal::root_subject_id(record).is_none())
         || is_deal_report(record)
         || crate::deal_receipt::composition::is_composition(record)
         || record
@@ -1040,12 +1043,15 @@ pub fn client_nonce_digest(record: &Value) -> Option<String> {
     record
         .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/client_nonce")
         .and_then(Value::as_str)
-        .filter(|nonce| {
-            !nonce.is_empty()
-                && nonce.len() <= MAX_CORRELATION_ID_LEN
-                && *nonce != HOST_SERVED_NO_NONCE
-        })
-        .map(|nonce| hex::encode(Sha256::digest(nonce.as_bytes())))
+        .and_then(nonce_digest)
+}
+
+/// The SHA-256 (lowercase hex) of `nonce`, the exchange id a subject is
+/// keyed by; `None` for an empty nonce, the host-served placeholder or one
+/// out of the indexed bounds, which name no exchange.
+pub fn nonce_digest(nonce: &str) -> Option<String> {
+    (!nonce.is_empty() && nonce.len() <= MAX_CORRELATION_ID_LEN && nonce != HOST_SERVED_NO_NONCE)
+        .then(|| hex::encode(Sha256::digest(nonce.as_bytes())))
 }
 
 /// The exchange halves a record cites as its counterparty's half

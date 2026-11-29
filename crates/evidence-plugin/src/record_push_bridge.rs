@@ -1882,7 +1882,8 @@ pub(crate) mod tests {
                 &AnchorClient::new("http://127.0.0.1:1"),
             )
             .expect("cover the half");
-        assert_eq!(coverage.leaf_index, 1);
+        // Leaf 0 is the exchange's subject root.
+        assert_eq!(coverage.leaf_index, 2);
         assert_eq!(
             coverage.checkpoint.key_id,
             half.capsule["key_id"].as_str().unwrap()
@@ -1924,7 +1925,7 @@ pub(crate) mod tests {
         assert!(cll_verify_inclusion(
             &root,
             body["checkpoint"]["mmr_size"].as_u64().unwrap(),
-            1,
+            2,
             &leaf,
             &proof
         ));
