@@ -146,6 +146,24 @@ impl Host {
         }
     }
 
+    /// The host's call for one lifecycle `event`, as the plugin answered it.
+    async fn call(&mut self, handler: &str, event: Value) -> Value {
+        let id = self
+            .send(Payload::InvokeServiceRequest(proto::InvokeServiceRequest {
+                kind: proto::ServiceKind::OpenaiExchange as i32,
+                service_name: handler.to_string(),
+                input_json: event.to_string(),
+            }))
+            .await;
+        match self.answer(id).await {
+            Payload::InvokeServiceResponse(response) => {
+                assert!(!response.is_error, "{response:?}");
+                serde_json::from_str(&response.output_json).expect("the answer is JSON")
+            }
+            other => panic!("expected InvokeServiceResponse, got {other:?}"),
+        }
+    }
+
     async fn shutdown(mut self) -> PathBuf {
         let id = self
             .send(Payload::ShutdownRequest(proto::ShutdownRequest {
@@ -251,7 +269,10 @@ async fn a_denied_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_prot
         .and_then(|m| m.openai_exchange_hook.as_deref())
         .expect("the plugin declares the lifecycle hook");
     assert!(hook.admission, "{hook:?}");
-    assert_eq!(hook.phases, vec!["backend_selected".to_string()]);
+    assert!(
+        hook.phases.iter().any(|p| p == "backend_selected"),
+        "{hook:?}"
+    );
     assert!(!hook.required);
     let handler = hook.handler.clone();
 
@@ -430,5 +451,100 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
         host.others
     );
 
+    host.shutdown().await;
+}
+
+/// The exchange id goes back to the client as a header under the plugin's own
+/// prefix: at `request_received` and `backend_selected`, only when the
+/// operator turned it on, abstaining on admission, and never on a refusal.
+#[tokio::test]
+async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_on() {
+    let name = "x-plugin-63617073756c6573-exchange-id";
+    let request = |id: &str| {
+        json!({"phase": "request_received", "exchange_id": id, "request_id": id,
+               "observation_id": format!("ob-{id}"), "endpoint": "chat_completions",
+               "origin_class": "local_ingress", "headers": {}})
+    };
+    // Off (the default): the plugin returns no header, whatever the grant.
+    let mut host = Host::spawn(&[("CAPSULES_ADMISSION_DENY", DENIED)]).await;
+    let init = host.initialize().await;
+    let hook = init
+        .manifest
+        .as_ref()
+        .and_then(|m| m.openai_exchange_hook.as_deref())
+        .expect("the plugin declares the lifecycle hook");
+    assert!(
+        hook.metadata && hook.headers.iter().any(|h| h == name),
+        "{hook:?}"
+    );
+    let handler = hook.handler.clone();
+    let off = host.call(&handler, request("ex-1")).await;
+    assert_eq!(off["decision"], "abstain", "{off}");
+    assert!(
+        off.get("response_headers")
+            .is_none_or(|h| h.as_array().is_some_and(Vec::is_empty)),
+        "{off}"
+    );
+    host.shutdown().await;
+
+    let mut host = Host::spawn(&[
+        ("CAPSULES_ADMISSION_DENY", DENIED),
+        ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
+    ])
+    .await;
+    let init = host.initialize().await;
+    let handler = init
+        .manifest
+        .as_ref()
+        .and_then(|m| m.openai_exchange_hook.as_deref())
+        .expect("the plugin declares the lifecycle hook")
+        .handler
+        .clone();
+    let on = host.call(&handler, request("ex-2")).await;
+    assert_eq!(on["decision"], "abstain", "{on}");
+    assert_eq!(on["response_headers"], json!([[name, "ex-2"]]), "{on}");
+    let selected = |peer: &str| {
+        json!({"exchange_id": "ex-2", "request_id": "ex-2", "observation_id": "ob-ex-2",
+               "phase": "backend_selected", "endpoint": "chat_completions",
+               "provider": "mesh", "target": remote(peer), "attempt": 1,
+               "model": "e2e-model"})
+    };
+    let allowed = host.call(&handler, selected(ALLOWED)).await;
+    assert_eq!(allowed["decision"], "allow", "{allowed}");
+    assert_eq!(
+        allowed["response_headers"],
+        json!([[name, "ex-2"]]),
+        "{allowed}"
+    );
+    // A request that came through a peer's tunnel gets none from this node.
+    let mut tunneled = request("ex-t");
+    tunneled["origin_class"] = json!("tunneled_ingress");
+    let t = host.call(&handler, tunneled).await;
+    assert!(
+        t.get("response_headers")
+            .is_none_or(|h| h.as_array().is_some_and(Vec::is_empty)),
+        "{t}"
+    );
+    let denied = host.call(&handler, selected(DENIED)).await;
+    assert_eq!(denied["decision"], "deny", "{denied}");
+    assert!(
+        denied
+            .get("response_headers")
+            .is_none_or(|h| h.as_array().is_some_and(Vec::is_empty)),
+        "a refusal carries no header: {denied}"
+    );
+    let finished = host
+        .call(
+            &handler,
+            json!({"phase": "exchange_finished", "exchange_id": "ex-2",
+                   "observation_id": "ob-ex-2", "headers": {}}),
+        )
+        .await;
+    assert!(
+        finished
+            .get("response_headers")
+            .is_none_or(|h| h.as_array().is_some_and(Vec::is_empty)),
+        "{finished}"
+    );
     host.shutdown().await;
 }

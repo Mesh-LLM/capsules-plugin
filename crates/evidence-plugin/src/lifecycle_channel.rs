@@ -227,6 +227,11 @@ pub struct OpenAiExchangeEnvelope {
     /// mesh; a served exchange names its asker in `serving_provenance`.
     #[serde(default)]
     pub requested_by_node_id: Option<String>,
+    /// Retired from the envelope by Mesh-LLM/mesh-llm#3066 (with
+    /// `capsule_id_provenance`, `nonce` and `twin_bracket_id`): absent from
+    /// such a host, so every one of them is `None` here. The nonce and the
+    /// twin bracket are then read from the request (`exchange_ctx`); the
+    /// peer's capsule id has no other source and stays unreported.
     #[serde(default)]
     pub capsule_id: Option<String>,
     /// How `capsule_id` was obtained -- see [`CapsuleIdProvenance`]. On a

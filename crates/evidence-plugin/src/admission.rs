@@ -329,13 +329,23 @@ pub fn salt(signing_key: &ed25519_dalek::SigningKey) -> [u8; 32] {
 /// the smaller of this and the grant's `deadline_ms`.
 pub const HOOK_DEADLINE_MS: u64 = 2_000;
 
-/// The hook the plugin declares: admission on `backend_selected` only, no
-/// bodies or headers. Not required, so a host without the lifecycle still
+/// The hook the plugin declares: admission on `backend_selected`, the
+/// lifecycle's other two phases for `exchange_ctx`, no bodies. Not required, so a host without the lifecycle still
 /// loads the plugin; the operator's grant decides whether a failed hook
 /// blocks the request.
 pub fn hook_manifest() -> OpenAiExchangeHookManifest {
     let mut hook = openai_exchange_hook(HANDLER);
-    hook.phases = vec!["backend_selected".into()];
+    // `backend_selected` carries the admission; `request_received` and
+    // `exchange_finished` carry what the generic lifecycle tells this plugin
+    // beyond the channel envelope (`exchange_ctx`). A grant that lists only
+    // `backend_selected` still gets the admission, nothing else lost.
+    hook.phases = vec![
+        "request_received".into(),
+        "backend_selected".into(),
+        "exchange_finished".into(),
+    ];
+    hook.metadata = true;
+    hook.headers = crate::exchange_ctx::declared_headers();
     hook.admission = true;
     hook.deadline_ms = HOOK_DEADLINE_MS;
     hook
@@ -1185,14 +1195,24 @@ mod tests {
     fn the_hook_asks_for_admission_on_backend_selected_only() {
         let hook = hook_manifest();
         assert_eq!(hook.handler, HANDLER);
-        assert_eq!(hook.phases, vec!["backend_selected".to_string()]);
+        // Admission is asked at `backend_selected` alone (`answer` abstains
+        // elsewhere); the other two phases feed `exchange_ctx`.
+        assert_eq!(
+            hook.phases,
+            vec![
+                "request_received".to_string(),
+                "backend_selected".to_string(),
+                "exchange_finished".to_string()
+            ]
+        );
         assert_eq!(hook.deadline_ms, HOOK_DEADLINE_MS);
         assert!(hook.admission);
         assert!(
             !hook.required,
             "a host without the lifecycle still loads the plugin"
         );
-        assert!(!hook.request_body && !hook.response_body && hook.headers.is_empty());
+        assert!(!hook.request_body && !hook.response_body);
+        assert_eq!(hook.headers, crate::exchange_ctx::declared_headers());
         mesh_llm_plugin::openai_exchange::validate_openai_exchange_manifest(&hook)
             .expect("the host accepts the declaration");
     }

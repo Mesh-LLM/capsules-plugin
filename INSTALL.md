@@ -605,6 +605,33 @@ max_in_flight = 32
 failure_policy = "required"
 ```
 
+To have the plugin also return the exchange id to the client and read the client's nonce and twin
+bracket from the request, grant the other two phases, `metadata` and the headers the plugin declares,
+and turn the header on:
+
+```toml
+[plugin.openai_exchange_grant]
+endpoints = ["chat_completions", "completions", "responses"]
+phases = ["request_received", "backend_selected", "exchange_finished"]
+admission = true
+metadata = true
+headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
+deadline_ms = 250
+max_body_bytes = 1048576
+max_queue_bytes = 4194304
+max_in_flight = 32
+failure_policy = "required"
+```
+
+and set `CAPSULES_EXCHANGE_ID_HEADER=on` in the node's environment. The plugin cannot see the grant: a
+header the grant does not allow makes mesh-llm refuse the plugin's whole answer, which with
+`failure_policy = "required"` refuses the request (503). So leave the variable unset until the grant
+above is in place. Each response from the node the client talked to then carries `x-plugin-63617073756c6573-exchange-id`, the id of the
+dispatch that served it. A grant that lists only `backend_selected` loses the header and the request
+headers, and nothing else: admission works as before. The two request headers matter only on a mesh-llm
+that no longer reports the nonce and the twin bracket on the `openai.exchange.v1` envelope
+(Mesh-LLM/mesh-llm#3066); on the current host the envelope still carries them.
+
 For a service evidence agreement to cover the exchange the hook admits, raise `deadline_ms`
 (the plugin declares at most 2000) and set `CAPSULES_AGREEMENT_HOOK_WAIT_MS` below it, with
 room for the decision itself (`docs/AGREEMENTS.md`).
