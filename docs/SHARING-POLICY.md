@@ -510,12 +510,13 @@ change with it.
   allow it. So a record sealed while sharing was on is not pushed after sharing
   is turned off, whether the push is deferred or retried, and a record sealed
   while it was off is not pushed after it is turned on. A record sealed before
-  the node first sealed a policy is decided on the current policy alone. No
-  record is written for a push itself.
+  the node first sealed a policy has no earlier version to name it, and is decided
+  on the current policy alone. No record is written for a push itself.
 - **An answer that depends on who asked is sealed as a disclosure.** The sealed
   policy and the signed commitment are the decision for what an answer gives
-  to everyone: the stranger-safe answers, and Standard History when the
-  operator shares it. An answer past that goes only to a principal, a key
+  to everyone: the stranger-safe answers, Standard History when the operator
+  shares it, and `exchange_corroboration/1` when `share_exchange_corroboration`
+  is on (its switch is in the commitment). An answer past that goes only to a principal, a key
   proven on the request (a claimed id counts as a stranger). Before it is
   returned, the node seals a `disclosure` record naming the request digest, the
   derivation, the answer's digest, the key and node asking and the policy
