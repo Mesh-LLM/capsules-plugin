@@ -295,7 +295,7 @@ glibc 2.35 or newer (x86_64 or arm64). Windows x86_64 takes the same steps in
 PowerShell with a `.zip`, shown after step 3.
 
 **1. Download the package for your machine and the checksum file** from the
-[releases page](https://github.com/Mesh-LLM/capsules/releases),
+[releases page](https://github.com/Mesh-LLM/capsules-plugin/releases),
 and set `VERSION` to the release (without the leading `v`):
 
 ```bash
@@ -306,7 +306,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) TARGET=aarch64-unknown-linux-gnu ;;
   *) echo "unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
-BASE=https://github.com/Mesh-LLM/capsules/releases/download/v$VERSION
+BASE=https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION
 curl -fLO "$BASE/capsules-$VERSION-$TARGET.tar.gz"
 curl -fLO "$BASE/SHA256SUMS"
 ```
@@ -321,7 +321,7 @@ With the GitHub CLI you can also check where it was built:
 
 ```bash
 gh attestation verify "capsules-$VERSION-$TARGET.tar.gz" \
-  --repo Mesh-LLM/capsules
+  --repo Mesh-LLM/capsules-plugin
 ```
 
 The checksum proves your file is the one published. The attestation proves it
@@ -341,7 +341,7 @@ release as above:
 
 ```powershell
 $TARGET = "x86_64-pc-windows-msvc"
-$BASE = "https://github.com/Mesh-LLM/capsules/releases/download/v$VERSION"
+$BASE = "https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION"
 Invoke-WebRequest "$BASE/capsules-$VERSION-$TARGET.zip" -OutFile "capsules-$VERSION-$TARGET.zip"
 Invoke-WebRequest "$BASE/SHA256SUMS" -OutFile SHA256SUMS
 # Must equal the file's line in SHA256SUMS:
@@ -523,7 +523,7 @@ that points to mesh-llm's peer blocks. A later release refuses to start while an
 set, so move them off and unset them.
 
 A peer your lists admit then meets the price rule, decided by capsule-engine's `asg/inference`
-terms pack (the same evaluator and vectors Muse uses). It compares the input and output rates the
+terms pack. It compares the input and output rates the
 peer advertised for the model, in msat per million tokens, with your caps. Set them in a
 profile file:
 
@@ -681,7 +681,7 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   short resumes where it stopped without publishing a record twice. The node checks the page
   with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. A run keeps a copy of the node's key in `DIR` only while it
   publishes and seals; `book report check` needs no signing secret from capsulectl-book
-  v0.1.0-rc31 on (action-state-group/evidencebook#349). Keep `DIR` as private as the data
+  v0.1.0-rc31 on. Keep `DIR` as private as the data
   directory.
 
   **Receipts on the page.** With `--with-receipts`, the page can open each deal's receipt from its

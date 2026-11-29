@@ -6,17 +6,26 @@ node's own disk, and adds an **Evidence** page to the mesh-llm console. The
 page shows the peers this node exchanged with, each exchange, and whether the
 node's log still verifies.
 
-Records follow the Agent Action Capsule format: JCS-canonical JSON, Ed25519
-COSE_Sign1 signatures, and a checkpointed Merkle log. The plugin is Rust; the
+Records follow the [Agent Action Capsule](https://github.com/action-state-group/agent-action-capsule)
+format (see also [agentactioncapsule.org](https://agentactioncapsule.org)):
+JCS-canonical JSON, Ed25519 COSE_Sign1 signatures, and a checkpointed Merkle log. The plugin is Rust; the
 page is a TypeScript bundle the plugin serves through mesh-llm's plugin web UI.
+
+## Who it is for
+
+Operators of a mesh-llm node who want a local record of each exchange the node
+serves or asks for, one they can check themselves later. A second node that
+also runs the plugin adds an exchange confirmed by both sides (see below).
 
 ## The plugin's id
 
 The plugin's id is **`capsules`**: the name it installs under, its data
 directory, its settings' prefix (`CAPSULES_*`) and its page route
-(`/plugins/capsules/evidence`). The repository has the same name, so
-`mesh-llm plugins install Mesh-LLM/capsules` finds its release assets
-(`capsules-<version>-<target>.tar.gz`, `.zip` on Windows) with no `--name`.
+(`/plugins/capsules/evidence`). Release assets are named
+`capsules-<version>-<target>.tar.gz` (`.zip` on Windows). The repository is
+`Mesh-LLM/capsules-plugin`; it was `Mesh-LLM/capsules`, and GitHub redirects the
+old name for downloads. Use the new name with `gh attestation verify --repo`:
+the old one fails.
 
 Until 0.1.3 the plugin was called `capsule-emit-mesh`. A node upgrading from
 it keeps its key and records: see "Upgrading from capsule-emit-mesh" in
@@ -24,10 +33,32 @@ it keeps its key and records: see "Upgrading from capsule-emit-mesh" in
 
 ## Install
 
-[`INSTALL.md`](INSTALL.md): download a release package for your platform,
-check it, and install it with `mesh-llm plugins install --archive`. Release
-packages are built by `.github/workflows/release.yml` from a tag in this
-repository, for macOS arm64, Linux x86_64/arm64 and Windows x86_64.
+Needs a mesh-llm node (0.77 or newer; 0.78 or newer for exchanges confirmed by
+both sides), on macOS arm64, Linux x86_64/arm64 (glibc 2.35 or newer) or
+Windows x86_64. On macOS or Linux, from the directory you want the download in
+(`VERSION` is the latest release, without the leading `v`):
+
+```bash
+VERSION=0.1.25
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)  TARGET=aarch64-apple-darwin ;;
+  Linux-x86_64)  TARGET=x86_64-unknown-linux-gnu ;;
+  Linux-aarch64) TARGET=aarch64-unknown-linux-gnu ;;
+  *) echo "unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+esac
+BASE=https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION
+curl -fLO "$BASE/capsules-$VERSION-$TARGET.tar.gz"
+curl -fLO "$BASE/SHA256SUMS"
+{ sha256sum -c SHA256SUMS --ignore-missing || shasum -a 256 -c SHA256SUMS --ignore-missing; }   # must print OK for your file
+mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.tar.gz" \
+  --name capsules --version "$VERSION"
+mesh-llm plugins info capsules
+```
+
+Then restart the node; an installed plugin starts with it, and the console
+gets an **Evidence** page. [`INSTALL.md`](INSTALL.md) has the same steps with
+the attestation check (`gh attestation verify`), Windows, configuration and
+upgrading.
 
 ## What works today
 
