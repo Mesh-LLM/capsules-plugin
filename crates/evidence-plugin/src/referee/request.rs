@@ -292,13 +292,10 @@ impl Book {
     /// The book as this node's pairs file left it.
     pub fn load(ledger_dir: &Path) -> Self {
         let mut book = Self::default();
-        let Ok(text) = std::fs::read_to_string(ledger_dir.join(PAIRS_FILENAME)) else {
+        let Ok(rows) = crate::record_push_receive::json_lines(ledger_dir, PAIRS_FILENAME) else {
             return book;
         };
-        for line in text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        {
+        for line in rows {
             let Some(key) = key_from(&line["pair"]) else {
                 continue;
             };
@@ -347,7 +344,6 @@ fn write_line(
     at: &str,
     in_flight: Option<Value>,
 ) -> std::io::Result<Value> {
-    use std::io::Write;
     let (bracket, request_digest, nodes) = pair.key();
     let mut line = json!({
         "pair": {"twin_bracket_id": bracket, "request_digest": request_digest, "node_ids": nodes},
@@ -359,13 +355,7 @@ fn write_line(
     if let Some(in_flight) = in_flight {
         line["in_flight"] = in_flight;
     }
-    std::fs::create_dir_all(ledger_dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger_dir.join(PAIRS_FILENAME))?;
-    writeln!(file, "{line}")?;
-    file.sync_data()?;
+    crate::record_push_receive::append(ledger_dir, PAIRS_FILENAME, &line)?;
     Ok(line)
 }
 
@@ -431,13 +421,10 @@ impl Drop for Deciding {
 /// The latest row for each twin bracket this node has an outcome for.
 pub fn rows_by_bracket(ledger_dir: &Path) -> HashMap<String, Value> {
     let mut rows = HashMap::new();
-    let Ok(text) = std::fs::read_to_string(ledger_dir.join(PAIRS_FILENAME)) else {
+    let Ok(lines) = crate::record_push_receive::json_lines(ledger_dir, PAIRS_FILENAME) else {
         return rows;
     };
-    for line in text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-    {
+    for line in lines {
         if let Some(bracket) = line
             .pointer("/pair/twin_bracket_id")
             .and_then(Value::as_str)

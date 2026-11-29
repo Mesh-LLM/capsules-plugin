@@ -35,6 +35,7 @@ use super::verdict::{
     VERDICT_CONTRADICTED_PREFIX, VERDICT_CORROBORATED, VERDICT_INCONCLUSIVE, VERDICT_NOT_COMPARABLE,
 };
 use crate::peer_keys::{announced_key_in, peer_id_for_key_in};
+use crate::record_push_receive::{append, json_lines};
 
 pub const DELIVERY_MARKER: &str = crate::adjudication_records::DELIVERY_MARKER;
 pub const DELIVERY_VERSION: u64 = 1;
@@ -145,14 +146,10 @@ pub fn verdict_facts(capsule: &Value, peer_keys: Option<&str>) -> Option<Facts> 
     })
 }
 
-fn json_lines(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
-        .map(|text| {
-            text.lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+/// The parsed rows of a held file; a line that does not parse is skipped and
+/// counted by the shared reader. A read that fails outright is no rows.
+fn received_rows(ledger_dir: &Path, filename: &str) -> Vec<Value> {
+    json_lines(ledger_dir, filename).unwrap_or_default()
 }
 
 /// `(own records, halves pushed to this node)`, each by capsule id.
@@ -165,8 +162,9 @@ fn held_records(ledger_dir: &Path) -> (HashMap<String, Value>, HashMap<String, V
     };
     (
         by_id(crate::evidence_panes::read_capsule_records(ledger_dir)),
-        by_id(json_lines(
-            &ledger_dir.join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME),
+        by_id(received_rows(
+            ledger_dir,
+            crate::record_push_receive::RECEIVED_CAPSULES_FILENAME,
         )),
     )
 }
@@ -180,7 +178,7 @@ fn sorted_pair(halves: &[String; 2]) -> [String; 2] {
 /// The adjudicate request this node sent to `referee` about exactly this
 /// pair, when it sent one.
 pub fn asked(ledger_dir: &Path, referee: &str, halves: &[String; 2]) -> Option<Value> {
-    json_lines(&ledger_dir.join(REQUESTED_ADJUDICATIONS_FILENAME))
+    received_rows(ledger_dir, REQUESTED_ADJUDICATIONS_FILENAME)
         .into_iter()
         .find(|line| {
             line.get("referee").and_then(Value::as_str) == Some(referee)
@@ -234,8 +232,7 @@ pub fn hold_delivered_verdict(
         return Ok(Err(REASON_VERDICT_UNVERIFIED));
     };
 
-    let path = node.ledger_dir.join(RECEIVED_ADJUDICATIONS_FILENAME);
-    let already = json_lines(&path);
+    let already = received_rows(node.ledger_dir, RECEIVED_ADJUDICATIONS_FILENAME);
     if let Some(held) = already.iter().find(|held| {
         held.get("verdict_capsule_id").and_then(Value::as_str) == Some(&facts.verdict_capsule_id)
     }) {
@@ -363,10 +360,12 @@ pub fn handle_delivery(
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let path = node.ledger_dir.join(RECEIVED_ADJUDICATIONS_FILENAME);
-    let seen = json_lines(&path).into_iter().any(|held| {
-        held.get("verdict_capsule_id").and_then(Value::as_str) == Some(&facts.verdict_capsule_id)
-    });
+    let seen = received_rows(node.ledger_dir, RECEIVED_ADJUDICATIONS_FILENAME)
+        .into_iter()
+        .any(|held| {
+            held.get("verdict_capsule_id").and_then(Value::as_str)
+                == Some(&facts.verdict_capsule_id)
+        });
     if !seen {
         let mut held = facts.to_map();
         held.insert("held_half_capsule_id".into(), json!(own_half_id));
@@ -403,7 +402,7 @@ pub fn judged_half<'a>(ledger_dir: &Path, halves: &[&'a str; 2]) -> Option<&'a s
 
 /// The model hash a held verdict seals, read from the held record itself.
 pub fn held_model_hash(ledger_dir: &Path, verdict_capsule_id: &str) -> Option<String> {
-    json_lines(&ledger_dir.join(RECEIVED_ADJUDICATIONS_FILENAME))
+    received_rows(ledger_dir, RECEIVED_ADJUDICATIONS_FILENAME)
         .into_iter()
         .find(|held| {
             held.get("verdict_capsule_id").and_then(Value::as_str) == Some(verdict_capsule_id)
@@ -411,13 +410,49 @@ pub fn held_model_hash(ledger_dir: &Path, verdict_capsule_id: &str) -> Option<St
         .and_then(|held| block(&held["verdict_capsule"]).and_then(|b| text(b, "model_hash")))
 }
 
-fn append(ledger_dir: &Path, filename: &str, line: &Value) -> std::io::Result<()> {
-    use std::io::Write;
-    std::fs::create_dir_all(ledger_dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger_dir.join(filename))?;
-    writeln!(file, "{line}")?;
-    file.sync_data()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record_push_parity::{body_bytes, read_json};
+    use crate::referee::parity::{referee_dir, CaseNode, NOW};
+
+    /// A crash mid-append leaves a fragment with no newline. The next
+    /// delivered verdict must start on its own line (not be swallowed by the
+    /// fragment), and the fragment must be skipped and counted when read.
+    #[test]
+    fn a_verdict_delivered_after_a_torn_line_is_held_and_readable() {
+        let corpus = read_json(&referee_dir().join("corpus/deliver.json"));
+        let case = corpus["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "cites_own_half")
+            .unwrap();
+        let node = CaseNode::new(&case["node"]);
+        std::fs::write(
+            node.ledger_dir().join(RECEIVED_ADJUDICATIONS_FILENAME),
+            b"{\"verdict_capsule_id\": \"ab",
+        )
+        .unwrap();
+        let key_id = node.key_id();
+        let door = Node {
+            ledger_dir: node.ledger_dir(),
+            peer_keys: node.peer_keys.as_deref(),
+            own_key_id: &key_id,
+        };
+        let body = body_bytes(&case["deliveries"][0]);
+        let before = crate::record_push_receive::torn_lines_skipped();
+        let reply = handle_delivery(&door, &body, NOW).unwrap().unwrap();
+        assert_eq!(reply, json!({"status": "received"}));
+
+        let rows = received_rows(node.ledger_dir(), RECEIVED_ADJUDICATIONS_FILENAME);
+        assert_eq!(rows.len(), 1, "the verdict is a line of its own");
+        assert!(crate::record_push_receive::torn_lines_skipped() > before);
+        // Held, so a redelivery is a replay, not a second line.
+        handle_delivery(&door, &body, NOW).unwrap().unwrap();
+        assert_eq!(
+            received_rows(node.ledger_dir(), RECEIVED_ADJUDICATIONS_FILENAME).len(),
+            1
+        );
+    }
 }
