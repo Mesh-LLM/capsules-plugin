@@ -4,6 +4,9 @@ use std::collections::HashMap;
 
 const T: &str = "2026-11-28T12:00:00Z";
 
+/// Held by the tests that seal while another test captures the seal's log.
+static LOG_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn state() -> (CapsuleState, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let capsules = CapsuleState::open(dir.path(), "node-under-test").expect("open state");
@@ -184,6 +187,7 @@ fn a_policy_seal_and_a_prelude_under_the_writers_turn_never_deadlock() {
 /// the same settings seal and log nothing more (#442).
 #[test]
 fn a_sealed_version_is_logged_once() {
+    let _turn = LOG_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (capsules, _dir) = state();
     let p = policy("counterparty");
     let out = crate::commitment::tests::logged(|| {
@@ -199,4 +203,62 @@ fn a_sealed_version_is_logged_once() {
     );
     assert!(out.contains("stranger_safe"), "{out}");
     assert!(out.contains("policy_digest"), "{out}");
+}
+
+/// The subjects the signed policy names a stranger (`stranger_safe`) now.
+fn named(capsules: &CapsuleState, now: &str) -> Vec<String> {
+    let body = crate::commitment::effective_policy(capsules, now, false).body();
+    body["stranger_safe"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|s| s.as_str().expect("a name").to_string())
+        .collect()
+}
+
+/// Issue 445: the exchange path passes capsule-emit's millisecond clock; the
+/// policy the node signs names the same subjects before and after an
+/// exchange, and the exchange seals no narrower version.
+#[test]
+fn the_signed_policy_names_the_same_subjects_before_and_after_an_exchange() {
+    let (capsules, _dir) = state();
+    // Seals through the logged callsite, so it takes turns with
+    // `a_sealed_version_is_logged_once`: two threads first-hitting a callsite
+    // under different scoped subscribers can leave one capture empty.
+    let _turn = LOG_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let millis = "2026-11-28T12:00:00.719Z";
+    // A node with a checkpointed history, far under the answer cap: the
+    // measurement only runs over a log that has a checkpoint.
+    crate::evidence_request_parity::long_ledger_dir(
+        capsules.ledger_dir(),
+        capsules.signing_key(),
+        5,
+    );
+    // The prelude of a first exchange, then its half, then a second prelude
+    // and the push gate, as the exchange path runs them.
+    capsules.seal_exchange_prelude(Some("n-1")).unwrap();
+    let before = named(&capsules, T);
+    assert!(before.iter().any(|s| s == "checkpoints"), "{before:?}");
+    assert!(before.iter().any(|s| s == "history_card/1"), "{before:?}");
+    let first = half(&capsules, "n-1");
+    // The push gate seals first (its own clock is the same millisecond one);
+    // whether the half is pushed is not under test, the seeded log is not
+    // a chain this node's half is in.
+    let _ = allows_push(&capsules, &first);
+    capsules.seal_exchange_prelude(Some("n-2")).unwrap();
+    let second = half(&capsules, "n-2");
+    let _ = allows_push(&capsules, &second);
+    assert_eq!(named(&capsules, T), before);
+    assert_eq!(named(&capsules, millis), before);
+}
+
+#[test]
+fn a_now_that_is_no_time_seals_nothing() {
+    let (capsules, _dir) = state();
+    assert!(seal_if_changed(&capsules, "not a time").is_err());
+    assert!(latest(&capsules).unwrap().is_none());
+    // A millisecond clock, the one capsule-emit has, is a time.
+    assert!(seal_if_changed(&capsules, "2026-11-28T12:00:00.719Z")
+        .unwrap()
+        .is_some());
 }

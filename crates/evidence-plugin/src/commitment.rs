@@ -340,6 +340,14 @@ impl Signed {
     }
 }
 
+/// `now` as every `issued_at` is written (`YYYY-MM-DDTHH:MM:SSZ`): whole
+/// seconds, the fraction a caller's clock may carry dropped. `None` when
+/// `now` is no UTC time (`evidence_request::time::parse_utc`).
+pub fn whole_second(now: &str) -> Option<String> {
+    evidence_request::time::parse_utc(now)?;
+    Some(format!("{}Z", now.get(..19)?))
+}
+
 /// The policy this node answers under now: its switches, with the answers
 /// that no longer fit and the Service History key as measured
 /// ([`answers_fit`]). A request declined for being busy is answered before
@@ -390,6 +398,7 @@ pub fn with_responder_for<T>(
     f: impl FnOnce(&Responder<'_>, &Policy) -> T,
 ) -> T {
     let policy = effective_policy(capsules, now, busy);
+    let now = whole_second(now).unwrap_or_else(|| now.to_string());
     let digest = policy.digest(capsules.signing_key());
     let announced = if strangers_only {
         Default::default()
@@ -405,7 +414,9 @@ pub fn with_responder_for<T>(
     let responder = Responder {
         ledger_dir: capsules.ledger_dir(),
         signing_key: capsules.signing_key(),
-        now,
+        // An answer's `issued_at` is whole seconds whatever the caller's
+        // clock format; a `now` that is no time is left to fail visibly.
+        now: &now,
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
@@ -465,6 +476,18 @@ fn last_measured(ledger_dir: &std::path::Path) -> Fit {
 pub fn answers_fit(ledger_dir: &std::path::Path, key: &SigningKey, now: &str) -> Fit {
     use crate::evidence_answer::Outcome;
     use evidence_request::registry::Reason;
+    // Every answer's `issued_at` is whole seconds, so the probes sign under
+    // that, whatever format the caller's clock has. A `now` that is no UTC
+    // time at all is a fault of the caller, not a size: nothing is measured
+    // or cached (a refusal for it would read as "does not fit" and latch).
+    let Some(now) = whole_second(now) else {
+        tracing::warn!(
+            now,
+            "the answers could not be measured: `now` is not a UTC time -- both stay named"
+        );
+        return Fit::ALL;
+    };
+    let now = now.as_str();
     // (checkpoints, witness receipts) the answers were measured at. Receipts
     // ride in an answer, so one arriving for an existing checkpoint can push
     // it over without a new checkpoint. The lock is held while measuring, so
