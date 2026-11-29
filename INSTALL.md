@@ -711,6 +711,49 @@ outside the log, and 1 when the log cannot be read. `capsules chain-checkpoints
 when there is no checkpoint yet), 2 for a bad argument and 1 when they cannot
 be read.
 
+**Records and replies received from other nodes (the held store).** What the node
+holds that another party produced stays in plain files beside the log, under
+`<data dir>/ledger/`: `received-capsules.jsonl`, `received-provenance.jsonl`,
+`received-inclusion.jsonl`, `received-split-stage-records.jsonl`,
+`received-deal-halves.jsonl`, `received-adjudications.jsonl`,
+`checkpoint-equivocations.jsonl` (the two contradicting checkpoints of a sender
+that signed both) and `ask-replies/`. Where the node's own signed record cites a
+held item, the item is held under the digest that record commits (the cases
+below). Nothing is re-keyed or moved.
+
+- A received record: one line of `received-capsules.jsonl`, found by its
+  `capsule_id`, which is the SHA-256 digest of its contents and the digest the
+  node's `counterparty_half` record cites. Its receipt facts (sender, carrier,
+  time, signature verdict) are one line of `received-provenance.jsonl` with the
+  same `capsule_id`.
+- A bundle's inclusion proof and the sender's signed checkpoint: one line of
+  `received-inclusion.jsonl`, found by `inclusion_proof_digest` and
+  `checkpoint_digest`, the two digests the node's `counterparty_inclusion`
+  record cites. Only the first proof held for a half is cited; a later proof or
+  checkpoint for the same half is held on its line and no record of the node cites it.
+- A referee's delivered verdict: one line of `received-adjudications.jsonl`,
+  found by `verdict_capsule_id`, which the node's `adjudication_received` record
+  cites.
+- A reply to this node's own ask: the file `ask-replies/<sha256>`, named by the
+  SHA-256 of its bytes, which the node's `evidence_response` record seals as
+  `response_digest`.
+- A split's stage record (`received-split-stage-records.jsonl`), a Goose half's
+  checkpoint statement (`received-deal-halves.jsonl`) and the two checkpoints of
+  `checkpoint-equivocations.jsonl` are held with no record of the node's own
+  citing them. A stage record is named by the coordinator receipt of the foreign
+  main record it belongs to, which the node does cite; each step of a Goose half
+  is a received record above.
+
+**Retention.** Every held item is kept for the life of the node history that
+received it. The plugin deletes and rewrites nothing in `received-*.jsonl`,
+`checkpoint-equivocations.jsonl` or `ask-replies/`; it only appends. Starting a
+new log (Evidence › Clean up records › Start a new log) moves the whole `ledger/`
+directory, these files with it, to `<data dir>/archive/<n>/`. The held items are
+kept there on disk, whole, but the node does not serve them from the archive.
+The plugin has no way to delete a held item. See [docs/LEDGER-CHECKPOINTS.md](docs/LEDGER-CHECKPOINTS.md) for which
+of these files are covered by a signed checkpoint, and the design note
+[evidencebook#116, item 8: Mesh's held store](https://github.com/action-state-group/evidencebook/blob/dcef6474/docs/design/116-mesh-held-store.md).
+
 **A node from an earlier release** kept its log in
 `<data dir>/ledger/capsules.jsonl`, with `signed-statements/`,
 `checkpoints.jsonl`, `mmr_nodes.dat` and `witness-backfill.jsonl` beside it.
