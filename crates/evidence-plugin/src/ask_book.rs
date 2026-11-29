@@ -642,9 +642,13 @@ pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
 }
 
 /// Seal the response of every pending request that has a reply intent, from
-/// the intent's own bytes, and drop those requests from `overdue` and `open`.
+/// the intent's own bytes, and drop those requests from `overdue` and `open`
+/// whether or not the seal succeeds: a request with a durable reply is never
+/// given an absence, and one whose seal failed is retried at the next start.
 /// An intent line whose reply does not match its digest is a damaged line
-/// and counts as one that does not parse. Returns how many were sealed.
+/// and counts as one that does not parse. When the intents cannot be read at
+/// all, every request is held back (no absence, no scheduling): a reply may
+/// be in the file. Returns how many were sealed.
 fn finish_intents<'a>(
     capsules: &'a CapsuleState,
     book: &mut AskBook<'a>,
@@ -652,12 +656,16 @@ fn finish_intents<'a>(
     overdue: Vec<Asked>,
     open: Vec<Asked>,
 ) -> (usize, Vec<Asked>, Vec<Asked>) {
-    let intents =
-        crate::record_push_receive::json_lines(capsules.ledger_dir(), REPLY_INTENTS_FILENAME)
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "the reply intents could not be read");
-                Vec::new()
-            });
+    let intents = match crate::record_push_receive::json_lines(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+    ) {
+        Ok(intents) => intents,
+        Err(error) => {
+            tracing::warn!(%error, "the reply intents could not be read: no absence is sealed this start");
+            return (0, Vec::new(), Vec::new());
+        }
+    };
     let mut recovered = 0;
     let mut done = std::collections::HashSet::new();
     for intent in &intents {
@@ -682,6 +690,8 @@ fn finish_intents<'a>(
             continue;
         }
         let verification = intent.get("verification").cloned().unwrap_or(Value::Null);
+        // A durable reply is never given an absence, sealed or not.
+        done.insert(request.to_string());
         match seal_response(
             capsules,
             request,
@@ -690,12 +700,9 @@ fn finish_intents<'a>(
             &verification,
             now,
         ) {
-            Ok(_) => {
-                recovered += 1;
-                done.insert(request.to_string());
-            }
+            Ok(_) => recovered += 1,
             Err(error) => {
-                tracing::warn!(%error, request_record = request, "a kept reply could not be recorded");
+                tracing::warn!(%error, request_record = request, "a kept reply could not be recorded; retried at the next start");
             }
         }
     }

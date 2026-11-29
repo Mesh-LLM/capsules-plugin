@@ -2142,7 +2142,7 @@ async fn main() -> anyhow::Result<()> {
     if overdue > 0 {
         tracing::info!(
             overdue,
-            "sealed the absences of asks whose window closed while stopped"
+            "settled the asks whose window closed while stopped (replies read before the stop recorded, the rest absent)"
         );
     }
     for asked in open {
