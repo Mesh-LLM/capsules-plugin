@@ -476,12 +476,35 @@ async fn receive_record_via(
     body: &[u8],
     via: &'static str,
 ) -> anyhow::Result<Received> {
+    let peer_keys = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
+    receive_record_with(capsules, sender_peer_id, body, via, peer_keys).await
+}
+
+/// [`receive_record_with`] as a `push`, for the tests of what follows a receive.
+#[cfg(test)]
+pub(crate) async fn receive_record_with_for_test(
+    capsules: &Arc<CapsuleState>,
+    sender_peer_id: &str,
+    body: &[u8],
+    peer_keys: Option<String>,
+) -> anyhow::Result<Received> {
+    receive_record_with(capsules, sender_peer_id, body, "push", peer_keys).await
+}
+
+/// [`receive_record_via`] with the operator's peer-key entries given.
+async fn receive_record_with(
+    capsules: &Arc<CapsuleState>,
+    sender_peer_id: &str,
+    body: &[u8],
+    via: &'static str,
+    peer_keys: Option<String>,
+) -> anyhow::Result<Received> {
     let capsules = capsules.clone();
     let sender_peer_id = sender_peer_id.to_string();
     let body = body.to_vec();
-    // One read of each source: the receiver merges them, so a host answer
+    // One read of each source: the receiver merges them (the operator's
+    // entries are read by the caller, at the same time), so a host answer
     // landing between two reads cannot pose as an operator entry.
-    let peer_keys = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     let announced = crate::peer_keys::announced::snapshot();
     // `share_record_at_completion` governs records pushed at completion; a
     // record this node asked for is held because its operator asked.

@@ -37,12 +37,33 @@ pub fn seal_uncited(capsules: &CapsuleState) -> anyhow::Result<Vec<EmittedCapsul
             continue;
         };
         let (held_digest, claimed_digest) = (held.digest(), claimed.digest());
+        // The contradicted size is the line's own: a contradiction found on a
+        // checkpoint's link to its predecessor is at `prev_size`, not at the
+        // claimed checkpoint's own size.
+        let (Some(mmr_size), Some(detected_at)) = (
+            row["mmr_size"].as_u64(),
+            row["detected_at"].as_str().filter(|t| !t.is_empty()),
+        ) else {
+            tracing::warn!(
+                "{CHECKPOINT_EQUIVOCATIONS_FILENAME}: a line without its size or detection time is not cited"
+            );
+            continue;
+        };
+        if held.key_id != claimed.key_id
+            || held.log_id != claimed.log_id
+            || held_digest == claimed_digest
+        {
+            tracing::warn!(
+                "{CHECKPOINT_EQUIVOCATIONS_FILENAME}: a line whose checkpoints do not contradict is not cited"
+            );
+            continue;
+        }
         let emitted = capsules.emit_equivocation_citing_record(&EquivocationCitation {
             key_id: &claimed.key_id,
             log_id: &claimed.log_id,
-            mmr_size: claimed.mmr_size,
+            mmr_size,
             received_from: row["received_from"].as_str(),
-            detected_at: row["detected_at"].as_str().unwrap_or_default(),
+            detected_at,
             held_checkpoint_digest: &held_digest,
             claimed_checkpoint_digest: &claimed_digest,
         })?;
@@ -73,12 +94,16 @@ mod tests {
     /// The corpus case whose second push signs the same size under a
     /// different root.
     fn case() -> Value {
+        named_case("history_equivocation")
+    }
+
+    fn named_case(name: &str) -> Value {
         let corpus = read_json(&parity_dir().join("corpus/record_push.json"));
         corpus["cases"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["name"] == "history_equivocation")
+            .find(|c| c["name"] == name)
             .expect("corpus case")
             .clone()
     }
@@ -106,7 +131,11 @@ mod tests {
 
     /// Detect the corpus pair on a fresh node: (data dir, node).
     fn detected() -> (tempfile::TempDir, CapsuleState, Value) {
-        let (case, data) = (case(), tempfile::tempdir().unwrap());
+        detected_case(case())
+    }
+
+    fn detected_case(case: Value) -> (tempfile::TempDir, CapsuleState, Value) {
+        let data = tempfile::tempdir().unwrap();
         let capsules = CapsuleState::open(data.path(), "node-under-test").unwrap();
         assert_eq!(push(&capsules, &case, 0)["status"], "received");
         let refusal = push(&capsules, &case, 1);
@@ -214,5 +243,91 @@ mod tests {
         )
         .unwrap();
         assert!(seal_uncited(&capsules).unwrap().is_empty());
+    }
+
+    /// A contradiction found on the claimed checkpoint's link to its
+    /// predecessor is at `prev_size`; the record states that size, not the
+    /// claimed checkpoint's own.
+    #[test]
+    fn a_prev_link_contradiction_is_cited_at_the_contradicted_size() {
+        let (_data, capsules, _) = detected_case(named_case("history_prev_link_equivocation"));
+        let line = evidence_lines(capsules.ledger_dir()).remove(0);
+        assert_ne!(line["mmr_size"], line["claimed_checkpoint"]["mmr_size"]);
+        let sealed = seal_uncited(&capsules).unwrap();
+        let block = &sealed[0].capsule["model_attestation"]["compute_attestation"]
+            ["checkpoint_equivocation"];
+        assert_eq!(block["mmr_size"], line["mmr_size"]);
+    }
+
+    #[test]
+    fn two_distinct_pairs_seal_two_records() {
+        let (_data, capsules, _) = detected();
+        let mut second = evidence_lines(capsules.ledger_dir()).remove(0);
+        second["claimed_checkpoint"]["root"] = json!("ab".repeat(32));
+        crate::record_push_receive::append(
+            capsules.ledger_dir(),
+            CHECKPOINT_EQUIVOCATIONS_FILENAME,
+            &second,
+        )
+        .unwrap();
+        assert_eq!(seal_uncited(&capsules).unwrap().len(), 2);
+        assert!(seal_uncited(&capsules).unwrap().is_empty());
+    }
+
+    #[test]
+    fn lines_that_do_not_describe_a_contradiction_are_not_cited() {
+        let (_data, capsules, _) = detected();
+        let line = evidence_lines(capsules.ledger_dir()).remove(0);
+        let mut same = line.clone();
+        same["claimed_checkpoint"] = line["held_checkpoint"].clone();
+        let mut other_log = line.clone();
+        other_log["claimed_checkpoint"]["log_id"] = json!("another-log");
+        let mut no_time = line.clone();
+        no_time.as_object_mut().unwrap().remove("detected_at");
+        let mut no_size = line.clone();
+        no_size.as_object_mut().unwrap().remove("mmr_size");
+        for bad in [same, other_log, no_time, no_size] {
+            crate::record_push_receive::append(
+                capsules.ledger_dir(),
+                CHECKPOINT_EQUIVOCATIONS_FILENAME,
+                &bad,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            seal_uncited(&capsules).unwrap().len(),
+            1,
+            "only the genuine line"
+        );
+    }
+
+    /// The production wiring: a contradicting push through the bridge's
+    /// receive step seals the citing record before the refusal comes back,
+    /// and the refusal is the receiver's own.
+    #[tokio::test]
+    async fn the_bridge_seals_before_it_returns_the_unchanged_refusal() {
+        let case = case();
+        let data = tempfile::tempdir().unwrap();
+        let capsules = std::sync::Arc::new(CapsuleState::open(data.path(), "node").unwrap());
+        let peer_keys = case["node"]["peer_keys_env"].as_str().map(str::to_string);
+        let mut replies = Vec::new();
+        for index in 0..2 {
+            let p = &case["pushes"][index];
+            let (reply, _) = crate::record_push_bridge::receive_record_with_for_test(
+                &capsules,
+                p["sender"].as_str().unwrap(),
+                &body_bytes(p),
+                peer_keys.clone(),
+            )
+            .await
+            .unwrap();
+            replies.push(reply);
+        }
+        assert_eq!(replies[0]["status"], "received");
+        assert!(is_equivocation_refusal(&replies[1]), "{}", replies[1]);
+        assert!(replies[1].get("checkpoint_equivocation").is_none());
+        // Already on the chain: a second sweep finds nothing to seal.
+        assert!(seal_uncited(&capsules).unwrap().is_empty());
+        assert_eq!(evidence_lines(capsules.ledger_dir()).len(), 1);
     }
 }
