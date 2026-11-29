@@ -417,7 +417,28 @@ fn receive_checked(
     // id now that the key and not the id is checked) adds nothing to disk.
     // A bundle's proof is still judged and held on its own terms below.
     if !already_held(node.ledger_dir, capsule_id)? {
-        append(node.ledger_dir, RECEIVED_CAPSULES_FILENAME, half)?;
+        // The provenance line is the "held" marker, so it goes last: a crash
+        // before it leaves the push un-held, and the replay writes whatever
+        // of the half and its stage records is still missing, once each.
+        if !json_lines(node.ledger_dir, RECEIVED_CAPSULES_FILENAME)?
+            .iter()
+            .any(|row| row["capsule_id"] == capsule_id)
+        {
+            append(node.ledger_dir, RECEIVED_CAPSULES_FILENAME, half)?;
+        }
+        let stages = json_lines(node.ledger_dir, RECEIVED_SPLIT_STAGE_FILENAME)?;
+        for record in split_records {
+            let held = stages
+                .iter()
+                .any(|row| row["main_capsule_id"] == capsule_id && row["capsule"] == *record);
+            if !held {
+                append(
+                    node.ledger_dir,
+                    RECEIVED_SPLIT_STAGE_FILENAME,
+                    &json!({"main_capsule_id": capsule_id, "received_at": now, "capsule": record}),
+                )?;
+            }
+        }
         append(
             node.ledger_dir,
             RECEIVED_PROVENANCE_FILENAME,
@@ -429,13 +450,6 @@ fn receive_checked(
                 "signature_ok": true,
             }),
         )?;
-        for record in split_records {
-            append(
-                node.ledger_dir,
-                RECEIVED_SPLIT_STAGE_FILENAME,
-                &json!({"main_capsule_id": capsule_id, "received_at": now, "capsule": record}),
-            )?;
-        }
     }
     *accepted_as = Some(accepted);
     let Some(inclusion) = inclusion else {
@@ -1325,6 +1339,41 @@ mod tests {
         let written = lines(dir.path(), REJECTED_PUSHES_FILENAME);
         assert!(written > 0 && written < 200);
         assert!(rejected_log_drops() - before >= u64::try_from(200 - written).unwrap());
+    }
+
+    /// A crash between the writes of one push leaves it un-held (the
+    /// provenance line is written last), so a replay completes it: every
+    /// stage record present once, the half once, then the provenance.
+    #[test]
+    fn a_replay_after_a_crash_between_stage_writes_completes_the_split() {
+        let corpus = corpus();
+        let valid = case(&corpus, "split_valid");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let reference = tempfile::tempdir().unwrap();
+        let push = &valid["pushes"][0];
+        let node = receiver(reference.path(), &key, valid, MAX_REJECTED_LOG_BYTES);
+        let reply = receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        assert_eq!(reply["status"], "received");
+        let stages = lines(reference.path(), RECEIVED_SPLIT_STAGE_FILENAME);
+        assert!(stages >= 2, "the case carries a split's stage records");
+
+        // The crash: the half and the first stage record reached disk, the
+        // rest and the provenance line did not.
+        let dir = tempfile::tempdir().unwrap();
+        for name in [RECEIVED_CAPSULES_FILENAME, RECEIVED_SPLIT_STAGE_FILENAME] {
+            let text = std::fs::read_to_string(reference.path().join(name)).unwrap();
+            let first = text.lines().next().unwrap();
+            std::fs::write(dir.path().join(name), format!("{first}\n")).unwrap();
+        }
+        let node = receiver(dir.path(), &key, valid, MAX_REJECTED_LOG_BYTES);
+        let again = receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        assert_eq!(again["status"], "received");
+        assert_eq!(lines(dir.path(), RECEIVED_SPLIT_STAGE_FILENAME), stages);
+        assert_eq!(lines(dir.path(), RECEIVED_CAPSULES_FILENAME), 1);
+        assert_eq!(lines(dir.path(), RECEIVED_PROVENANCE_FILENAME), 1);
+        // Held now: a further replay adds nothing.
+        receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        assert_eq!(lines(dir.path(), RECEIVED_SPLIT_STAGE_FILENAME), stages);
     }
 
     /// One torn line in a held store (a crash mid-write) is skipped and

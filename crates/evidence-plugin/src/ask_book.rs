@@ -31,7 +31,8 @@
 //! converted into an answer (ER "The Three-State Discipline").
 //!
 //! **A node that stopped inside a window** closes it when it starts again
-//! ([`resume_asks`]): the request record is all it needs.
+//! ([`resume_asks`]): the request record is all it needs, plus the reply
+//! intent line if a reply had been read ([`REPLY_INTENTS_FILENAME`]).
 //!
 //! **Where a reply is kept.** The reply's bytes, exactly as read, are kept
 //! in [`REPLIES_DIR`] under the ledger directory, named by their SHA-256,
@@ -53,6 +54,12 @@ use crate::capsule_emit::CapsuleState;
 
 /// The block of a local record that holds one entry of this book.
 pub const BLOCK: &str = "evidence_book_entry";
+
+/// The held file, under the ledger directory, with one line per reply read
+/// inside a window: the request it answers, the reply itself, and its
+/// verification, written before the reply is kept or sealed so a crash
+/// between the steps never leaves a reply no record can find.
+pub const REPLY_INTENTS_FILENAME: &str = "ask-reply-intents.jsonl";
 
 /// The directory, under the ledger directory, that keeps each reply's bytes
 /// as read, in a file named by their digest.
@@ -365,6 +372,44 @@ pub fn record_response(
     verification: &Value,
     now: &str,
 ) -> Result<(Sealed, Value), AskError> {
+    serde_json::from_slice::<Value>(reply)
+        .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
+    // The reply is made durable together with the request it answers, in one
+    // line of a held file, before anything else: a crash after this line is
+    // finished by [`resume_asks`], which seals the response from it.
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": request_record_id,
+            "request_digest": request_digest,
+            "response_digest": hex::encode(Sha256::digest(reply)),
+            "reply": String::from_utf8_lossy(reply),
+            "verification": verification,
+            "received_at": now,
+        }),
+    )
+    .map_err(|e| SealError(format!("the reply could not be made durable: {e}")))?;
+    seal_response(
+        capsules,
+        request_record_id,
+        request_digest,
+        reply,
+        verification,
+        now,
+    )
+}
+
+/// [`record_response`] without the intent line: keep the reply's bytes and
+/// seal the response. [`resume_asks`] finishes an intent through it.
+fn seal_response(
+    capsules: &CapsuleState,
+    request_record_id: &str,
+    request_digest: &str,
+    reply: &[u8],
+    verification: &Value,
+    now: &str,
+) -> Result<(Sealed, Value), AskError> {
     let answer: Value = serde_json::from_slice(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
     let mut book = AskBook::open(capsules, now);
@@ -548,8 +593,10 @@ pub fn record_absence(
 /// rest, whose window is still open, for the caller to close
 /// (`mesh_evidence_bridge::absence_when_window_closes`). The stream each
 /// was sent on ended with the process that sent it, so no reply can arrive
-/// for any of them. Returns how many were sealed; one that cannot be is
-/// logged and left pending.
+/// for any of them. A request whose reply was read before the stop (it has a
+/// line in [`REPLY_INTENTS_FILENAME`]) gets its response sealed from that
+/// line first, never an absence. Returns how many were sealed, responses
+/// and absences; one that cannot be is logged and left pending.
 pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
     let mut book = AskBook::open(capsules, now);
     let Some(now_t) = chrono::DateTime::parse_from_rfc3339(now).ok() else {
@@ -576,6 +623,8 @@ pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
                 .is_ok_and(|closes| closes <= now_t)
         });
     let mut sealed = 0;
+    let (recovered, overdue, open) = finish_intents(capsules, &mut book, now, overdue, open);
+    sealed += recovered;
     for asked in overdue {
         match evidencebook::ask::record_absence(
             &mut book,
@@ -590,6 +639,80 @@ pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
         }
     }
     (sealed, open)
+}
+
+/// Seal the response of every pending request that has a reply intent, from
+/// the intent's own bytes, and drop those requests from `overdue` and `open`
+/// whether or not the seal succeeds: a request with a durable reply is never
+/// given an absence, and one whose seal failed is retried at the next start.
+/// An intent line whose reply does not match its digest is a damaged line
+/// and counts as one that does not parse. When the intents cannot be read at
+/// all, every request is held back (no absence, no scheduling): a reply may
+/// be in the file. Returns how many were sealed.
+fn finish_intents<'a>(
+    capsules: &'a CapsuleState,
+    book: &mut AskBook<'a>,
+    now: &str,
+    overdue: Vec<Asked>,
+    open: Vec<Asked>,
+) -> (usize, Vec<Asked>, Vec<Asked>) {
+    let intents = match crate::record_push_receive::json_lines(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+    ) {
+        Ok(intents) => intents,
+        Err(error) => {
+            tracing::warn!(%error, "the reply intents could not be read: no absence is sealed this start");
+            return (0, Vec::new(), Vec::new());
+        }
+    };
+    let mut recovered = 0;
+    let mut done = std::collections::HashSet::new();
+    for intent in &intents {
+        let field = |k: &str| intent.get(k).and_then(Value::as_str);
+        let (Some(request), Some(request_digest), Some(digest), Some(reply)) = (
+            field("request_record_id"),
+            field("request_digest"),
+            field("response_digest"),
+            field("reply"),
+        ) else {
+            continue;
+        };
+        let pending = overdue.iter().chain(&open).any(|a| a.record_id == request);
+        if !pending || done.contains(request) {
+            continue;
+        }
+        if hex::encode(Sha256::digest(reply.as_bytes())) != digest {
+            tracing::warn!(
+                request_record = request,
+                "a reply intent does not match its digest: skipped"
+            );
+            continue;
+        }
+        let verification = intent.get("verification").cloned().unwrap_or(Value::Null);
+        // A durable reply is never given an absence, sealed or not.
+        done.insert(request.to_string());
+        match seal_response(
+            capsules,
+            request,
+            request_digest,
+            reply.as_bytes(),
+            &verification,
+            now,
+        ) {
+            Ok(_) => recovered += 1,
+            Err(error) => {
+                tracing::warn!(%error, request_record = request, "a kept reply could not be recorded; retried at the next start");
+            }
+        }
+    }
+    *book = AskBook::open(capsules, now);
+    let keep = |list: Vec<Asked>| -> Vec<Asked> {
+        list.into_iter()
+            .filter(|a| !done.contains(&a.record_id))
+            .collect()
+    };
+    (recovered, keep(overdue), keep(open))
 }
 
 #[cfg(test)]

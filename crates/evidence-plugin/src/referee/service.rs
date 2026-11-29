@@ -162,12 +162,7 @@ fn own_referee_record(
 }
 
 fn held_lines(ledger_dir: &Path) -> Vec<Value> {
-    std::fs::read_to_string(ledger_dir.join(ISSUED_ADJUDICATIONS_FILENAME))
-        .map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str(l).ok())
-                .collect()
-        })
+    crate::record_push_receive::json_lines(ledger_dir, ISSUED_ADJUDICATIONS_FILENAME)
         .unwrap_or_default()
 }
 
@@ -487,17 +482,6 @@ pub fn handle_adjudicate_request(
         "twin_bracket_id": bracket,
         "issued_at": now,
     });
-    append(node.ledger_dir, &held)?;
+    crate::record_push_receive::append(node.ledger_dir, ISSUED_ADJUDICATIONS_FILENAME, &held)?;
     Ok(reply(&held))
-}
-
-fn append(ledger_dir: &Path, line: &Value) -> std::io::Result<()> {
-    use std::io::Write;
-    std::fs::create_dir_all(ledger_dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger_dir.join(ISSUED_ADJUDICATIONS_FILENAME))?;
-    writeln!(file, "{line}")?;
-    file.sync_data()
 }

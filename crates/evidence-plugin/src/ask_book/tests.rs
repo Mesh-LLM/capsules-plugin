@@ -702,3 +702,139 @@ fn a_reply_that_is_not_json_is_neither_kept_nor_recorded() {
     assert!(!capsules.ledger_dir().join(REPLIES_DIR).exists());
     assert_eq!(records(&capsules).len(), 1);
 }
+
+/// The crash the issue names: the reply was read in time and made durable,
+/// the node stopped before the response was sealed. At start the response is
+/// sealed from the intent; no absence is.
+#[test]
+fn a_reply_kept_before_a_crash_is_recorded_at_start_not_as_an_absence() {
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    let bytes = reply(&json!({"artifact": "AAAA", "derivation": "history_card/1"}));
+    let verification = json!({"state": "artifact", "anchor": "a", "records": [], "checkpoints": 1});
+    // The writer, interrupted right after its first durable step.
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": asked.record_id,
+            "request_digest": digest_of(&sent),
+            "response_digest": hex::encode(Sha256::digest(&bytes)),
+            "reply": String::from_utf8_lossy(&bytes),
+            "verification": verification,
+            "received_at": "2026-10-29T12:00:02Z",
+        }),
+    )
+    .unwrap();
+
+    // Restart after the window closed.
+    let (sealed, open) = resume_asks(&capsules, "2026-10-29T12:05:00Z");
+    assert_eq!(sealed, 1);
+    assert!(open.is_empty());
+    let kinds: Vec<String> = records(&capsules)
+        .iter()
+        .map(|(_, h)| h["record_type"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        kinds.contains(&"evidence_response".to_string()),
+        "{kinds:?}"
+    );
+    assert!(
+        !kinds.contains(&"recorded_absence".to_string()),
+        "{kinds:?}"
+    );
+    let response = records(&capsules)
+        .into_iter()
+        .find(|(_, h)| h["record_type"] == "evidence_response")
+        .unwrap();
+    assert_eq!(
+        kept_reply(capsules.ledger_dir(), &response.0).unwrap(),
+        bytes
+    );
+    // Once: a second start finds the outcome recorded.
+    assert_eq!(resume_asks(&capsules, "2026-10-29T12:06:00Z").0, 0);
+}
+
+/// An intent line whose reply does not hash to its digest is a damaged line,
+/// not a receipt: it is not recorded, and the absence the window owes stands.
+#[test]
+fn an_intent_whose_reply_is_damaged_is_skipped_and_the_absence_stands() {
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": asked.record_id,
+            "request_digest": digest_of(&sent),
+            "response_digest": "00".repeat(32),
+            "reply": "{\"artifact\": \"AAAA\"}",
+            "verification": {"state": "artifact"},
+            "received_at": "2026-10-29T12:00:02Z",
+        }),
+    )
+    .unwrap();
+    let (sealed, _) = resume_asks(&capsules, "2026-10-29T12:05:00Z");
+    assert_eq!(sealed, 1);
+    assert!(records(&capsules)
+        .iter()
+        .any(|(_, h)| h["record_type"] == "recorded_absence"));
+}
+
+fn durable_intent(capsules: &CapsuleState, asked: &Asked, sent: &Value) {
+    let bytes = reply(&json!({"artifact": "AAAA"}));
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": asked.record_id,
+            "request_digest": digest_of(sent),
+            "response_digest": hex::encode(Sha256::digest(&bytes)),
+            "reply": String::from_utf8_lossy(&bytes),
+            "verification": {"state": "artifact"},
+            "received_at": "2026-10-29T12:00:02Z",
+        }),
+    )
+    .unwrap();
+}
+
+/// A reply that is durable but cannot be sealed this start (the replies
+/// directory cannot be written) is never given an absence, before or after
+/// its window closes: it stays pending and is retried at the next start.
+#[test]
+fn a_durable_reply_that_cannot_be_sealed_is_never_given_an_absence() {
+    for now in ["2026-10-29T12:00:30Z", "2026-10-29T12:05:00Z"] {
+        let (capsules, _dir) = state();
+        let sent = request(None);
+        let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+        durable_intent(&capsules, &asked, &sent);
+        // A file where the replies directory must be.
+        std::fs::write(capsules.ledger_dir().join(REPLIES_DIR), b"x").unwrap();
+        let (sealed, open) = resume_asks(&capsules, now);
+        assert_eq!(sealed, 0, "{now}");
+        assert!(open.is_empty(), "{now}: not scheduled for an absence");
+        assert!(records(&capsules)
+            .iter()
+            .all(|(_, h)| h["record_type"] != "recorded_absence"));
+        // Once the directory works, the next start records the response.
+        std::fs::remove_file(capsules.ledger_dir().join(REPLIES_DIR)).unwrap();
+        assert_eq!(resume_asks(&capsules, "2026-10-29T12:06:00Z").0, 1);
+    }
+}
+
+/// Intents that cannot be read at all hold every absence back.
+#[test]
+fn unreadable_reply_intents_hold_every_absence_back() {
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    std::fs::create_dir(capsules.ledger_dir().join(REPLY_INTENTS_FILENAME)).unwrap();
+    let (sealed, open) = resume_asks(&capsules, "2026-10-29T12:05:00Z");
+    assert_eq!(sealed, 0);
+    assert!(open.is_empty());
+    assert!(records(&capsules)
+        .iter()
+        .all(|(_, h)| h["record_type"] != "recorded_absence"));
+}

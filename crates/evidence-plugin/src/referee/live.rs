@@ -65,14 +65,8 @@ pub struct LivePair {
     pub twins: [LiveTwin; 2],
 }
 
-fn json_lines(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
-        .map(|t| {
-            t.lines()
-                .filter_map(|l| serde_json::from_str(l).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+fn json_lines(ledger_dir: &Path, filename: &str) -> Vec<Value> {
+    crate::record_push_receive::json_lines(ledger_dir, filename).unwrap_or_default()
 }
 
 fn poc_text<'a>(record: &'a Value, pointer: &str) -> Option<&'a str> {
@@ -109,7 +103,10 @@ pub fn assemble(ledger_dir: &Path, bracket: &str) -> Option<LivePair> {
         return None;
     };
     let own = crate::evidence_panes::read_capsule_records(ledger_dir);
-    let held = json_lines(&ledger_dir.join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME));
+    let held = json_lines(
+        ledger_dir,
+        crate::record_push_receive::RECEIVED_CAPSULES_FILENAME,
+    );
     let twin = |text: &Value| -> Option<(String, LiveTwin)> {
         let exchange = text.get("exchange_id")?.as_str()?;
         let mine = own
@@ -183,7 +180,10 @@ fn candidates(
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
         .unwrap_or_default();
-    let held = json_lines(&ledger_dir.join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME));
+    let held = json_lines(
+        ledger_dir,
+        crate::record_push_receive::RECEIVED_CAPSULES_FILENAME,
+    );
     let mut serving: HashMap<&str, (Option<&str>, Option<&str>)> = HashMap::new();
     for record in &held {
         if let Some(server) = served_by(record) {
