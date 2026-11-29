@@ -1043,7 +1043,7 @@ async fn gated_send(
     if !gate() {
         anyhow::bail!("the push to {peer_id} is withheld: the sharing policy no longer allows it");
     }
-    send_push(context, peer_id, self_peer_id, body).await
+    send_push(context, peer_id, self_peer_id, body, Some(gate)).await
 }
 
 /// What [`push_bundle`] sends after a carrying bundle's reply.
@@ -1108,6 +1108,7 @@ pub(crate) async fn send_push(
     peer_id: &str,
     self_peer_id: &str,
     body: &serde_json::Value,
+    gate: Option<Gate<'_>>,
 ) -> anyhow::Result<serde_json::Value> {
     let open_request = OpenMeshStreamRequest {
         stream_id: next_stream_id("record-push"),
@@ -1129,6 +1130,11 @@ pub(crate) async fn send_push(
         .await
         .map_err(|error| anyhow::anyhow!("could not reach peer {peer_id}: {error}"))?;
     let (mut read_half, mut write_half) = stream.into_split();
+    // The connection may have taken a while: the policy is asked once more
+    // after it is up and before a byte is written.
+    if gate.is_some_and(|gate| !gate()) {
+        anyhow::bail!("the push to {peer_id} is withheld: the sharing policy no longer allows it");
+    }
 
     let mut wire = Vec::with_capacity(self_peer_id.len() + 1);
     wire.extend_from_slice(self_peer_id.as_bytes());

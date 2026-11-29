@@ -4525,6 +4525,58 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An earlier "off" policy version is sealed; the record sealed next by
+    /// a pushable producer is governed by the "on" version sealed just
+    /// before it, not by the stale "off" (the producers' prelude).
+    fn state_with_an_earlier_off_version(tag: &str) -> (CapsuleState, std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("cap-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
+        let off = crate::commitment::Policy::from_settings(|k| {
+            (k == crate::share_policy::ENV_RECORD_AT_COMPLETION).then(|| "off".to_string())
+        });
+        let earlier = crate::policy_seal::seal_policy(&state, "2026-11-28T12:00:00Z", &off)
+            .unwrap()
+            .expect("sealed");
+        (state, dir, earlier)
+    }
+
+    fn assert_governed_by_a_fresh_on_version(state: &CapsuleState, record: &str, earlier: &str) {
+        match crate::policy_seal::governing(state, record) {
+            crate::policy_seal::Governing::Version(v) => {
+                assert!(
+                    v.pushes_at_completion,
+                    "the current policy, not the stale one"
+                );
+                assert_ne!(v.record_id, earlier);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_stage_record_is_governed_by_the_policy_sealed_just_before_it() {
+        let (state, dir, earlier) = state_with_an_earlier_off_version("stage-policy");
+        let case = split_case("relayed_all_agree");
+        let block =
+            crate::producer::stage::StageBlock::from_value(&case["carried"][0]["block"]).unwrap();
+        let emitted = state.emit_stage_record(&block).expect("seal stage record");
+        assert_governed_by_a_fresh_on_version(&state, &emitted.capsule_id, &earlier);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_half_sealed_without_the_checkpoint_cadence_is_governed_by_the_policy_sealed_just_before_it(
+    ) {
+        let (state, dir, earlier) = state_with_an_earlier_off_version("half-policy");
+        let half = crate::checkpoint_cadence::seal_half(None, &state, 1, Some("nonce-1"), |c| {
+            c.emit_for_exchange(&sample_exchange("node-a"))
+        })
+        .expect("seal half");
+        assert_governed_by_a_fresh_on_version(&state, &half.capsule_id, &earlier);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_stage_record_is_sealed_through_the_single_writer_path() {
         let dir = std::env::temp_dir().join(format!("cap-stage-{}", std::process::id()));

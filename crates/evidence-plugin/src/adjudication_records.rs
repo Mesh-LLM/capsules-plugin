@@ -78,7 +78,8 @@ pub(crate) async fn push_verdict(
         .ok_or_else(|| anyhow::anyhow!("verdict_capsule has no capsule_id"))?
         .to_string();
     let body = json!({ DELIVERY_MARKER: 1, "verdict_capsule": verdict_capsule });
-    let reply = crate::record_push_bridge::send_push(context, peer_id, self_id, &body).await?;
+    let reply =
+        crate::record_push_bridge::send_push(context, peer_id, self_id, &body, None).await?;
     if let Some(reason) = reply.get("reason").and_then(Value::as_str) {
         let digest = hex::encode(Sha256::digest(reply.to_string().as_bytes()));
         let refused = crate::producer::capsule::RefusedDelivery {
