@@ -943,6 +943,7 @@ async fn seal_inclusion_citing_record_for_push(
 ///
 /// Returns the receiver's acceptance: for a bundle it held, the inclusion it
 /// verified (`record_push_receive`'s reply).
+#[allow(clippy::too_many_arguments)] // the gate joins a long-standing list of what rides in a push
 pub async fn push_capsule_to_peer(
     context: &mut PluginContext<'_>,
     peer_id: &str,
@@ -951,6 +952,7 @@ pub async fn push_capsule_to_peer(
     coverage: Option<&Coverage>,
     split_stage_records: &[serde_json::Value],
     controller_binding: Option<&serde_json::Value>,
+    gate: Gate<'_>,
 ) -> anyhow::Result<serde_json::Value> {
     let response = match coverage {
         Some(coverage) => {
@@ -962,14 +964,15 @@ pub async fn push_capsule_to_peer(
                 coverage,
                 split_stage_records,
                 controller_binding,
+                gate,
             )
             .await?
         }
         None if !split_stage_records.is_empty() => {
             tracing::warn!(%peer_id, "no checkpoint coverage, so the split's stage records cannot be carried -- pushing the bare record");
-            send_push(context, peer_id, self_peer_id, capsule_json).await?
+            gated_send(context, peer_id, self_peer_id, capsule_json, gate).await?
         }
-        None => send_push(context, peer_id, self_peer_id, capsule_json).await?,
+        None => gated_send(context, peer_id, self_peer_id, capsule_json, gate).await?,
     };
     if response.get("reason").is_some() {
         anyhow::bail!("peer {peer_id} refused record-push: {response}");
@@ -986,6 +989,7 @@ pub async fn push_capsule_to_peer(
 /// malformed; the half then goes without either, and its citing record
 /// reads as holding no binding rather than a wrong one. A receiver that
 /// predates bundles refuses `request_malformed` and gets the bare record.
+#[allow(clippy::too_many_arguments)] // as `push_capsule_to_peer`
 async fn push_bundle(
     context: &mut PluginContext<'_>,
     peer_id: &str,
@@ -994,6 +998,7 @@ async fn push_bundle(
     coverage: &Coverage,
     mut split_stage_records: &[serde_json::Value],
     mut controller_binding: Option<&serde_json::Value>,
+    gate: Gate<'_>,
 ) -> anyhow::Result<serde_json::Value> {
     while controller_binding.is_some() || !split_stage_records.is_empty() {
         let bundle = carrying_bundle_body(
@@ -1002,12 +1007,12 @@ async fn push_bundle(
             split_stage_records,
             controller_binding,
         );
-        let response = send_push(context, peer_id, self_peer_id, &bundle).await?;
+        let response = gated_send(context, peer_id, self_peer_id, &bundle, gate).await?;
         match retry_after(&response, controller_binding.is_some()) {
             Retry::Final => return Ok(response),
             Retry::Bare => {
                 tracing::info!(%peer_id, "peer's receiver predates bundles -- re-pushing the bare record");
-                return send_push(context, peer_id, self_peer_id, capsule_json).await;
+                return gated_send(context, peer_id, self_peer_id, capsule_json, gate).await;
             }
             Retry::WithoutBinding => {
                 tracing::info!(%peer_id, "peer does not take a controller binding -- re-pushing the bundle without it");
@@ -1019,7 +1024,26 @@ async fn push_bundle(
             }
         }
     }
-    push_plain_bundle(context, peer_id, self_peer_id, capsule_json, coverage).await
+    push_plain_bundle(context, peer_id, self_peer_id, capsule_json, coverage, gate).await
+}
+
+/// Decides, at each transmission, whether the sharing policy still allows the
+/// push: the first send and every retry after a reply, which may come long
+/// after the decision that started the push.
+pub type Gate<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// [`send_push`], after the gate says the push is still allowed.
+async fn gated_send(
+    context: &mut PluginContext<'_>,
+    peer_id: &str,
+    self_peer_id: &str,
+    body: &serde_json::Value,
+    gate: Gate<'_>,
+) -> anyhow::Result<serde_json::Value> {
+    if !gate() {
+        anyhow::bail!("the push to {peer_id} is withheld: the sharing policy no longer allows it");
+    }
+    send_push(context, peer_id, self_peer_id, body).await
 }
 
 /// What [`push_bundle`] sends after a carrying bundle's reply.
@@ -1058,12 +1082,13 @@ async fn push_plain_bundle(
     self_peer_id: &str,
     capsule_json: &serde_json::Value,
     coverage: &Coverage,
+    gate: Gate<'_>,
 ) -> anyhow::Result<serde_json::Value> {
     let bundle = bundle_body(capsule_json, coverage);
-    let response = send_push(context, peer_id, self_peer_id, &bundle).await?;
+    let response = gated_send(context, peer_id, self_peer_id, &bundle, gate).await?;
     if refused_as_older_door(&response) {
         tracing::info!(%peer_id, "peer's receiver predates bundles -- re-pushing the bare record");
-        return send_push(context, peer_id, self_peer_id, capsule_json).await;
+        return gated_send(context, peer_id, self_peer_id, capsule_json, gate).await;
     }
     Ok(response)
 }

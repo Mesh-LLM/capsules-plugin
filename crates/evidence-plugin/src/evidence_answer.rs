@@ -1119,18 +1119,19 @@ pub fn answer_log_and_seal(
                 .key_id
                 .as_deref()
                 .filter(|_| asker.binding == Some("bound"));
-            let refused = |reason: Reason, kind: &'static str| match refusal::sign(
-                &digest,
-                reason,
-                responder.now,
-                responder.signing_key,
-            ) {
-                Ok(r) => Outcome::Refused {
-                    wire: refusal_wire(&r, responder),
-                    reason,
-                    subject_kind: Some(kind),
-                },
-                Err(e) => Outcome::Unanswerable(format!("could not sign a {reason} refusal: {e}")),
+            let refused = |reason: Reason, kind: &'static str| {
+                // A /0 request is refused with the tokens /0 registers.
+                let reason = under_profile(reason, asks_v1(request_bytes));
+                match refusal::sign(&digest, reason, responder.now, responder.signing_key) {
+                    Ok(r) => Outcome::Refused {
+                        wire: refusal_wire(&r, responder),
+                        reason,
+                        subject_kind: Some(kind),
+                    },
+                    Err(e) => {
+                        Outcome::Unanswerable(format!("could not sign a {reason} refusal: {e}"))
+                    }
+                }
             };
             if let Some(key_id) = principal.filter(|_| needs_requester(&req, responder)) {
                 let disclosure = Disclosure {
@@ -4695,10 +4696,21 @@ pub(crate) mod tests {
     fn a_seal_that_fails_gives_a_refusal_and_no_answer() {
         let ledger = corpus_ledger();
         let dir = node(&ledger);
-        let bytes = signed_by("node-a", &node_a_record(&ledger));
-        let outcome = ask_sealing(dir.path(), &bytes, &|_| Err("disk full".into()));
+        let mut v1 = node_a_record(&ledger);
+        v1["profile"] = json!("evidence-interop/1");
+        let outcome = ask_sealing(dir.path(), &signed_by("node-a", &v1), &|_| {
+            Err("disk full".into())
+        });
         assert_eq!(refused(&outcome), Some(Reason::CapacityExceeded));
         assert!(!matches!(outcome, Outcome::Answered { .. }));
+        // Under evidence-interop/0, which registers no such token, the
+        // refusal carries the one /0 uses for the same cause.
+        let mut v0 = node_a_record(&ledger);
+        v0["profile"] = json!("evidence-interop/0");
+        let outcome = ask_sealing(dir.path(), &signed_by("node-a", &v0), &|_| {
+            Err("disk full".into())
+        });
+        assert_eq!(refused(&outcome), Some(Reason::PolicyDeclined));
     }
 
     #[test]

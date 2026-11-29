@@ -369,6 +369,9 @@ pub struct LedgerIndex {
     citations: HashMap<String, Vec<u64>>,
     /// Why indexing stopped, if it did: nothing after this line is a leaf.
     capsules_stopped: Option<String>,
+    /// The sealed disclosure policy versions ([`crate::policy_seal`]), by the
+    /// leaf each is, oldest first.
+    policy_versions: Vec<(u64, crate::policy_seal::Version)>,
     /// The valid checkpoint chain, oldest first.
     pub chain: Vec<ChainCheckpoint>,
     /// Why the chain ended, if it did.
@@ -392,6 +395,7 @@ impl LedgerIndex {
             client_nonces: HashMap::new(),
             citations: HashMap::new(),
             capsules_stopped: None,
+            policy_versions: Vec::new(),
             chain: Vec::new(),
             chain_stopped: None,
         }
@@ -491,6 +495,9 @@ impl LedgerIndex {
             }
             for half in counterparty_half_citations(&record) {
                 self.citations.entry(half).or_default().push(index);
+            }
+            if let Some(version) = crate::policy_seal::version_of(&record) {
+                self.policy_versions.push((index, version));
             }
         }
         let counterparty =
@@ -734,6 +741,28 @@ impl LedgerIndex {
             .into_iter()
             .filter(|&i| self.leaves.get(i as usize).is_some_and(|l| !l.failed))
             .collect()
+    }
+
+    /// The latest sealed policy version, or why the index cannot say: it
+    /// stopped at a line it could not fold, so a later version may exist.
+    pub(crate) fn latest_policy(&self) -> Result<Option<&crate::policy_seal::Version>, String> {
+        match &self.capsules_stopped {
+            Some(why) => Err(format!("the evidence index stopped: {why}")),
+            None => Ok(self.policy_versions.last().map(|(_, v)| v)),
+        }
+    }
+
+    /// What governs the push of the record `capsule_id`: the latest policy
+    /// version sealed before its leaf.
+    pub(crate) fn governing_policy(&self, capsule_id: &str) -> crate::policy_seal::Governing {
+        use crate::policy_seal::Governing;
+        let Some(&at) = self.by_id.get(capsule_id) else {
+            return Governing::NotInChain;
+        };
+        match self.policy_versions.partition_point(|(i, _)| *i < at) {
+            0 => Governing::Unversioned,
+            n => Governing::Version(self.policy_versions[n - 1].1.clone()),
+        }
     }
 
     /// The counterparty the index holds for the record `capsule_id`.

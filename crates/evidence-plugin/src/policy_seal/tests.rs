@@ -44,7 +44,7 @@ fn a_version_is_sealed_once_and_the_same_settings_seal_nothing_more() {
         seal_policy(&capsules, T, &policy("counterparty")).unwrap(),
         None
     );
-    let v = latest(capsules.ledger_dir()).expect("sealed");
+    let v = latest(&capsules).unwrap().expect("sealed");
     assert_eq!(Some(v.record_id), first);
     assert!(v.pushes_at_completion);
 }
@@ -54,7 +54,7 @@ fn the_sealed_digest_is_the_commitments_policy_digest() {
     let (capsules, _dir) = state();
     let p = policy("counterparty");
     seal_policy(&capsules, T, &p).unwrap();
-    let v = latest(capsules.ledger_dir()).unwrap();
+    let v = latest(&capsules).unwrap().unwrap();
     assert_eq!(v.policy_digest, p.digest(capsules.signing_key()));
 }
 
@@ -70,7 +70,7 @@ fn a_change_and_a_change_back_seal_a_version_each() {
         "A, B, A is three records, the latest is the third"
     );
     assert_eq!(
-        latest(capsules.ledger_dir()).unwrap().record_id,
+        latest(&capsules).unwrap().unwrap().record_id,
         a_again.unwrap()
     );
 }
@@ -82,14 +82,14 @@ fn each_half_is_governed_by_the_version_sealed_latest_before_it() {
     let before = half(&capsules, "n-1");
     seal_policy(&capsules, T, &policy("off")).unwrap();
     let after = half(&capsules, "n-2");
-    let pushes = |id: &str| match governing(capsules.ledger_dir(), id) {
+    let pushes = |id: &str| match governing(&capsules, id) {
         Governing::Version(v) => v.pushes_at_completion,
         other => panic!("{other:?}"),
     };
     assert!(pushes(&before));
     assert!(!pushes(&after));
     assert_eq!(
-        governing(capsules.ledger_dir(), "no-such-record"),
+        governing(&capsules, "no-such-record"),
         Governing::NotInChain
     );
 }
@@ -99,15 +99,15 @@ fn a_push_after_a_tightening_is_withheld_and_one_before_is_allowed() {
     let (capsules, _dir) = state();
     seal_policy(&capsules, T, &policy("counterparty")).unwrap();
     let h = half(&capsules, "n-1");
-    assert!(decide(capsules.ledger_dir(), &h, true));
+    assert!(decide(&capsules, &h, true));
     // The policy is tightened: the half sealed under the looser version is
     // not pushed, by a deferred bundle push or a retry either.
     seal_policy(&capsules, T, &policy("off")).unwrap();
-    assert!(!decide(capsules.ledger_dir(), &h, false));
+    assert!(!decide(&capsules, &h, false));
     // Loosened again: the half stays governed by the version it was sealed
     // under, which allowed it, so it goes.
     seal_policy(&capsules, T, &policy("counterparty")).unwrap();
-    assert!(decide(capsules.ledger_dir(), &h, true));
+    assert!(decide(&capsules, &h, true));
 }
 
 #[test]
@@ -116,22 +116,22 @@ fn a_half_sealed_under_a_tighter_version_is_not_pushed_after_a_loosening() {
     seal_policy(&capsules, T, &policy("off")).unwrap();
     let h = half(&capsules, "n-1");
     seal_policy(&capsules, T, &policy("counterparty")).unwrap();
-    assert!(!decide(capsules.ledger_dir(), &h, true));
+    assert!(!decide(&capsules, &h, true));
 }
 
 #[test]
 fn a_push_of_a_record_the_chain_does_not_hold_is_withheld() {
     let (capsules, _dir) = state();
     seal_policy(&capsules, T, &policy("counterparty")).unwrap();
-    assert!(!decide(capsules.ledger_dir(), "no-such-record", true));
+    assert!(!decide(&capsules, "no-such-record", true));
 }
 
 #[test]
 fn a_half_sealed_before_any_version_is_decided_on_the_current_policy_alone() {
     let (capsules, _dir) = state();
     let h = half(&capsules, "n-1");
-    assert!(decide(capsules.ledger_dir(), &h, true));
-    assert!(!decide(capsules.ledger_dir(), &h, false));
+    assert!(decide(&capsules, &h, true));
+    assert!(!decide(&capsules, &h, false));
 }
 
 #[test]

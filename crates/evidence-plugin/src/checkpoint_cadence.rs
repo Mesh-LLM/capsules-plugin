@@ -496,6 +496,8 @@ pub fn seal_half(
     match checkpoints {
         Some(handle) => Ok(handle.seal_and_cover(capsules, records, nonce, seal)?.0),
         None => {
+            // One turn from the prelude to the half, as the cadence's is.
+            let _turn = capsules.hold_appends();
             capsules.seal_exchange_prelude(nonce)?;
             seal(capsules)
         }

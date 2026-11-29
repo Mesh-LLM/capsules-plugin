@@ -969,6 +969,7 @@ async fn push_settlement_legs(
             coverage.as_ref(),
             &[],
             record_push_bridge::own_binding(capsules).as_ref(),
+            &|| push_allowed(capsules, &push.capsule),
         )
         .await
         {
@@ -1072,6 +1073,7 @@ fn start_leg_catch_up(
                 Some(&coverage),
                 &[],
                 record_push_bridge::own_binding(&capsules).as_ref(),
+                &|| push_allowed(&capsules, &leg.capsule),
             )
             .await;
             match leg_catch_up::outcome_of(&leg.capsule, &pushed) {
@@ -1181,6 +1183,7 @@ async fn push_at_completion_if_configured(
         coverage.as_ref(),
         split_stage_records,
         record_push_bridge::own_binding(capsules).as_ref(),
+        &|| push_allowed(capsules, &capsule_json),
     )
     .await
     {
@@ -1404,6 +1407,7 @@ async fn handle_stage_event(
         coverage.as_ref(),
         &[],
         record_push_bridge::own_binding(capsules).as_ref(),
+        &|| push_allowed(capsules, &sealed.capsule),
     )
     .await
     {

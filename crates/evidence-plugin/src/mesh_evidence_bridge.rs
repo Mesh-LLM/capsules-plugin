@@ -419,12 +419,12 @@ pub(crate) async fn answer_in_process(
             own_node.as_deref(),
             strangers_only,
             permit.is_err(),
-            |responder, _| {
+            |responder, policy| {
                 // An answer that depends on who asked is sealed as a
-                // disclosure, under the policy version in force, before it
-                // is returned.
+                // disclosure, under the exact policy snapshot it was built
+                // under (sealed first when it is new), before it is returned.
                 let seal = |disclosure: &crate::evidence_answer::Disclosure| {
-                    crate::policy_seal::seal_if_changed(&capsules, &now)
+                    crate::policy_seal::seal_policy(&capsules, &now, policy)
                         .map_err(|e| e.to_string())?;
                     crate::ask_book::record_disclosure(&capsules, &now, disclosure.statement())
                         .map(|_| ())

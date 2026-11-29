@@ -25,8 +25,6 @@
 //! loosened. A half sealed before any version was recorded is decided on the
 //! current policy alone, as before.
 
-use std::path::Path;
-
 use serde_json::{json, Value};
 
 use crate::capsule_emit::CapsuleState;
@@ -67,12 +65,17 @@ pub(crate) fn version_of(record: &Value) -> Option<Version> {
     })
 }
 
-/// The latest version sealed in the chain at `ledger_dir`.
-pub fn latest(ledger_dir: &Path) -> Option<Version> {
-    crate::evidence_panes::read_capsule_records(ledger_dir)
-        .iter()
-        .filter_map(version_of)
-        .next_back()
+/// The key the node's index is kept under.
+fn index_key(capsules: &CapsuleState) -> String {
+    hex::encode(capsules.public_key())
+}
+
+/// The latest version sealed in the chain, from the incremental index.
+pub fn latest(capsules: &CapsuleState) -> anyhow::Result<Option<Version>> {
+    crate::evidence_log::with_index(capsules.ledger_dir(), &index_key(capsules), |index| {
+        index.latest_policy().map(|v| v.cloned())
+    })?
+    .map_err(anyhow::Error::msg)
 }
 
 /// What governs a half's push.
@@ -89,23 +92,21 @@ pub enum Governing {
 }
 
 /// The version that governs the half `capsule_id`: the latest sealed before
-/// it in the chain.
-pub fn governing(ledger_dir: &Path, capsule_id: &str) -> Governing {
-    let mut current = None;
-    for record in crate::evidence_panes::read_capsule_records(ledger_dir) {
-        if record.get("capsule_id").and_then(Value::as_str) == Some(capsule_id) {
-            return current.map_or(Governing::Unversioned, Governing::Version);
-        }
-        if let Some(version) = version_of(&record) {
-            current = Some(version);
-        }
-    }
-    Governing::NotInChain
+/// it in the chain. A chain that cannot be read gives
+/// [`Governing::NotInChain`].
+pub fn governing(capsules: &CapsuleState, capsule_id: &str) -> Governing {
+    crate::evidence_log::with_index(capsules.ledger_dir(), &index_key(capsules), |index| {
+        index.governing_policy(capsule_id)
+    })
+    .unwrap_or(Governing::NotInChain)
 }
 
 /// Seal the effective policy as a new version when it is not the latest
 /// sealed one. Returns the new record's id, or `None` when nothing changed.
 pub fn seal_if_changed(capsules: &CapsuleState, now: &str) -> anyhow::Result<Option<String>> {
+    // The writer's turn before the policy is sampled, so a version sampled
+    // here is sealed before any other caller seals a later one.
+    let _turn = capsules.hold_appends();
     seal_policy(
         capsules,
         now,
@@ -113,8 +114,9 @@ pub fn seal_if_changed(capsules: &CapsuleState, now: &str) -> anyhow::Result<Opt
     )
 }
 
-/// [`seal_if_changed`] for the policy `policy`.
-fn seal_policy(
+/// [`seal_if_changed`] for the policy `policy`: the snapshot a responder
+/// answers under, so what it names is what was sealed.
+pub fn seal_policy(
     capsules: &CapsuleState,
     now: &str,
     policy: &crate::commitment::Policy,
@@ -124,7 +126,7 @@ fn seal_policy(
     // one step, so two callers never seal the same version twice.
     let _turn = capsules.hold_appends();
     let digest = policy.digest(capsules.signing_key());
-    if latest(capsules.ledger_dir()).is_some_and(|v| v.policy_digest == digest) {
+    if latest(capsules)?.is_some_and(|v| v.policy_digest == digest) {
         return Ok(None);
     }
     let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": policy.body()});
@@ -144,7 +146,7 @@ pub fn allows_push(capsules: &CapsuleState, capsule_id: &str) -> bool {
         return false;
     }
     decide(
-        capsules.ledger_dir(),
+        capsules,
         capsule_id,
         !share_policy::record_at_completion_is_off(),
     )
@@ -152,9 +154,9 @@ pub fn allows_push(capsules: &CapsuleState, capsule_id: &str) -> bool {
 
 /// The decision itself: `current_pushes` is whether the current policy pushes
 /// at completion; the half's governing version must too, when it has one.
-fn decide(ledger_dir: &Path, capsule_id: &str, current_pushes: bool) -> bool {
+fn decide(capsules: &CapsuleState, capsule_id: &str, current_pushes: bool) -> bool {
     current_pushes
-        && match governing(ledger_dir, capsule_id) {
+        && match governing(capsules, capsule_id) {
             Governing::Unversioned => true,
             Governing::Version(v) => v.pushes_at_completion,
             Governing::NotInChain => false,

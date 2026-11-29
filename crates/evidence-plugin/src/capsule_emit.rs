@@ -1311,6 +1311,7 @@ impl CapsuleState {
     ) -> anyhow::Result<EmittedCapsule> {
         // A stage record is pushed to the coordinator: the policy in force
         // is sealed before it, so the version that governs its push is its own.
+        let _turn = self.hold_appends();
         self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         self.append_stage_record(&mut ledger, block, None)
@@ -2433,7 +2434,9 @@ impl CapsuleState {
             crate::producer::index::settlement_leg_subject(&member).ok_or_else(|| {
                 anyhow::anyhow!("settlement leg has no payment hash or delivery subject")
             })?;
-        // A leg is pushed: the policy in force is sealed before it.
+        // A leg is pushed: the policy in force is sealed before it, under the
+        // same turn, so no other version lands between the two.
+        let _turn = self.hold_appends();
         self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         if ledger.has_index_key(&crate::producer::index::settlement_leg_key(&leg, &subject)) {
