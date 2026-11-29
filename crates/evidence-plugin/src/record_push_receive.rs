@@ -742,17 +742,11 @@ fn strings(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A bundle's checkpoint and proof, once [`bundle_exact`] held: the checkpoint
-/// is signed by the announced key (which is the half's own), and the proof
-/// puts the half's `capsule_id` at `leaf_index` under the checkpoint's root.
-/// Returns the facts to hold and cite, rebuilt from the parsed values.
-fn verify_bundle_inclusion(
-    capsule_id: &str,
-    announced: &str,
-    bundle: &Value,
-) -> Option<Map<String, Value>> {
-    let cp = &bundle["checkpoint"];
-    let checkpoint = cll::checkpoint::CheckpointRecord {
+/// A checkpoint object as held (the wire fields, no witnesses), rebuilt so its
+/// signing digest can be recomputed; `None` when a field is missing or the
+/// wrong type.
+pub(crate) fn checkpoint_from_value(cp: &Value) -> Option<cll::checkpoint::CheckpointRecord> {
+    Some(cll::checkpoint::CheckpointRecord {
         v: u32::try_from(count(&cp["v"])?).ok()?,
         kind: cp["kind"].as_str()?.to_string(),
         log_id: cp["log_id"].as_str()?.to_string(),
@@ -764,7 +758,19 @@ fn verify_bundle_inclusion(
         timestamp: cp["timestamp"].as_str()?.to_string(),
         signature: cp["signature"].as_str()?.to_string(),
         witnesses: Vec::new(),
-    };
+    })
+}
+
+/// A bundle's checkpoint and proof, once [`bundle_exact`] held: the checkpoint
+/// is signed by the announced key (which is the half's own), and the proof
+/// puts the half's `capsule_id` at `leaf_index` under the checkpoint's root.
+/// Returns the facts to hold and cite, rebuilt from the parsed values.
+fn verify_bundle_inclusion(
+    capsule_id: &str,
+    announced: &str,
+    bundle: &Value,
+) -> Option<Map<String, Value>> {
+    let checkpoint = checkpoint_from_value(&bundle["checkpoint"])?;
     if checkpoint.key_id != announced {
         return None;
     }

@@ -487,7 +487,8 @@ async fn receive_record_via(
     // record this node asked for is held because its operator asked.
     let record_at_completion_off =
         via != "ask" && crate::share_policy::record_at_completion_is_off();
-    tokio::task::spawn_blocking(move || {
+    let sealing = capsules.clone();
+    let received = tokio::task::spawn_blocking(move || {
         let receiver = crate::record_push_receive::Receiver {
             ledger_dir: capsules.ledger_dir(),
             signing_key: capsules.signing_key(),
@@ -510,7 +511,29 @@ async fn receive_record_via(
     })?
     .map_err(|io_error| {
         anyhow::anyhow!("record-push receive could not store what it verified: {io_error}")
-    })
+    })?;
+    if crate::equivocation_citation::is_equivocation_refusal(&received.0) {
+        seal_equivocation_citations(sealing).await;
+    }
+    Ok(received)
+}
+
+/// A contradicting checkpoint pair was just kept as evidence: seal its citing
+/// record before the refusal goes out. The refusal itself does not change, so
+/// a seal that fails here is logged and left uncited; the next replay of the
+/// pair, or the sweep at start, seals it (it dedups per pair).
+async fn seal_equivocation_citations(capsules: Arc<CapsuleState>) {
+    match tokio::task::spawn_blocking(move || crate::equivocation_citation::seal_uncited(&capsules))
+        .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "checkpoint_equivocation citing record not sealed; it is retried on replay and at start")
+        }
+        Err(join_error) => {
+            tracing::warn!(%join_error, "checkpoint_equivocation citing-record seal task did not complete")
+        }
+    }
 }
 
 /// A received stage record of a split this node coordinates goes to the

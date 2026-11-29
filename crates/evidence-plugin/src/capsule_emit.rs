@@ -2018,6 +2018,51 @@ impl CapsuleState {
         }))
     }
 
+    /// Seal the `checkpoint_equivocation` citing record of a contradicting
+    /// checkpoint pair kept in `checkpoint-equivocations.jsonl` -- the same
+    /// single-writer path as [`Self::emit_inclusion_citing_record`], deduped
+    /// per unordered pair on the ledger's own index (rebuilt on open): a pair
+    /// already cited seals nothing (`Ok(None)`).
+    pub fn emit_equivocation_citing_record(
+        &self,
+        citation: &crate::producer::capsule::EquivocationCitation,
+    ) -> anyhow::Result<Option<EmittedCapsule>> {
+        let mut ledger = self.ledger();
+        let key = crate::producer::index::checkpoint_equivocation_key(
+            citation.key_id,
+            citation.log_id,
+            citation.held_checkpoint_digest,
+            citation.claimed_checkpoint_digest,
+        );
+        if ledger.has_index_key(&key) {
+            return Ok(None);
+        }
+        let capsule = crate::producer::capsule::seal_equivocation_citing_record(
+            citation,
+            ledger.chain_head(),
+            &self.keys.signing_key,
+        )?;
+        let capsule_id = capsule["capsule_id"]
+            .as_str()
+            .expect("seal_equivocation_citing_record always sets capsule_id")
+            .to_string();
+        let payload = crate::producer::capsule::payload_bytes(&capsule);
+        let statement = build_signed_statement(
+            &SignedStatementInput {
+                payload: &payload,
+                issuer: &self.node_id,
+                subject: &capsule_id,
+                content_type: &CAPSULE_CONTENT_TYPE,
+            },
+            &self.keys.signing_key,
+        );
+        ledger.append(&capsule, &statement)?;
+        Ok(Some(EmittedCapsule {
+            capsule_id,
+            capsule,
+        }))
+    }
+
     /// Seal the REFEREE's own record of a verdict it issued (see
     /// `crate::producer::capsule::seal_adjudication_issued_record`), on the
     /// same single-writer path as [`Self::emit_citing_record`]. A verdict

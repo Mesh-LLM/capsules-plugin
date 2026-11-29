@@ -22,6 +22,7 @@ mod deal_receipt;
 mod deal_records;
 mod decision;
 mod doctor;
+mod equivocation_citation;
 mod evidence_answer;
 mod evidence_artifact;
 #[cfg(test)]
@@ -2109,6 +2110,18 @@ async fn main() -> anyhow::Result<()> {
     )?;
     tracing::info!(log_id = %log_id, "checkpoint log id");
     let capsules = Arc::new(CapsuleState::open(&data_dir, PLUGIN_ID)?);
+    // A pair kept as evidence whose citing record was not sealed before the
+    // last stop (or whose seal failed) is cited now.
+    match equivocation_citation::seal_uncited(&capsules) {
+        Ok(sealed) if sealed.is_empty() => {}
+        Ok(sealed) => tracing::info!(
+            sealed = sealed.len(),
+            "sealed checkpoint_equivocation citing records left uncited"
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "checkpoint-equivocations.jsonl not swept for uncited pairs")
+        }
+    }
     // A deal with a baseline and no close is closed `open`: its legs were
     // held in memory, which this restart lost.
     capsules

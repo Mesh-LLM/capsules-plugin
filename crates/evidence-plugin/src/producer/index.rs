@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::producer::capsule::{
     ADJUDICATION_ACK_REFUSED_BLOCK, ADJUDICATION_ISSUED_BLOCK, ADJUDICATION_RECEIVED_BLOCK,
+    CHECKPOINT_EQUIVOCATION_BLOCK, CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION,
     SETTLEMENT_EXTENSION_KEY,
 };
 use crate::producer::ledger::{counterparty_citation_keys, Ledger, RecoveryReport};
@@ -55,9 +56,42 @@ pub fn subject_root_key(subject_id: &str) -> String {
     format!("subject-root:{subject_id}")
 }
 
+/// The index key of a contradicting checkpoint pair's citing record: one per
+/// key, log and unordered pair of signing digests, so the same pair seen in
+/// either order, or from any sender, is cited once.
+pub fn checkpoint_equivocation_key(key_id: &str, log_id: &str, a: &str, b: &str) -> String {
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    format!("checkpoint-equivocation:{key_id}:{log_id}:{low}/{high}")
+}
+
+/// The pair a `checkpoint_equivocation` citing record cites, as its index key.
+fn checkpoint_equivocation_record_key(capsule: &Value) -> Option<String> {
+    let block = capsule.pointer(&format!(
+        "/model_attestation/compute_attestation/{CHECKPOINT_EQUIVOCATION_BLOCK}"
+    ))?;
+    let digests: Vec<&str> = capsule
+        .get("references")?
+        .as_array()?
+        .iter()
+        .filter(|r| {
+            r.get("citation_purpose").and_then(Value::as_str)
+                == Some(CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION)
+        })
+        .filter_map(|r| r.get("digest").and_then(Value::as_str))
+        .collect();
+    let [a, b] = digests[..] else { return None };
+    Some(checkpoint_equivocation_key(
+        block.get("key_id")?.as_str()?,
+        block.get("log_id")?.as_str()?,
+        a,
+        b,
+    ))
+}
+
 /// Every index key `capsule` contributes.
 pub fn record_index_keys(capsule: &Value) -> Vec<String> {
     let mut keys = counterparty_citation_keys(capsule);
+    keys.extend(checkpoint_equivocation_record_key(capsule));
     if let Some(id) = crate::subject_seal::root_subject_id(capsule) {
         keys.push(subject_root_key(&id));
     }
