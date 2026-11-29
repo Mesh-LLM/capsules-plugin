@@ -32,6 +32,7 @@ mod evidence_panes;
 mod evidence_request_parity;
 mod evidence_routes;
 mod exchange_corroboration;
+mod exchange_ctx;
 mod exchange_text;
 mod failure_window;
 mod flat_export;
@@ -186,6 +187,28 @@ fn push_counterparty(envelope: &OpenAiExchangeEnvelope) -> Option<&str> {
     counterparty.filter(|id| !id.is_empty() && *id != "unknown")
 }
 
+/// The peer this node's settlement legs for `envelope`'s exchange go to: the
+/// counterparty the envelope names, else, on a served `RemoteMesh` terminal,
+/// the peer the host's last `backend_selected` routed the exchange to
+/// (`exchange_ctx`). A served terminal has no attempt after the one that
+/// served, so the last one is it. Failed and non-terminal envelopes get no
+/// fallback.
+fn settlement_peer(envelope: &OpenAiExchangeEnvelope) -> Option<String> {
+    if let Some(peer) = push_counterparty(envelope) {
+        return Some(peer.to_string());
+    }
+    let served = envelope.phase == lifecycle_channel::Phase::Terminal
+        && envelope.dispatch_path == lifecycle_channel::DispatchPath::RemoteMesh
+        && envelope.failure_class.is_none()
+        && envelope
+            .status
+            .is_some_and(|status| (200..300).contains(&status));
+    if !served {
+        return None;
+    }
+    exchange_ctx::book().routed_peer(envelope.exchange_id.as_deref()?)
+}
+
 #[derive(Clone)]
 struct AppState {
     models: Arc<Vec<String>>,
@@ -280,6 +303,9 @@ async fn observe_exchange_event(
             return None;
         }
     };
+    // A host that no longer carries the nonce and twin bracket on the
+    // envelope: take them from the request's own headers, where it has them.
+    exchange_ctx::book().enrich(&mut envelope);
     if let Some(pending) = exchange_text::take(&mut envelope, keeping_text) {
         let ledger_dir = capsules.ledger_dir().to_path_buf();
         let _ = tokio::task::spawn_blocking(move || {
@@ -808,7 +834,7 @@ async fn settlement_legs_on_exchange(
     let Some(exchange_id) = envelope.exchange_id.clone() else {
         return;
     };
-    let peer = push_counterparty(&envelope).map(str::to_string);
+    let peer = settlement_peer(&envelope);
     let digest = envelope.response_digest.clone();
     // A host that names no model: the provider's, from this host's status.
     // Read only when a session may be proposed or cited.
@@ -2540,9 +2566,17 @@ fn with_admission_hook(
                 let peer = admission::selected_peer(&event);
                 // Seal on `spawn_blocking`, like every other seal path: the
                 // emit holds the std ledger mutex across two `sync_all()`s.
-                let decision = tokio::task::spawn_blocking(move || admission.answer(&event))
+                let headers = exchange_ctx::book().on_event(&event, exchange_ctx::header_enabled());
+                let mut decision = tokio::task::spawn_blocking(move || admission.answer(&event))
                     .await
                     .unwrap_or_else(|_| admission::seal_failed());
+                // The exchange id for the client rides on an Allow or an
+                // Abstain, never on a refusal.
+                if decision.decision
+                    != mesh_llm_plugin::openai_exchange::OpenAiAdmissionDecision::Deny
+                {
+                    decision.response_headers.extend(headers);
+                }
                 // Admitted to a peer: the session for the model it serves is
                 // set up before the request goes out, within the hold (R11).
                 if decision.decision
@@ -3673,5 +3707,111 @@ mod failed_exchange_tests {
         assert_eq!(sealed[0]["effect"]["status"], "confirmed");
         assert_eq!(evidence_panes::label_role(&sealed[0]), "requested");
         let _ = &node.dir;
+    }
+
+    /// An envelope from a host that no longer reports the nonce, the twin
+    /// bracket or the peer's capsule id still seals: with the nonce of the
+    /// request that started it where the plugin saw that request, and without
+    /// one (unreported, never made up) where it did not.
+    #[tokio::test]
+    async fn a_retired_envelope_seals_with_the_requests_nonce_or_none() {
+        const NONCE: &str = "0b1d6f1e-5a2c-4a43-9a7e-1f2e3d4c5b6a";
+        let node = Node::new();
+        exchange_ctx::book().on_event(
+            &json!({"phase": "request_received", "exchange_id": "ex-retired-1",
+                    "observation_id": "ob-retired-1",
+                    "headers": {"x-capsule-client-nonce": NONCE}}),
+            false,
+        );
+        for id in ["ex-retired-1", "ex-retired-2"] {
+            node.observe_any(&json!({
+                "dispatch_path": "remote_mesh", "phase": "terminal", "model": "qwen",
+                "status": 200, "exchange_id": id,
+                "request_digest": DIGEST, "response_digest": DIGEST,
+            }))
+            .await;
+        }
+        let sealed = node.sealed();
+        assert_eq!(sealed.len(), 2);
+        let by_id = |id: &str| {
+            sealed
+                .iter()
+                .find(|r| poc(r)["serving_provenance"]["exchange_id"] == id)
+                .unwrap_or_else(|| panic!("{id} sealed"))
+        };
+        let seen = by_id("ex-retired-1");
+        assert_eq!(poc(seen)["client_nonce"], NONCE);
+        assert_eq!(poc(seen)["client_nonce_source"], "host_forwarded_nonce");
+        let unseen = by_id("ex-retired-2");
+        assert_eq!(
+            poc(unseen)["client_nonce"],
+            evidence_log::HOST_SERVED_NO_NONCE
+        );
+        assert_eq!(poc(unseen)["client_nonce_source"], "host_served_observed");
+        for record in [seen, unseen] {
+            assert!(poc(record)
+                .get("peer_capsule_id")
+                .is_none_or(Value::is_null));
+            assert!(poc(record)
+                .get("twin_bracket_id")
+                .is_none_or(Value::is_null));
+        }
+        let _ = &node.dir;
+    }
+
+    /// Settlement legs go to the peer the envelope names; with none on a
+    /// served `RemoteMesh` terminal, to the one peer every attempt was routed
+    /// to; after a failover across peers, to none (the payer's events do not
+    /// say which invoice is whose); a failed or non-terminal envelope never
+    /// takes a routed peer.
+    #[test]
+    fn the_settlement_peer_falls_back_to_the_one_routed_peer() {
+        let peer_a = "a".repeat(64);
+        let peer_b = "b".repeat(64);
+        let route = |exchange: &str, attempts: &[(u64, &String)]| {
+            for (attempt, peer) in attempts {
+                exchange_ctx::book().on_event(
+                    &json!({"phase": "backend_selected", "exchange_id": exchange,
+                            "observation_id": format!("ob-{exchange}"), "attempt": attempt,
+                            "target_peer_id": peer}),
+                    false,
+                );
+            }
+        };
+        route("ex-peer-1", &[(1, &peer_a), (2, &peer_a)]);
+        route("ex-peer-2", &[(1, &peer_a), (2, &peer_b)]);
+        let env = |id: &str, extra: Value| -> OpenAiExchangeEnvelope {
+            let mut event = json!({
+                "dispatch_path": "remote_mesh", "phase": "terminal", "model": "qwen",
+                "status": 200, "exchange_id": id});
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(event).unwrap()
+        };
+        // No peer on the envelope: the one peer every attempt went to.
+        assert_eq!(
+            settlement_peer(&env("ex-peer-1", json!({}))).as_deref(),
+            Some(peer_a.as_str())
+        );
+        // After a failover across peers none is picked.
+        assert_eq!(settlement_peer(&env("ex-peer-2", json!({}))), None);
+        // A peer on the envelope wins.
+        let named = env(
+            "ex-peer-1",
+            json!({"serving_provenance": {"served_by_node_id": peer_b}}),
+        );
+        assert_eq!(settlement_peer(&named).as_deref(), Some(peer_b.as_str()));
+        // Failed, non-terminal and non-2xx envelopes take no routed peer.
+        for extra in [
+            json!({"failure_class": "timeout"}),
+            json!({"phase": "effective_request"}),
+            json!({"status": 502}),
+        ] {
+            assert_eq!(settlement_peer(&env("ex-peer-1", extra)), None);
+        }
+        // An exchange never routed has none.
+        assert_eq!(settlement_peer(&env("ex-never-routed", json!({}))), None);
     }
 }
