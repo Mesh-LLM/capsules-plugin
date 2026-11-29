@@ -514,9 +514,9 @@ change with it.
   on the current policy alone. No record is written for a push itself.
 - **An answer that depends on who asked is sealed as a disclosure.** The sealed
   policy and the signed commitment are the decision for what an answer gives
-  to everyone: the stranger-safe answers, Standard History when the operator
-  shares it, and `exchange_corroboration/1` when `share_exchange_corroboration`
-  is on (its switch is in the commitment). An answer past that goes only to a principal, a key
+  to anyone its switch allows: the stranger-safe answers, Standard History
+  under `share_standard_history`, and `exchange_corroboration/1` under
+  `share_exchange_corroboration`. An answer past that goes only to a principal, a key
   proven on the request (a claimed id counts as a stranger). Before it is
   returned, the node seals a `disclosure` record naming the request digest, the
   derivation, the answer's digest, the key and node asking and the policy

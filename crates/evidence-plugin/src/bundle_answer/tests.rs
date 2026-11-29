@@ -499,3 +499,53 @@ fn an_interval_over_the_record_limit_is_declined() {
         [limit as u64 + 2]
     );
 }
+
+/// Ruling u663 (a): `exchange_corroboration/1` goes to a stranger when its
+/// switch is on, with no disclosure record, because the commitment makes it
+/// public. That holds only while the artifact carries exactly the members
+/// the docs name: a new field must fail here, not ship silently.
+#[test]
+fn a_stranger_is_answered_exchange_corroboration_with_exactly_the_documented_members() {
+    use crate::exchange_corroboration::{request_for, verify, Verified};
+    let node = node();
+    let id = hex::encode(Sha256::digest(b"nonce-1"));
+    let sent = serde_json::to_vec(&request_for(&id)).unwrap();
+    let wire = wire_of(node.ask(&sent, "counterparties"));
+    // The reply checks as a corroboration answer, which refuses any entry
+    // that does not carry exactly the derivation's members ...
+    let Verified::Halves { halves, .. } = verify(
+        &sent,
+        &wire,
+        &node.key().verifying_key(),
+        &Default::default(),
+    ) else {
+        panic!("a verified artifact: {wire}");
+    };
+    assert!(!halves.is_empty());
+    // ... and those members are the ones SHARING-POLICY.md names.
+    use base64::Engine as _;
+    let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(wire["artifact"].as_str().unwrap())
+        .unwrap();
+    let artifact: Value = serde_json::from_slice(&octets).unwrap();
+    for entry in artifact["entries"].as_array().unwrap() {
+        let mut members: Vec<&str> = entry
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        members.sort_unstable();
+        assert_eq!(
+            members,
+            [
+                "client_nonce_sha256",
+                "half",
+                "inclusion",
+                "request_digest",
+                "response_digest",
+                "role"
+            ]
+        );
+    }
+}
