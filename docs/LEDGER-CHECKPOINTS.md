@@ -143,6 +143,36 @@ by keeping the whole-file copy and its reply, then picking the records again fro
 range proof shows only that the given lines are positions `i..j`; it cannot show that no
 matching record lies outside them, since the files are not sorted by any time field.
 
+## Held files: retention and what each is keyed by
+
+Most of the files above hold what the node received from others (its held store). The node's
+rule for them, from the design note
+[evidencebook#116, item 8](https://github.com/action-state-group/evidencebook/blob/dcef6474/docs/design/116-mesh-held-store.md):
+
+- **Retention.** Every held item is kept for the life of the node history that received it.
+  Nothing in `received-*.jsonl`, `checkpoint-equivocations.jsonl` or `ask-replies/` is deleted
+  or rewritten by the plugin; the writers only append. This is what keeps a checkpoint over a
+  held file checkable: the file stays a growing sequence of the same leaves. A new history moves
+  the whole `ledger/` directory to `archive/<n>/`, where the held items are kept on disk but not
+  served, under their old log ids.
+- **Mapping.** Each held file and the digest the node's citing record commits:
+
+| Held file | Held item | Digest the citing record commits | Citing record |
+|---|---|---|---|
+| `received-capsules.jsonl` | a received record | its `capsule_id` | `counterparty_half` |
+| `received-provenance.jsonl` | its receipt facts | none: the node's bookkeeping, keyed by the same `capsule_id` | none |
+| `received-inclusion.jsonl` | a bundle's inclusion proof and the sender's signed checkpoint | `inclusion_proof_digest` and `checkpoint_digest` | `counterparty_inclusion` |
+| `received-adjudications.jsonl` | a referee's delivered verdict | the verdict's `capsule_id` | `adjudication_received` |
+| `ask-replies/<sha256>` | a reply to this node's own ask | the SHA-256 of its bytes, sealed as `response_digest` | `evidence_response` |
+| `received-split-stage-records.jsonl` | a split's stage record | its `capsule_id`, named by the main record's coordinator receipt | none of its own |
+| `received-deal-halves.jsonl` | a Goose half's checkpoint statement | none; each step is a received record | none of its own |
+| `checkpoint-equivocations.jsonl` | the two contradicting checkpoints of one sender | none | none yet |
+
+`received-capsules.jsonl`, `received-provenance.jsonl`, `received-inclusion.jsonl` and
+`received-adjudications.jsonl` are checkpointed (table above). `received-split-stage-records.jsonl`,
+`checkpoint-equivocations.jsonl` and `ask-replies/` are not, so a copy of them cannot be shown
+complete by this route; `received-deal-halves.jsonl` is not one of the route's files either.
+
 ## `received-provenance.jsonl`
 
 A checkpoint over it is enough for completeness: the node then signs every provenance line and
