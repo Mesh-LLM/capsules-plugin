@@ -717,9 +717,9 @@ holds that another party produced stays in plain files beside the log, under
 `received-inclusion.jsonl`, `received-split-stage-records.jsonl`,
 `received-deal-halves.jsonl`, `received-adjudications.jsonl`,
 `checkpoint-equivocations.jsonl` (the two contradicting checkpoints of a sender
-that signed both) and `ask-replies/`. Each item is held under the digest the
-record that cites it commits, and the node's own record (the one it signs) is
-what cites it. Nothing is re-keyed or moved.
+that signed both) and `ask-replies/`. Where the node's own signed record cites a
+held item, the item is held under the digest that record commits (the cases
+below). Nothing is re-keyed or moved.
 
 - A received record: one line of `received-capsules.jsonl`, found by its
   `capsule_id`, which is the SHA-256 digest of its contents and the digest the
@@ -729,7 +729,8 @@ what cites it. Nothing is re-keyed or moved.
 - A bundle's inclusion proof and the sender's signed checkpoint: one line of
   `received-inclusion.jsonl`, found by `inclusion_proof_digest` and
   `checkpoint_digest`, the two digests the node's `counterparty_inclusion`
-  record cites.
+  record cites. Only the first proof held for a half is cited; a later proof or
+  checkpoint for the same half is held on its line and no record of the node cites it.
 - A referee's delivered verdict: one line of `received-adjudications.jsonl`,
   found by `verdict_capsule_id`, which the node's `adjudication_received` record
   cites.

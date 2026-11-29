@@ -161,7 +161,7 @@ rule for them, from the design note
 |---|---|---|---|
 | `received-capsules.jsonl` | a received record | its `capsule_id` | `counterparty_half` |
 | `received-provenance.jsonl` | its receipt facts | none: the node's bookkeeping, keyed by the same `capsule_id` | none |
-| `received-inclusion.jsonl` | a bundle's inclusion proof and the sender's signed checkpoint | `inclusion_proof_digest` and `checkpoint_digest` | `counterparty_inclusion` |
+| `received-inclusion.jsonl` | a bundle's inclusion proof and the sender's signed checkpoint | `inclusion_proof_digest` and `checkpoint_digest` (for the first proof held for a half; a later one is held on its line and uncited) | `counterparty_inclusion` |
 | `received-adjudications.jsonl` | a referee's delivered verdict | the verdict's `capsule_id` | `adjudication_received` |
 | `ask-replies/<sha256>` | a reply to this node's own ask | the SHA-256 of its bytes, sealed as `response_digest` | `evidence_response` |
 | `received-split-stage-records.jsonl` | a split's stage record | its `capsule_id`, named by the main record's coordinator receipt | none of its own |
