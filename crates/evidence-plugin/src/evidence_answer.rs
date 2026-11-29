@@ -144,6 +144,7 @@ use evidence_request::resolve::{self, Resolution, ResolvedAnchor};
 use evidence_request::time::parse_utc;
 use evidencebook::received::{self, Appended, ReceivedLog, MAX_RECEIVED_LOG_BYTES};
 use serde_json::{json, Map, Value};
+use sha2::Digest as _;
 use std::path::Path;
 
 use crate::evidence_artifact::{self, Build, CheckError, ReceiptStatus};
@@ -1043,23 +1044,119 @@ pub(crate) fn may_serve_all_to(
     })
 }
 
+/// What an answer disclosed, as the disclosure record seals it: enough to
+/// say what was given, to whom, and under which policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Disclosure {
+    pub request_digest: String,
+    pub derivation: Option<String>,
+    pub subject_kind: &'static str,
+    /// SHA-256 of the answer's wire bytes.
+    pub answer_digest: String,
+    pub principal_key_id: String,
+    pub principal_node_id: Option<String>,
+    pub policy_digest: Option<String>,
+}
+
+impl Disclosure {
+    /// The disclosure record's statement.
+    pub fn statement(&self) -> Value {
+        json!({
+            "kind": "answer",
+            "request_digest": self.request_digest,
+            "derivation": self.derivation,
+            "subject_kind": self.subject_kind,
+            "answer_digest": self.answer_digest,
+            "principal_key_id": self.principal_key_id,
+            "principal_node_id": self.principal_node_id,
+            "policy_digest": self.policy_digest,
+        })
+    }
+}
+
+/// Seals a disclosure record, before the answer it describes is returned.
+pub type Seal<'a> = &'a dyn Fn(&Disclosure) -> Result<(), String>;
+
 /// Answer `request_bytes` (or, when `busy`, decline it unread), and log the
-/// outcome to the "asked of you" log in `log_dir`. The one path the mesh
-/// responder takes.
+/// outcome to the "asked of you" log in `log_dir`, sealing no disclosure.
+/// The mesh responder takes [`answer_log_and_seal`].
+#[cfg(test)]
 pub fn answer_and_log(
     request_bytes: &[u8],
     busy: bool,
     responder: &Responder<'_>,
     log_dir: Option<&Path>,
 ) -> Outcome {
+    answer_log_and_seal(request_bytes, busy, responder, log_dir, None)
+}
+
+/// [`answer_and_log`], sealing a disclosure record for an answer that
+/// depends on who asked (Q4 (b), ops u663). The sealed public commitment is
+/// the decision for what an answer discloses that no one is excluded from:
+/// the stranger-safe answers and Standard History the operator shares. An
+/// answer past that goes only to a principal, a key proven on the ask, and
+/// is sealed before it is returned; when the seal fails the answer is
+/// refused `capacity_exceeded`, and none is sent. A refusal discloses
+/// nothing and seals nothing. An answer that carries record bodies to
+/// anyone but a proven principal is refused, never sent without a record.
+pub fn answer_log_and_seal(
+    request_bytes: &[u8],
+    busy: bool,
+    responder: &Responder<'_>,
+    log_dir: Option<&Path>,
+    seal: Option<Seal<'_>>,
+) -> Outcome {
     let requester_id = requester_id(request_bytes);
-    let (outcome, asker) = if busy {
+    let (mut outcome, asker) = if busy {
         (decline_busy(request_bytes, responder), Asker::default())
     } else {
         answer_as(request_bytes, responder)
     };
-    let (status, reason) = outcome.log_status();
     let digest = request_digest(request_bytes);
+    if let (Outcome::Answered { subject_kind, .. }, Some(seal)) = (&outcome, seal) {
+        if let Ok(req) = request::parse_json(request_bytes) {
+            let principal = asker
+                .key_id
+                .as_deref()
+                .filter(|_| asker.binding == Some("bound"));
+            let refused = |reason: Reason, kind: &'static str| match refusal::sign(
+                &digest,
+                reason,
+                responder.now,
+                responder.signing_key,
+            ) {
+                Ok(r) => Outcome::Refused {
+                    wire: refusal_wire(&r, responder),
+                    reason,
+                    subject_kind: Some(kind),
+                },
+                Err(e) => Outcome::Unanswerable(format!("could not sign a {reason} refusal: {e}")),
+            };
+            if let Some(key_id) = principal.filter(|_| needs_requester(&req, responder)) {
+                let disclosure = Disclosure {
+                    request_digest: digest.clone(),
+                    derivation: req.derivation.as_ref().map(|d| match d {
+                        Derivation::Token(t) => t.clone(),
+                        Derivation::Digest(d) => d.clone(),
+                    }),
+                    subject_kind,
+                    answer_digest: hex::encode(sha2::Sha256::digest(
+                        outcome.wire_bytes().unwrap_or_default(),
+                    )),
+                    principal_key_id: key_id.to_string(),
+                    principal_node_id: asker.node_id.clone(),
+                    policy_digest: responder.policy_digest.map(str::to_string),
+                };
+                if let Err(why) = seal(&disclosure) {
+                    tracing::warn!(%why, "a disclosure record was not sealed; the answer is refused");
+                    outcome = refused(Reason::CapacityExceeded, subject_kind);
+                }
+            } else if principal.is_none() && carries_records(&req) {
+                outcome = refused(Reason::NotAuthorized, subject_kind);
+            }
+        }
+    }
+    let (status, reason) = outcome.log_status();
     log_received(
         log_dir,
         &received::Entry {
@@ -4534,5 +4631,107 @@ pub(crate) mod tests {
         log_received(Some(&missing), &received_entry());
         log_received(None, &received_entry());
         assert!(!missing.exists());
+    }
+
+    // -----------------------------------------------------------------------
+    // A disclosure record for an answer that depends on who asked (Q4 (b)).
+    // -----------------------------------------------------------------------
+
+    /// Asked of a default node, sealing disclosures through `seal`.
+    fn ask_sealing(dir: &Path, bytes: &[u8], seal: Seal<'_>) -> Outcome {
+        let key = key();
+        let announced = announced();
+        let replay = ReplayCache::default();
+        answer_log_and_seal(
+            bytes,
+            false,
+            &Responder {
+                ledger_dir: dir,
+                signing_key: &key,
+                now: NOW,
+                history_segments: crate::share_policy::history_segments_for(None),
+                share_standard_history: crate::share_policy::shares_standard_history_for(None),
+                share_exchange_corroboration: false,
+                keys: Keys {
+                    announced: &announced,
+                    configured: None,
+                    own_key: None,
+                },
+                replay: &replay,
+                node_id: Some(RESPONDER),
+                policy_digest: Some("policy-digest"),
+            },
+            None,
+            Some(seal),
+        )
+    }
+
+    #[test]
+    fn an_answer_to_a_principal_seals_one_disclosure_before_it_returns() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        let bytes = signed_by("node-a", &node_a_record(&ledger));
+        let sealed = std::cell::RefCell::new(Vec::new());
+        let outcome = ask_sealing(dir.path(), &bytes, &|d| {
+            sealed.borrow_mut().push(d.clone());
+            Ok(())
+        });
+        let Outcome::Answered { wire, .. } = &outcome else {
+            panic!("answered: {outcome:?}");
+        };
+        let sealed = sealed.into_inner();
+        assert_eq!(sealed.len(), 1);
+        let d = &sealed[0];
+        assert_eq!(d.request_digest, request_digest(&bytes));
+        assert_eq!(d.policy_digest.as_deref(), Some("policy-digest"));
+        assert_eq!(d.principal_node_id.as_deref(), Some("node-a"));
+        assert_eq!(
+            d.answer_digest,
+            hex::encode(sha2::Sha256::digest(serde_json::to_vec(wire).unwrap()))
+        );
+    }
+
+    #[test]
+    fn a_seal_that_fails_gives_a_refusal_and_no_answer() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        let bytes = signed_by("node-a", &node_a_record(&ledger));
+        let outcome = ask_sealing(dir.path(), &bytes, &|_| Err("disk full".into()));
+        assert_eq!(refused(&outcome), Some(Reason::CapacityExceeded));
+        assert!(!matches!(outcome, Outcome::Answered { .. }));
+    }
+
+    #[test]
+    fn an_answer_to_a_stranger_seals_nothing() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        let stranger = SigningKey::from_bytes(&[0x77; 32]);
+        for request in stranger_safe_requests() {
+            for bytes in [
+                serde_json::to_vec(&request).unwrap(),
+                signed_with(&stranger, &request),
+            ] {
+                let outcome = ask_sealing(dir.path(), &bytes, &|_| panic!("no disclosure owed"));
+                assert!(matches!(outcome, Outcome::Answered { .. }), "{request}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_seals_nothing_and_record_bodies_never_go_to_a_stranger() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        // A record asked by someone who is not its counterparty, and by no one.
+        let request = node_a_record(&ledger);
+        for bytes in [
+            signed_by("node-b", &request),
+            serde_json::to_vec(&request).unwrap(),
+        ] {
+            let outcome = ask_sealing(dir.path(), &bytes, &|_| panic!("no disclosure owed"));
+            assert!(
+                matches!(outcome, Outcome::Refused { .. }),
+                "a refusal, not an answer: {outcome:?}"
+            );
+        }
     }
 }

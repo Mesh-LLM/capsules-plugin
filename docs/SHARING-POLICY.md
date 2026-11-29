@@ -512,6 +512,17 @@ change with it.
   while it was off is not pushed after it is turned on. A record sealed before
   the node first sealed a policy is decided on the current policy alone. No
   record is written for a push itself.
+- **An answer that depends on who asked is sealed as a disclosure.** The sealed
+  policy and the signed commitment are the decision for what an answer gives
+  to everyone: the stranger-safe answers, and Standard History when the
+  operator shares it. An answer past that goes only to a principal, a key
+  proven on the request (a claimed id counts as a stranger). Before it is
+  returned, the node seals a `disclosure` record naming the request digest, the
+  derivation, the answer's digest, the key and node asking and the policy
+  digest in force. If the record cannot be sealed, the node refuses the
+  request (`capacity_exceeded`) and sends no answer. An answer to a stranger
+  and a refusal seal nothing, and record bodies are never given to anyone who
+  is not a proven principal. The record never leaves the node.
 - **What else the commitment says.** The ask goes to `mesh:<node_id>` over
   this plugin's evidence-request channel. The node answers `checkpoints`,
   `checkpoint_range`, `history_card/1`, `history_card/2`, `exchange_corroboration/1` and

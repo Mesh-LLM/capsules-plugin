@@ -420,11 +420,22 @@ pub(crate) async fn answer_in_process(
             strangers_only,
             permit.is_err(),
             |responder, _| {
-                crate::evidence_answer::answer_and_log(
+                // An answer that depends on who asked is sealed as a
+                // disclosure, under the policy version in force, before it
+                // is returned.
+                let seal = |disclosure: &crate::evidence_answer::Disclosure| {
+                    crate::policy_seal::seal_if_changed(&capsules, &now)
+                        .map_err(|e| e.to_string())?;
+                    crate::ask_book::record_disclosure(&capsules, &now, disclosure.statement())
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                };
+                crate::evidence_answer::answer_log_and_seal(
                     &request_bytes,
                     permit.is_err(),
                     responder,
                     log_dir.as_deref(),
+                    Some(&seal),
                 )
             },
         );

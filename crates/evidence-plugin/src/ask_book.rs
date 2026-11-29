@@ -226,6 +226,25 @@ pub fn record_policy(
     Ok(emitted.capsule_id)
 }
 
+/// Seal `statement` as a `disclosure` record: what an answer disclosed to a
+/// principal. Like every record of this book it never leaves the node.
+pub fn record_disclosure(
+    capsules: &CapsuleState,
+    now: &str,
+    statement: Value,
+) -> Result<String, AskError> {
+    let entry = Entry {
+        record_type: record_types::DISCLOSURE.to_string(),
+        epistemic_type: EpistemicType::ProducerClaim,
+        links: Vec::new(),
+        statement,
+    };
+    let emitted = capsules
+        .emit_ask_record(header(&entry, now))
+        .map_err(|e| AskError::Seal(SealError(e.to_string())))?;
+    Ok(emitted.capsule_id)
+}
+
 /// The record of having asked, and when its waiting window closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
