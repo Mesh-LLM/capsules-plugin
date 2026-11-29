@@ -63,7 +63,7 @@ pub fn is_ask_record(record: &Value) -> bool {
     entry_block(record).is_some()
 }
 
-fn entry_block(record: &Value) -> Option<&Map<String, Value>> {
+pub(crate) fn entry_block(record: &Value) -> Option<&Map<String, Value>> {
     record
         .pointer("/model_attestation/compute_attestation")?
         .get(BLOCK)?
@@ -204,6 +204,26 @@ fn header(entry: &Entry, committed_at: &str) -> Map<String, Value> {
     header.insert("statement".into(), entry.statement.clone());
     header.insert("committed_at".into(), json!(committed_at));
     header
+}
+
+/// Seal `statement` as a `disclosure_policy` record: the policy version this
+/// node's commitment names from now on (`crate::policy_seal`). Like every
+/// record of this book it never leaves the node.
+pub fn record_policy(
+    capsules: &CapsuleState,
+    now: &str,
+    statement: Value,
+) -> Result<String, AskError> {
+    let entry = Entry {
+        record_type: crate::policy_seal::RECORD_TYPE.to_string(),
+        epistemic_type: EpistemicType::ProducerClaim,
+        links: Vec::new(),
+        statement,
+    };
+    let emitted = capsules
+        .emit_ask_record(header(&entry, now))
+        .map_err(|e| AskError::Seal(SealError(e.to_string())))?;
+    Ok(emitted.capsule_id)
 }
 
 /// The record of having asked, and when its waiting window closes.

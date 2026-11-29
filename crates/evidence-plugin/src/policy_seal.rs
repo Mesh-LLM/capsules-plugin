@@ -1,0 +1,147 @@
+//! The disclosure policy, sealed in the node's own chain each time a new
+//! version takes effect (evidencebook#116 design note, Q4 (b); Sherlock2's
+//! answer of 2026-11-28).
+//!
+//! **What is sealed.** One `disclosure_policy` record per version, a record
+//! of the node's ask book ([`crate::ask_book`], so it never leaves the node):
+//! `{kind: "adopted", policy_digest, policy}`, where `policy_digest` is the
+//! commitment's `lcap.policy_digest` and `policy` its `policy` member, both
+//! from [`crate::commitment::effective_policy`], the one value answers and
+//! the commitment are built from. A version is sealed when the effective
+//! policy's digest differs from the latest sealed one: at start, and before
+//! each push decision, so a change of a switch, of the answers that fit or of
+//! the node's key is sealed before anything is decided under it. The same
+//! settings after a restart seal nothing.
+//!
+//! **What it ties.** No record per push, and no push time. A half is sealed
+//! in the chain before it is pushed, and each version is sealed in the same
+//! chain, so the version that governs a push is the one sealed latest before
+//! the half it carries ([`governing`]). A push is decided against that
+//! version and the current one ([`allows_push`]): both must allow it, so a
+//! half sealed under a looser version is not pushed after the policy is
+//! tightened (a deferred bundle push or a retry cannot get around the
+//! change), and a half sealed under a tighter one is not pushed after it is
+//! loosened. A half sealed before any version was recorded is decided on the
+//! current policy alone, as before.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+
+use crate::capsule_emit::CapsuleState;
+use crate::share_policy;
+
+/// The record type of a sealed policy version (evidencebook's
+/// `RecordTypePolicy`).
+pub const RECORD_TYPE: &str = "disclosure_policy";
+
+/// One sealed policy version, as far as a push decision reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub record_id: String,
+    pub policy_digest: String,
+    /// Whether the version pushes this node's own records at completion
+    /// (`share_record_at_completion` is `counterparty`).
+    pub pushes_at_completion: bool,
+}
+
+/// Looking up the latest version and appending a new one is one step, so
+/// two callers never seal the same version twice.
+static SEALING: Mutex<()> = Mutex::new(());
+
+/// `record` as a sealed version, when it is one.
+fn version_of(record: &Value) -> Option<Version> {
+    let id = record.get("capsule_id")?.as_str()?;
+    let header = crate::ask_book::entry_block(record)?;
+    if header.get("record_type")?.as_str()? != RECORD_TYPE {
+        return None;
+    }
+    let statement = header.get("statement")?;
+    Some(Version {
+        record_id: id.to_string(),
+        policy_digest: statement.get("policy_digest")?.as_str()?.to_string(),
+        pushes_at_completion: statement
+            .pointer(&format!(
+                "/policy/{}",
+                share_policy::RECORD_AT_COMPLETION_KEY
+            ))?
+            .as_str()?
+            == "counterparty",
+    })
+}
+
+/// The latest version sealed in the chain at `ledger_dir`.
+pub fn latest(ledger_dir: &Path) -> Option<Version> {
+    crate::evidence_panes::read_capsule_records(ledger_dir)
+        .iter()
+        .filter_map(version_of)
+        .last()
+}
+
+/// The version that governs the half `capsule_id`: the latest sealed before
+/// it in the chain. `None` when none was, or the chain does not hold it.
+pub fn governing(ledger_dir: &Path, capsule_id: &str) -> Option<Version> {
+    let mut current = None;
+    for record in crate::evidence_panes::read_capsule_records(ledger_dir) {
+        if record.get("capsule_id").and_then(Value::as_str) == Some(capsule_id) {
+            return current;
+        }
+        if let Some(version) = version_of(&record) {
+            current = Some(version);
+        }
+    }
+    None
+}
+
+/// Seal the effective policy as a new version when it is not the latest
+/// sealed one. Returns the new record's id, or `None` when nothing changed.
+pub fn seal_if_changed(capsules: &CapsuleState, now: &str) -> anyhow::Result<Option<String>> {
+    seal_policy(
+        capsules,
+        now,
+        &crate::commitment::effective_policy(capsules, now, false),
+    )
+}
+
+/// [`seal_if_changed`] for the policy `policy`.
+fn seal_policy(
+    capsules: &CapsuleState,
+    now: &str,
+    policy: &crate::commitment::Policy,
+) -> anyhow::Result<Option<String>> {
+    let _one = SEALING.lock().unwrap_or_else(|e| e.into_inner());
+    let digest = policy.digest(capsules.signing_key());
+    if latest(capsules.ledger_dir()).is_some_and(|v| v.policy_digest == digest) {
+        return Ok(None);
+    }
+    let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": policy.body()});
+    let id = crate::ask_book::record_policy(capsules, now, statement)?;
+    Ok(Some(id))
+}
+
+/// Whether the push of this node's own half `capsule_id` is allowed: the
+/// current policy and the version that governed the half both push at
+/// completion. Seals a changed policy first, so the decision is made against
+/// a version in the chain; when that seal fails the push is withheld.
+pub fn allows_push(capsules: &CapsuleState, capsule_id: &str) -> bool {
+    let now = crate::producer::timestamp::utc_now_iso8601();
+    if let Err(error) = seal_if_changed(capsules, &now) {
+        tracing::warn!(%error, "the disclosure policy could not be sealed -- the push is withheld");
+        return false;
+    }
+    decide(
+        capsules.ledger_dir(),
+        capsule_id,
+        !share_policy::record_at_completion_is_off(),
+    )
+}
+
+/// The decision itself: `current_pushes` is whether the current policy pushes
+/// at completion; the half's governing version must too, when it has one.
+fn decide(ledger_dir: &Path, capsule_id: &str, current_pushes: bool) -> bool {
+    current_pushes && governing(ledger_dir, capsule_id).is_none_or(|v| v.pushes_at_completion)
+}
+
+#[cfg(test)]
+mod tests;

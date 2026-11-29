@@ -58,6 +58,7 @@ mod peer_keys;
 /// dependency bumps.
 #[allow(dead_code)]
 mod peer_root_ledger;
+mod policy_seal;
 #[allow(dead_code)]
 mod producer;
 mod provider_receipt;
@@ -944,6 +945,12 @@ async fn push_settlement_legs(
     }
     let self_id = self_id.unwrap_or_default();
     for push in pushes {
+        // A leg sealed under a looser policy version is not pushed after a
+        // tightening; it stays held for the catch-up, which decides again.
+        if !push_allowed(capsules, &push.capsule) {
+            capsules.settlement_legs().requeue(&push);
+            continue;
+        }
         let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
         match record_push_bridge::push_capsule_to_peer(
             context,
@@ -1037,6 +1044,10 @@ fn start_leg_catch_up(
         let mut run = leg_catch_up::Run::new(plan.due, leg_catch_up::MAX_PER_RUN);
         let (mut attempted, mut covered) = (0usize, 0usize);
         while let Some(leg) = run.next() {
+            if !push_allowed(&capsules, &leg.capsule) {
+                run.unreached(&leg.peer);
+                continue;
+            }
             // Only a covered push adds anything: the provider holds the leg.
             let Some(coverage) = push_coverage(Some(&checkpoints), &leg.capsule, &leg.peer).await
             else {
@@ -1072,6 +1083,16 @@ fn start_leg_catch_up(
             tracing::info!(due, attempted, covered, "terms leg catch-up done");
         }
     });
+}
+
+/// Whether this node's own sealed `capsule` may be pushed under the
+/// disclosure policy ([`policy_seal::allows_push`]): the current policy and
+/// the version sealed latest before the record both allow it.
+fn push_allowed(capsules: &CapsuleState, capsule: &Value) -> bool {
+    let Some(id) = capsule.get("capsule_id").and_then(Value::as_str) else {
+        return false;
+    };
+    policy_seal::allows_push(capsules, id)
 }
 
 /// A checkpoint covering `capsule` (this node's own record, about to be
@@ -1137,6 +1158,9 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
+    if !push_allowed(capsules, &capsule_json) {
+        return;
+    }
     let coverage = push_coverage(checkpoints, &capsule_json, peer_id).await;
     match record_push_bridge::push_capsule_to_peer(
         context,
@@ -1356,6 +1380,9 @@ async fn handle_stage_event(
         tracing::warn!(%coordinator, "stage record not pushed: this node's own peer id is unknown");
         return;
     };
+    if !push_allowed(capsules, &sealed.capsule) {
+        return;
+    }
     let coverage = push_coverage(checkpoints, &sealed.capsule, &coordinator).await;
     if let Err(error) = record_push_bridge::push_capsule_to_peer(
         context,
@@ -2034,6 +2061,13 @@ async fn main() -> anyhow::Result<()> {
     )?;
     tracing::info!(log_id = %log_id, "checkpoint log id");
     let capsules = Arc::new(CapsuleState::open(&data_dir, PLUGIN_ID)?);
+    // The policy this node starts under is a sealed version before anything
+    // is decided under it; the same settings as the last start seal nothing.
+    if let Err(error) =
+        policy_seal::seal_if_changed(&capsules, &producer::timestamp::utc_now_iso8601())
+    {
+        tracing::warn!(%error, "the disclosure policy was NOT sealed at start; pushes stay withheld until it is");
+    }
     // A deal with a baseline and no close is closed `open`: its legs were
     // held in memory, which this restart lost.
     capsules

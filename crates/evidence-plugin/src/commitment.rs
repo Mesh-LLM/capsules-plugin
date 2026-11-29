@@ -340,6 +340,30 @@ impl Signed {
     }
 }
 
+/// The policy this node answers under now: its switches, with the answers
+/// that no longer fit and the Service History key as measured
+/// ([`answers_fit`]). A request declined for being busy is answered before
+/// the ledger is read, so it takes the last measurement instead of making
+/// one. The commitment's `lcap.policy_digest`, every answer and the sealed
+/// policy versions ([`crate::policy_seal`]) all come from this one value.
+pub fn effective_policy(
+    capsules: &crate::capsule_emit::CapsuleState,
+    now: &str,
+    busy: bool,
+) -> Policy {
+    let mut policy = Policy::current();
+    let fit = if busy {
+        last_measured(capsules.ledger_dir())
+    } else {
+        answers_fit(capsules.ledger_dir(), capsules.signing_key(), now)
+    };
+    policy.history_card_1 = fit.history_card_1;
+    policy.checkpoints = fit.checkpoints;
+    policy.service_history =
+        crate::service_history::key_serves(capsules.ledger_dir(), capsules.signing_key());
+    policy
+}
+
 /// Run `f` with this node's responder as configured now, and the policy its
 /// switches come from: an answer, a refusal and a commitment built in `f`
 /// are all under that one policy.
@@ -365,18 +389,7 @@ pub fn with_responder_for<T>(
     busy: bool,
     f: impl FnOnce(&Responder<'_>, &Policy) -> T,
 ) -> T {
-    let mut policy = Policy::current();
-    // A request declined for being busy is answered before the ledger is
-    // read, so it takes the last measurement instead of making one.
-    let fit = if busy {
-        last_measured(capsules.ledger_dir())
-    } else {
-        answers_fit(capsules.ledger_dir(), capsules.signing_key(), now)
-    };
-    policy.history_card_1 = fit.history_card_1;
-    policy.checkpoints = fit.checkpoints;
-    policy.service_history =
-        crate::service_history::key_serves(capsules.ledger_dir(), capsules.signing_key());
+    let policy = effective_policy(capsules, now, busy);
     let digest = policy.digest(capsules.signing_key());
     let announced = if strangers_only {
         Default::default()
