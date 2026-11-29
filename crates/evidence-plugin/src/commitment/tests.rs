@@ -1288,3 +1288,33 @@ fn a_fit_that_was_true_and_turns_false_logs_one_more_line() {
     assert!(grown.contains("history_card/1: declined"), "{grown}");
     assert!(!grown.contains(r#""history_card/1""#), "{grown}");
 }
+
+/// A caller's `now` may carry fractional seconds (capsule-emit's
+/// `utc_now_iso8601` does); the answers it probes carry `issued_at`, which
+/// is whole seconds, so the measurement must not depend on the format
+/// (issue 445: a millisecond `now` read as "does not fit" and latched).
+#[test]
+fn answers_fit_is_the_same_for_a_whole_second_and_a_millisecond_now() {
+    let whole = NOW.to_string();
+    let millis = format!("{}.123Z", NOW.trim_end_matches('Z'));
+    for now in [&whole, &millis] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 5);
+        assert_eq!(answers_fit(dir.path(), &key(), now), Fit::ALL, "now={now}");
+    }
+}
+
+/// A `now` the node cannot sign under is a fault of its own, not a size:
+/// nothing is measured, nothing is cached, and the next valid `now` measures.
+#[test]
+fn answers_fit_does_not_latch_on_a_now_it_cannot_sign_under() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 5);
+    assert_eq!(answers_fit(dir.path(), &key(), "not a time"), Fit::ALL);
+    assert_eq!(answers_fit(dir.path(), &key(), NOW), Fit::ALL);
+    // Over the cap the real measurement still says so, after the bad call.
+    let over = tempfile::tempdir().unwrap();
+    crate::evidence_request_parity::long_ledger_dir(over.path(), &key(), 500);
+    assert_eq!(answers_fit(over.path(), &key(), "not a time"), Fit::ALL);
+    assert!(!answers_fit(over.path(), &key(), NOW).history_card_1);
+}

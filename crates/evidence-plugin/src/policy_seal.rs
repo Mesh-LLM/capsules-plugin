@@ -104,6 +104,14 @@ pub fn governing(capsules: &CapsuleState, capsule_id: &str) -> Governing {
 /// Seal the effective policy as a new version when it is not the latest
 /// sealed one. Returns the new record's id, or `None` when nothing changed.
 pub fn seal_if_changed(capsules: &CapsuleState, now: &str) -> anyhow::Result<Option<String>> {
+    // The policy is measured by signing answers under `now`, whatever format
+    // the caller's clock has ([`crate::commitment::answers_fit`] takes it to
+    // whole seconds); a `now` that is no UTC time measures nothing, and a
+    // version sealed from that would name what was never measured.
+    anyhow::ensure!(
+        crate::commitment::whole_second(now).is_some(),
+        "the disclosure policy could not be measured: `now` ({now}) is not a UTC time"
+    );
     // The writer's turn before the policy is sampled, so a version sampled
     // here is sealed before any other caller seals a later one.
     let _turn = capsules.hold_appends();
