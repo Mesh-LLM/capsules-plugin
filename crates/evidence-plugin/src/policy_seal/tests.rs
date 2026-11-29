@@ -179,3 +179,24 @@ fn a_policy_seal_and_a_prelude_under_the_writers_turn_never_deadlock() {
     a.join().unwrap();
     b.join().unwrap();
 }
+
+/// Sealing a version logs its record id, digest and `stranger_safe`, once;
+/// the same settings seal and log nothing more (#442).
+#[test]
+fn a_sealed_version_is_logged_once() {
+    let (capsules, _dir) = state();
+    let p = policy("counterparty");
+    let out = crate::commitment::tests::logged(|| {
+        let id = seal_policy(&capsules, T, &p).unwrap().expect("sealed");
+        assert!(seal_policy(&capsules, T, &p).unwrap().is_none());
+        let _ = id;
+    });
+    assert_eq!(
+        out.matches("a disclosure policy version was sealed")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert!(out.contains("stranger_safe"), "{out}");
+    assert!(out.contains("policy_digest"), "{out}");
+}
