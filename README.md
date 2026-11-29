@@ -36,10 +36,13 @@ it keeps its key and records: see "Upgrading from capsule-emit-mesh" in
 Needs a mesh-llm node (0.77 or newer; 0.78 or newer for exchanges confirmed by
 both sides), on macOS arm64, Linux x86_64/arm64 (glibc 2.35 or newer) or
 Windows x86_64. On macOS or Linux, from the directory you want the download in
-(`VERSION` is the latest release, without the leading `v`):
+(`VERSION` is the release GitHub marks Latest, without the leading `v`, resolved
+here from the redirect of the Latest URL):
 
 ```bash
-VERSION=0.1.25
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+  https://github.com/Mesh-LLM/capsules-plugin/releases/latest | sed 's|.*/v||')
+test -n "$VERSION" || { echo "could not find the latest release" >&2; exit 1; }
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)  TARGET=aarch64-apple-darwin ;;
   Linux-x86_64)  TARGET=x86_64-unknown-linux-gnu ;;

@@ -203,7 +203,7 @@ Details in [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/
   the peer as this plugin's request, which the host refuses unless you set `allow_peer_blocks =
   true` for this plugin. The plugin no longer calls the console's own route.
 - **Several witnesses.** **Witnesses** in the console is a list: each witness's URL and, if you have
-  it, its public key. With none set, the plugin offers checkpoints to Action State's hosted witness, whose key ships with it (run by Action State, so not independent of us; it sees checkpoint hashes, sizes and times, never content); enter `off` to contact no witness. The
+  it, its public key. With none set, the plugin offers checkpoints to Action State's hosted witness, whose key ships with it (run by Action State; it sees checkpoint hashes, sizes and times, never content); enter `off` to contact no witness. The
   Evidence page shows what each witness holds, and counts a witness only once its receipt checks
   against the witness's key. A key you don't give is fetched from the witness once and kept, and
   the page says so. Every witness is contacted at exactly the URL you give, and no redirect is
