@@ -26,7 +26,6 @@
 //! current policy alone, as before.
 
 use std::path::Path;
-use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
@@ -46,10 +45,6 @@ pub struct Version {
     /// (`share_record_at_completion` is `counterparty`).
     pub pushes_at_completion: bool,
 }
-
-/// Looking up the latest version and appending a new one is one step, so
-/// two callers never seal the same version twice.
-static SEALING: Mutex<()> = Mutex::new(());
 
 /// `record` as a sealed version, when it is one.
 pub(crate) fn version_of(record: &Value) -> Option<Version> {
@@ -77,22 +72,35 @@ pub fn latest(ledger_dir: &Path) -> Option<Version> {
     crate::evidence_panes::read_capsule_records(ledger_dir)
         .iter()
         .filter_map(version_of)
-        .last()
+        .next_back()
+}
+
+/// What governs a half's push.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Governing {
+    /// The half was sealed before the node sealed any policy version, so
+    /// no version names it: the current policy alone decides.
+    Unversioned,
+    /// The version sealed latest before the half.
+    Version(Version),
+    /// The chain does not hold the half, or could not be read: nothing ties
+    /// a push to a version, so none is allowed.
+    NotInChain,
 }
 
 /// The version that governs the half `capsule_id`: the latest sealed before
-/// it in the chain. `None` when none was, or the chain does not hold it.
-pub fn governing(ledger_dir: &Path, capsule_id: &str) -> Option<Version> {
+/// it in the chain.
+pub fn governing(ledger_dir: &Path, capsule_id: &str) -> Governing {
     let mut current = None;
     for record in crate::evidence_panes::read_capsule_records(ledger_dir) {
         if record.get("capsule_id").and_then(Value::as_str) == Some(capsule_id) {
-            return current;
+            return current.map_or(Governing::Unversioned, Governing::Version);
         }
         if let Some(version) = version_of(&record) {
             current = Some(version);
         }
     }
-    None
+    Governing::NotInChain
 }
 
 /// Seal the effective policy as a new version when it is not the latest
@@ -111,7 +119,10 @@ fn seal_policy(
     now: &str,
     policy: &crate::commitment::Policy,
 ) -> anyhow::Result<Option<String>> {
-    let _one = SEALING.lock().unwrap_or_else(|e| e.into_inner());
+    // The writer's turn first: it is the lock the checkpoint cadence takes
+    // before it asks for a prelude, and it makes the lookup and the append
+    // one step, so two callers never seal the same version twice.
+    let _turn = capsules.hold_appends();
     let digest = policy.digest(capsules.signing_key());
     if latest(capsules.ledger_dir()).is_some_and(|v| v.policy_digest == digest) {
         return Ok(None);
@@ -124,7 +135,8 @@ fn seal_policy(
 /// Whether the push of this node's own half `capsule_id` is allowed: the
 /// current policy and the version that governed the half both push at
 /// completion. Seals a changed policy first, so the decision is made against
-/// a version in the chain; when that seal fails the push is withheld.
+/// a version in the chain; when that seal fails, or the half cannot be found
+/// in the chain, the push is withheld.
 pub fn allows_push(capsules: &CapsuleState, capsule_id: &str) -> bool {
     let now = crate::producer::timestamp::utc_now_iso8601();
     if let Err(error) = seal_if_changed(capsules, &now) {
@@ -141,7 +153,12 @@ pub fn allows_push(capsules: &CapsuleState, capsule_id: &str) -> bool {
 /// The decision itself: `current_pushes` is whether the current policy pushes
 /// at completion; the half's governing version must too, when it has one.
 fn decide(ledger_dir: &Path, capsule_id: &str, current_pushes: bool) -> bool {
-    current_pushes && governing(ledger_dir, capsule_id).is_none_or(|v| v.pushes_at_completion)
+    current_pushes
+        && match governing(ledger_dir, capsule_id) {
+            Governing::Unversioned => true,
+            Governing::Version(v) => v.pushes_at_completion,
+            Governing::NotInChain => false,
+        }
 }
 
 #[cfg(test)]

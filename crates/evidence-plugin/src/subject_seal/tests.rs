@@ -115,7 +115,7 @@ fn a_restart_finds_the_root_the_ledger_holds_and_seals_no_second() {
     let (capsules, dir) = state();
     let first = exchange(&capsules, Some("nonce-1"));
     drop(capsules);
-    forget(dir.path());
+    forget(&dir.path().join("ledger"));
     let reopened = CapsuleState::open(dir.path(), "node-under-test").expect("reopen");
     let again = exchange(&reopened, Some("nonce-1"));
     assert_eq!(roots(&reopened).len(), 1);
@@ -233,4 +233,41 @@ fn the_prelude_seals_the_policy_once_then_the_root_and_nothing_twice() {
     // No nonce: the policy only, and it is already sealed.
     capsules.seal_exchange_prelude(None).unwrap();
     assert_eq!(records(&capsules).len(), 2);
+}
+
+#[test]
+fn a_root_sealed_before_an_interruption_is_reused_by_the_first_member_after_restart() {
+    let (capsules, dir) = state();
+    // The root is on the chain; the process stops before its first member.
+    capsules.ensure_subject_root(Some("nonce-1")).unwrap();
+    let root = roots(&capsules).remove(0).0;
+    drop(capsules);
+    forget(&dir.path().join("ledger"));
+    let reopened = CapsuleState::open(dir.path(), "node-under-test").expect("reopen");
+    let half = exchange(&reopened, Some("nonce-1"));
+    assert_eq!(roots(&reopened).len(), 1, "no second root");
+    assert_eq!(cited(&half), vec![root]);
+}
+
+#[test]
+fn a_root_reaches_the_counterparty_of_its_first_member_and_no_one_else() {
+    let (capsules, _dir) = state();
+    // Two exchanges with the same peer, each with its own nonce.
+    let one = exchange(&capsules, Some("nonce-1"));
+    let two = exchange(&capsules, Some("nonce-2"));
+    let peer = crate::evidence_panes::full_counterparty_node_id(&one).expect("a counterparty");
+    let ids: Vec<String> = roots(&capsules).into_iter().map(|r| r.0).collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(
+        crate::evidence_panes::full_counterparty_node_id(&two).as_deref(),
+        Some(peer.as_str())
+    );
+    let key_id = crate::commitment::key_id(capsules.signing_key());
+    let counterparties = crate::evidence_log::with_index(capsules.ledger_dir(), &key_id, |index| {
+        ids.iter()
+            .map(|id| index.counterparty_of(id))
+            .collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(counterparties, vec![Some(peer.clone()), Some(peer)]);
 }

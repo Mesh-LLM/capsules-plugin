@@ -82,17 +82,16 @@ fn each_half_is_governed_by_the_version_sealed_latest_before_it() {
     let before = half(&capsules, "n-1");
     seal_policy(&capsules, T, &policy("off")).unwrap();
     let after = half(&capsules, "n-2");
-    assert!(
-        governing(capsules.ledger_dir(), &before)
-            .unwrap()
-            .pushes_at_completion
+    let pushes = |id: &str| match governing(capsules.ledger_dir(), id) {
+        Governing::Version(v) => v.pushes_at_completion,
+        other => panic!("{other:?}"),
+    };
+    assert!(pushes(&before));
+    assert!(!pushes(&after));
+    assert_eq!(
+        governing(capsules.ledger_dir(), "no-such-record"),
+        Governing::NotInChain
     );
-    assert!(
-        !governing(capsules.ledger_dir(), &after)
-            .unwrap()
-            .pushes_at_completion
-    );
-    assert_eq!(governing(capsules.ledger_dir(), "no-such-record"), None);
 }
 
 #[test]
@@ -121,6 +120,13 @@ fn a_half_sealed_under_a_tighter_version_is_not_pushed_after_a_loosening() {
 }
 
 #[test]
+fn a_push_of_a_record_the_chain_does_not_hold_is_withheld() {
+    let (capsules, _dir) = state();
+    seal_policy(&capsules, T, &policy("counterparty")).unwrap();
+    assert!(!decide(capsules.ledger_dir(), "no-such-record", true));
+}
+
+#[test]
 fn a_half_sealed_before_any_version_is_decided_on_the_current_policy_alone() {
     let (capsules, _dir) = state();
     let h = half(&capsules, "n-1");
@@ -135,4 +141,41 @@ fn a_sealed_version_never_leaves_the_node() {
     let records = crate::evidence_panes::read_capsule_records(capsules.ledger_dir());
     let sealed = records.iter().find(|r| version_of(r).is_some()).unwrap();
     assert!(crate::evidence_log::never_leaves(sealed));
+}
+
+/// The checkpoint cadence holds the writer's turn when it asks for a
+/// prelude, and a push check seals a policy: neither waits on the other
+/// (a lock-order inversion here would hang this test).
+#[test]
+fn a_policy_seal_and_a_prelude_under_the_writers_turn_never_deadlock() {
+    let (capsules, _dir) = state();
+    let capsules = std::sync::Arc::new(capsules);
+    let (done, finished) = std::sync::mpsc::channel();
+    let a = {
+        let (capsules, done) = (capsules.clone(), done.clone());
+        std::thread::spawn(move || {
+            for _ in 0..40 {
+                let _turn = capsules.hold_appends();
+                capsules.seal_exchange_prelude(Some("nonce-1")).unwrap();
+            }
+            done.send("prelude").unwrap();
+        })
+    };
+    let b = {
+        let (capsules, done) = (capsules.clone(), done);
+        std::thread::spawn(move || {
+            for i in 0..40 {
+                let p = policy(if i % 2 == 0 { "off" } else { "counterparty" });
+                seal_policy(&capsules, T, &p).unwrap();
+            }
+            done.send("policy").unwrap();
+        })
+    };
+    for _ in 0..2 {
+        finished
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("no lock-order inversion");
+    }
+    a.join().unwrap();
+    b.join().unwrap();
 }

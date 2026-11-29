@@ -500,6 +500,16 @@ impl LedgerIndex {
                     .flatten()
             });
         let counterparty_key = citing_key(&record);
+        // An exchange's `subject_root` names no peer and is sealed before its
+        // first member, so it is served to the member's counterparty: the one
+        // of the first member that cites it.
+        if let (Some(peer), Some(root)) = (&counterparty, cited_subject_root(&record)) {
+            if let Some(&at) = self.by_id.get(&root) {
+                if let Some(leaf) = self.leaves.get_mut(at as usize) {
+                    leaf.counterparty.get_or_insert_with(|| peer.clone());
+                }
+            }
+        }
         self.leaves.push(Leaf {
             capsule_id,
             offset,
@@ -724,6 +734,13 @@ impl LedgerIndex {
             .into_iter()
             .filter(|&i| self.leaves.get(i as usize).is_some_and(|l| !l.failed))
             .collect()
+    }
+
+    /// The counterparty the index holds for the record `capsule_id`.
+    #[cfg(test)]
+    pub(crate) fn counterparty_of(&self, capsule_id: &str) -> Option<String> {
+        let at = *self.by_id.get(capsule_id)?;
+        self.leaves.get(at as usize)?.counterparty.clone()
     }
 
     /// Whether any of `found` may leave this node ([`LedgerIndex::leaving`]).
@@ -1032,6 +1049,20 @@ fn collect_correlations(value: &Value, out: &mut Vec<String>) {
         Value::Array(items) => items.iter().for_each(|v| collect_correlations(v, out)),
         _ => {}
     }
+}
+
+/// The `subject_root` a record cites as its subject's root: it carries a
+/// `subject_id` and a `cites` link ([`crate::producer::capsule::SubjectMember`]).
+fn cited_subject_root(record: &Value) -> Option<String> {
+    record.get("subject_id")?;
+    record
+        .get("links")?
+        .as_array()?
+        .iter()
+        .find(|l| l.get("type").and_then(Value::as_str) == Some("cites"))?
+        .get("target")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// The SHA-256 (lowercase hex) of the client nonce a record binds, over the

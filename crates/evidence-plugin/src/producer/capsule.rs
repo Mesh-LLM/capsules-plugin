@@ -616,7 +616,7 @@ pub fn seal_with_subject(
     if let Some(subject) = subject {
         subject.add_to(&mut body);
     }
-    Ok(finish_seal(body)?)
+    finish_seal(body)
 }
 
 /// The membership of an exchange record in its subject (evidencebook#116,

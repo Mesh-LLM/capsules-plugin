@@ -953,11 +953,14 @@ async fn push_settlement_legs(
     for push in pushes {
         // A leg sealed under a looser policy version is not pushed after a
         // tightening; it stays held for the catch-up, which decides again.
+        let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
+        // Decided after the coverage wait, just before the bytes go out, so a
+        // switch changed meanwhile holds this leg back; it stays held for
+        // the catch-up, which decides again.
         if !push_allowed(capsules, &push.capsule) {
             capsules.settlement_legs().requeue(&push);
             continue;
         }
-        let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
         match record_push_bridge::push_capsule_to_peer(
             context,
             &push.peer,
@@ -1050,15 +1053,16 @@ fn start_leg_catch_up(
         let mut run = leg_catch_up::Run::new(plan.due, leg_catch_up::MAX_PER_RUN);
         let (mut attempted, mut covered) = (0usize, 0usize);
         while let Some(leg) = run.next() {
-            if !push_allowed(&capsules, &leg.capsule) {
-                run.unreached(&leg.peer);
-                continue;
-            }
             // Only a covered push adds anything: the provider holds the leg.
             let Some(coverage) = push_coverage(Some(&checkpoints), &leg.capsule, &leg.peer).await
             else {
                 continue;
             };
+            // Decided after the coverage wait, just before the bytes go out.
+            if !push_allowed(&capsules, &leg.capsule) {
+                run.unreached(&leg.peer);
+                continue;
+            }
             attempted += 1;
             let pushed = record_push_bridge::push_capsule_to_peer(
                 &mut context,
@@ -1164,10 +1168,11 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
+    let coverage = push_coverage(checkpoints, &capsule_json, peer_id).await;
+    // Decided after the coverage wait, just before the bytes go out.
     if !push_allowed(capsules, &capsule_json) {
         return;
     }
-    let coverage = push_coverage(checkpoints, &capsule_json, peer_id).await;
     match record_push_bridge::push_capsule_to_peer(
         context,
         peer_id,
@@ -1386,10 +1391,11 @@ async fn handle_stage_event(
         tracing::warn!(%coordinator, "stage record not pushed: this node's own peer id is unknown");
         return;
     };
+    let coverage = push_coverage(checkpoints, &sealed.capsule, &coordinator).await;
+    // Decided after the coverage wait, just before the bytes go out.
     if !push_allowed(capsules, &sealed.capsule) {
         return;
     }
-    let coverage = push_coverage(checkpoints, &sealed.capsule, &coordinator).await;
     if let Err(error) = record_push_bridge::push_capsule_to_peer(
         context,
         &coordinator,

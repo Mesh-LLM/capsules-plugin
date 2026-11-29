@@ -458,11 +458,9 @@ impl CheckpointHandle {
         // The policy version and the exchange's subject root go on first
         // when the ledger holds none, so they are not among the `records` the
         // padding counts for the half: they land before the padding, and the
-        // half is still the last record. A failure here fails the seal below
-        // the same way (or, for the policy, withholds the half's push).
-        if let Err(error) = capsules.seal_exchange_prelude(nonce) {
-            tracing::warn!(%error, "the policy version or subject root was not sealed ahead of the half");
-        }
+        // half is still the last record. A prelude that fails seals no half: a
+        // ledger that cannot take it could not take the half either.
+        capsules.seal_exchange_prelude(nonce)?;
         // Padding that fails never keeps the half from being sealed: the cut
         // then pads after it instead.
         if let Err(error) = capsules.pad_ahead_of(records, self.pad_bucket) {
@@ -498,9 +496,7 @@ pub fn seal_half(
     match checkpoints {
         Some(handle) => Ok(handle.seal_and_cover(capsules, records, nonce, seal)?.0),
         None => {
-            if let Err(error) = capsules.seal_exchange_prelude(nonce) {
-                tracing::warn!(%error, "the policy version or subject root was not sealed ahead of the half");
-            }
+            capsules.seal_exchange_prelude(nonce)?;
             seal(capsules)
         }
     }

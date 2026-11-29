@@ -1309,6 +1309,9 @@ impl CapsuleState {
         &self,
         block: &crate::producer::stage::StageBlock,
     ) -> anyhow::Result<EmittedCapsule> {
+        // A stage record is pushed to the coordinator: the policy in force
+        // is sealed before it, so the version that governs its push is its own.
+        self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         self.append_stage_record(&mut ledger, block, None)
     }
@@ -2313,10 +2316,20 @@ impl CapsuleState {
             return Ok(None);
         };
         let dir = self.ledger_dir.as_path();
-        let known = ledger
-            .has_index_key(&crate::producer::index::subject_root_key(&subject_id))
-            .then(|| crate::subject_seal::find_root(dir, &subject_id))
-            .flatten();
+        // The index says a root exists: find it, and when it cannot be found
+        // (the chain would not read), seal nothing rather than a second one.
+        let known = if ledger.has_index_key(&crate::producer::index::subject_root_key(&subject_id))
+        {
+            Some(
+                crate::subject_seal::find_root(dir, &subject_id).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "the ledger holds a subject root for {subject_id} that could not be read"
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
         let root = match known {
             Some(root) => root,
             None => {
@@ -2420,6 +2433,8 @@ impl CapsuleState {
             crate::producer::index::settlement_leg_subject(&member).ok_or_else(|| {
                 anyhow::anyhow!("settlement leg has no payment hash or delivery subject")
             })?;
+        // A leg is pushed: the policy in force is sealed before it.
+        self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         if ledger.has_index_key(&crate::producer::index::settlement_leg_key(&leg, &subject)) {
             return Ok(None);
