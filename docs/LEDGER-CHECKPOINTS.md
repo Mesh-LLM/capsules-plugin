@@ -152,7 +152,7 @@ rule for them, from the design note
 - **Retention.** Every held item is kept for the life of the node history that received it.
   Nothing in `received-*.jsonl`, `checkpoint-equivocations.jsonl` or `ask-replies/` is deleted
   or rewritten by the plugin; the writers only append. This is what keeps a checkpoint over a
-  held file checkable: the file stays a growing sequence of the same leaves. A new history moves
+  checkpointed held file checkable: the file stays a growing sequence of the same leaves. A new history moves
   the whole `ledger/` directory to `archive/<n>/`, where the held items are kept on disk but not
   served, under their old log ids.
 - **Mapping.** Each held file and the digest the node's citing record commits:
@@ -166,7 +166,7 @@ rule for them, from the design note
 | `ask-replies/<sha256>` | a reply to this node's own ask | the SHA-256 of its bytes, sealed as `response_digest` | `evidence_response` |
 | `received-split-stage-records.jsonl` | a split's stage record | its `capsule_id`, named by the main record's coordinator receipt | none of its own |
 | `received-deal-halves.jsonl` | a Goose half's checkpoint statement | none; each step is a received record | none of its own |
-| `checkpoint-equivocations.jsonl` | the two contradicting checkpoints of one sender | none | none yet |
+| `checkpoint-equivocations.jsonl` | the two contradicting checkpoints of one sender | none | none |
 
 `received-capsules.jsonl`, `received-provenance.jsonl`, `received-inclusion.jsonl` and
 `received-adjudications.jsonl` are checkpointed (table above). `received-split-stage-records.jsonl`,
