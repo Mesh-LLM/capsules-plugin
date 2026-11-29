@@ -423,7 +423,9 @@ async fn a_node_with_no_checkpoint_says_so_over_the_channel() {
             Some((COMMITMENT_CHANNEL, relay.to_str().unwrap())),
         )
         .await;
-    let error = fetched["error"].as_str().expect("an error frame");
+    let error = fetched["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an error frame: {fetched}"));
     assert!(error.contains("no checkpoint"), "{error}");
     a.shutdown_process().await;
     b.shutdown_process().await;

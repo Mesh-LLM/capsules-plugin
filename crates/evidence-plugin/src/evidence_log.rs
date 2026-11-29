@@ -200,12 +200,15 @@ fn is_deal_capsule(record: &Value) -> bool {
 }
 
 /// Whether `record` never leaves this node, whoever asks: a local routing
-/// choice, a record of the node's asks, a deal's report or an owner-maintenance
+/// choice, a record of the node's asks (but not an exchange's `subject_root`,
+/// which holds the digest of the client nonce the node already serves, and
+/// must not make an interval of served halves unanswerable), a deal's report or an owner-maintenance
 /// record. Every path that serves a ledger record to another node checks this
 /// one predicate (the index's [`Leaf::never_leaves`] is it).
 pub(crate) fn never_leaves(record: &Value) -> bool {
     crate::evidence_panes::is_local_routing_choice(record)
-        || crate::ask_book::is_ask_record(record)
+        || (crate::ask_book::is_ask_record(record)
+            && crate::subject_seal::root_subject_id(record).is_none())
         || is_deal_report(record)
         || crate::deal_receipt::composition::is_composition(record)
         || record
@@ -366,6 +369,9 @@ pub struct LedgerIndex {
     citations: HashMap<String, Vec<u64>>,
     /// Why indexing stopped, if it did: nothing after this line is a leaf.
     capsules_stopped: Option<String>,
+    /// The sealed disclosure policy versions ([`crate::policy_seal`]), by the
+    /// leaf each is, oldest first.
+    policy_versions: Vec<(u64, crate::policy_seal::Version)>,
     /// The valid checkpoint chain, oldest first.
     pub chain: Vec<ChainCheckpoint>,
     /// Why the chain ended, if it did.
@@ -389,6 +395,7 @@ impl LedgerIndex {
             client_nonces: HashMap::new(),
             citations: HashMap::new(),
             capsules_stopped: None,
+            policy_versions: Vec::new(),
             chain: Vec::new(),
             chain_stopped: None,
         }
@@ -489,6 +496,9 @@ impl LedgerIndex {
             for half in counterparty_half_citations(&record) {
                 self.citations.entry(half).or_default().push(index);
             }
+            if let Some(version) = crate::policy_seal::version_of(&record) {
+                self.policy_versions.push((index, version));
+            }
         }
         let counterparty =
             crate::evidence_panes::full_counterparty_node_id(&record).or_else(|| {
@@ -497,6 +507,16 @@ impl LedgerIndex {
                     .flatten()
             });
         let counterparty_key = citing_key(&record);
+        // An exchange's `subject_root` names no peer and is sealed before its
+        // first member, so it is served to the member's counterparty: the one
+        // of the first member that cites it.
+        if let (Some(peer), Some(root)) = (&counterparty, cited_subject_root(&record)) {
+            if let Some(&at) = self.by_id.get(&root) {
+                if let Some(leaf) = self.leaves.get_mut(at as usize) {
+                    leaf.counterparty.get_or_insert_with(|| peer.clone());
+                }
+            }
+        }
         self.leaves.push(Leaf {
             capsule_id,
             offset,
@@ -721,6 +741,35 @@ impl LedgerIndex {
             .into_iter()
             .filter(|&i| self.leaves.get(i as usize).is_some_and(|l| !l.failed))
             .collect()
+    }
+
+    /// The latest sealed policy version, or why the index cannot say: it
+    /// stopped at a line it could not fold, so a later version may exist.
+    pub(crate) fn latest_policy(&self) -> Result<Option<&crate::policy_seal::Version>, String> {
+        match &self.capsules_stopped {
+            Some(why) => Err(format!("the evidence index stopped: {why}")),
+            None => Ok(self.policy_versions.last().map(|(_, v)| v)),
+        }
+    }
+
+    /// What governs the push of the record `capsule_id`: the latest policy
+    /// version sealed before its leaf.
+    pub(crate) fn governing_policy(&self, capsule_id: &str) -> crate::policy_seal::Governing {
+        use crate::policy_seal::Governing;
+        let Some(&at) = self.by_id.get(capsule_id) else {
+            return Governing::NotInChain;
+        };
+        match self.policy_versions.partition_point(|(i, _)| *i < at) {
+            0 => Governing::Unversioned,
+            n => Governing::Version(self.policy_versions[n - 1].1.clone()),
+        }
+    }
+
+    /// The counterparty the index holds for the record `capsule_id`.
+    #[cfg(test)]
+    pub(crate) fn counterparty_of(&self, capsule_id: &str) -> Option<String> {
+        let at = *self.by_id.get(capsule_id)?;
+        self.leaves.get(at as usize)?.counterparty.clone()
     }
 
     /// Whether any of `found` may leave this node ([`LedgerIndex::leaving`]).
@@ -1031,6 +1080,20 @@ fn collect_correlations(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The `subject_root` a record cites as its subject's root: it carries a
+/// `subject_id` and a `cites` link ([`crate::producer::capsule::SubjectMember`]).
+fn cited_subject_root(record: &Value) -> Option<String> {
+    record.get("subject_id")?;
+    record
+        .get("links")?
+        .as_array()?
+        .iter()
+        .find(|l| l.get("type").and_then(Value::as_str) == Some("cites"))?
+        .get("target")?
+        .as_str()
+        .map(str::to_string)
+}
+
 /// The SHA-256 (lowercase hex) of the client nonce a record binds, over the
 /// nonce's UTF-8 octets: `x-mesh-poc-v1.client_nonce` and nothing else. `None`
 /// when the record binds none, binds the host-served placeholder (which every
@@ -1040,12 +1103,15 @@ pub fn client_nonce_digest(record: &Value) -> Option<String> {
     record
         .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/client_nonce")
         .and_then(Value::as_str)
-        .filter(|nonce| {
-            !nonce.is_empty()
-                && nonce.len() <= MAX_CORRELATION_ID_LEN
-                && *nonce != HOST_SERVED_NO_NONCE
-        })
-        .map(|nonce| hex::encode(Sha256::digest(nonce.as_bytes())))
+        .and_then(nonce_digest)
+}
+
+/// The SHA-256 (lowercase hex) of `nonce`, the exchange id a subject is
+/// keyed by; `None` for an empty nonce, the host-served placeholder or one
+/// out of the indexed bounds, which name no exchange.
+pub fn nonce_digest(nonce: &str) -> Option<String> {
+    (!nonce.is_empty() && nonce.len() <= MAX_CORRELATION_ID_LEN && nonce != HOST_SERVED_NO_NONCE)
+        .then(|| hex::encode(Sha256::digest(nonce.as_bytes())))
 }
 
 /// The exchange halves a record cites as its counterparty's half

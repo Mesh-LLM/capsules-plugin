@@ -911,6 +911,43 @@ impl Legs {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    /// A leg is pushed, so the policy in force is sealed just before it: an
+    /// earlier "off" version does not govern it.
+    #[test]
+    fn a_settlement_leg_is_governed_by_the_policy_sealed_just_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let off = crate::commitment::Policy::from_settings(|k| {
+            (k == crate::share_policy::ENV_RECORD_AT_COMPLETION).then(|| "off".to_string())
+        });
+        let earlier = crate::policy_seal::seal_policy(&capsules, "2026-11-28T12:00:00Z", &off)
+            .unwrap()
+            .expect("sealed");
+        let member = built(
+            "payee_observed",
+            "payee",
+            vec![
+                ("terms_ref", json!("b".repeat(64))),
+                ("received", msat(1000)),
+                ("receive_fee", msat(1)),
+                ("payment_ref", ln(&"a".repeat(64))),
+                ("status", json!("settled")),
+                ("observed_at", json!(now())),
+            ],
+        );
+        let leg = seal(&capsules, "test", member).expect("a sealed leg");
+        match crate::policy_seal::governing(&capsules, &leg.capsule_id) {
+            crate::policy_seal::Governing::Version(v) => {
+                assert!(
+                    v.pushes_at_completion,
+                    "the current policy, not the stale one"
+                );
+                assert_ne!(v.record_id, earlier);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     use super::*;
     use crate::settlement_channel::{host_shaped_event, parse_and_check};
     use serde_json::Value;

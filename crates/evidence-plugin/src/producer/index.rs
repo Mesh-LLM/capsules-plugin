@@ -48,9 +48,19 @@ pub fn settlement_leg_subject(member: &Value) -> Option<(String, String)> {
     Some((leg, subject))
 }
 
+/// The index key of the `subject_root` of the exchange whose client nonce
+/// hashes to `subject_id`: derived from the records on open, so a root found
+/// after an interruption is reused and never sealed twice.
+pub fn subject_root_key(subject_id: &str) -> String {
+    format!("subject-root:{subject_id}")
+}
+
 /// Every index key `capsule` contributes.
 pub fn record_index_keys(capsule: &Value) -> Vec<String> {
     let mut keys = counterparty_citation_keys(capsule);
+    if let Some(id) = crate::subject_seal::root_subject_id(capsule) {
+        keys.push(subject_root_key(&id));
+    }
     if let Some((leg, subject)) = capsule.get("settlement").and_then(settlement_leg_subject) {
         keys.push(settlement_leg_key(&leg, &subject));
     }

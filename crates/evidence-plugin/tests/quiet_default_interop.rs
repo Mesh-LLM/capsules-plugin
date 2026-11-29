@@ -64,6 +64,9 @@ struct Host {
     data_dir: std::path::PathBuf,
     /// Everything peer-bound the plugin has sent so far.
     sent: Vec<String>,
+    /// The last mesh stream the plugin asked the host to open, with the
+    /// envelope's request id, so a test can answer it later.
+    open: Option<(u64, proto::OpenMeshStreamRequest)>,
 }
 
 impl Host {
@@ -103,6 +106,7 @@ impl Host {
             next: 1,
             data_dir,
             sent: Vec::new(),
+            open: None,
         };
         host.send(Payload::InitializeRequest(proto::InitializeRequest {
             host_protocol_version: PROTOCOL_VERSION,
@@ -143,6 +147,34 @@ impl Host {
         self.writer.write_all(&body).await.unwrap();
     }
 
+    /// Answer the mesh stream the plugin last asked for: accepted, at the
+    /// Unix socket `endpoint`.
+    async fn accept_open_stream(&mut self, endpoint: &std::path::Path) {
+        let (request_id, request) = self.open.take().expect("the plugin asked for a stream");
+        let body = proto::Envelope {
+            protocol_version: PROTOCOL_VERSION,
+            plugin_id: "capsules".into(),
+            request_id,
+            payload: Some(Payload::OpenMeshStreamResponse(
+                proto::OpenMeshStreamResponse {
+                    stream_id: request.stream_id,
+                    accepted: true,
+                    transport_kind: proto::StreamTransportKind::StreamUnixSocket as i32,
+                    endpoint: Some(endpoint.to_str().unwrap().to_string()),
+                    token: None,
+                    expires_at_unix_ms: None,
+                    message: None,
+                },
+            )),
+        }
+        .encode_to_vec();
+        self.writer
+            .write_all(&(body.len() as u32).to_le_bytes())
+            .await
+            .unwrap();
+        self.writer.write_all(&body).await.unwrap();
+    }
+
     /// The plugin's next envelope, if one arrives within `wait`. Waiting on
     /// the channel is safe to cut short; the socket itself is read only by
     /// [`read_frames`], which is never cut short.
@@ -165,7 +197,8 @@ impl Host {
             };
             match envelope.payload {
                 Some(Payload::OpenMeshStreamRequest(r)) => {
-                    self.sent.push(format!("open_mesh_stream {r:?}"))
+                    self.sent.push(format!("open_mesh_stream {r:?}"));
+                    self.open = Some((envelope.request_id, r));
                 }
                 Some(Payload::ChannelMessage(m)) => {
                     self.sent.push(format!("channel_message {}", m.channel))
@@ -281,6 +314,53 @@ async fn a_default_node_is_quiet_idle_and_pushes_a_completed_exchange_to_the_cou
     assert!(
         other.is_empty(),
         "only the push to the counterparty may leave this node: {other:?}"
+    );
+    host.stop().await;
+}
+
+/// A push decided to go is decided again once its connection is up: with the
+/// host slow to open the stream, turning sharing off in the meantime means no
+/// byte of the record is written. The stream is held open until the policy
+/// file says "off", then answered; the peer end must see the plugin close it
+/// with nothing written.
+#[tokio::test]
+async fn a_push_waiting_for_its_connection_writes_nothing_once_sharing_is_turned_off() {
+    let dir = std::env::temp_dir().join(format!("capsules-quiet-config-{}", nonce()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.toml");
+    std::fs::write(&config, "version = 1\n").unwrap();
+    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().unwrap())]).await;
+    host.completed_exchange().await;
+    // The push is on: the plugin asks the host for a stream to the
+    // counterparty, which the host holds.
+    host.watch(SETTLE, |host| host.open.is_some()).await;
+    assert!(
+        host.open.is_some(),
+        "no push began within {SETTLE:?}: {:?}",
+        host.sent
+    );
+    // Sharing is turned off while it waits.
+    std::fs::write(
+        &config,
+        "version = 1\n\n[[plugin]]\nname = \"capsules\"\n\n[plugin.settings]\nshare_record_at_completion = \"off\"\n",
+    )
+    .unwrap();
+    let peer = dir.join("peer.sock");
+    let listener = UnixListener::bind(&peer).unwrap();
+    host.accept_open_stream(&peer).await;
+    let (mut socket, _) = timeout(STARTUP, listener.accept())
+        .await
+        .expect("the plugin connects to the stream the host opened")
+        .unwrap();
+    let mut written = Vec::new();
+    timeout(STARTUP, socket.read_to_end(&mut written))
+        .await
+        .expect("the plugin closes the stream")
+        .unwrap();
+    assert!(
+        written.is_empty(),
+        "no byte of the record may be written after sharing is turned off: {} bytes",
+        written.len()
     );
     host.stop().await;
 }

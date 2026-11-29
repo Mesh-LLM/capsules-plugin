@@ -1032,6 +1032,7 @@ impl SplitMainExtension {
 pub fn seal_split_main_record(
     input: &CapsuleInput,
     split: &SplitMainExtension,
+    subject: Option<&crate::producer::capsule::SubjectMember>,
 ) -> Result<Value, StageError> {
     if input.mesh_poc.role != "served" {
         return Err(StageError::Main(
@@ -1048,5 +1049,8 @@ pub fn seal_split_main_record(
     compute_attestation.insert(STAGE_BLOCK.into(), split.own_slice.to_value());
     compute_attestation.insert(COORDINATOR_RECEIPT_BLOCK.into(), split.receipt.to_value());
     body.insert("references".into(), split.references());
+    if let Some(subject) = subject {
+        subject.add_to(&mut body);
+    }
     Ok(finish_seal(body)?)
 }

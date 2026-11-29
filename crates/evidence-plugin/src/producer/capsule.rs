@@ -604,7 +604,43 @@ pub struct CapsuleInput {
 /// returns the full capsule dict with `capsule_id` computed over the canonical
 /// capsule form (§5.1) — standalone (no `chain` block; chaining is milestone 2).
 pub fn seal(input: &CapsuleInput) -> Result<Value, SealError> {
-    finish_seal(seal_body(input)?)
+    seal_with_subject(input, None)
+}
+
+/// [`seal`], for a record that is a member of an exchange subject.
+pub fn seal_with_subject(
+    input: &CapsuleInput,
+    subject: Option<&SubjectMember>,
+) -> Result<Value, SealError> {
+    let mut body = seal_body(input)?;
+    if let Some(subject) = subject {
+        subject.add_to(&mut body);
+    }
+    finish_seal(body)
+}
+
+/// The membership of an exchange record in its subject (evidencebook#116,
+/// design note section 4; D-28): the shared exchange id, the SHA-256 of the
+/// client nonce, as the top-level `subject_id`, and a `cites` link to the
+/// subject's `subject_root` record, in the profile's own `links` shape, so
+/// the crate's field membership (`field:/subject_id`) holds on the record
+/// unchanged. Both ride in the body `capsule_id` commits to; no sealed
+/// record is rewritten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubjectMember {
+    pub subject_id: String,
+    /// The root's record id.
+    pub root: String,
+}
+
+impl SubjectMember {
+    pub(crate) fn add_to(&self, body: &mut Map<String, Value>) {
+        body.insert("subject_id".into(), json!(self.subject_id));
+        body.insert(
+            "links".into(),
+            json!([{"type": "cites", "target": self.root}]),
+        );
+    }
 }
 
 /// Everything [`seal`] commits to, before `capsule_id` is computed. Split out

@@ -11,8 +11,8 @@
 
 use crate::lifecycle_channel::{dispatch_path_wire_value, role_for_dispatch_path, DispatchPath};
 use crate::producer::capsule::{
-    seal, seal_owner_maintenance_record, CapsuleInput, ChainLink, FailedExchange, HostBinding,
-    MeshPocV1, OwnerMaintenance, ServingProvenance, TokenUsage,
+    seal_owner_maintenance_record, CapsuleInput, ChainLink, FailedExchange, HostBinding, MeshPocV1,
+    OwnerMaintenance, ServingProvenance, TokenUsage,
 };
 use crate::producer::cose::{build_signed_statement, SignedStatementInput};
 use crate::producer::jcs;
@@ -924,6 +924,9 @@ impl CapsuleState {
         let (tool_calls_digest, reasoning_digest) = output_sub_digests(response_bytes);
 
         let mut ledger = self.ledger();
+        // The exchange's subject root is sealed first, so this record chains
+        // after it and cites it.
+        let subject = self.subject_member(&mut ledger, client_nonce)?;
         let chain = ledger.chain_head().map(|parent| ChainLink {
             parent_capsule_id: parent.to_string(),
             relation: "follows".to_string(),
@@ -1083,7 +1086,7 @@ impl CapsuleState {
             store_nonce: crate::producer::capsule::fresh_store_nonce(),
         };
 
-        let mut capsule = seal(&input)?;
+        let mut capsule = crate::producer::capsule::seal_with_subject(&input, subject.as_ref())?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal() always sets capsule_id")
@@ -1306,6 +1309,10 @@ impl CapsuleState {
         &self,
         block: &crate::producer::stage::StageBlock,
     ) -> anyhow::Result<EmittedCapsule> {
+        // A stage record is pushed to the coordinator: the policy in force
+        // is sealed before it, so the version that governs its push is its own.
+        let _turn = self.hold_appends();
+        self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         self.append_stage_record(&mut ledger, block, None)
     }
@@ -1494,6 +1501,7 @@ impl CapsuleState {
         );
 
         let mut ledger = self.ledger();
+        let subject = self.subject_member(&mut ledger, nonce)?;
         // A split's stage-exchange records go on the chain first, so the main
         // record below chains after them and can cite them.
         let split = match split {
@@ -1711,8 +1719,10 @@ impl CapsuleState {
         };
 
         let mut capsule = match &split {
-            Some(split) => crate::producer::stage::seal_split_main_record(&input, split)?,
-            None => seal(&input)?,
+            Some(split) => {
+                crate::producer::stage::seal_split_main_record(&input, split, subject.as_ref())?
+            }
+            None => crate::producer::capsule::seal_with_subject(&input, subject.as_ref())?,
         };
         let capsule_id = capsule["capsule_id"]
             .as_str()
@@ -2228,6 +2238,19 @@ impl CapsuleState {
         block: serde_json::Map<String, Value>,
     ) -> anyhow::Result<EmittedCapsule> {
         let mut ledger = self.ledger();
+        self.seal_local_block_locked(&mut ledger, kind, model_id, block_name, block)
+    }
+
+    /// [`Self::emit_local_block`] on a ledger whose writer lock the caller
+    /// already holds.
+    fn seal_local_block_locked(
+        &self,
+        ledger: &mut Ledger,
+        kind: &str,
+        model_id: &str,
+        block_name: &str,
+        block: serde_json::Map<String, Value>,
+    ) -> anyhow::Result<EmittedCapsule> {
         let chain = ledger
             .chain_head()
             .map(|parent| crate::producer::capsule::ChainLink {
@@ -2252,11 +2275,88 @@ impl CapsuleState {
             .as_str()
             .expect("seal_local_record always sets capsule_id")
             .to_string();
-        self.append_local(&mut ledger, &capsule, &capsule_id)?;
+        self.append_local(ledger, &capsule, &capsule_id)?;
         Ok(EmittedCapsule {
             capsule_id,
             capsule,
         })
+    }
+
+    /// What goes on the chain ahead of an exchange half: the disclosure
+    /// policy version in force when it changed ([`crate::policy_seal`]), then
+    /// the exchange's subject root when the ledger holds none. A node that
+    /// seals no half seals neither, so an idle node has no record of its own.
+    /// Call it before the half is sealed and before the ledger is padded for
+    /// it, so neither counts among the records the padding makes room for.
+    pub fn seal_exchange_prelude(&self, nonce: Option<&str>) -> anyhow::Result<()> {
+        crate::policy_seal::seal_if_changed(self, &crate::producer::timestamp::utc_now_iso8601())?;
+        self.ensure_subject_root(nonce)
+    }
+
+    /// Seal the subject root of the exchange with client nonce `nonce` when
+    /// the ledger holds none, ahead of the half that will cite it
+    /// (`CheckpointHandle::seal_and_cover` calls it before it pads, so the
+    /// root is not one of the records the padding counts for the half).
+    pub fn ensure_subject_root(&self, nonce: Option<&str>) -> anyhow::Result<()> {
+        let mut ledger = self.ledger();
+        self.subject_member(&mut ledger, nonce)?;
+        Ok(())
+    }
+
+    /// The membership a record sealed from an exchange with client nonce
+    /// `nonce` carries, with the exchange's `subject_root` sealed first when
+    /// the ledger holds none ([`crate::subject_seal`]); `None` when the nonce
+    /// names no exchange. `ledger` is held under the writer lock, so the
+    /// lookup, the root and the member are one step.
+    fn subject_member(
+        &self,
+        ledger: &mut Ledger,
+        nonce: Option<&str>,
+    ) -> anyhow::Result<Option<crate::producer::capsule::SubjectMember>> {
+        let Some(subject_id) = nonce.and_then(crate::evidence_log::nonce_digest) else {
+            return Ok(None);
+        };
+        let dir = self.ledger_dir.as_path();
+        // The index says a root exists: find it, and when it cannot be found
+        // (the chain would not read), seal nothing rather than a second one.
+        let known = if ledger.has_index_key(&crate::producer::index::subject_root_key(&subject_id))
+        {
+            Some(
+                crate::subject_seal::find_root(dir, &subject_id).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "the ledger holds a subject root for {subject_id} that could not be read"
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
+        let root = match known {
+            Some(root) => root,
+            None => {
+                let now = crate::producer::timestamp::utc_now_iso8601();
+                let entry = evidencebook::ask::Entry {
+                    record_type: crate::subject_seal::ROOT_RECORD_TYPE.to_string(),
+                    epistemic_type: evidencebook::record::EpistemicType::ProducerClaim,
+                    links: Vec::new(),
+                    statement: crate::subject_seal::root_statement(&subject_id),
+                };
+                let block = crate::ask_book::header(&entry, &now);
+                let emitted = self.seal_local_block_locked(
+                    ledger,
+                    "ask-record",
+                    "n/a-ask-record",
+                    crate::ask_book::BLOCK,
+                    block,
+                )?;
+                crate::subject_seal::remember(dir, &subject_id, &emitted.capsule_id);
+                emitted.capsule_id
+            }
+        };
+        Ok(Some(crate::producer::capsule::SubjectMember {
+            subject_id,
+            root,
+        }))
     }
 }
 
@@ -2334,6 +2434,10 @@ impl CapsuleState {
             crate::producer::index::settlement_leg_subject(&member).ok_or_else(|| {
                 anyhow::anyhow!("settlement leg has no payment hash or delivery subject")
             })?;
+        // A leg is pushed: the policy in force is sealed before it, under the
+        // same turn, so no other version lands between the two.
+        let _turn = self.hold_appends();
+        self.seal_exchange_prelude(None)?;
         let mut ledger = self.ledger();
         if ledger.has_index_key(&crate::producer::index::settlement_leg_key(&leg, &subject)) {
             return Ok(None);
@@ -4421,6 +4525,58 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An earlier "off" policy version is sealed; the record sealed next by
+    /// a pushable producer is governed by the "on" version sealed just
+    /// before it, not by the stale "off" (the producers' prelude).
+    fn state_with_an_earlier_off_version(tag: &str) -> (CapsuleState, std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("cap-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
+        let off = crate::commitment::Policy::from_settings(|k| {
+            (k == crate::share_policy::ENV_RECORD_AT_COMPLETION).then(|| "off".to_string())
+        });
+        let earlier = crate::policy_seal::seal_policy(&state, "2026-11-28T12:00:00Z", &off)
+            .unwrap()
+            .expect("sealed");
+        (state, dir, earlier)
+    }
+
+    fn assert_governed_by_a_fresh_on_version(state: &CapsuleState, record: &str, earlier: &str) {
+        match crate::policy_seal::governing(state, record) {
+            crate::policy_seal::Governing::Version(v) => {
+                assert!(
+                    v.pushes_at_completion,
+                    "the current policy, not the stale one"
+                );
+                assert_ne!(v.record_id, earlier);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_stage_record_is_governed_by_the_policy_sealed_just_before_it() {
+        let (state, dir, earlier) = state_with_an_earlier_off_version("stage-policy");
+        let case = split_case("relayed_all_agree");
+        let block =
+            crate::producer::stage::StageBlock::from_value(&case["carried"][0]["block"]).unwrap();
+        let emitted = state.emit_stage_record(&block).expect("seal stage record");
+        assert_governed_by_a_fresh_on_version(&state, &emitted.capsule_id, &earlier);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_half_sealed_without_the_checkpoint_cadence_is_governed_by_the_policy_sealed_just_before_it(
+    ) {
+        let (state, dir, earlier) = state_with_an_earlier_off_version("half-policy");
+        let half = crate::checkpoint_cadence::seal_half(None, &state, 1, Some("nonce-1"), |c| {
+            c.emit_for_exchange(&sample_exchange("node-a"))
+        })
+        .expect("seal half");
+        assert_governed_by_a_fresh_on_version(&state, &half.capsule_id, &earlier);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_stage_record_is_sealed_through_the_single_writer_path() {
         let dir = std::env::temp_dir().join(format!("cap-stage-{}", std::process::id()));
@@ -5034,9 +5190,10 @@ pub(crate) mod tests {
 
         let (_ledger, report) =
             crate::producer::index::open_ledger(&dir.join("ledger")).expect("reopen ledger");
+        // The exchange's subject root, then the one half: never two halves.
         assert_eq!(
-            report.valid_entries, 1,
-            "a local-served exchange must seal exactly one capsule, never two"
+            report.valid_entries, 2,
+            "a local-served exchange must seal exactly one half, after its subject root"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

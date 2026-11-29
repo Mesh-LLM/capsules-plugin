@@ -41,7 +41,9 @@ fn seal(state: &CapsuleState, n: usize) -> String {
     state
         .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
             model: "m",
-            client_nonce: Some("n"),
+            // No nonce: these tests are about the chain's storage, and a
+            // nonce would seal a subject root ahead of the record.
+            client_nonce: None,
             request_bytes: req.as_bytes(),
             response_bytes: resp.as_bytes(),
             latency_ms: 1.0,
