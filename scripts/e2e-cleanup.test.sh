@@ -55,15 +55,16 @@ set +e; (cd "$work" && TMPDIR=tmp bash case.sh > o 2>&1); status=$?; set -e
 [ "$status" = 0 ] || fail "relative TMPDIR: status $status"
 [ -z "$(listing)" ] || fail "relative TMPDIR: left $(listing)"
 
-# interrupt and terminate: a real signal to the script while it waits. Job
-# control (set -m) keeps SIGINT from being ignored in a background job.
+# interrupt and terminate: a real signal to the script while it waits.
 for sig in INT TERM; do
   case $sig in INT) want=130 ;; TERM) want=143 ;; esac
   script 'echo ready; while :; do sleep 0.2; done'
-  set -m
-  TMPDIR=$tmp bash "$work/case.sh" > "$work/o" 2>&1 &
+  # A shell started with SIGINT ignored (a background job of a script, or
+  # under a runner) cannot trap it, so the script starts with the default.
+  TMPDIR=$tmp python3 -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp("bash", ["bash", sys.argv[1]])' "$work/case.sh" > "$work/o" 2>&1 &
   pid=$!
-  set +m
   for _ in $(seq 100); do grep -q ready "$work/o" && break; sleep 0.1; done
   grep -q ready "$work/o" || fail "$sig: the script never got ready"
   kill -"$sig" "$pid"
