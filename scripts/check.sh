@@ -31,7 +31,7 @@
 # GNU touch (gtar, gtouch on macOS), zip and unzip; for e2e, curl and about
 # 1 GB for the cached inputs.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 crate=$root/crates/evidence-plugin
 
@@ -139,19 +139,32 @@ step_repo() {
   node --test scripts/*.test.mjs
   bash scripts/mutant-shards.test.sh
   bash scripts/e2e-cleanup.test.sh
+  bash scripts/package-cleanup.test.sh
 }
 
-# The release packaging, end to end on a debug build, twice per archive
-# format: the two archives must be byte-identical.
-step_package() {
-  local version bin out
-  cargo build --locked --manifest-path crates/evidence-plugin/Cargo.toml --bin capsules
-  (cd web-ui && pnpm install --frozen-lockfile && pnpm build)
-  scripts/plugin-toml.test.sh
-  scripts/settlement-report-receipts.test.sh
-  version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' plugin.toml)
-  bin=crates/evidence-plugin/target/debug/capsules
+# The folder the package step builds in, and who removes it. Set once the
+# folder exists, so the trap below removes only the one this process made.
+package_out=
+
+package_cleanup() {
+  local status=$?
+  if [ -n "$package_out" ]; then
+    rm -rf "$package_out"
+  fi
+  exit "$status"
+}
+
+# Builds each archive twice into a folder of its own, checks the pairs match
+# and lists the contents. The folder is removed on every exit (success, a
+# failing command, Ctrl-C, SIGTERM) after whatever failed has printed; INT and
+# TERM exit, so the EXIT trap runs for them too. Mesh-LLM/capsules-plugin#452.
+package_archives() {
+  local version=$1 bin=$2 out
+  trap package_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   out=$(mktemp -d "${TMPDIR:-/tmp}/capsules-package.XXXXXX")
+  package_out=$out
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-unknown-linux-gnu "$bin" "$out/a"
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-unknown-linux-gnu "$bin" "$out/b"
   cmp "$out"/a/*.tar.gz "$out"/b/*.tar.gz
@@ -162,10 +175,24 @@ step_package() {
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-pc-windows-msvc "$bin" "$out/zip-b"
   cmp "$out"/zip-a/*.zip "$out"/zip-b/*.zip
   unzip -Z1 "$out"/zip-a/*.zip
-  rm -rf "$out"
+}
+
+# The release packaging, end to end on a debug build, twice per archive
+# format: the two archives must be byte-identical.
+step_package() {
+  local version
+  cargo build --locked --manifest-path crates/evidence-plugin/Cargo.toml --bin capsules
+  (cd web-ui && pnpm install --frozen-lockfile && pnpm build)
+  scripts/plugin-toml.test.sh
+  scripts/settlement-report-receipts.test.sh
+  version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' plugin.toml)
+  package_archives "$version" crates/evidence-plugin/target/debug/capsules
 }
 
 step_e2e() { scripts/e2e.sh; }
+
+# scripts/package-cleanup.test.sh sources this file for package_archives.
+if [ "${CHECK_SOURCE_ONLY:-}" = 1 ]; then return 0; fi
 
 if [ $# -gt 0 ]; then
   step=$1
