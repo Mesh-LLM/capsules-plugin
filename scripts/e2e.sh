@@ -13,7 +13,10 @@
 # once it matches, so a cache never keeps a wrong file.
 # OUT_DIR (default $E2E_OUT, else a new temporary directory) gets the node
 # logs (logs/) and their homes (nodes/, data/, holding each node's signing
-# key: never upload it). Needs web-ui's dependencies (`pnpm install`).
+# key: never upload it). A temporary directory this script made is removed when
+# it exits, however it exits, unless E2E_KEEP=1 (then its path is printed); an
+# OUT_DIR or E2E_OUT you name is never removed. Needs web-ui's dependencies
+# (`pnpm install`).
 # The nodes bind fixed ports (9401-9413): one run per machine at a time.
 #
 # Linux x86_64 (CI's runner) and macOS arm64 have a pinned release.
@@ -30,7 +33,9 @@ case "$(uname -s)/$(uname -m)" in
 esac
 
 inputs=${1:-${E2E_INPUTS:-$HOME/.cache/capsules-plugin-e2e}}
-out=${2:-${E2E_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/capsules-e2e.XXXXXX")}}
+# shellcheck source=e2e-out-dir.sh
+. "$root/scripts/e2e-out-dir.sh"
+e2e_out_dir "${2:-}"
 mkdir -p "$inputs" "$out"
 inputs=$(cd "$inputs" && pwd) out=$(cd "$out" && pwd)
 echo "e2e: inputs $inputs, output $out"
@@ -83,6 +88,7 @@ cargo test --locked --bin capsules --features mutant-record-push-skips-claims --
 if out_text=$(E2E_REQUESTER_DIR="$out/data/requester" E2E_PROVIDER_DIR="$out/data/provider" E2E_EXCHANGES=3 \
     cargo test --locked --bin capsules --features mutant-record-push-skips-claims \
     -- --ignored --test-threads=1 two_node_e2e::attack_ 2>&1); then
+  echo "$out_text"
   echo "::error::the attack checks passed a receiver that skips the claim checks"
   exit 1
 fi
@@ -100,6 +106,7 @@ cargo test --locked --test host_runtime_e2e -- --ignored --test-threads=1
 cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served --no-run
 if out_text=$(cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served \
     -- --ignored --test-threads=1 denies_blocked_model_end_to_end_through_real_host 2>&1); then
+  echo "$out_text"
   echo "::error::the real-host tests passed a build that serves a blocked model"
   exit 1
 fi

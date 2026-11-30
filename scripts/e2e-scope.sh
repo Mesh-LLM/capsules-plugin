@@ -16,7 +16,7 @@ base=${1:?usage: $0 BASE_REF}
 # Read into a variable first: `grep -q` closing a pipe early would fail
 # `git diff` with SIGPIPE under pipefail.
 changed=$(git diff --name-only "$base...HEAD")
-if grep -Eq '^(crates/evidence-plugin/(src/|tests/|Cargo\.(toml|lock)$)|web-ui/|policies/|loop/(joins|reporter)/|scripts/(e2e-two-node\.sh|e2e\.sh|e2e-scope\.sh|e2e-inputs\.env)$|rust-toolchain\.toml$|derivations/|\.github/workflows/e2e\.yml$)' <<< "$changed"; then
+if grep -Eq '^(crates/evidence-plugin/(src/|tests/|Cargo\.(toml|lock)$)|web-ui/|policies/|loop/(joins|reporter)/|scripts/(e2e-two-node\.sh|e2e\.sh|e2e-out-dir\.sh|e2e-cleanup\.test\.sh|e2e-scope\.sh|e2e-inputs\.env)$|rust-toolchain\.toml$|derivations/|\.github/workflows/e2e\.yml$)' <<< "$changed"; then
   echo true
 else
   echo false

@@ -83,6 +83,10 @@ on_exit() {
   exit "$status"
 }
 trap on_exit EXIT
+# Ctrl-C and SIGTERM end the run through on_exit too, so the nodes stop and the
+# log tails print before scripts/e2e.sh removes the output folder.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # One node: its own HOME (mesh-llm keeps its key, config and sockets under
 # it), and the plugin's data under the same HOME. The plugin reads its console
@@ -270,7 +274,12 @@ for n in $(seq "$EXCHANGES"); do
     -d "$body" "http://127.0.0.1:$REQUESTER_API/v1/chat/completions")
   served_by=$(tr -d '\r' < "$out/headers-$n.txt" | awk -F': ' 'tolower($1) == "x-mesh-served-by" {print $2}')
   echo "exchange $n: HTTP $code, served by ${served_by:-<not said>}"
-  [ "$code" = 200 ] || { echo "exchange $n failed" >&2; exit 1; }
+  [ "$code" = 200 ] || {
+    echo "exchange $n failed; response:" >&2
+    head -c 2000 "$out/response-$n.json" >&2 || true
+    echo >&2
+    exit 1
+  }
   [ "$served_by" = "$provider_id" ] || { echo "exchange $n was not served by the provider" >&2; exit 1; }
   if [ "$n" = 1 ]; then
     jq -cn --argjson q "$body" --slurpfile a "$out/response-1.json" \
