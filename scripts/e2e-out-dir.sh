@@ -34,6 +34,8 @@ e2e_out_dir() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     e2e_owned_dir=$(mktemp -d "${TMPDIR:-/tmp}/capsules-e2e.XXXXXX")
+    # Absolute, since scripts/e2e.sh changes directory before it exits.
+    e2e_owned_dir=$(cd "$e2e_owned_dir" && pwd)
     # shellcheck disable=SC2034 # read by scripts/e2e.sh
     out=$e2e_owned_dir
   fi

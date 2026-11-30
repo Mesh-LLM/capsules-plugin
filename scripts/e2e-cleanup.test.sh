@@ -13,6 +13,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "e2e-cleanup.test: FAIL: $*" >&2; exit 1; }
+# The caller's own settings must not reach the cases below.
+unset E2E_KEEP E2E_OUT
 tmp=$work/tmp
 mkdir "$tmp"
 listing() { ls -A "$tmp"; }
@@ -46,6 +48,12 @@ script 'set -e; false; echo not reached'
 run
 [ "$status" = 1 ] || fail "set -e: status $status, wanted 1"
 [ -z "$(listing)" ] || fail "set -e: left $(listing)"
+
+# a relative $TMPDIR and a directory change before the exit, as scripts/e2e.sh does
+script 'cd /; exit 0'
+set +e; (cd "$work" && TMPDIR=tmp bash case.sh > o 2>&1); status=$?; set -e
+[ "$status" = 0 ] || fail "relative TMPDIR: status $status"
+[ -z "$(listing)" ] || fail "relative TMPDIR: left $(listing)"
 
 # interrupt and terminate: a real signal to the script while it waits. Job
 # control (set -m) keeps SIGINT from being ignored in a background job.
