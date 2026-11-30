@@ -138,6 +138,7 @@ step_repo() {
   # directory to search by others.
   node --test scripts/*.test.mjs
   bash scripts/mutant-shards.test.sh
+  bash scripts/e2e-cleanup.test.sh
 }
 
 # The release packaging, end to end on a debug build, twice per archive
