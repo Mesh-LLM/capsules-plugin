@@ -163,8 +163,10 @@ package_archives() {
   trap package_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  out=$(mktemp -d "${TMPDIR:-/tmp}/capsules-package.XXXXXX")
-  package_out=$out
+  # Assigned straight to package_out: a signal that lands as mktemp returns
+  # runs the trap after this assignment, so the folder is never missed.
+  package_out=$(mktemp -d "${TMPDIR:-/tmp}/capsules-package.XXXXXX")
+  out=$package_out
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-unknown-linux-gnu "$bin" "$out/a"
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-unknown-linux-gnu "$bin" "$out/b"
   cmp "$out"/a/*.tar.gz "$out"/b/*.tar.gz

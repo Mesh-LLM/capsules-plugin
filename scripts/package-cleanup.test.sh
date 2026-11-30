@@ -94,4 +94,14 @@ os.execvp("bash", ["bash", sys.argv[1]])' "$work/case.sh" > "$work/o" 2>&1 &
   only_keepme || fail "$sig: left $(listing)"
 done
 
+# TERM landing while mktemp returns (the window between making the folder and
+# naming it): the folder is still removed.
+rm -rf "$work/state"; mkdir "$work/state"
+printf '. "%s/layout/scripts/check.sh"\nmktemp() { command mktemp "$@"; kill -TERM $$; }\npackage_archives 1.2.3 "%s/bin"\n' "$work" "$work" > "$work/race.sh"
+set +e
+CHECK_SOURCE_ONLY=1 STUB=ok STUB_STATE=$work/state TMPDIR=$tmp bash "$work/race.sh" > "$work/o" 2>&1
+status=$?; set -e
+[ "$status" = 143 ] || { cat "$work/o"; fail "mktemp race: status $status, wanted 143"; }
+only_keepme || fail "mktemp race: left $(listing)"
+
 echo "package-cleanup: all checks passed"
