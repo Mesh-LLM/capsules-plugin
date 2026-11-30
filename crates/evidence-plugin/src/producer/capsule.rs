@@ -1275,6 +1275,88 @@ pub fn seal_inclusion_citing_record(
     )
 }
 
+/// `references[].citation_purpose` for the citing record of two contradicting
+/// checkpoints one sender key signed for one log. Unregistered, ahead of
+/// registry promotion, like [`CITATION_PURPOSE_PRIOR_HISTORY`]: a verifier
+/// treats an unregistered value as informational (AAC `citation_purpose`).
+pub const CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION: &str = "checkpoint_equivocation";
+/// `compute_attestation` key of a `checkpoint_equivocation` citing record.
+pub const CHECKPOINT_EQUIVOCATION_BLOCK: &str = "checkpoint_equivocation";
+
+/// The facts a `checkpoint_equivocation` citing record carries: two
+/// checkpoints for one log and size with different roots, as the receiver
+/// held them in `checkpoint-equivocations.jsonl`. Descriptive only: what the
+/// holder holds, never a grade of the sender. `received_from` is the
+/// transport sender of the claimed checkpoint at first detection (later
+/// senders of the same pair are not recorded), not necessarily the log's
+/// signer; `detected_at` is when the pair was first detected.
+pub struct EquivocationCitation<'a> {
+    pub key_id: &'a str,
+    pub log_id: &'a str,
+    pub mmr_size: u64,
+    pub received_from: Option<&'a str>,
+    pub detected_at: &'a str,
+    /// Signing digest (`CheckpointRecord::digest`) of the checkpoint already
+    /// held.
+    pub held_checkpoint_digest: &'a str,
+    /// Signing digest of the contradicting checkpoint that arrived.
+    pub claimed_checkpoint_digest: &'a str,
+}
+
+/// Seal the LOCAL citing record of a contradicting checkpoint pair: one
+/// `references[]` entry per checkpoint (held first, claimed second),
+/// `citation_purpose = "checkpoint_equivocation"`, chained onto `chain_head`
+/// with `follows`. The checkpoints stay in `checkpoint-equivocations.jsonl`.
+pub fn seal_equivocation_citing_record(
+    citation: &EquivocationCitation,
+    chain_head: Option<&str>,
+    signing_key: &ed25519_dalek::SigningKey,
+) -> Result<Value, SealError> {
+    let chain = chain_head.map(|parent| ChainLink {
+        parent_capsule_id: parent.to_string(),
+        relation: CHAIN_RELATION_FOLLOWS.to_string(),
+    });
+    let mut block = Map::new();
+    block.insert("key_id".into(), json!(citation.key_id));
+    block.insert("log_id".into(), json!(citation.log_id));
+    block.insert("mmr_size".into(), json!(citation.mmr_size));
+    // Named in the block too, so the order of `references[]` does not say
+    // which checkpoint is which.
+    block.insert("held_digest".into(), json!(citation.held_checkpoint_digest));
+    block.insert(
+        "claimed_digest".into(),
+        json!(citation.claimed_checkpoint_digest),
+    );
+    block.insert("received_from".into(), json!(citation.received_from));
+    block.insert(
+        "detected_at".into(),
+        json!(committed_time(citation.detected_at)),
+    );
+    let reference = |digest: &str| {
+        json!({
+            "type": REFERENCE_TYPE_CHECKPOINT,
+            "digest_alg": REFERENCE_DIGEST_ALG,
+            "digest": digest,
+            "citation_purpose": CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION,
+        })
+    };
+    seal_local_citation(
+        format!(
+            "mesh-poc/checkpoint-equivocation-citation/{}/{}",
+            citation.held_checkpoint_digest, citation.claimed_checkpoint_digest
+        ),
+        "n/a-checkpoint-equivocation-citation",
+        CHECKPOINT_EQUIVOCATION_BLOCK,
+        block,
+        json!([
+            reference(citation.held_checkpoint_digest),
+            reference(citation.claimed_checkpoint_digest)
+        ]),
+        chain,
+        signing_key,
+    )
+}
+
 /// Which way a local routing choice went: the person stopped routing to a
 /// peer, or undid that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

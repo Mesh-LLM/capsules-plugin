@@ -476,18 +476,42 @@ async fn receive_record_via(
     body: &[u8],
     via: &'static str,
 ) -> anyhow::Result<Received> {
+    let peer_keys = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
+    receive_record_with(capsules, sender_peer_id, body, via, peer_keys).await
+}
+
+/// [`receive_record_with`] as a `push`, for the tests of what follows a receive.
+#[cfg(test)]
+pub(crate) async fn receive_record_with_for_test(
+    capsules: &Arc<CapsuleState>,
+    sender_peer_id: &str,
+    body: &[u8],
+    peer_keys: Option<String>,
+) -> anyhow::Result<Received> {
+    receive_record_with(capsules, sender_peer_id, body, "push", peer_keys).await
+}
+
+/// [`receive_record_via`] with the operator's peer-key entries given.
+async fn receive_record_with(
+    capsules: &Arc<CapsuleState>,
+    sender_peer_id: &str,
+    body: &[u8],
+    via: &'static str,
+    peer_keys: Option<String>,
+) -> anyhow::Result<Received> {
     let capsules = capsules.clone();
     let sender_peer_id = sender_peer_id.to_string();
     let body = body.to_vec();
-    // One read of each source: the receiver merges them, so a host answer
+    // One read of each source: the receiver merges them (the operator's
+    // entries are read by the caller, at the same time), so a host answer
     // landing between two reads cannot pose as an operator entry.
-    let peer_keys = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     let announced = crate::peer_keys::announced::snapshot();
     // `share_record_at_completion` governs records pushed at completion; a
     // record this node asked for is held because its operator asked.
     let record_at_completion_off =
         via != "ask" && crate::share_policy::record_at_completion_is_off();
-    tokio::task::spawn_blocking(move || {
+    let sealing = capsules.clone();
+    let received = tokio::task::spawn_blocking(move || {
         let receiver = crate::record_push_receive::Receiver {
             ledger_dir: capsules.ledger_dir(),
             signing_key: capsules.signing_key(),
@@ -510,7 +534,29 @@ async fn receive_record_via(
     })?
     .map_err(|io_error| {
         anyhow::anyhow!("record-push receive could not store what it verified: {io_error}")
-    })
+    })?;
+    if crate::equivocation_citation::is_equivocation_refusal(&received.0) {
+        seal_equivocation_citations(sealing).await;
+    }
+    Ok(received)
+}
+
+/// A contradicting checkpoint pair was just kept as evidence: seal its citing
+/// record before the refusal goes out. The refusal itself does not change, so
+/// a seal that fails here is logged and left uncited; the next replay of the
+/// pair, or the sweep at start, seals it (it dedups per pair).
+async fn seal_equivocation_citations(capsules: Arc<CapsuleState>) {
+    match tokio::task::spawn_blocking(move || crate::equivocation_citation::seal_uncited(&capsules))
+        .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "checkpoint_equivocation citing record not sealed; it is retried on replay and at start")
+        }
+        Err(join_error) => {
+            tracing::warn!(%join_error, "checkpoint_equivocation citing-record seal task did not complete")
+        }
+    }
 }
 
 /// A received stage record of a split this node coordinates goes to the
