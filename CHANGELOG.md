@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.26
+
 ### Changed
 
 - **The plugin contacts no witness until the operator names one (Mesh-LLM/capsules-plugin#456).** An unset or empty `witness` setting, like `off`, now offers checkpoints to no witness, as in 0.1.18; 0.1.25's hosted default is gone, because a plain install would otherwise contact Action State's witness without being asked (Ethan, 2026-12-01; this replaces the 2026-11-24 hosted-default ruling for the plugin only, and the witness service is unchanged). The Witnesses field still greys `https://witness.agentactioncapsule.org` as a suggestion, and its key still ships with the plugin, so naming it gives receipts that check offline from the first checkpoint. The help text, `INSTALL.md`, `docs/SHARING-POLICY.md`, `docs/VERIFICATION-CHAIN.md` and `docs/PRD-SERVICE-EVIDENCE.md` say so. A node that relied on the old default and names no witness must set `witness` (or `CAPSULES_CHECKPOINT_WITNESS_URLS`) to keep witnessing. A node that stays on the flat ledger no longer needs its own exception, and the Evidence page no longer reports the shipped key as unmatched when that witness is not named.
