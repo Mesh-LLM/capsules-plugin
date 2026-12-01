@@ -3,8 +3,7 @@
 //!
 //! The operator names witnesses in one setting, a list (the console's
 //! `witness`, or a comma list in `CAPSULES_CHECKPOINT_WITNESS_URLS`). Unset,
-//! the default is Action State's hosted witness
-//! (`share_policy::DEFAULT_WITNESS_URL`); `off` contacts none.
+//! empty or `off` contacts none.
 //!
 //! A witness that accepts a checkpoint returns a receipt, which the
 //! checkpoint cadence stores on the checkpoint's line in `checkpoints.jsonl`.
@@ -680,10 +679,13 @@ pub fn annotate(
         .collect();
     // A key given for a URL that is not in the witness list matches nothing:
     // most often the same witness written another way.
-    for url in configured_keys
-        .keys()
-        .filter(|url| !configured.contains(url))
-    {
+    // The key that ships with the plugin for the hosted witness is not one the
+    // operator configured, so it is not reported when that witness is not named.
+    let shipped = normalize_url(crate::share_policy::DEFAULT_WITNESS_URL);
+    for (url, _) in configured_keys.iter().filter(|(url, key)| {
+        !configured.contains(url)
+            && !(**url == shipped && **key == crate::share_policy::DEFAULT_WITNESS_KEY)
+    }) {
         tracing::warn!(witness = %display_url(url), "a public key is configured for a URL that is not in the witness list");
         rows.push(json!({
             "name": witness_name(url),
@@ -863,6 +865,26 @@ mod tests {
         assert_eq!(rows[0]["configured"], json!(false));
         assert_eq!(rows[0]["state"], json!("removed"));
         assert_eq!(rows[0]["held_count"], json!(1));
+    }
+
+    /// The hosted witness's key ships with the plugin but is not the
+    /// operator's: with the witness unnamed it makes no `key_unmatched` row,
+    /// while a key the operator gave for a URL not in the list still does.
+    #[test]
+    fn the_shipped_key_is_no_unmatched_key_but_a_given_one_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lines = vec![line(3, json!([]))];
+        let shipped = BTreeMap::from([(
+            crate::share_policy::DEFAULT_WITNESS_URL.to_string(),
+            crate::share_policy::DEFAULT_WITNESS_KEY.to_string(),
+        )]);
+        assert!(annotate(&mut lines, &[], &shipped, dir.path())
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let given = BTreeMap::from([("https://w.example".to_string(), "ab".repeat(32))]);
+        let rows = annotate(&mut lines, &[], &given, dir.path());
+        assert_eq!(rows[0]["state"], json!("key_unmatched"));
     }
 
     #[test]

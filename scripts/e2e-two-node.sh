@@ -210,8 +210,8 @@ echo "service history definition at ${E2E_PERIOD_S}s periods: $SERVICE_HISTORY"
 # node holds once the host names the other side.
 export CAPSULES_SHARE_RECORD_AT_COMPLETION=counterparty
 
-# No run contacts the hosted witness the plugin offers checkpoints to by
-# default; this run is about the two nodes, not about a witness.
+# No run names a witness (the plugin contacts none unless one is named); `off`
+# also keeps an inherited setting from adding one. This run is about the two nodes.
 export CAPSULES_CHECKPOINT_WITNESS_URLS=off
 
 # --- the provider: serves the model -----------------------------------------
