@@ -939,7 +939,11 @@ mod tests {
         let keys = witness_keys_from(Some(&format!(
             r#"{{"https://a.example": "{k}", "https://b.example": "short"}}"#
         )));
-        assert_eq!(keys.len(), 2, "a.example and the hosted witness's shipped key");
+        assert_eq!(
+            keys.len(),
+            2,
+            "a.example and the hosted witness's shipped key"
+        );
         assert_eq!(keys["https://a.example"], "ab".repeat(32));
         assert!(!keys.contains_key("https://b.example"));
         assert_eq!(keys[DEFAULT_WITNESS_URL], DEFAULT_WITNESS_KEY);
