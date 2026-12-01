@@ -318,7 +318,7 @@ async fn a_second_node_fetches_the_commitment_and_a_refusal_names_its_policy_dig
     commitment_is_fetched_and_a_refusal_names_the_digest("off").await;
 }
 
-/// A witness that accepts a connection and never answers (the hosted witness
+/// A witness that accepts a connection and never answers (a named witness
 /// down, or a node offline behind a black hole) must not delay serving: the
 /// plugin delivers to a witness outside the checkpoint-state lock, so the
 /// commitment is still fetched within its 3 s window (capsule-emit#472).

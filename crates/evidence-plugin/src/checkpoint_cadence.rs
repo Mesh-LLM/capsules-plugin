@@ -196,7 +196,7 @@ fn witness_keys_checked(
 }
 
 /// The keys the operator gave (`CAPSULES_CHECKPOINT_WITNESS_KEYS`) and what is
-/// wrong with them, without the default witness's own.
+/// wrong with them, without the hosted witness's shipped key.
 fn configured_witness_keys(
     raw: Option<&str>,
 ) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
@@ -818,7 +818,7 @@ fn until_boundary(boundary: i64, now: i64) -> Duration {
 /// The client capsule-emit's checkpoint calls take. Since capsule-emit
 /// fd74008 each named witness is reached through its own client, at its own
 /// URL, and this one is never called; it is given no address at all, so no
-/// default witness can ever be reached through it.
+/// witness can ever be reached through it.
 pub(crate) fn anchor_for() -> AnchorClient {
     AnchorClient::new(String::new())
 }
@@ -939,14 +939,14 @@ mod tests {
         let keys = witness_keys_from(Some(&format!(
             r#"{{"https://a.example": "{k}", "https://b.example": "short"}}"#
         )));
-        assert_eq!(keys.len(), 2, "a.example and the default witness");
+        assert_eq!(keys.len(), 2, "a.example and the hosted witness's shipped key");
         assert_eq!(keys["https://a.example"], "ab".repeat(32));
         assert!(!keys.contains_key("https://b.example"));
         assert_eq!(keys[DEFAULT_WITNESS_URL], DEFAULT_WITNESS_KEY);
         assert_eq!(witness_keys_from(Some("not json")).len(), 1);
     }
 
-    /// The default witness's key ships with its URL (the same value as
+    /// The hosted witness's key ships with its URL (the same value as
     /// evidencebook's `DealDefaultWitnessKey`), so its receipts check offline;
     /// a key the operator gives for it wins.
     #[test]

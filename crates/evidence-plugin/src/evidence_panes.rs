@@ -6235,8 +6235,9 @@ mod tests {
         assert_eq!(card["witnesses"][0]["checked"], json!(false));
         assert_eq!(card["witnessed_checkpoint_count"], json!(0));
         assert!(card.get("latest_witnessed").is_none());
-        // Only the default witness is configured in this test, so the other
-        // one, which holds a receipt, reads as removed.
+        // No witness is configured in this test (the default is none), so the
+        // one that holds a receipt reads as removed, and the hosted witness
+        // the plugin used to default to has no row.
         let status = card["witness_status"].as_array().unwrap();
         let state_of = |name: &str| {
             status
@@ -6245,10 +6246,7 @@ mod tests {
                 .map(|w| w["state"].clone())
         };
         assert_eq!(state_of("witness.example"), Some(json!("removed")));
-        assert_eq!(
-            state_of("witness.agentactioncapsule.org"),
-            Some(json!("pending"))
-        );
+        assert_eq!(state_of("witness.agentactioncapsule.org"), None);
         assert_eq!(
             build_pane_a(&[], card)["card"]["checkpoint_count"],
             json!(2)

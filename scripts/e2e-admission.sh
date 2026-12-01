@@ -129,8 +129,8 @@ card_read() { perl -pe 's/\e\[[0-9;]*m//g' "$logs/requester.log" | grep 'admissi
 # the provider's half (the corroboration row).
 export CAPSULES_SHARE_RECORD_AT_COMPLETION=counterparty
 
-# No run contacts the hosted witness the plugin offers checkpoints to by
-# default; this run is about admission, not about a witness.
+# No run names a witness (the plugin contacts none unless one is named); `off`
+# also keeps an inherited setting from adding one. This run is about admission.
 export CAPSULES_CHECKPOINT_WITNESS_URLS=off
 
 # --- the provider: serves the model, and has a checkpoint to answer under ----
