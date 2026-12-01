@@ -1,11 +1,12 @@
 //! The plugin's own checkpoint cadence: a tokio background task that runs
 //! `crate::producer::checkpoint::CheckpointState` over this node's ledger.
 //!
-//! **On by default, witnessed by default.** The cadence task runs
-//! unless the operator opts OUT by setting [`ENV_ENABLE`] to `"off"`, and
-//! with [`ENV_WITNESS_URLS`] unset checkpoints are offered to Action State's
-//! hosted witness ([`DEFAULT_WITNESS_URL`], Steven's ruling of 2026-11-24).
-//! `off` there contacts no witness; naming other URLs replaces the default. A standalone checkpointing process
+//! **On by default, witnessed only when the operator names a witness.** The
+//! cadence task runs unless the operator opts OUT by setting [`ENV_ENABLE`]
+//! to `"off"`. With [`ENV_WITNESS_URLS`] unset, empty or `off` no witness is
+//! contacted (Ethan's decision of 2026-12-01, Mesh-LLM/capsules-plugin#456,
+//! which replaces the 2026-11-24 hosted default for the plugin); naming URLs
+//! offers checkpoints to those witnesses. A standalone checkpointing process
 //! must NEVER run against the same `ledger_dir` as this cadence: both would
 //! append lines to the same `checkpoints.jsonl` and race each other's chain.
 //! That is an operator choice this module cannot detect and refuse safely (a
@@ -65,9 +66,8 @@ const ENV_INTERVAL_SECONDS: &str = "CAPSULES_CHECKPOINT_CADENCE_SECONDS";
 /// Entry-count cadence override. Defaults to 100 (upstream `capsule_emit`'s
 /// own default).
 const ENV_CADENCE_ENTRIES: &str = "CAPSULES_CHECKPOINT_CADENCE_ENTRIES";
-/// Comma-separated witness URLs to register checkpoints with. Unset means
-/// the default witness; `off` means none (self-checkpointed only, no
-/// network).
+/// Comma-separated witness URLs to register checkpoints with. Unset, empty
+/// or `off` means none (self-checkpointed only, no network).
 const ENV_WITNESS_URLS: &str = "CAPSULES_CHECKPOINT_WITNESS_URLS";
 /// Each witness's public key, as the operator gives it: a JSON object from
 /// witness URL to its raw Ed25519 key in hex. A witness with no key here has
@@ -84,36 +84,22 @@ pub fn witness_configured() -> bool {
     !active_witness_urls().0.is_empty()
 }
 
-/// The witness URLs in force, in order: the operator's, else the default witness.
+/// The witness URLs in force, in order: the ones the operator named, none when unset.
 pub fn witness_urls() -> Vec<String> {
     config_from_env().witness_urls
 }
 
-/// Set once at start: this node stays on the flat ledger. Such a node
-/// delivers to witnesses inside the checkpoint-state lock (capsule-emit cannot
-/// move that delivery out), so an unreachable default witness would stall it;
-/// it gets no default witness and uses one only when its operator names it.
-/// Every reader of the witness setting goes through [`witness_urls_from`], so
-/// the saved, active and displayed lists agree.
-static FLAT_LEDGER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The witness list from the setting's raw value: the default witness when it
-/// is unset (store-backed nodes only), none when it is `off` or holds no URL.
+/// The witness list from the setting's raw value: none when it is unset,
+/// blank, `off` or holds no URL; no witness is contacted until the operator
+/// names one. Every reader of the witness setting goes through this, so the
+/// saved, active and displayed lists agree.
 /// A URL with a user, password, query or fragment is not used (any of them can
 /// carry a credential, and the URL is kept in receipts and shown on the
 /// page); it is logged instead.
 pub(crate) fn witness_urls_from(raw: Option<&str>) -> Vec<String> {
-    witness_urls_for(raw, FLAT_LEDGER.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-fn witness_urls_for(raw: Option<&str>, flat: bool) -> Vec<String> {
     // A blank value is unset, as `settings::var` reads it for every setting.
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
-        return if flat {
-            Vec::new()
-        } else {
-            vec![DEFAULT_WITNESS_URL.to_string()]
-        };
+        return Vec::new();
     };
     if raw.trim().eq_ignore_ascii_case("off") {
         return Vec::new();
@@ -201,8 +187,9 @@ fn witness_keys_checked(
     raw: Option<&str>,
 ) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let (mut keys, problems) = configured_witness_keys(raw);
-    // The default witness's key ships with its URL, unless the operator gave
-    // one for it: its receipts then check offline from the first checkpoint.
+    // The hosted witness's key ships with its URL, unless the operator gave
+    // one for it: once it is named, its receipts check offline from the
+    // first checkpoint.
     keys.entry(DEFAULT_WITNESS_URL.to_string())
         .or_insert_with(|| DEFAULT_WITNESS_KEY.to_string());
     (keys, problems)
@@ -534,18 +521,7 @@ pub fn spawn(
     capsules: Arc<CapsuleState>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<CheckpointHandle> {
-    FLAT_LEDGER.store(capsules.stays_flat(), std::sync::atomic::Ordering::Relaxed);
     let cfg = config_from_env();
-    if capsules.stays_flat()
-        && crate::settings::var(ENV_WITNESS_URLS)
-            .ok()
-            .is_none_or(|r| r.trim().is_empty())
-    {
-        tracing::warn!(
-            "this node stays on the flat ledger, which sends checkpoints to a witness while holding \
-             the checkpoint lock, so the default witness is not used here; name a witness to use one"
-        );
-    }
     let witness_urls = cfg.witness_urls.clone();
     let _ = ACTIVE_WITNESSES.set(witness_urls.clone());
     let _ = ACTIVE_KEYS.set(witness_keys_checked(
@@ -877,48 +853,41 @@ fn report_checkpoint(
 mod tests {
     use super::*;
 
-    /// Nothing set means the default witness; `off` means none, so nothing is
+    /// Nothing set, an empty value and `off` all mean no witness: nothing is
     /// registered anywhere and no witness is contacted (`witness_status`
     /// contacts only a named one, and registration walks the named ones only).
+    /// Only a named URL names a witness, the hosted one included.
     #[test]
-    fn unset_means_the_default_witness_and_off_means_no_outbound() {
-        assert_eq!(witness_urls_from(None), [DEFAULT_WITNESS_URL]);
+    fn unset_empty_and_off_contact_no_witness_and_a_named_url_is_used() {
+        assert!(witness_urls_from(None).is_empty());
+        assert!(witness_urls_from(Some("")).is_empty());
+        assert!(witness_urls_from(Some("  ")).is_empty());
         assert!(witness_urls_from(Some("off")).is_empty());
         assert!(witness_urls_from(Some(" OFF ")).is_empty());
-        assert_eq!(witness_urls_from(Some("  ")), [DEFAULT_WITNESS_URL]);
         assert!(witness_urls_from(Some(" , ,")).is_empty());
         assert_eq!(
             witness_urls_from(Some("https://a.example, https://b.example")),
             ["https://a.example", "https://b.example"]
         );
+        assert_eq!(
+            witness_urls_from(Some(DEFAULT_WITNESS_URL)),
+            [DEFAULT_WITNESS_URL]
+        );
         assert!(CheckpointCadenceConfig::default().witness_urls.is_empty());
         let dir = tempfile::tempdir().unwrap();
-        crate::witness_status::refresh_witnesses(
-            dir.path(),
-            &witness_urls_from(Some("off")),
-            &Default::default(),
-            None,
-        );
+        for raw in [None, Some(""), Some("off")] {
+            crate::witness_status::refresh_witnesses(
+                dir.path(),
+                &witness_urls_from(raw),
+                &Default::default(),
+                None,
+            );
+        }
         assert_eq!(
             std::fs::read_dir(dir.path()).unwrap().count(),
             0,
             "nothing contacted, nothing written"
         );
-    }
-
-    /// The default witness is for store-backed nodes only: a flat-ledger node
-    /// delivers to a witness under the checkpoint lock, so it uses a witness
-    /// only when one is named.
-    #[test]
-    fn a_flat_ledger_node_has_no_default_witness() {
-        assert_eq!(witness_urls_for(None, false), [DEFAULT_WITNESS_URL]);
-        assert!(witness_urls_for(None, true).is_empty());
-        assert!(witness_urls_for(Some("  "), true).is_empty());
-        assert_eq!(
-            witness_urls_for(Some("https://a.example"), true),
-            ["https://a.example"]
-        );
-        assert!(witness_urls_for(Some("off"), false).is_empty());
     }
 
     /// A witness send in flight never holds up a shutdown: the wait ends as

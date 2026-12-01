@@ -14,7 +14,7 @@ share_exchange_corroboration: on | off                             # default: on
 advertise_evidence_requests: on | off                              # default: off
 share_adjudications:         deliver_to_subjects | off             # default: deliver_to_subjects
 share_settlement_receipts:   on | off                              # default: off
-witness:                     off | [{endpoint, public_key?}, ...]  # default: Action State's hosted witness
+witness:                     off | [{endpoint, public_key?}, ...]  # default: off (no witness)
 ```
 
 With these defaults a node sends a peer two things on its own: its sealed
@@ -404,15 +404,16 @@ never sends it to a peer. The operator's "Ask again" is the same switch.
 
 ## Witness
 
-`witness` is a list of witnesses. Unset (or an empty list) is the default: Action State's
-hosted witness, `https://witness.agentactioncapsule.org`, whose key ships with the plugin.
-It is run by Action State, so it is not independent of us, and it sees checkpoint hashes,
-sizes and times (never content). Set `witness = "off"` (or `CAPSULES_CHECKPOINT_WITNESS_URLS=off`)
-to contact no witness at all, or name other witnesses to replace it. A node that stays on the
-flat ledger (upgraded from 0.1.8 or earlier with an owner maintenance record, or a start whose
-import from the flat layout ran out of time and finishes on a later start) gets no default
-witness, because it delivers to witnesses inside the checkpoint lock; it uses a witness only when
-you name one. Each is an
+`witness` is a list of witnesses. Unset (or an empty list) is the default, and the default
+is off: the plugin contacts no witness until you name one. The Witnesses field greys Action
+State's witness, `https://witness.agentactioncapsule.org`, as a suggestion; its key ships with the
+plugin, so once you name it its receipts check offline from the first checkpoint. It is run by
+Action State, so it is not independent of us, and it sees checkpoint hashes, sizes and times
+(never content). `witness = "off"` (or `CAPSULES_CHECKPOINT_WITNESS_URLS=off`) says so
+explicitly. A node that stays on the flat ledger (upgraded from 0.1.8 or earlier with an owner
+maintenance record, or a start whose import from the flat layout ran out of time and finishes on
+a later start) delivers to the witnesses you name inside the checkpoint lock, so an unreachable
+witness can delay it. Each is an
 `endpoint` (the witness's URL) and, if you have it, its `public_key` (its
 Ed25519 key in hex, as its operator publishes it): the same endpoint-and-key
 pair capsule-cli takes.

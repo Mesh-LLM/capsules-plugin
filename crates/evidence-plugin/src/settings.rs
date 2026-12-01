@@ -270,9 +270,8 @@ pub fn config_problem() -> Option<String> {
 }
 
 /// The console settings in force when mesh's config file did not parse and
-/// none ever did: every switch that reaches a peer is off, and the witness is
-/// off too, which would otherwise be the default. A typo never shares more
-/// than the operator chose.
+/// none ever did: every switch that reaches a peer is off, the witness
+/// included. A typo never shares more than the operator chose.
 fn narrowest() -> std::collections::BTreeMap<String, String> {
     [
         "share_record_at_completion",
@@ -583,10 +582,9 @@ mod tests {
 
     /// The console's `witness = "off"` reaches the cadence as the same `off`
     /// the environment takes, while an empty list is stored as a blank value,
-    /// which the cadence reads as unset (the default witness), so `off` is
-    /// the only opt-out.
+    /// which the cadence reads as unset: no witness, like `off`.
     #[test]
-    fn the_console_witness_off_is_the_opt_out_and_an_empty_list_is_not() {
+    fn the_console_witness_off_and_an_empty_list_both_name_no_witness() {
         let config = |value: &str| {
             format!("[[plugin]]\nname = \"capsules\"\n[plugin.settings]\nwitness = {value}\n")
         };
@@ -598,10 +596,10 @@ mod tests {
         .is_empty());
         let empty = settings_from_config(&config("[]")).unwrap();
         assert_eq!(empty.get("witness").map(String::as_str), Some(""));
-        assert_eq!(
-            crate::checkpoint_cadence::witness_urls_from(empty.get("witness").map(String::as_str)),
-            [crate::share_policy::DEFAULT_WITNESS_URL]
-        );
+        assert!(crate::checkpoint_cadence::witness_urls_from(
+            empty.get("witness").map(String::as_str)
+        )
+        .is_empty());
     }
 
     #[test]
@@ -755,7 +753,7 @@ witness = [
         assert_eq!(
             first.get("witness").map(String::as_str),
             Some("off"),
-            "an unparsable config names no witness, not the default"
+            "an unparsable config names no witness"
         );
         assert!(problem.unwrap().contains("off until it parses"));
 

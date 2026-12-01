@@ -752,7 +752,7 @@ fn record_at_completion_status(shown: Value, plugin_is_off: bool) -> Value {
 }
 
 fn witness_switch() -> Value {
-    // Unset: the default witness, or none on a node that stays flat.
+    // Unset: no witness.
     let default = crate::checkpoint_cadence::witness_urls_from(None);
     let mut witness = switch(
         "CAPSULES_CHECKPOINT_WITNESS_URLS",

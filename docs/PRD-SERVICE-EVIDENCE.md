@@ -116,15 +116,16 @@ network: payment legs record observations, they do not move money.
 - **R-4 Witness receipts.** A receipt counts only after offline verification
   under the witness's key; a key pinned on first contact is labelled as such,
   distinct from a configured key (SHARING-POLICY, "Witness"). A node with no
-  witness set offers checkpoints to the default witness (run by Action State,
-  not independent of us), so its history card carries receipts once that
-  witness answers. The History's "witness receipts: no witness named" line is
+  witness set contacts none (Ethan, 2026-12-01, capsules-plugin#456, replacing the
+  2026-11-24 hosted default for the plugin), so its history card carries
+  receipts only once a named witness answers. The History's "witness receipts: no witness named" line is
   the standard's text for any History with no receipt held (ISH §5.2); it is
-  not "unwitnessed by failure", and it is right for `witness = off`. For a
-  default node before its first receipt, Steven's 2026-11-24 ruling is
-  "witness named, no receipt yet"; a History cannot yet say a witness is
-  named, so the line follows once the standard can
-  (action-state-group/agent-action-capsule#684, capsules-plugin#363). On the
+  not "unwitnessed by failure", and it is right for a default node (no
+  witness named) and for `witness = off`. For a node that names a witness
+  before its first receipt, the wanted line is "witness named, no receipt
+  yet"; a History cannot yet say a witness is named, so the line follows once
+  the standard can (action-state-group/agent-action-capsule#684,
+  capsules-plugin#363). On the
   requester side, 0.1.4 holds no witness keys, so "no receipt in an answer is
   counted as witnessed" (CHANGELOG 0.1.4). Witnessed means only that a later
   rewrite is detectable (Link 7).
