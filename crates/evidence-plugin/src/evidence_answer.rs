@@ -2134,6 +2134,100 @@ pub(crate) mod tests {
         );
     }
 
+    const SCRAPI_WITNESS: &str = "scrapi+https://ts.example";
+
+    /// A node whose every checkpoint carries a receipt from a SCRAPI service:
+    /// its entry is SHA-256 of the checkpoint's statement, not of its digest.
+    fn scrapi_node(service: &SigningKey) -> tempfile::TempDir {
+        let dir = node(&corpus_ledger());
+        let path = dir.path().join("checkpoints.jsonl");
+        let lines: Vec<Value> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let mut cp: Value = serde_json::from_str(l).unwrap();
+                let statement = hex::decode(cp["checkpoint_cose"].as_str().unwrap()).unwrap();
+                let entry: [u8; 32] = Sha256::digest(statement).into();
+                cp["witnesses"] = json!([{
+                    "ts_url": SCRAPI_WITNESS, "entry_hash": hex::encode(entry),
+                    "receipt_b64": mint_receipt(&entry, service),
+                    "leaf_index": 0, "tree_size": 1,
+                }]);
+                cp
+            })
+            .collect();
+        write_jsonl(&path, &lines);
+        dir
+    }
+
+    #[test]
+    fn a_scrapi_receipt_is_counted_witnessed_under_the_services_configured_key() {
+        let service = SigningKey::from_bytes(&[41; 32]);
+        let dir = scrapi_node(&service);
+        let v = verified_with(dir.path(), &[(SCRAPI_WITNESS, &service)]);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        let receipts = v["receipts"].as_array().unwrap();
+        assert!(!receipts.is_empty());
+        assert!(receipts
+            .iter()
+            .all(|r| r["status"] == json!("verified") && r["ts_url"] == json!(SCRAPI_WITNESS)));
+        assert_eq!(v["witnessed"], json!(receipts.len()));
+        // With no key for it it is held, not counted, as for any witness.
+        let v = verified_with(dir.path(), &[("https://other.example", &service)]);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert_eq!(v["witnessed"], json!(0));
+        assert!(v["receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == json!("no_key")));
+    }
+
+    #[test]
+    fn a_scrapi_receipt_under_another_key_or_for_another_statement_is_refused() {
+        let service = SigningKey::from_bytes(&[41; 32]);
+        let impostor = SigningKey::from_bytes(&[42; 32]);
+        let dir = scrapi_node(&service);
+        let v = verified_with(dir.path(), &[(SCRAPI_WITNESS, &impostor)]);
+        assert_eq!(v["state"], json!("not_evidence"), "{v}");
+        assert_eq!(v["reason"], json!("witness_receipt_unverified"));
+        // Bytes that are no receipt are malformed with or without a key, even
+        // when the entry is this checkpoint's statement.
+        for junk in ["", "AAAA"] {
+            let dir = scrapi_node(&service);
+            let path = dir.path().join("checkpoints.jsonl");
+            let lines: Vec<Value> = std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .map(|l| {
+                    let mut cp: Value = serde_json::from_str(l).unwrap();
+                    cp["witnesses"][0]["receipt_b64"] = json!(junk);
+                    cp
+                })
+                .collect();
+            write_jsonl(&path, &lines);
+            for keys in [vec![], vec![(SCRAPI_WITNESS, &service)]] {
+                let v = verified_with(dir.path(), &keys);
+                assert_eq!(v["state"], json!("not_evidence"), "{junk:?} {v}");
+                assert_eq!(
+                    v["why"],
+                    json!(crate::evidence_artifact::CheckError::ReceiptMalformed.to_string()),
+                    "{junk:?} {v}"
+                );
+            }
+        }
+        // A CLL-style receipt (entry = SHA-256 of the digest) on a SCRAPI entry is not this statement's.
+        let cll_style = node_with_witnesses(|entry| {
+            json!([{
+                "ts_url": SCRAPI_WITNESS, "entry_hash": hex::encode(entry),
+                "receipt_b64": mint_receipt(entry, &service),
+                "leaf_index": 0, "tree_size": 1,
+            }])
+        });
+        let v = verified_with(cll_style.path(), &[(SCRAPI_WITNESS, &service)]);
+        assert_eq!(v["state"], json!("not_evidence"), "{v}");
+    }
+
     #[test]
     fn only_the_key_configured_for_that_witness_is_used() {
         let witness = SigningKey::from_bytes(&[21; 32]);

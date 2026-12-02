@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **A witness list entry can name a SCRAPI Transparency Service (Mesh-LLM/capsules-plugin#458; action-state-group/checkpointed-local-log#164).** `scrapi+https://host` in the `witness` setting (or `CAPSULES_CHECKPOINT_WITNESS_URLS`) selects registration through SCRAPI `POST /entries` instead of a CLL `POST /checkpoints`, the prefix the agent-action-capsule witness clients already use. The plugin makes no key or holdings request to such an entry, takes its key only from the key the operator gave, and counts its Receipt (on the Evidence page and in a verified answer) only when it verifies under that key for the checkpoint statement the line or answer carries, whose SHA-256 is the entry. Existing `/checkpoints` witnesses are unchanged, and unset still means no witness. `INSTALL.md` says which transports work.
+
 ### Changed
 
 - **The default seller rate caps are 100,000,000 input and 250,000,000 output msat per million tokens (Steven's ruling u334, ops evidence-network, 2026-12-02; #461).** `DEFAULT_RATE_CAPS` was 500,000 / 1,500,000. It applies when the operator sets no profile or a profile with no `rate_cap`; the default profile's digest, and so the profile commitment cited in each sealed admission, changes with it. An operator `rate_cap` still stands over it. It is the same ceiling as ln-payments-plugin's automatic-mode default (https://github.com/Mesh-LLM/ln-payments-plugin/pull/28), and the two ship in one release.

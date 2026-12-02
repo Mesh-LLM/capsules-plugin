@@ -911,6 +911,25 @@ mod tests {
         assert_eq!(until_shutdown(&mut already, async { 1 }).await, None);
     }
 
+    /// A `scrapi+` entry names a SCRAPI Transparency Service: it stays in the
+    /// list as written (the marker is the entry's, stripped only where the
+    /// client is built), next to a CLL witness; the credential rules still
+    /// apply to it, and a key configured for it is read like any other.
+    #[test]
+    fn a_scrapi_entry_stays_in_the_list_beside_a_cll_witness() {
+        assert_eq!(
+            witness_urls_from(Some("https://a.example, scrapi+https://ts.example/base")),
+            ["https://a.example", "scrapi+https://ts.example/base"]
+        );
+        assert!(witness_urls_from(Some("scrapi+https://user:pw@ts.example")).is_empty());
+        assert!(witness_urls_from(Some("scrapi+https://ts.example/?t=1")).is_empty());
+        let key = "ab".repeat(32);
+        let keys = witness_keys_from(Some(&format!(
+            r#"{{"scrapi+https://ts.example": "{key}"}}"#
+        )));
+        assert_eq!(keys["scrapi+https://ts.example"], key);
+    }
+
     #[test]
     fn a_witness_url_with_a_credential_or_a_query_is_not_used() {
         assert!(witness_urls_from(Some("https://user:pw@w.example")).is_empty());
