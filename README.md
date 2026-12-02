@@ -137,3 +137,7 @@ sign-off (`git commit -s`).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+The same guidance is published as a browsable site in
+[docs-site](docs-site/). Run `npm run dev` in that directory to browse it
+locally and `npm run build` to produce the static output.

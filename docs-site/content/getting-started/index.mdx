@@ -1,0 +1,95 @@
+---
+title: Build and test
+description: Run the repository's pre-push check, and what each step covers.
+---
+
+# Build and test
+
+This page is for contributing to the plugin itself. To install a released
+package, skip to [Install into Mesh](/getting-started/install/).
+
+## The shortest useful example
+
+The repository has one pre-push check that runs everything CI runs:
+
+```sh
+scripts/check.sh
+```
+
+It exits non-zero if any step failed, times each step, and prints a summary.
+Steps that share nothing run at the same time, so the whole check takes under
+ten minutes. `CHECK_E2E=0` skips the two-node e2e (it always runs, because a
+pull request's e2e job also runs on a label).
+
+## What the steps cover
+
+One step at a time, as a CI job runs it:
+
+| Command | What it does |
+| --- | --- |
+| `scripts/check.sh rust` | `cargo fmt`, `cargo clippy -D warnings`, unit tests (all threads), interop tests (one at a time). |
+| `scripts/check.sh mutants` | Every mutant from `gates/`, in `MUTANT_JOBS` parallel shards (default 8). |
+| `scripts/check.sh web-ui` | Typecheck, unit tests, and the Evidence page bundle build. |
+| `scripts/check.sh repo` | No keys in the tree, vector checksums, scanner and script tests. |
+| `scripts/check.sh package` | The reproducible package, `.tar.gz` and `.zip`. |
+| `scripts/check.sh e2e` | The two-node run (`scripts/e2e.sh`). |
+
+A shard of the mutant check can be run alone, as its CI job does:
+
+```sh
+scripts/check.sh mutants 2/6
+```
+
+The interop tests run the compiled plugin against a stand-in host over
+mesh-llm's plugin wire protocol; they share ports and directories, so run
+them with `--test-threads=1`. Tests that need a real `mesh-llm` binary are
+ignored by default —
+[docs/REAL-HOST-VERIFICATION.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/REAL-HOST-VERIFICATION.md)
+explains how to run them, and the mutant check's expected-failure discipline.
+
+## Build and install from this checkout
+
+```sh
+make package   # builds the Evidence page and the plugin, writes dist/capsules-<version>-<target>.tar.gz
+make install MESH_LLM=/path/to/mesh-llm   # default: mesh-llm on PATH
+```
+
+`make` alone lists the targets (`web-ui`, `plugin`, `package`, `install`,
+`clean`). Packaging needs GNU tar (`gtar` on macOS); the whole check needs
+the pinned Rust toolchain (1.97.1), pnpm and Node 24, python3, `jq`, GNU tar
+and GNU touch (`brew install gnu-tar coreutils` on macOS), `zip` and `unzip`.
+
+## CI
+
+`.github/workflows/ci.yml` runs in two tiers:
+
+- **Tier 1, every pull request and push to main, under ten minutes.** Each
+  job runs one step of `scripts/check.sh`, with read-only permissions and no
+  secrets, so a fork pull request runs exactly what a same-repo one does.
+- **Tier 2, nightly, on the `run-e2e` label, and when a change reaches what a
+  node serves.** The e2e step downloads the pinned mesh-llm release for the
+  host and the model — about 1 GB — into `~/.cache/capsules-plugin-e2e`,
+  checked against pinned SHA-256 digests every run.
+
+Two more workflows guard the tree: a DCO check (every commit needs a
+sign-off, `git commit -s`) and a neutrality scan over the plugin's wording.
+
+## What commonly goes wrong
+
+- **Missing tools.** GNU tar, GNU touch and `jq` are easy to miss on macOS;
+  `make check-tar` fails with a hint when GNU tar is absent.
+- **Cold e2e.** The first `scripts/check.sh e2e` downloads about 1 GB; the
+  cache is reused after that.
+- **Interop tests racing.** Running them with more than one thread fails on
+  shared ports and directories — keep `--test-threads=1`.
+- **A stale bundle.** `make web-ui` runs `pnpm install --frozen-lockfile &&
+  pnpm build` in `web-ui/`; commit a stale `bundle/` and packaging embeds it.
+
+## Exact entry points
+
+| Where | What |
+| --- | --- |
+| [CONTRIBUTING.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/CONTRIBUTING.md) | Ground rules, both CI tiers, test vectors, security reporting. |
+| [Makefile](https://github.com/Mesh-LLM/capsules-plugin/blob/main/Makefile) | Build targets and what each needs. |
+| [scripts/check.sh](https://github.com/Mesh-LLM/capsules-plugin/blob/main/scripts/check.sh) | The steps CI runs, and their order. |
+| [docs/REAL-HOST-VERIFICATION.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/REAL-HOST-VERIFICATION.md) | Running the real-host (ignored-by-default) tests. |
