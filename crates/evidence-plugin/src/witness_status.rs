@@ -68,7 +68,15 @@ pub struct PinnedKey {
 pub fn normalize_url(url: &str) -> String {
     let url = url.trim();
     let (scheme, rest) = match url.split_once("://") {
-        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        // A SCRAPI entry is one witness whether it is spelled as the operator
+        // wrote it (`scrapi+https`) or as its store row is keyed (`scrapi:https`).
+        Some((scheme, rest)) => (
+            match scheme.to_ascii_lowercase().strip_prefix("scrapi:") {
+                Some(inner) => format!("{SCRAPI_MARKER}{inner}"),
+                None => scheme.to_ascii_lowercase(),
+            },
+            rest,
+        ),
         None => (String::new(), url),
     };
     let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
@@ -146,13 +154,33 @@ fn ed25519_pem(pubkey_hex: &str) -> Option<String> {
 /// picks `cll::scrapi::ScrapiClient`); the entry stays as written in the
 /// list and in each receipt's `ts_url`.
 const SCRAPI_MARKER: &str = "scrapi+";
+/// How a store-backed log keys that entry's rows (see [`is_scrapi`]).
+const SCRAPI_ROW_MARKER: &str = "scrapi:";
 
 /// Whether a witness list entry names a SCRAPI Transparency Service rather
 /// than a CLL `/checkpoints` witness.
+///
+/// A store-backed node keys the entry's rows `scrapi:https://host`, since `+`
+/// cannot key a CLL witness row (capsule-emit#514); that spelling, which is
+/// what a stored receipt's `ts_url` then holds, names the same service.
 pub fn is_scrapi(url: &str) -> bool {
     let url = url.trim().to_ascii_lowercase();
     url.strip_prefix(SCRAPI_MARKER)
+        .or_else(|| url.strip_prefix(SCRAPI_ROW_MARKER))
         .is_some_and(|rest| rest.starts_with("http://") || rest.starts_with("https://"))
+}
+
+/// The key a witness row is filed under: a `scrapi+` entry's `+` is not a CLL
+/// identifier character, so its rows carry `scrapi:`; any other entry is its
+/// own key.
+pub(crate) fn row_key(ts_url: &str) -> String {
+    let url = ts_url.trim();
+    match url.get(..SCRAPI_MARKER.len()) {
+        Some(head) if head.eq_ignore_ascii_case(SCRAPI_MARKER) && is_scrapi(url) => {
+            format!("{SCRAPI_ROW_MARKER}{}", &url[SCRAPI_MARKER.len()..])
+        }
+        _ => url.to_string(),
+    }
 }
 
 /// A SCRAPI receipt checked for the checkpoint statement it was registered
@@ -1462,5 +1490,38 @@ mod tests {
         let reach = load_reach(dir.path());
         let row = &reach[&normalize_url(&url)];
         assert_eq!(row.outcome, "unreachable", "{row:?}");
+    }
+
+    /// A store-backed log files a `scrapi+` entry's receipts under
+    /// `scrapi:`; both spellings are one witness for the page, the keys and
+    /// the receipt check.
+    #[test]
+    fn a_scrapi_entry_and_its_row_key_are_one_witness() {
+        assert!(is_scrapi("scrapi:https://ts.example") && is_scrapi("scrapi:http://ts.example"));
+        assert!(!is_scrapi("scrapi:ftp://ts.example") && !is_scrapi("scrapi:"));
+        assert_eq!(
+            normalize_url("scrapi:HTTPS://Ts.Example/"),
+            normalize_url("scrapi+https://ts.example")
+        );
+        assert_eq!(
+            row_key("scrapi+https://ts.example/b"),
+            "scrapi:https://ts.example/b"
+        );
+        assert_eq!(
+            row_key("scrapi:https://ts.example"),
+            "scrapi:https://ts.example"
+        );
+        assert_eq!(row_key("https://w.example"), "https://w.example");
+        // A receipt stored under the row key checks under the key configured for the entry.
+        let signer = scrapi_key();
+        let line = corpus_lines().remove(0);
+        let mut line = registered(line.clone(), &statement_of(&line), &signer);
+        line["witnesses"][0]["ts_url"] = json!(row_key(SCRAPI));
+        let dir = tempfile::tempdir().unwrap();
+        let keys = BTreeMap::from([(SCRAPI.to_string(), key_hex(&signer))]);
+        let mut lines = vec![line];
+        let rows = annotate(&mut lines, &[SCRAPI.to_string()], &keys, dir.path());
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["checked_count"], json!(1), "{rows:?}");
     }
 }

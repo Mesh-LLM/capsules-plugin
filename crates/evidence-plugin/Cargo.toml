@@ -280,3 +280,11 @@ opt-level = 3
 # above moves to that release.
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64aecdcebaa4242d0718e257bbd59cbf2575" }
+# SCRAPI delivery (Mesh-LLM/capsules-plugin#458): capsule-emit's `scrapi+`
+# dispatch (action-state-group/capsule-emit#514) needs `cll::scrapi`, neither
+# of which is in a release yet. Pinned by exact SHA, for every crate that links
+# them, until capsule-emit and checkpointed-local-log release; then drop these
+# three lines and raise the version requirements.
+capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
+capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
+checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "48f64d9e1bb51cdca40d80d8c582fb81b1be16d8" }

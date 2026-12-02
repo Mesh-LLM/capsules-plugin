@@ -1296,4 +1296,145 @@ mod tests {
         head.set(cp(3));
         assert_eq!(head.get().unwrap().mmr_size, 7);
     }
+
+    /// A local SCRAPI service: `POST /entries` answers 201 with a real
+    /// signed receipt for SHA-256 of the posted statement. Returns its
+    /// address and how many statements it was sent.
+    fn scrapi_stub(key: SigningKey) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
+        use base64::Engine as _;
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let seen = received.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head_end, length) = loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break (0, 0);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..at]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break (at + 4, length);
+                    }
+                };
+                while head_end > 0 && buf.len() < head_end + length {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                if head_end == 0 || !buf.starts_with(b"POST /entries ") {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
+                let statement = buf[head_end..head_end + length].to_vec();
+                let entry: [u8; 32] = Sha256::digest(&statement).into();
+                let receipt = base64::engine::general_purpose::STANDARD
+                    .decode(crate::evidence_answer::tests::mint_receipt(&entry, &key))
+                    .unwrap();
+                seen.lock().unwrap().push(statement);
+                let head = format!(
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/cose\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    receipt.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&receipt);
+            }
+        });
+        (addr, received)
+    }
+
+    /// End to end: a node with a `scrapi+` entry in its witness list cuts a
+    /// checkpoint, registers the signed statement with the service through
+    /// SCRAPI `POST /entries`, keeps the Receipt, and the Evidence page counts
+    /// it under the service's configured key (and not without one).
+    #[test]
+    fn a_scrapi_entry_is_delivered_to_and_its_receipt_checks_on_the_page() {
+        let service = SigningKey::from_bytes(&[51; 32]);
+        let (addr, received) = scrapi_stub(service.clone());
+        let entry = format!("scrapi+http://{addr}");
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = Arc::new(CapsuleState::open(dir.path(), "node-under-test").unwrap());
+        let cfg = CheckpointCadenceConfig {
+            witness_urls: witness_urls_from(Some(&entry)),
+            ..CheckpointCadenceConfig::default()
+        };
+        assert_eq!(cfg.witness_urls, std::slice::from_ref(&entry));
+        let (state, _) = capsules
+            .load_checkpoint_state("scrapi-log".to_string(), cfg)
+            .unwrap();
+        let handle = CheckpointHandle::new(state, capsules.signing_key().clone());
+        let id = capsules
+            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("someone"))
+            .unwrap()
+            .capsule_id;
+        handle.step(&id).unwrap();
+        // Delivery runs outside the lock, as the cadence runs it.
+        let mut delivery = handle
+            .state
+            .lock()
+            .unwrap()
+            .take_witness_delivery()
+            .expect("a delivery is queued for the SCRAPI entry");
+        delivery.run();
+        handle
+            .state
+            .lock()
+            .unwrap()
+            .finish_witness_delivery(delivery);
+        assert_eq!(
+            received.lock().unwrap().len(),
+            1,
+            "one statement was registered"
+        );
+
+        let mut lines: Vec<serde_json::Value> =
+            crate::chain_store::checkpoints_string(capsules.ledger_dir())
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+        let statement = hex::decode(lines[0]["checkpoint_cose"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            received.lock().unwrap()[0],
+            statement,
+            "the signed statement, as signed"
+        );
+        assert!(crate::witness_status::is_scrapi(
+            lines[0]["witnesses"][0]["ts_url"].as_str().unwrap()
+        ));
+        let keys_dir = tempfile::tempdir().unwrap();
+        let keyed = std::collections::BTreeMap::from([(
+            entry.clone(),
+            hex::encode(service.verifying_key().to_bytes()),
+        )]);
+        let mut with_key = lines.clone();
+        let rows = crate::witness_status::annotate(
+            &mut with_key,
+            std::slice::from_ref(&entry),
+            &keyed,
+            keys_dir.path(),
+        );
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["checked_count"], serde_json::json!(1), "{rows:?}");
+        let rows = crate::witness_status::annotate(
+            &mut lines,
+            std::slice::from_ref(&entry),
+            &Default::default(),
+            keys_dir.path(),
+        );
+        assert_eq!(rows[0]["checked_count"], serde_json::json!(0), "{rows:?}");
+    }
 }

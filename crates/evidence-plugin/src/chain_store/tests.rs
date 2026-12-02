@@ -1758,3 +1758,44 @@ fn export_refuses_a_stray_flat_file_and_keeps_it() {
     assert!(is_store_layout(&ledger));
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A flat checkpoint's receipts become witness rows: a `scrapi+` entry is
+/// keyed `scrapi:` (the `+` cannot key a row) with no entry scheme, a CLL
+/// witness keeps its URL and the `legacy` scheme, and a stub is refused.
+#[test]
+fn a_flat_scrapi_receipt_migrates_under_its_row_key_without_a_scheme() {
+    use cll::checkpoint::{CheckpointRecord, WitnessRecord};
+    let witness = |ts_url: &str, is_stub: bool| WitnessRecord {
+        ts_url: ts_url.into(),
+        entry_hash: "ab".repeat(32),
+        receipt_b64: base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3]),
+        leaf_index: 0,
+        tree_size: 1,
+        is_stub,
+    };
+    let mut cp = CheckpointRecord {
+        v: 1,
+        kind: "mmr_checkpoint".into(),
+        log_id: LOG_ID.into(),
+        mmr_size: 1,
+        root: "00".repeat(32),
+        prev_size: 0,
+        prev_root: String::new(),
+        key_id: "aa".repeat(32),
+        timestamp: "2026-12-02T00:00:00Z".into(),
+        signature: String::new(),
+        witnesses: vec![
+            witness("scrapi+https://ts.example", false),
+            witness("https://w.example", false),
+            witness("scrapi+https://ts.example", false),
+        ],
+    };
+    let rows = migrated_witness_rows(&cp, b"cose").unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r.witness_id.as_str()).collect();
+    assert_eq!(ids, ["scrapi:https://ts.example", "https://w.example"]);
+    let scheme = |r: &WitnessState| r.receipt.as_ref().unwrap().entry_hash_scheme.clone();
+    assert_eq!(scheme(&rows[0]), Some(String::new()));
+    assert_eq!(scheme(&rows[1]), Some("legacy".to_string()));
+    cp.witnesses = vec![witness("https://w.example", true)];
+    assert!(migrated_witness_rows(&cp, b"cose").is_err());
+}
