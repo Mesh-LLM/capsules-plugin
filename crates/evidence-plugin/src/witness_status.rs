@@ -733,7 +733,7 @@ pub fn annotate(
                 }
                 Check::NoKey => {
                     let why = if scrapi {
-                        "no key is configured for this SCRAPI service (it publishes none to fetch)"
+                        "no key is configured for this SCRAPI service (this plugin does not fetch one)"
                     } else {
                         "its key is not fetched yet"
                     };
@@ -1443,5 +1443,24 @@ mod tests {
             load_keys(dir.path()).unwrap().is_empty(),
             "no key pinned for either"
         );
+    }
+
+    /// Only `scrapi+` is a marker. Any other prefix (`rekor+https://`) is not
+    /// stripped or understood: the entry is a CLL witness URL that cannot be
+    /// reached, so its row says so and nothing is delivered to it.
+    #[test]
+    fn another_marker_is_no_scrapi_entry_and_is_reported_unreachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "rekor+https://log.example".to_string();
+        assert!(!is_scrapi(&url));
+        refresh_witnesses(
+            dir.path(),
+            std::slice::from_ref(&url),
+            &BTreeMap::new(),
+            Some("log"),
+        );
+        let reach = load_reach(dir.path());
+        let row = &reach[&normalize_url(&url)];
+        assert_eq!(row.outcome, "unreachable", "{row:?}");
     }
 }

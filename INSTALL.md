@@ -220,8 +220,10 @@ Details in [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/
   key in hex, as for any witness), and the Evidence page counts its Receipt only once it verifies
   offline under that key for the checkpoint statement it was registered for. With no key the
   Receipt is kept and shown as unchecked, never counted. A service whose Receipts are signed with
-  another algorithm (ES256) cannot be checked by this plugin yet. Unset still means no witness,
-  and an entry you do not name is never contacted.
+  another algorithm (ES256) cannot be checked by this plugin. `scrapi+` is the only prefix: an entry
+  with another one, such as `rekor+https://host`, is read as a CLL witness URL, which the plugin
+  cannot reach, so the Evidence page shows it as unreachable and nothing is delivered to it. Unset
+  still means no witness, and an entry you do not name is never contacted.
 - **On mesh-llm 0.78 and later:** the Evidence page can be a primary console tab (your choice, under
   Configuration › Plugins), and a chat answer this node sealed shows "Sealed on this node" with a
   link to its record. An exchange can be confirmed by the other side once you turn record push on
