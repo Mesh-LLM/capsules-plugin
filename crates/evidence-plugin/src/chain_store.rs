@@ -817,11 +817,10 @@ fn migrated_witness_rows(cp: &CheckpointRecord, cose: &[u8]) -> anyhow::Result<V
             receipt: Some(WitnessReceiptState {
                 bytes: b64(&witness.receipt_b64)?,
                 entry_hash: Some(witness.entry_hash.clone()),
-                entry_hash_scheme: Some(if crate::witness_status::is_scrapi(&witness.ts_url) {
-                    String::new()
-                } else {
-                    "legacy".into()
-                }),
+                // A SCRAPI receipt's entry has no scheme name (the row holds
+                // `None`, as capsule-emit stores it; `Some("")` is refused).
+                entry_hash_scheme: (!crate::witness_status::is_scrapi(&witness.ts_url))
+                    .then(|| "legacy".to_string()),
                 leaf_index: Some(witness.leaf_index),
                 tree_size: Some(witness.tree_size),
             }),
@@ -1852,7 +1851,12 @@ fn flat_checkpoints(ledger_dir: &Path) -> anyhow::Result<Vec<(CheckpointRecord, 
         let record: crate::producer::checkpoint::CheckpointRecord =
             serde_json::from_value(value)
                 .map_err(|e| anyhow::anyhow!("{FLAT_CHECKPOINTS_FILE} line {}: {e}", i + 1))?;
-        let witnesses = crate::producer::checkpoint::effective_witnesses(&record, &backfills);
+        // A `scrapi+` backfill binds by SHA-256 of the statement, so the statement is given.
+        let witnesses = crate::producer::checkpoint::effective_witnesses_with_cose(
+            &record,
+            Some(&cose),
+            &backfills,
+        );
         let record = CheckpointRecord {
             v: record.v,
             kind: record.kind,
