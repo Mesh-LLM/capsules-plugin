@@ -1351,13 +1351,13 @@ mod tests {
 
     #[test]
     fn no_profile_is_the_shipped_default_outlier_guard() {
-        // The shipped default caps (500,000 / 1,500,000) apply with no
-        // profile: at them GO, over either NO.
-        assert_eq!(price::DEFAULT_RATE_CAPS, Some((500_000, 1_500_000)));
+        // The shipped default caps (100,000,000 / 250,000,000, Steven's
+        // u334) apply with no profile: at them GO, one unit over either NO.
+        assert_eq!(price::DEFAULT_RATE_CAPS, Some((100_000_000, 250_000_000)));
         for (input, output, allowed) in [
-            (500_000, 1_500_000, true),
-            (500_001, 1, false),
-            (1, 1_500_001, false),
+            (100_000_000, 250_000_000, true),
+            (100_000_001, 1, false),
+            (1, 250_000_001, false),
         ] {
             let (admission, _capsules, _dir) = priced_admission(None, true);
             let answer = admission.answer(&priced(&remote(STRANGER), rates(input, output)));
@@ -1367,6 +1367,55 @@ mod tests {
                 "{input}/{output}"
             );
         }
+    }
+
+    #[test]
+    fn the_default_caps_reach_the_effective_profile_and_its_sealed_citation() {
+        let explicit = |input: u64, output: u64| {
+            format!(
+                r#"{{"format":"policy-profile/v0","packs":[{{"pack":"asg/inference","parameters":{{"rate_cap":{{"max_input_msat_per_million":{input},"max_output_msat_per_million":{output}}}}}}}]}}"#
+            )
+        };
+        let digest_of = |admission: &Admission| {
+            admission.price.as_ref().unwrap().describe()["profile_digest"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        // No profile: the effective profile is the default caps, so its
+        // digest equals an explicit profile of the same caps, not of the old
+        // ones.
+        let (admission, capsules, _dir) = priced_admission(None, true);
+        let digest = digest_of(&admission);
+        let (same, _c, _d) = priced_admission(Some(&explicit(100_000_000, 250_000_000)), true);
+        assert_eq!(digest, digest_of(&same));
+        let (old, _c, _d) = priced_admission(Some(&explicit(500_000, 1_500_000)), true);
+        assert_ne!(digest, digest_of(&old));
+        // The doctor field names the same caps.
+        let described = admission.price.as_ref().unwrap().describe();
+        assert_eq!(
+            described["default_rate_caps"],
+            json!({"max_input_msat_per_million": 100_000_000u64, "max_output_msat_per_million": 250_000_000u64})
+        );
+        assert_eq!(
+            described["profile"]["packs"][0]["parameters"]["rate_cap"],
+            json!({"max_input_msat_per_million": 100_000_000u64, "max_output_msat_per_million": 250_000_000u64})
+        );
+        // The sealed admission cites that digest, as a salted commitment.
+        admission.answer(&priced(&remote(STRANGER), rates(1, 1)));
+        let block = sealed_block(&capsules);
+        let expected = peer_commitment(&digest, &admission.salt);
+        let reads = block["reads"].as_array().unwrap();
+        let policy = reads
+            .iter()
+            .find(|r| r["kind"] == "operator_policy")
+            .unwrap();
+        assert_eq!(policy["profile"]["commitment"], json!(expected));
+        let pack = reads
+            .iter()
+            .find(|r| r["kind"] == "terms_pack" && r["role"] != "base")
+            .unwrap();
+        assert_eq!(pack["profile"]["commitment"], json!(expected));
     }
 
     #[test]
@@ -1435,7 +1484,13 @@ mod tests {
         // guard (review round 1).
         let list_only = r#"{"format":"policy-profile/v0","packs":[{"pack":"asg/inference","parameters":{"counterparty_list":{"mode":"deny","entries":[{"kind":"target","value":"node-z"}]}}}]}"#;
         let (admission, capsules, _dir) = priced_admission(Some(list_only), true);
-        let answer = admission.answer(&priced(&remote(STRANGER), rates(1_000_000_000_000, 1)));
+        // At the new default caps it is GO (it would be NO under the old
+        // 500,000 / 1,500,000), one unit over either NO.
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(100_000_000, 250_000_000)));
+        assert_eq!(answer.decision, OpenAiAdmissionDecision::Allow);
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(1, 250_000_001)));
+        assert_eq!(answer.decision, OpenAiAdmissionDecision::Deny);
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(100_000_001, 1)));
         assert_eq!(
             answer.reason.as_deref(),
             Some("admission NO (price_rule: rate_cap)")
@@ -1444,7 +1499,9 @@ mod tests {
         // "rate_cap": null sets no cap either.
         let null_caps = r#"{"format":"policy-profile/v0","packs":[{"pack":"asg/inference","parameters":{"rate_cap":null}}]}"#;
         let (admission, _capsules, _dir) = priced_admission(Some(null_caps), true);
-        let answer = admission.answer(&priced(&remote(STRANGER), rates(1_000_000_000_000, 1)));
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(100_000_000, 250_000_000)));
+        assert_eq!(answer.decision, OpenAiAdmissionDecision::Allow);
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(100_000_001, 1)));
         assert_eq!(
             answer.reason.as_deref(),
             Some("admission NO (price_rule: rate_cap)")
@@ -1453,6 +1510,10 @@ mod tests {
         let (admission, _capsules, _dir) = priced_admission(Some(CAPS), true);
         let answer = admission.answer(&priced(&remote(STRANGER), rates(1_999_999, 7_999_999)));
         assert_eq!(answer.decision, OpenAiAdmissionDecision::Allow);
+        // Lower than the default, it still binds: 2,000,001 passes the
+        // default but not the operator's 2,000,000.
+        let answer = admission.answer(&priced(&remote(STRANGER), rates(2_000_001, 1)));
+        assert_eq!(answer.decision, OpenAiAdmissionDecision::Deny);
     }
 
     #[test]
