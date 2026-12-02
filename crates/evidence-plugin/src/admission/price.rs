@@ -43,14 +43,14 @@ pub const FP_ALG: &str = "sha256-install-salt-v1";
 pub const PRICING_CAPABILITY: &str = "openai_exchange.backend_pricing.v1";
 
 /// The rate caps, msat per million input and output tokens, that apply when
-/// the operator gives no profile: an outlier guard, 1000x mesh-llm's CLI
-/// default price of 500/1500 (`mesh-llm-commands` wallet), far above any real
-/// price, so one absurdly priced peer cannot overshoot the daily budget in a
-/// single request (a reply of 8,192 tokens costs at most about 12 sat here).
-/// `None` would ship no bound. The value is Sherlock2's recommendation, taken
-/// under the non-stop rule while Steven's ruling is open (buzz 3998d6d0); his
-/// answer changes only this constant.
-pub const DEFAULT_RATE_CAPS: Option<(u64, u64)> = Some((500_000, 1_500_000));
+/// the operator gives no profile: an outlier guard, far above any real price
+/// (mesh-llm's CLI default price is 500/1500, `mesh-llm-commands` wallet), so
+/// one absurdly priced backend attempt is denied at admission. `None` would
+/// ship no bound. The value is Steven's ruling (ops evidence-network u334,
+/// 2026-12-02, replacing u255's number), the same ceiling as
+/// ln-payments-plugin's automatic-mode default; the two ship in one release.
+/// A reply of 8,192 tokens at the output cap costs at most about 2,048 sat.
+pub const DEFAULT_RATE_CAPS: Option<(u64, u64)> = Some((100_000_000, 250_000_000));
 
 /// Whether the host sends the selected peer's price, learned at initialize
 /// (for `doctor`).
