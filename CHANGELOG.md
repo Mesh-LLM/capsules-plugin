@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The agreement terms name the inference-deals 0.1.3 pack (action-state-group/evidencebook-skills#708).** `INFERENCE_DEALS_DIGEST` is now `f110746cc5be8c28509c3a6659e5876ce66be58b19bc457d7354f77261c0d958`, the `pack_source_digest` of inference-deals 0.1.3 (`inference-deals@0.1.3`) at evidencebook-skills `fcda1819`, the commit that adds `scope.kind` to every pack. Terms sealed by an earlier plugin name the old digest, so a node on an earlier release and a node on this one refuse each other's inference-deals proposals until both upgrade.
+
 ## 0.1.26
 
 ### Changed
