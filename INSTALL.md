@@ -214,7 +214,9 @@ Details in [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/
   `scrapi+https://host` (or `scrapi+http://`) is a SCITT Transparency Service that speaks SCRAPI
   (draft-ietf-scitt-scrapi): the node registers each signed checkpoint statement with `POST
   /entries` and keeps the Receipt it returns, which records SHA-256 of that statement as its
-  entry. The `scrapi+` prefix is the one the Action State Go and Python witness clients use, and it
+  entry. A SCRAPI service keeps what you register in an append-only log: your node's log id and
+  public key id, plus checkpoint hashes, sizes and times. Registered statements cannot be removed.
+  The `scrapi+` prefix is the one the Action State Go and Python witness clients use, and it
   is removed before the service is called. A SCRAPI service has no key or holdings route, so the
   plugin asks it nothing but the registration: give its public key under **Witnesses** (an Ed25519
   key in hex, as for any witness), and the Evidence page counts its Receipt only once it verifies
