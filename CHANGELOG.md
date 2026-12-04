@@ -5,6 +5,9 @@
 ### Changed
 
 - **The default seller rate caps are 100,000,000 input and 250,000,000 output msat per million tokens (Steven's ruling u334, ops evidence-network, 2026-12-02; #461).** `DEFAULT_RATE_CAPS` was 500,000 / 1,500,000. It applies when the operator sets no profile or a profile with no `rate_cap`; the default profile's digest, and so the profile commitment cited in each sealed admission, changes with it. An operator `rate_cap` still stands over it. It is the same ceiling as ln-payments-plugin's automatic-mode default (https://github.com/Mesh-LLM/ln-payments-plugin/pull/28), and the two ship in one release.
+
+- **mesh-llm-plugin is taken from the mesh-llm v0.80.0 release commit, so a build uses the `PROTOC` it is given (Mesh-LLM/mesh-llm#2448).** The commit pinned before predates that change, and its build script always ran its bundled protoc. Still plugin protocol 3. crates.io has no mesh-llm-plugin past 0.78.1 yet, so the git pin stays (#52).
+
 - **The agreement terms name the inference-deals 0.1.3 pack (action-state-group/evidencebook-skills#708).** `INFERENCE_DEALS_DIGEST` is now `f110746cc5be8c28509c3a6659e5876ce66be58b19bc457d7354f77261c0d958`, the `pack_source_digest` of inference-deals 0.1.3 (`inference-deals@0.1.3`) at evidencebook-skills `fcda1819`, the commit that adds `scope.kind` to every pack. Terms sealed by an earlier plugin name the old digest, so a node on an earlier release and a node on this one refuse each other's inference-deals proposals until both upgrade.
 
 ## 0.1.26
