@@ -68,7 +68,15 @@ pub struct PinnedKey {
 pub fn normalize_url(url: &str) -> String {
     let url = url.trim();
     let (scheme, rest) = match url.split_once("://") {
-        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        // A SCRAPI entry is one witness whether it is spelled as the operator
+        // wrote it (`scrapi+https`) or as its store row is keyed (`scrapi:https`).
+        Some((scheme, rest)) => (
+            match scheme.to_ascii_lowercase().strip_prefix("scrapi:") {
+                Some(inner) => format!("{SCRAPI_MARKER}{inner}"),
+                None => scheme.to_ascii_lowercase(),
+            },
+            rest,
+        ),
         None => (String::new(), url),
     };
     let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
@@ -138,6 +146,83 @@ fn ed25519_pem(pubkey_hex: &str) -> Option<String> {
     Some(format!(
         "-----BEGIN PUBLIC KEY-----\n{b64}\n-----END PUBLIC KEY-----\n"
     ))
+}
+
+/// The marker a witness list entry carries to name a SCRAPI Transparency
+/// Service (`scrapi+https://host`), the convention agent-action-capsule's Go
+/// and Python witness clients already use. Delivery strips it (capsule-emit
+/// picks `cll::scrapi::ScrapiClient`); the entry stays as written in the
+/// list and in each receipt's `ts_url`.
+const SCRAPI_MARKER: &str = "scrapi+";
+/// How a store-backed log keys that entry's rows (see [`is_scrapi`]).
+const SCRAPI_ROW_MARKER: &str = "scrapi:";
+
+/// Whether a witness list entry names a SCRAPI Transparency Service rather
+/// than a CLL `/checkpoints` witness.
+///
+/// A store-backed node keys the entry's rows `scrapi:https://host`, since `+`
+/// cannot key a CLL witness row (capsule-emit#514); that spelling, which is
+/// what a stored receipt's `ts_url` then holds, names the same service.
+pub fn is_scrapi(url: &str) -> bool {
+    let url = url.trim().to_ascii_lowercase();
+    url.strip_prefix(SCRAPI_MARKER)
+        .or_else(|| url.strip_prefix(SCRAPI_ROW_MARKER))
+        .is_some_and(|rest| rest.starts_with("http://") || rest.starts_with("https://"))
+}
+
+/// The key a witness row is filed under: a `scrapi+` entry's `+` is not a CLL
+/// identifier character, so its rows carry `scrapi:`; any other entry is its
+/// own key.
+pub(crate) fn row_key(ts_url: &str) -> String {
+    let url = ts_url.trim();
+    match url.get(..SCRAPI_MARKER.len()) {
+        Some(head) if head.eq_ignore_ascii_case(SCRAPI_MARKER) && is_scrapi(url) => {
+            format!("{SCRAPI_ROW_MARKER}{}", &url[SCRAPI_MARKER.len()..])
+        }
+        _ => url.to_string(),
+    }
+}
+
+/// A SCRAPI receipt checked for the checkpoint statement it was registered
+/// for. A SCRAPI service logs `SHA-256(statement)` (its COSE octets), so the
+/// receipt's `entry_hash` must be that digest and the receipt's inclusion
+/// proof must cover it under the service's key, an Ed25519 key in hex as
+/// every configured witness key is (a service that signs with another
+/// algorithm is `Failed` here, not unchecked). With no key it is `NoKey`:
+/// the key is never fetched, as a SCRAPI service publishes no key route.
+pub(crate) fn check_scrapi_receipt(
+    statement: &[u8],
+    entry_hash: &str,
+    receipt: &[u8],
+    key_hex: Option<&str>,
+) -> Check {
+    if entry_hash != hex::encode(Sha256::digest(statement)) {
+        return Check::Failed(
+            "the receipt is for a different statement than this checkpoint".into(),
+        );
+    }
+    // Bytes that are no receipt are refused with or without a key, as for a
+    // CLL receipt.
+    if evidence_request::receipt::check_form(receipt).is_err() {
+        return Check::Failed("the receipt is malformed".into());
+    }
+    let Some(raw) = key_hex
+        .and_then(|k| hex::decode(k).ok())
+        .filter(|k| k.len() == 32)
+    else {
+        return Check::NoKey;
+    };
+    let mut der = vec![
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    der.extend_from_slice(&raw);
+    let result =
+        agent_action_capsule::witness::verify_scrapi_receipt(receipt, statement, Some(&der));
+    if result.ok {
+        Check::Checked
+    } else {
+        Check::Failed(result.reason)
+    }
 }
 
 /// The last contact with each witness, beside the pinned keys.
@@ -344,6 +429,12 @@ pub fn refresh_witnesses(
     let latest = latest_line(ledger_dir);
     let (mut keys_changed, mut reach_changed) = (false, false);
     for raw_url in witness_urls {
+        // A SCRAPI service has no key route and no `/checkpoints/<log>` to
+        // read back: nothing is asked of it here. Delivery is its only
+        // contact, and its key is the one the operator configured.
+        if is_scrapi(raw_url) {
+            continue;
+        }
         let url = &normalize_url(raw_url);
         let expected = configured_keys
             .get(url)
@@ -487,6 +578,13 @@ fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
     if receipt.get("is_stub").and_then(Value::as_bool) == Some(true) {
         return Check::Failed("a placeholder, not a receipt".into());
     }
+    if receipt
+        .get("ts_url")
+        .and_then(Value::as_str)
+        .is_some_and(is_scrapi)
+    {
+        return check_scrapi_line(cp, receipt, key_hex);
+    }
     let Some(expected) = expected_entry_hash(cp) else {
         return Check::Failed("the checkpoint line lacks a signed field".into());
     };
@@ -515,6 +613,46 @@ fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
             result.errors.join("; ")
         ))
     }
+}
+
+/// A SCRAPI receipt on one checkpoint line: the statement the line carries
+/// (`checkpoint_cose`) must decode, verify and be this line's checkpoint, so a
+/// statement and receipt pair copied from another checkpoint does not count
+/// for this one; then the receipt is checked against that statement.
+fn check_scrapi_line(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
+    let Some(statement) = cp
+        .get("checkpoint_cose")
+        .and_then(Value::as_str)
+        .and_then(|h| hex::decode(h).ok())
+    else {
+        return Check::Failed(
+            "the checkpoint line carries no statement to check the receipt against".into(),
+        );
+    };
+    let verified = cll::checkpoint::verify_checkpoint_cose_offline(&statement);
+    // Every signed field of the line is the statement's, so the timestamp the
+    // page shows for a checked receipt is the one the statement carries.
+    let line_is_it = verified.ok
+        && verified
+            .decoded
+            .as_ref()
+            .and_then(|d| serde_json::to_value(d.to_checkpoint_record()).ok())
+            .is_some_and(|stated| SIGNED_FIELDS.iter().all(|f| cp.get(*f) == stated.get(*f)));
+    if !line_is_it {
+        return Check::Failed("the statement on this line is not this line's checkpoint".into());
+    }
+    let Some(bytes) = receipt
+        .get("receipt_b64")
+        .and_then(Value::as_str)
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+    else {
+        return Check::Failed("the receipt is not base64".into());
+    };
+    let entry_hash = receipt
+        .get("entry_hash")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    check_scrapi_receipt(&statement, entry_hash, &bytes, key_hex)
 }
 
 /// The key a witness's receipts are checked under, and where it came from:
@@ -606,6 +744,7 @@ pub fn annotate(
                 }
                 (key, _) => check_receipt(&snapshot, receipt, key),
             };
+            let scrapi = is_scrapi(&url);
             let t = tally.entry(url).or_default();
             t.held += 1;
             match &check {
@@ -621,9 +760,14 @@ pub fn annotate(
                     receipt["checked"] = json!(true);
                 }
                 Check::NoKey => {
-                    t.problem = Some("its key is not fetched yet".into());
+                    let why = if scrapi {
+                        "no key is configured for this SCRAPI service (this plugin does not fetch one)"
+                    } else {
+                        "its key is not fetched yet"
+                    };
+                    t.problem = Some(why.into());
                     receipt["checked"] = json!(false);
-                    receipt["check"] = json!("its key is not fetched yet");
+                    receipt["check"] = json!(why);
                 }
                 Check::Failed(why) => {
                     t.problem = Some(why.clone());
@@ -1155,5 +1299,229 @@ mod tests {
         );
         assert_eq!(rows[0]["state"], json!("unchecked"));
         assert_eq!(rows[0]["key_source"], json!("pinned_on_first_contact"));
+    }
+
+    // --- SCRAPI Transparency Services ---------------------------------------
+
+    const SCRAPI: &str = "scrapi+https://ts.example";
+
+    fn scrapi_key() -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[31; 32])
+    }
+
+    fn key_hex(key: &ed25519_dalek::SigningKey) -> String {
+        hex::encode(key.verifying_key().to_bytes())
+    }
+
+    /// The node's checkpoint lines (statement included), the first two.
+    fn corpus_lines() -> Vec<Value> {
+        let key =
+            ed25519_dalek::SigningKey::from_bytes(&crate::evidence_request_parity::NODE_KEY_SEED);
+        crate::evidence_request_parity::corpus_checkpoints(
+            &crate::evidence_request_parity::corpus_ledger(),
+            &key,
+        )
+        .iter()
+        .map(|cp| cp.line())
+        .collect()
+    }
+
+    /// `line` with one receipt from [`SCRAPI`] for `statement`, signed by `signer`.
+    fn registered(mut line: Value, statement: &[u8], signer: &ed25519_dalek::SigningKey) -> Value {
+        let entry: [u8; 32] = Sha256::digest(statement).into();
+        line["witnesses"] = json!([{
+            "ts_url": SCRAPI, "entry_hash": hex::encode(entry),
+            "receipt_b64": crate::evidence_answer::tests::mint_receipt(&entry, signer),
+            "leaf_index": 0, "tree_size": 1,
+        }]);
+        line
+    }
+
+    fn statement_of(line: &Value) -> Vec<u8> {
+        hex::decode(line["checkpoint_cose"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_scrapi_receipt_checks_against_the_statement_under_the_services_key() {
+        let signer = scrapi_key();
+        let line = corpus_lines().remove(0);
+        let line = registered(line.clone(), &statement_of(&line), &signer);
+        let receipt = line["witnesses"][0].clone();
+        assert!(is_scrapi(SCRAPI) && is_scrapi(" SCRAPI+http://x ") && !is_scrapi("https://x"));
+        assert_eq!(
+            check_receipt(&line, &receipt, Some(&key_hex(&signer))),
+            Check::Checked
+        );
+        // No key is configured: never fetched, never guessed.
+        assert_eq!(check_receipt(&line, &receipt, None), Check::NoKey);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[32; 32]);
+        assert!(matches!(
+            check_receipt(&line, &receipt, Some(&key_hex(&other))),
+            Check::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn a_scrapi_receipt_that_is_tampered_or_for_another_statement_does_not_check() {
+        use base64::Engine as _;
+        let signer = scrapi_key();
+        let lines = corpus_lines();
+        let (first, second) = (lines[0].clone(), lines[1].clone());
+        let line = registered(first.clone(), &statement_of(&first), &signer);
+        let key = key_hex(&signer);
+        let mut bytes = base64::engine::general_purpose::STANDARD
+            .decode(line["witnesses"][0]["receipt_b64"].as_str().unwrap())
+            .unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let mut tampered = line["witnesses"][0].clone();
+        tampered["receipt_b64"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+        assert!(matches!(
+            check_receipt(&line, &tampered, Some(&key)),
+            Check::Failed(_)
+        ));
+        // The receipt of one checkpoint on another's line: its entry is not this statement.
+        let other = registered(second.clone(), &statement_of(&second), &signer);
+        assert!(matches!(
+            check_receipt(&line, &other["witnesses"][0], Some(&key)),
+            Check::Failed(why) if why.contains("different statement")
+        ));
+        // A statement and its matching receipt copied onto a different line.
+        let mut transplanted = second.clone();
+        transplanted["checkpoint_cose"] = first["checkpoint_cose"].clone();
+        let carried = registered(transplanted, &statement_of(&first), &signer);
+        assert!(matches!(
+            check_receipt(&carried, &carried["witnesses"][0], Some(&key)),
+            Check::Failed(why) if why.contains("not this line's checkpoint")
+        ));
+        // Any other signed field of the line must be the statement's too.
+        for (field, value) in [
+            ("timestamp", json!("2030-01-01T00:00:00Z")),
+            ("key_id", json!("ff")),
+            ("prev_size", json!(999)),
+            ("prev_root", json!("00")),
+        ] {
+            let mut altered = line.clone();
+            altered[field] = value;
+            assert!(
+                matches!(
+                    check_receipt(&altered, &altered["witnesses"][0], Some(&key)),
+                    Check::Failed(_)
+                ),
+                "{field}"
+            );
+        }
+        // Bytes that are no receipt are refused even with no key to check them under.
+        for junk in ["", "AAAA"] {
+            let mut bad = line["witnesses"][0].clone();
+            bad["receipt_b64"] = json!(junk);
+            assert!(
+                matches!(check_receipt(&line, &bad, None), Check::Failed(_)),
+                "{junk:?}"
+            );
+        }
+        // A line with no statement has nothing to check the receipt against.
+        let mut bare = line.clone();
+        bare.as_object_mut().unwrap().remove("checkpoint_cose");
+        assert!(matches!(
+            check_receipt(&bare, &bare["witnesses"][0], Some(&key)),
+            Check::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn a_scrapi_entry_is_counted_on_the_page_only_once_its_receipt_checks() {
+        let signer = scrapi_key();
+        let dir = tempfile::tempdir().unwrap();
+        let line = corpus_lines().remove(0);
+        let mut lines = vec![registered(line.clone(), &statement_of(&line), &signer)];
+        let keys = BTreeMap::from([(SCRAPI.to_string(), key_hex(&signer))]);
+        let rows = annotate(&mut lines, &[SCRAPI.to_string()], &keys, dir.path());
+        assert_eq!(rows[0]["checked_count"], json!(1), "{rows:?}");
+        assert_eq!(rows[0]["key_source"], json!("configured"));
+        assert_eq!(lines[0]["witnesses"][0]["checked"], json!(true));
+        // Without the key it is held but not counted, and the page says why.
+        let mut lines = vec![registered(line.clone(), &statement_of(&line), &signer)];
+        let rows = annotate(
+            &mut lines,
+            &[SCRAPI.to_string()],
+            &BTreeMap::new(),
+            dir.path(),
+        );
+        assert_eq!(rows[0]["checked_count"], json!(0));
+        assert!(
+            rows[0]["problem"].as_str().unwrap().contains("SCRAPI"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_scrapi_entry_is_never_contacted_for_a_key_or_a_held_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing listens here: a CLL witness would be recorded as refused.
+        let urls = [
+            "scrapi+http://127.0.0.1:2".to_string(),
+            "http://127.0.0.1:2".to_string(),
+        ];
+        refresh_witnesses(dir.path(), &urls, &BTreeMap::new(), Some("log"));
+        let reach = load_reach(dir.path());
+        assert!(!reach.contains_key(&normalize_url(&urls[0])), "{reach:?}");
+        assert_eq!(reach[&normalize_url(&urls[1])].outcome, "refused");
+        assert!(
+            load_keys(dir.path()).unwrap().is_empty(),
+            "no key pinned for either"
+        );
+    }
+
+    /// Only `scrapi+` is a marker. Any other prefix (`rekor+https://`) is not
+    /// stripped or understood: the entry is a CLL witness URL that cannot be
+    /// reached, so its row says so and nothing is delivered to it.
+    #[test]
+    fn another_marker_is_no_scrapi_entry_and_is_reported_unreachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "rekor+https://log.example".to_string();
+        assert!(!is_scrapi(&url));
+        refresh_witnesses(
+            dir.path(),
+            std::slice::from_ref(&url),
+            &BTreeMap::new(),
+            Some("log"),
+        );
+        let reach = load_reach(dir.path());
+        let row = &reach[&normalize_url(&url)];
+        assert_eq!(row.outcome, "unreachable", "{row:?}");
+    }
+
+    /// A store-backed log files a `scrapi+` entry's receipts under
+    /// `scrapi:`; both spellings are one witness for the page, the keys and
+    /// the receipt check.
+    #[test]
+    fn a_scrapi_entry_and_its_row_key_are_one_witness() {
+        assert!(is_scrapi("scrapi:https://ts.example") && is_scrapi("scrapi:http://ts.example"));
+        assert!(!is_scrapi("scrapi:ftp://ts.example") && !is_scrapi("scrapi:"));
+        assert_eq!(
+            normalize_url("scrapi:HTTPS://Ts.Example/"),
+            normalize_url("scrapi+https://ts.example")
+        );
+        assert_eq!(
+            row_key("scrapi+https://ts.example/b"),
+            "scrapi:https://ts.example/b"
+        );
+        assert_eq!(
+            row_key("scrapi:https://ts.example"),
+            "scrapi:https://ts.example"
+        );
+        assert_eq!(row_key("https://w.example"), "https://w.example");
+        // A receipt stored under the row key checks under the key configured for the entry.
+        let signer = scrapi_key();
+        let line = corpus_lines().remove(0);
+        let mut line = registered(line.clone(), &statement_of(&line), &signer);
+        line["witnesses"][0]["ts_url"] = json!(row_key(SCRAPI));
+        let dir = tempfile::tempdir().unwrap();
+        let keys = BTreeMap::from([(SCRAPI.to_string(), key_hex(&signer))]);
+        let mut lines = vec![line];
+        let rows = annotate(&mut lines, &[SCRAPI.to_string()], &keys, dir.path());
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["checked_count"], json!(1), "{rows:?}");
     }
 }

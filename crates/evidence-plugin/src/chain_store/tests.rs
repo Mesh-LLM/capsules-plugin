@@ -88,6 +88,13 @@ fn records(dir: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// after each of `cuts` lines, and a witness receipt for the first cut
 /// backfilled into `witness-backfill.jsonl`.
 fn flat_node(tag: &str, cuts: &[usize]) -> PathBuf {
+    flat_node_with_witness(tag, cuts, "https://witness.example/ts")
+}
+
+/// [`flat_node`] with the first cut's backfilled receipt from `witness`: a
+/// `scrapi+` entry's receipt binds by SHA-256 of the checkpoint statement,
+/// any other by the digest.
+fn flat_node_with_witness(tag: &str, cuts: &[usize], witness: &str) -> PathBuf {
     let scratch = temp_dir(&format!("{tag}-scratch"));
     let lines = records(&scratch);
     let dir = temp_dir(tag);
@@ -132,12 +139,17 @@ fn flat_node(tag: &str, cuts: &[usize]) -> PathBuf {
     let mut cp: crate::producer::checkpoint::CheckpointRecord =
         serde_json::from_value(first.clone()).unwrap();
     cp.witnesses.clear();
-    let entry_hash = hex::encode(Sha256::digest(hex::decode(cp.digest()).unwrap()));
+    let entry_hash = if crate::witness_status::is_scrapi(witness) {
+        let cose = hex::decode(first["checkpoint_cose"].as_str().unwrap()).unwrap();
+        hex::encode(Sha256::digest(cose))
+    } else {
+        hex::encode(Sha256::digest(hex::decode(cp.digest()).unwrap()))
+    };
     let backfill = WitnessBackfill {
         mmr_size: cp.mmr_size,
         root: cp.root.clone(),
         witness: crate::producer::checkpoint::CheckpointWitness {
-            ts_url: "https://witness.example/ts".into(),
+            ts_url: witness.into(),
             entry_hash,
             receipt_b64: base64::engine::general_purpose::STANDARD.encode(b"a receipt"),
             leaf_index: 0,
@@ -1756,5 +1768,70 @@ fn export_refuses_a_stray_flat_file_and_keeps_it() {
     drop(lock);
     assert_eq!(fs::read(ledger.join("mmr_nodes.dat")).unwrap(), b"not ours");
     assert!(is_store_layout(&ledger));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A flat checkpoint's receipts become witness rows: a `scrapi+` entry is
+/// keyed `scrapi:` (the `+` cannot key a row) with no entry scheme, a CLL
+/// witness keeps its URL and the `legacy` scheme, and a stub is refused.
+#[test]
+fn a_flat_scrapi_receipt_migrates_under_its_row_key_without_a_scheme() {
+    use cll::checkpoint::{CheckpointRecord, WitnessRecord};
+    let witness = |ts_url: &str, is_stub: bool| WitnessRecord {
+        ts_url: ts_url.into(),
+        entry_hash: "ab".repeat(32),
+        receipt_b64: base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3]),
+        leaf_index: 0,
+        tree_size: 1,
+        is_stub,
+    };
+    let mut cp = CheckpointRecord {
+        v: 1,
+        kind: "mmr_checkpoint".into(),
+        log_id: LOG_ID.into(),
+        mmr_size: 1,
+        root: "00".repeat(32),
+        prev_size: 0,
+        prev_root: String::new(),
+        key_id: "aa".repeat(32),
+        timestamp: "2026-12-02T00:00:00Z".into(),
+        signature: String::new(),
+        witnesses: vec![
+            witness("scrapi+https://ts.example", false),
+            witness("https://w.example", false),
+            witness("scrapi+https://ts.example", false),
+        ],
+    };
+    let rows = migrated_witness_rows(&cp, b"cose").unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r.witness_id.as_str()).collect();
+    assert_eq!(ids, ["scrapi:https://ts.example", "https://w.example"]);
+    let scheme = |r: &WitnessState| r.receipt.as_ref().unwrap().entry_hash_scheme.clone();
+    assert_eq!(scheme(&rows[0]), None);
+    assert_eq!(scheme(&rows[1]), Some("legacy".to_string()));
+    cp.witnesses = vec![witness("https://w.example", true)];
+    assert!(migrated_witness_rows(&cp, b"cose").is_err());
+}
+
+/// A flat node whose backfilled receipt is a `scrapi+` entry's imports into
+/// the chain log: the row is keyed `scrapi:` with no entry scheme (the log
+/// refuses any other scheme than none or `legacy`), the backfill binds by the
+/// statement, and the checkpoint reads back with the receipt under that key.
+#[test]
+fn a_flat_scrapi_backfill_imports_as_a_row_the_log_accepts() {
+    let _budget = UnboundedImport::new();
+    let dir = flat_node_with_witness("scrapi-import", &[4], "scrapi+https://ts.example");
+    let ledger = dir.join("ledger");
+    let flat = flat_checkpoints(&ledger).unwrap();
+    assert_eq!(
+        flat[0].0.witnesses.len(),
+        1,
+        "the backfill bound by the statement"
+    );
+    let _state = CapsuleState::open(&dir, "node-under-test").unwrap();
+    let stored = checkpoint_lines_of(&checkpoints_string(&ledger));
+    assert_eq!(
+        stored[0]["witnesses"][0]["ts_url"],
+        "scrapi:https://ts.example"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

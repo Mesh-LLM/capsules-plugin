@@ -781,6 +781,56 @@ impl Snapshot {
     }
 }
 
+/// The witness rows a flat checkpoint's receipts become in the chain log. A
+/// `scrapi+` entry's row is keyed `scrapi:` (`+` cannot key a row) and its
+/// receipt's entry has no scheme name, as capsule-emit stores a SCRAPI
+/// receipt; every other receipt keeps its URL and the `legacy` scheme.
+fn migrated_witness_rows(cp: &CheckpointRecord, cose: &[u8]) -> anyhow::Result<Vec<WitnessState>> {
+    let mut rows: Vec<WitnessState> = Vec::new();
+    for witness in &cp.witnesses {
+        if witness.is_stub {
+            anyhow::bail!(
+                "checkpoint at size {} carries a stub receipt from {}, which a witness row \
+                 cannot hold",
+                cp.mmr_size,
+                witness.ts_url
+            );
+        }
+        let witness_id = crate::witness_status::row_key(&witness.ts_url);
+        cll::log::validate_identifier(&witness_id).map_err(|e| {
+            anyhow::anyhow!(
+                "checkpoint at size {}: witness {:?} cannot key a witness row: {e}",
+                cp.mmr_size,
+                witness.ts_url
+            )
+        })?;
+        if rows.iter().any(|r| r.witness_id == witness_id) {
+            // The flat merge keeps one receipt per witness URL.
+            continue;
+        }
+        rows.push(WitnessState {
+            witness_id,
+            checkpoint_size: cp.mmr_size,
+            checkpoint: cose.to_vec(),
+            attempts: 1,
+            next_attempt_at: Timestamp::now(),
+            receipt: Some(WitnessReceiptState {
+                bytes: b64(&witness.receipt_b64)?,
+                entry_hash: Some(witness.entry_hash.clone()),
+                // A SCRAPI receipt's entry has no scheme name (the row holds
+                // `None`, as capsule-emit stores it; `Some("")` is refused).
+                entry_hash_scheme: (!crate::witness_status::is_scrapi(&witness.ts_url))
+                    .then(|| "legacy".to_string()),
+                leaf_index: Some(witness.leaf_index),
+                tree_size: Some(witness.tree_size),
+            }),
+            permanent: false,
+            last_error: None,
+        });
+    }
+    Ok(rows)
+}
+
 /// The checkpoint lines, as `checkpoints.jsonl` holds them: each recorded
 /// checkpoint (its JSON signature made again with the key that signed its
 /// COSE, which is deterministic Ed25519, so it is the record first cut), its
@@ -1602,47 +1652,7 @@ fn copy_flat(
                 copied: cll::log::EntryCounter::entry_count(&*stores.log)?,
             });
         }
-        let mut rows = Vec::new();
-        for witness in &cp.witnesses {
-            if witness.is_stub {
-                anyhow::bail!(
-                    "checkpoint at size {} carries a stub receipt from {}, which a witness row \
-                     cannot hold",
-                    cp.mmr_size,
-                    witness.ts_url
-                );
-            }
-            cll::log::validate_identifier(&witness.ts_url).map_err(|e| {
-                anyhow::anyhow!(
-                    "checkpoint at size {}: witness {:?} cannot key a witness row: {e}",
-                    cp.mmr_size,
-                    witness.ts_url
-                )
-            })?;
-            if rows
-                .iter()
-                .any(|r: &WitnessState| r.witness_id == witness.ts_url)
-            {
-                // The flat merge keeps one receipt per witness URL.
-                continue;
-            }
-            rows.push(WitnessState {
-                witness_id: witness.ts_url.clone(),
-                checkpoint_size: cp.mmr_size,
-                checkpoint: cose.clone(),
-                attempts: 1,
-                next_attempt_at: Timestamp::now(),
-                receipt: Some(WitnessReceiptState {
-                    bytes: b64(&witness.receipt_b64)?,
-                    entry_hash: Some(witness.entry_hash.clone()),
-                    entry_hash_scheme: Some("legacy".into()),
-                    leaf_index: Some(witness.leaf_index),
-                    tree_size: Some(witness.tree_size),
-                }),
-                permanent: false,
-                last_error: None,
-            });
-        }
+        let rows = migrated_witness_rows(cp, cose)?;
         let update = StateAppend {
             nodes: (held_size..cp.mmr_size)
                 .map(|p| nodes.node(p).to_vec())
@@ -1841,7 +1851,12 @@ fn flat_checkpoints(ledger_dir: &Path) -> anyhow::Result<Vec<(CheckpointRecord, 
         let record: crate::producer::checkpoint::CheckpointRecord =
             serde_json::from_value(value)
                 .map_err(|e| anyhow::anyhow!("{FLAT_CHECKPOINTS_FILE} line {}: {e}", i + 1))?;
-        let witnesses = crate::producer::checkpoint::effective_witnesses(&record, &backfills);
+        // A `scrapi+` backfill binds by SHA-256 of the statement, so the statement is given.
+        let witnesses = crate::producer::checkpoint::effective_witnesses_with_cose(
+            &record,
+            Some(&cose),
+            &backfills,
+        );
         let record = CheckpointRecord {
             v: record.v,
             kind: record.kind,

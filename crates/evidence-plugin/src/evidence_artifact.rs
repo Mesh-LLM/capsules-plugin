@@ -504,6 +504,8 @@ fn fail<T>(why: impl Into<String>) -> Result<T, CheckError> {
 struct Stated {
     digest: String,
     cp: DecodedCheckpointCose,
+    /// The statement's COSE octets, which a SCRAPI receipt is registered for.
+    statement: Vec<u8>,
 }
 
 /// The profile identifiers this node answers and checks (`evidence-interop/0`
@@ -847,6 +849,7 @@ fn card_2_chain(
     let served = Stated {
         digest: last.digest.clone(),
         cp: last.cp.clone(),
+        statement: last.statement.clone(),
     };
     Ok((served, listed))
 }
@@ -965,6 +968,7 @@ fn stated(statement: &[u8], key: &VerifyingKey) -> Result<Stated, CheckError> {
         Some(cp) if verified.ok && cp.key_id == hex::encode(key.as_bytes()) => Ok(Stated {
             digest: sha256_hex(statement),
             cp,
+            statement: statement.to_vec(),
         }),
         _ => fail("a checkpoint is not the responder's, or does not verify"),
     }
@@ -1029,6 +1033,7 @@ fn check_chain(
     let served = Stated {
         digest: last.digest.clone(),
         cp: last.cp.clone(),
+        statement: last.statement.clone(),
     };
     Ok((served, listed))
 }
@@ -1293,6 +1298,25 @@ fn check_receipts(
         };
         if w.is_stub {
             out.push(check(ReceiptStatus::Stub));
+            continue;
+        }
+        if crate::witness_status::is_scrapi(&w.ts_url) {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&w.receipt_b64)
+                .map_err(|_| CheckError::ReceiptMalformed)?;
+            evidence_request::receipt::check_form(&bytes)
+                .map_err(|_| CheckError::ReceiptMalformed)?;
+            let key = witness_key(&w.ts_url).map(|k| hex::encode(k.as_bytes()));
+            match crate::witness_status::check_scrapi_receipt(
+                &checkpoint.statement,
+                &w.entry_hash,
+                &bytes,
+                key.as_deref(),
+            ) {
+                crate::witness_status::Check::Checked => out.push(check(ReceiptStatus::Verified)),
+                crate::witness_status::Check::NoKey => out.push(check(ReceiptStatus::NoKey)),
+                crate::witness_status::Check::Failed(_) => return Err(CheckError::ReceiptBinding),
+            }
             continue;
         }
         let digest = hex::decode(checkpoint.cp.to_checkpoint_record().digest())

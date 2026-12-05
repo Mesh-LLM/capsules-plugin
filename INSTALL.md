@@ -208,6 +208,24 @@ Details in [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/
   against the witness's key. A key you don't give is fetched from the witness once and kept, and
   the page says so. Every witness is contacted at exactly the URL you give, and no redirect is
   followed.
+- **Which witness transports work.** A list entry is one of two kinds, chosen by how you write it.
+  `https://host` is a CLL witness: the node registers checkpoints with `POST /checkpoints`, and the
+  plugin reads its key from `/anchor/authority-pubkey` and what it holds from `/checkpoints/<log>`.
+  `scrapi+https://host` (or `scrapi+http://`) is a SCITT Transparency Service that speaks SCRAPI
+  (draft-ietf-scitt-scrapi): the node registers each signed checkpoint statement with `POST
+  /entries` and keeps the Receipt it returns, which records SHA-256 of that statement as its
+  entry. A SCRAPI service keeps what you register in an append-only log: your node's log id and
+  public key id, plus checkpoint hashes, sizes and times. Registered statements cannot be removed.
+  The `scrapi+` prefix is the one the Action State Go and Python witness clients use, and it
+  is removed before the service is called. A SCRAPI service has no key or holdings route, so the
+  plugin asks it nothing but the registration: give its public key under **Witnesses** (an Ed25519
+  key in hex, as for any witness), and the Evidence page counts its Receipt only once it verifies
+  offline under that key for the checkpoint statement it was registered for. With no key the
+  Receipt is kept and shown as unchecked, never counted. A service whose Receipts are signed with
+  another algorithm (ES256) cannot be checked by this plugin. `scrapi+` is the only prefix: an entry
+  with another one, such as `rekor+https://host`, is read as a CLL witness URL, which the plugin
+  cannot reach, so the Evidence page shows it as unreachable and nothing is delivered to it. Unset
+  still means no witness, and an entry you do not name is never contacted.
 - **On mesh-llm 0.78 and later:** the Evidence page can be a primary console tab (your choice, under
   Configuration › Plugins), and a chat answer this node sealed shows "Sealed on this node" with a
   link to its record. An exchange can be confirmed by the other side once you turn record push on

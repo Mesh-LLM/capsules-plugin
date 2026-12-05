@@ -265,8 +265,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "capsule-emit"
 version = "0.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dccd748845e8b0822af37af0570488066a6694bbc01e0723e749fc90ec4b1e07"
+source = "git+https://github.com/action-state-group/capsule-emit?rev=3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d#3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "anyhow",
@@ -290,8 +289,7 @@ dependencies = [
 [[package]]
 name = "capsule-emit-artifact"
 version = "0.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44a9332729b442e83bb9ad1fc0132f77c8e60ae33a586c47e24f02830d45643f"
+source = "git+https://github.com/action-state-group/capsule-emit?rev=3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d#3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "base64 0.22.1",
@@ -350,8 +348,7 @@ dependencies = [
 [[package]]
 name = "checkpointed-local-log"
 version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb58a60bb91be05b86bd784e9a4dfcaa4d09b43eabcc95c7257a1c0af3813c86"
+source = "git+https://github.com/action-state-group/checkpointed-local-log?rev=48f64d9e1bb51cdca40d80d8c582fb81b1be16d8#48f64d9e1bb51cdca40d80d8c582fb81b1be16d8"
 dependencies = [
  "base64 0.22.1",
  "coset",
@@ -364,6 +361,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 1.0.69",
  "ureq",
+ "url",
 ]
 
 [[package]]

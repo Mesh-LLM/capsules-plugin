@@ -502,13 +502,13 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                         .into(),
                     config_object_property("public_key", config_string())
                         .description(
-                            "The witness's Ed25519 public key in hex, as its operator publishes it. Leave empty to have the plugin fetch it from the witness once and keep it; the Evidence page then says the key was pinned on first contact, not configured.",
+                            "The witness's Ed25519 public key in hex, as its operator publishes it. Leave empty to have the plugin fetch it from a CLL witness once and keep it; the Evidence page then says the key was pinned on first contact, not configured. A SCRAPI service (a URL starting `scrapi+https://`) publishes no key to fetch: give its key here, or its receipts show as unchecked.",
                         )
                         .into(),
                 ])),
             )
             .description(
-                "Witness services to offer this node's checkpoints to: each one's URL, and its public key if you have it. Unset (or empty) means off: no witness is contacted until you name one. The greyed URL is a suggestion, Action State's witness (not independent of us); it sees checkpoint hashes, sizes and times, never content, and its key ships with the plugin. Enter `off` to say so explicitly. The Evidence page shows what each witness holds. Takes effect when mesh-llm is restarted.",
+                "Witness services to offer this node's checkpoints to: each one's URL, and its public key if you have it. A URL is a CLL witness (`https://...`) or a SCRAPI Transparency Service (`scrapi+https://...`). A SCRAPI service keeps what you register in an append-only log: your node's log id and public key id, plus checkpoint hashes, sizes and times. Registered statements cannot be removed. Unset (or empty) means off: no witness is contacted until you name one. The greyed URL is a suggestion, Action State's witness (not independent of us); it sees checkpoint hashes, sizes and times, never content, and its key ships with the plugin. Enter `off` to say so explicitly. The Evidence page shows what each witness holds. Takes effect when mesh-llm is restarted.",
             )
                 .label("Witnesses")
                 // The console shows this greyed with a Set button (the generic
