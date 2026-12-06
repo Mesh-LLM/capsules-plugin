@@ -65,13 +65,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ring="$(cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i ring 2>/dev/null || true)"
-          if [ -n "$ring" ]; then
-            echo "$ring"
+          # The full package list, which must succeed, then a name check: an
+          # `-i ring` query prints nothing for "absent" and also fails when two
+          # versions make the name ambiguous.
+          cargo tree --locked --target ${{ matrix.target }} -e features,no-dev --prefix none --format '{p}' > graph.txt
+          test -s graph.txt
+          if grep -E '^ring ' graph.txt; then
             echo "::error::ring is in the release graph"
             exit 1
           fi
-          echo "no ring in the release graph for ${{ matrix.target }}"
+          echo "no ring in the release graph for ${{ matrix.target }} ($(sort -u graph.txt | wc -l) packages)"
           cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i rustls | grep -E 'rustls feature "(aws_lc_rs|aws-lc-rs)"'
 
       - name: glibc floor (Linux)
