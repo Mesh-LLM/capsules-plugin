@@ -1624,11 +1624,30 @@ mod https_tests {
 
     /// The environment-proxy variables are set only on a child process, never
     /// in this one (`set_var` races the other tests' name lookups). The child
-    /// runs `proxy_child` against a plain local witness while HTTP_PROXY names
-    /// a port nothing listens on, with any inherited NO_PROXY cleared.
-    fn run_proxy_child(mode: &str) -> bool {
-        let exe = std::env::current_exe().unwrap();
-        std::process::Command::new(exe)
+    /// runs `proxy_child` against a plain local witness while every proxy
+    /// variable names a proxy of this test that answers 502, with any inherited
+    /// bypass list cleared. Returns whether the child succeeded and how many
+    /// requests the proxy received.
+    fn run_proxy_child(mode: &str) -> (bool, usize) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        let seen = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = seen.clone();
+        std::thread::spawn(move || {
+            for mut tcp in proxy.incoming().flatten() {
+                let mut head = [0u8; 2048];
+                if tcp.read(&mut head).unwrap_or(0) > 0 {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                let _ = tcp.write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args([
                 "--exact",
                 "witness_status::https_tests::proxy_child",
@@ -1636,31 +1655,36 @@ mod https_tests {
                 "--test-threads=1",
             ])
             .env("PROXY_CHILD_MODE", mode)
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("http_proxy", "http://127.0.0.1:9")
             .env_remove("NO_PROXY")
-            .env_remove("no_proxy")
-            .status()
-            .unwrap()
-            .success()
+            .env_remove("no_proxy");
+        for name in [
+            "ALL_PROXY",
+            "all_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+        ] {
+            child.env(name, &proxy_url);
+        }
+        let ok = child.status().unwrap().success();
+        (ok, seen.load(Ordering::SeqCst))
     }
 
     #[test]
     fn a_plain_witness_is_reached_without_the_environment_proxy() {
-        assert!(
-            run_proxy_child("plugin"),
-            "the plugin's client used the proxy"
-        );
+        let (ok, proxied) = run_proxy_child("plugin");
+        assert!(ok, "the witness was not reached");
+        assert_eq!(proxied, 0, "the plugin's client used the proxy");
     }
 
     #[test]
     fn the_control_client_does_use_the_environment_proxy() {
         // Without this the test above could pass for any client that ignores
-        // the variables: a default ureq 3 agent must fail through the dead proxy.
-        assert!(
-            run_proxy_child("default"),
-            "a default agent did not use the proxy"
-        );
+        // the variables: a default ureq 3 agent must send its request to the proxy.
+        let (ok, proxied) = run_proxy_child("default");
+        assert!(ok);
+        assert!(proxied >= 1, "a default agent did not use the proxy");
     }
 
     #[test]

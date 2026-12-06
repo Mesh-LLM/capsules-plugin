@@ -51,18 +51,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            home="$USERPROFILE"
+            cargo_home="${CARGO_HOME:-$USERPROFILE\\.cargo}"
+          else
+            home="$HOME"
+            cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          fi
+          export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/build --remap-path-prefix=${cargo_home}=/cargo --remap-path-prefix=${home}=/home"
           cargo build --locked --release --target ${{ matrix.target }} --bin "$PLUGIN_NAME"
 
       - name: No ring in the release feature graph
         shell: bash
         run: |
           set -euo pipefail
-          for pkg in ring; do
-            if cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i "$pkg" 2>/dev/null; then
-              echo "::error::$pkg is in the release graph"; exit 1
-            fi
-          done
-          cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i rustls | grep -E 'rustls feature "(ring|aws_lc_rs|aws-lc-rs)"'
+          ring="$(cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i ring 2>/dev/null || true)"
+          if [ -n "$ring" ]; then
+            echo "$ring"
+            echo "::error::ring is in the release graph"
+            exit 1
+          fi
+          echo "no ring in the release graph for ${{ matrix.target }}"
+          cargo tree --locked --target ${{ matrix.target }} -e features,no-dev -i rustls | grep -E 'rustls feature "(aws_lc_rs|aws-lc-rs)"'
 
       - name: glibc floor (Linux)
         if: runner.os == 'Linux'

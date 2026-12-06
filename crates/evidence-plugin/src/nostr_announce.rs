@@ -493,8 +493,8 @@ fn relay_limit(url: &str) -> Option<usize> {
     // is reached directly like the WebSocket itself.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
-        // ureq 2 followed at most 5 redirects; ureq 3's default is 10.
-        .max_redirects(5)
+        // ureq 2 stopped on the 5th redirect (it followed 4); ureq 3's default is 10.
+        .max_redirects(4)
         .proxy(None)
         .build()
         .into();
@@ -663,8 +663,8 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 }
 
 /// The relay TLS configuration over `roots`: the aws-lc-rs provider, whose
-/// default groups put the hybrid X25519MLKEM768 first (`prefer-post-quantum`)
-/// and fall back to X25519 for a relay without it. Tests pass their own roots.
+/// default groups put the hybrid X25519MLKEM768 first (rustls 0.23.48 and
+/// later) and fall back to a classical group for a relay without it. Tests pass their own roots.
 pub(crate) fn tls_config_with_roots(roots: rustls::RootCertStore) -> Arc<rustls::ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Arc::new(
