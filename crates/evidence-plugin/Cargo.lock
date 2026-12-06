@@ -336,8 +336,8 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "capsule-emit"
-version = "0.0.15"
-source = "git+https://github.com/action-state-group/capsule-emit?rev=3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d#3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d"
+version = "0.0.16"
+source = "git+https://github.com/action-state-group/capsule-emit?rev=7046f648bb7e742fdd5714f790890dd618930bed#7046f648bb7e742fdd5714f790890dd618930bed"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "anyhow",
@@ -355,13 +355,13 @@ dependencies = [
  "sha2 0.10.9",
  "spki",
  "thiserror 1.0.69",
- "ureq 2.12.1",
+ "ureq",
 ]
 
 [[package]]
 name = "capsule-emit-artifact"
 version = "0.0.4"
-source = "git+https://github.com/action-state-group/capsule-emit?rev=3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d#3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d"
+source = "git+https://github.com/action-state-group/capsule-emit?rev=7046f648bb7e742fdd5714f790890dd618930bed#7046f648bb7e742fdd5714f790890dd618930bed"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "base64 0.22.1",
@@ -404,8 +404,8 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "checkpointed-local-log"
-version = "0.6.1"
-source = "git+https://github.com/action-state-group/checkpointed-local-log?rev=48f64d9e1bb51cdca40d80d8c582fb81b1be16d8#48f64d9e1bb51cdca40d80d8c582fb81b1be16d8"
+version = "0.6.2"
+source = "git+https://github.com/action-state-group/checkpointed-local-log?rev=21ab8ea17a720637d811ea5d6dbe5d2ccb61747b#21ab8ea17a720637d811ea5d6dbe5d2ccb61747b"
 dependencies = [
  "base64 0.22.1",
  "coset",
@@ -417,7 +417,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
- "ureq 2.12.1",
+ "ureq",
  "url",
 ]
 
@@ -902,7 +902,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tungstenite",
- "ureq 3.6.0",
+ "ureq",
  "webpki-roots 0.26.11",
  "x509-cert",
 ]
@@ -2422,7 +2422,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -3265,24 +3264,6 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
-
-[[package]]
-name = "ureq"
-version = "2.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "log",
- "once_cell",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "url",
- "webpki-roots 0.26.11",
-]
 
 [[package]]
 name = "ureq"

@@ -153,7 +153,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-emit-artifact 0.0.4.
-capsule-emit-lib = { package = "capsule-emit", version = "0.0.15" }
+capsule-emit-lib = { package = "capsule-emit", version = "0.0.16" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-emit.
 cll = { package = "checkpointed-local-log", version = "0.6.1", features = ["sqlite"] }
@@ -289,6 +289,6 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64a
 # of which is in a release yet. Pinned by exact SHA, for every crate that links
 # them, until capsule-emit and checkpointed-local-log release; then drop these
 # three lines and raise the version requirements.
-capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
-capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
-checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "48f64d9e1bb51cdca40d80d8c582fb81b1be16d8" }
+capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "7046f648bb7e742fdd5714f790890dd618930bed" }
+capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "7046f648bb7e742fdd5714f790890dd618930bed" }
+checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "21ab8ea17a720637d811ea5d6dbe5d2ccb61747b" }
