@@ -663,7 +663,9 @@ pub(crate) mod tls_server {
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         // Distinct names: a CA is picked by its subject, so two CAs of one
         // name would fail on the signature, not as an unknown issuer.
-        params.distinguished_name.push(rcgen::DnType::CommonName, name);
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, name);
         let cert = params.self_signed(&key).unwrap();
         Ca {
             der: cert.der().clone(),
@@ -768,8 +770,7 @@ mod relay_tls {
         host: &str,
     ) -> Result<Option<NamedGroup>, String> {
         let name = rustls::pki_types::ServerName::try_from(host.to_string()).unwrap();
-        let mut conn =
-            rustls::ClientConnection::new(tls_config_with_roots(roots), name).unwrap();
+        let mut conn = rustls::ClientConnection::new(tls_config_with_roots(roots), name).unwrap();
         let mut tcp = TcpStream::connect(address).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         while conn.is_handshaking() {

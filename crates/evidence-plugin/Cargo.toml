@@ -229,7 +229,7 @@ getrandom = "0.2"
 # provider (hybrid X25519MLKEM768 key exchange; ring has no ML-KEM group), and
 # the webpki roots.
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
-rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "0.26"
 # Shortest-round-trip float digits for `python_repr_f64`, the same source the
 # mesh-llm host and Python's repr agree on (Rust Display ties differ).
@@ -260,7 +260,7 @@ p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 sha2 = { version = "0.10", features = ["oid"] }
 # Test CAs and leaf certificates for the TLS provider tests (`tests/tls_provider.rs`,
 # `nostr_announce`): a good certificate passes, another CA's and a wrong name are refused.
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 
 [profile.release]
 # Ship the release binary without its symbol table: about a quarter smaller

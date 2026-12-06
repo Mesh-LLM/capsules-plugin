@@ -493,6 +493,8 @@ fn relay_limit(url: &str) -> Option<usize> {
     // is reached directly like the WebSocket itself.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
+        // ureq 2 followed at most 5 redirects; ureq 3's default is 10.
+        .max_redirects(5)
         .proxy(None)
         .build()
         .into();

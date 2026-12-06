@@ -297,7 +297,6 @@ fn get_json_with(
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .max_redirects(0)
-        .max_redirects_will_error(false)
         .http_status_as_error(false)
         .proxy(None)
         .tls_config(tls)
@@ -1565,7 +1564,12 @@ mod https_tests {
         install_provider();
         let ca = ca("test ca");
         let (chain, key) = ca.leaf("localhost");
-        let (addr, server) = serve(chain, key, vec![mlkem(), x25519()], r#"{"pubkey_hex":"ab"}"#);
+        let (addr, server) = serve(
+            chain,
+            key,
+            vec![mlkem(), x25519()],
+            r#"{"pubkey_hex":"ab"}"#,
+        );
         let url = format!("https://localhost:{}/anchor/authority-pubkey", addr.port());
         let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
         assert_eq!(got["pubkey_hex"], "ab");
@@ -1585,7 +1589,7 @@ mod https_tests {
         let url = format!("https://localhost:{}/x", addr.port());
         let error = get_json_with(&url, tls_trusting(&trusted)).unwrap_err();
         assert!(
-            matches!(error, crate::producer::anchor::AnchorError::Transport(_)),
+            matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("UnknownIssuer")),
             "{error:?}"
         );
         // The default roots (the web's) do not trust the test CA either.
@@ -1599,11 +1603,69 @@ mod https_tests {
         let (chain, key) = ca.leaf("other.test");
         let (addr, _server) = serve(chain, key, vec![mlkem(), x25519()], "{}");
         let url = format!("https://localhost:{}/x", addr.port());
-        assert!(get_json_with(&url, tls_trusting(&ca)).is_err());
+        let error = get_json_with(&url, tls_trusting(&ca)).unwrap_err();
+        assert!(
+            matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("not valid for name")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_witness_without_the_hybrid_group_is_read_over_x25519() {
+        install_provider();
+        let ca = ca("test ca");
+        let (chain, key) = ca.leaf("localhost");
+        let (addr, server) = serve(chain, key, vec![x25519()], r#"{"pubkey_hex":"ab"}"#);
+        let url = format!("https://localhost:{}/x", addr.port());
+        let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
+        assert_eq!(got["pubkey_hex"], "ab");
+        assert_eq!(server.recv().unwrap().unwrap(), rustls::NamedGroup::X25519);
+    }
+
+    /// The environment-proxy variables are set only on a child process, never
+    /// in this one (`set_var` races the other tests' name lookups). The child
+    /// runs `proxy_child` against a plain local witness while HTTP_PROXY names
+    /// a port nothing listens on, with any inherited NO_PROXY cleared.
+    fn run_proxy_child(mode: &str) -> bool {
+        let exe = std::env::current_exe().unwrap();
+        std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "witness_status::https_tests::proxy_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("PROXY_CHILD_MODE", mode)
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .status()
+            .unwrap()
+            .success()
     }
 
     #[test]
     fn a_plain_witness_is_reached_without_the_environment_proxy() {
+        assert!(
+            run_proxy_child("plugin"),
+            "the plugin's client used the proxy"
+        );
+    }
+
+    #[test]
+    fn the_control_client_does_use_the_environment_proxy() {
+        // Without this the test above could pass for any client that ignores
+        // the variables: a default ureq 3 agent must fail through the dead proxy.
+        assert!(
+            run_proxy_child("default"),
+            "a default agent did not use the proxy"
+        );
+    }
+
+    #[test]
+    #[ignore = "run by the proxy tests in a child process"]
+    fn proxy_child() {
         install_provider();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1617,13 +1679,12 @@ mod https_tests {
                 );
             }
         });
-        // A proxy that nothing listens on: a client that read it would fail.
-        std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
-        std::env::set_var("http_proxy", "http://127.0.0.1:9");
-        let got = get_json(&format!("http://127.0.0.1:{port}/x"));
-        std::env::remove_var("HTTP_PROXY");
-        std::env::remove_var("http_proxy");
-        assert!(got.is_ok(), "{got:?}");
+        let url = format!("http://127.0.0.1:{port}/x");
+        match std::env::var("PROXY_CHILD_MODE").as_deref() {
+            Ok("plugin") => assert!(get_json(&url).is_ok()),
+            Ok("default") => assert!(ureq::get(&url).call().is_err()),
+            _ => panic!("PROXY_CHILD_MODE is not set"),
+        }
     }
 
     #[test]
