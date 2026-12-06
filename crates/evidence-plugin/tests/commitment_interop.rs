@@ -21,6 +21,11 @@ use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+/// reqwest takes the process-level TLS provider the plugin's `main` installs.
+fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const COMMITMENT_CHANNEL: &str = "commitment/1";
@@ -155,6 +160,7 @@ impl Harness {
             .find(|e| e.kind == proto::EndpointKind::Inference as i32)
             .and_then(|e| e.address.clone())
             .expect("manifest declares an inference endpoint");
+        install_tls_provider();
         let resp = reqwest::Client::new()
             .post(format!("{address}/v1/chat/completions"))
             .json(&json!({"model": "an-allowed-model", "messages": [{"role": "user", "content": "hi"}]}))

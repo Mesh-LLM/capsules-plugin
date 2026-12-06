@@ -137,7 +137,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The referee's re-answer goes through the host's own OpenAI-compatible API
 # (`referee::live`, only when the operator turned the referee on); the interop
 # tests also drive the plugin's routes with it.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider"] }
 # The capsule producer: every record this plugin seals, its ledger,
 # checkpoints and offline verification come from the capsule-emit crate; the
 # mesh record kinds are written against its extension points in `producer`.
@@ -210,7 +210,7 @@ capsule-engine = { git = "https://github.com/action-state-group/capsule-engine",
 agent-action-capsule = { version = "0.15.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-emit.
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3.6", features = ["json"] }
 # O_NOFOLLOW for the lock files (`data_dir`). Already in the tree.
 libc = "0.2"
 # A witness's receipt for a checkpoint is checked offline before the page
@@ -225,10 +225,11 @@ k256 = { version = "0.13", default-features = false, features = ["schnorr", "std
 # session id (`agreement`): 128 random bits each. Already in the tree.
 getrandom = "0.2"
 # The announce event goes to each Nostr relay over a WebSocket
-# (`nostr_announce`): blocking tungstenite on a rustls stream with the ring
-# provider the rest of the tree already builds, and the webpki roots.
+# (`nostr_announce`): blocking tungstenite on a rustls stream with the aws-lc-rs
+# provider (hybrid X25519MLKEM768 key exchange; ring has no ML-KEM group), and
+# the webpki roots.
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 webpki-roots = "0.26"
 # Shortest-round-trip float digits for `python_repr_f64`, the same source the
 # mesh-llm host and Python's repr agree on (Rust Display ties differ).
@@ -257,6 +258,9 @@ coset = "0.4"
 x509-cert = { version = "0.2", features = ["builder"] }
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 sha2 = { version = "0.10", features = ["oid"] }
+# Test CAs and leaf certificates for the TLS provider tests (`tests/tls_provider.rs`,
+# `nostr_announce`): a good certificate passes, another CA's and a wrong name are refused.
+rcgen = "0.14"
 
 [profile.release]
 # Ship the release binary without its symbol table: about a quarter smaller

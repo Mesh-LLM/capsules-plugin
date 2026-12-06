@@ -2007,6 +2007,14 @@ fn plugin_builder(admission: Option<&str>) -> DeclarativePluginBuilder {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The process-level TLS provider, before any client is built: reqwest
+    // (no provider feature) panics without one, and ureq 3 uses it. aws-lc-rs
+    // offers the hybrid X25519MLKEM768 key exchange; ring has no ML-KEM group.
+    // Nothing runs before this, so a provider that is already installed is an
+    // error, never a silent continue.
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| anyhow::anyhow!("a TLS crypto provider was already installed"))?;
     // Packaging time: print the `plugin-manifest.json` the installer reads
     // (config schema + web UI block) and exit, before any listener, ledger,
     // or key is touched.

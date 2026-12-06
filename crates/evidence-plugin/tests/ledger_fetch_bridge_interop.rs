@@ -19,6 +19,11 @@ use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+/// reqwest takes the process-level TLS provider the plugin's `main` installs.
+fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const LEDGER_FETCH_CHANNEL: &str = "ledger-fetch/1";
@@ -150,6 +155,7 @@ impl Harness {
             .clone()
             .expect("endpoint carries a real HTTP address");
 
+        install_tls_provider();
         let client = reqwest::Client::new();
         let resp = client
             .post(format!("{address}/v1/chat/completions"))
