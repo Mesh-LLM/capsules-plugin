@@ -37,6 +37,11 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 
+/// reqwest takes the process-level TLS provider the plugin's `main` installs.
+fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 
 /// The node's chain as `capsules chain-lines` prints it: one record per
@@ -164,6 +169,7 @@ args = []
     /// health probe, and the real routing table are all live, not just that
     /// the process started.
     async fn wait_for_plugin_model(&self, model: &str) {
+        install_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(2))
             .build()
@@ -192,6 +198,7 @@ args = []
 
     /// One of the plugin's tools, through the console's own route.
     async fn post_tool(&self, operation: &str, args: &serde_json::Value) -> serde_json::Value {
+        install_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
@@ -210,6 +217,7 @@ args = []
     }
 
     async fn post_chat_completions(&self, body: &serde_json::Value) -> reqwest::Response {
+        install_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
@@ -230,6 +238,7 @@ args = []
     }
 
     async fn post_chat_completions_raw(&self, body: &str) -> reqwest::Response {
+        install_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()

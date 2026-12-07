@@ -163,6 +163,8 @@ mod tests {
     /// that cannot be read gives nothing.
     #[tokio::test]
     async fn the_model_is_read_from_the_hosts_console() {
+        // reqwest takes the process-level provider `main` installs.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let app =
             axum::Router::new().route(ROUTE, axum::routing::get(|| async { axum::Json(status()) }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

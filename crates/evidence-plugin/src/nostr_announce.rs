@@ -489,12 +489,22 @@ pub fn publish_to(url: &str, key: &SigningKey, node_id: &str, octets: &[u8], at:
 /// one: a plain GET of the same host over https, with the NIP-11 `Accept`.
 fn relay_limit(url: &str) -> Option<usize> {
     let http = url.replacen("wss://", "https://", 1);
-    let doc: Value = ureq::get(&http)
-        .set("Accept", "application/nostr+json")
-        .timeout(Duration::from_secs(5))
+    // No proxy: ureq 3 reads the proxy variables by default, and the relay
+    // is reached directly like the WebSocket itself.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        // ureq 2 stopped on the 5th redirect (it followed 4); ureq 3's default is 10.
+        .max_redirects(4)
+        .proxy(None)
+        .build()
+        .into();
+    let doc: Value = agent
+        .get(&http)
+        .header("Accept", "application/nostr+json")
         .call()
         .ok()?
-        .into_json()
+        .into_body()
+        .read_json()
         .ok()?;
     doc["limitation"]["max_message_length"]
         .as_u64()
@@ -647,14 +657,20 @@ pub(crate) fn mapped_address(url: &str, raw: Option<&str>) -> Result<String, Str
 }
 
 fn tls_config() -> Arc<rustls::ClientConfig> {
-    let roots = rustls::RootCertStore {
+    tls_config_with_roots(rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    })
+}
+
+/// The relay TLS configuration over `roots`: the aws-lc-rs provider, whose
+/// default groups put the hybrid X25519MLKEM768 first (rustls 0.23.48 and
+/// later) and fall back to a classical group for a relay without it. Tests pass their own roots.
+pub(crate) fn tls_config_with_roots(roots: rustls::RootCertStore) -> Arc<rustls::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Arc::new(
         rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
-            .expect("ring supports the default protocol versions")
+            .expect("aws-lc-rs supports the default protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
@@ -879,4 +895,4 @@ pub fn spawn(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

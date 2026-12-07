@@ -24,6 +24,11 @@ use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+/// reqwest takes the process-level TLS provider the plugin's `main` installs.
+fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -216,6 +221,7 @@ async fn v1_models_advertises_only_the_blocked_model() {
     let manifest = response.manifest.unwrap();
     let address = inference_endpoint(&manifest).address.clone().unwrap();
 
+    install_tls_provider();
     let body: serde_json::Value = reqwest::get(format!("{address}/v1/models"))
         .await
         .expect("GET /v1/models")
@@ -329,6 +335,7 @@ async fn denies_request_for_blocked_model() {
     let manifest = response.manifest.unwrap();
     let address = inference_endpoint(&manifest).address.clone().unwrap();
 
+    install_tls_provider();
     let client = reqwest::Client::new();
     let resp = client
         .post(format!("{address}/v1/chat/completions"))
@@ -353,6 +360,7 @@ async fn denies_malformed_body_fail_safe() {
     let manifest = response.manifest.unwrap();
     let address = inference_endpoint(&manifest).address.clone().unwrap();
 
+    install_tls_provider();
     let client = reqwest::Client::new();
     let resp = client
         .post(format!("{address}/v1/chat/completions"))

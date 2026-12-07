@@ -1125,6 +1125,8 @@ mod tests {
     /// that serves them, or refuses both, is asked once or twice, never more.
     #[tokio::test]
     async fn a_server_refusing_logprobs_is_asked_once_more_without_them() {
+        // reqwest takes the process-level provider `main` installs.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let body = json!({"messages": [], "temperature": 0, "logprobs": true, "top_logprobs": 2});
         let (api, seen) = stub(400, 200).await;
         let (sent, answered) = reanswer_with_fallback(&api, "node-c", body.clone()).await;

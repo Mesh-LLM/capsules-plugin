@@ -281,32 +281,45 @@ fn classify(err: &crate::producer::anchor::AnchorError) -> (&'static str, String
 /// checkpoint goes through capsule-emit's client, which also follows no
 /// redirect (and reads at most 1 MiB).
 fn get_json(url: &str) -> Result<Value, crate::producer::anchor::AnchorError> {
+    get_json_with(url, ureq::tls::TlsConfig::default())
+}
+
+/// [`get_json`] over `tls` (tests pass their own roots).
+fn get_json_with(
+    url: &str,
+    tls: ureq::tls::TlsConfig,
+) -> Result<Value, crate::producer::anchor::AnchorError> {
     use crate::producer::anchor::AnchorError;
     use std::io::Read;
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
-        .redirects(0)
-        .build();
+    // ureq 3 reads the proxy variables by default and ureq 2 did not: a
+    // witness is reached directly. A redirect or an error status comes back
+    // as a response here, not an error, so each is answered below.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .proxy(None)
+        .tls_config(tls)
+        .build()
+        .into();
     match agent.get(url).call() {
         Ok(response) => {
-            if (300..400).contains(&response.status()) {
+            let status = response.status().as_u16();
+            if status >= 300 {
                 return Err(AnchorError::Status {
-                    status: response.status(),
+                    status,
                     body: String::new(),
                 });
             }
             let mut body = String::new();
             response
+                .into_body()
                 .into_reader()
                 .take(64 * 1024)
                 .read_to_string(&mut body)
                 .map_err(|e| AnchorError::Transport(e.to_string()))?;
             serde_json::from_str(&body).map_err(|e| AnchorError::Decode(e.to_string()))
         }
-        Err(ureq::Error::Status(status, _)) => Err(AnchorError::Status {
-            status,
-            body: String::new(),
-        }),
         Err(error) => Err(AnchorError::Transport(error.to_string())),
     }
 }
@@ -1523,5 +1536,204 @@ mod tests {
         let rows = annotate(&mut lines, &[SCRAPI.to_string()], &keys, dir.path());
         assert_eq!(rows.as_array().unwrap().len(), 1, "{rows:?}");
         assert_eq!(rows[0]["checked_count"], json!(1), "{rows:?}");
+    }
+}
+
+/// A witness reached over HTTPS: the ureq 3 client (aws-lc-rs provider) reads
+/// the answer over a good certificate and refuses a bad one, and it reaches
+/// the witness directly when a proxy is set in the environment.
+#[cfg(test)]
+mod https_tests {
+    use super::*;
+    use crate::nostr_announce::tests::tls_server::*;
+
+    fn install_provider() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+
+    fn tls_trusting(ca: &Ca) -> ureq::tls::TlsConfig {
+        ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::new_with_certs(&[
+                ureq::tls::Certificate::from_der(ca.der.as_ref()).to_owned(),
+            ]))
+            .build()
+    }
+
+    #[test]
+    fn a_good_certificate_is_read_and_the_hybrid_group_is_negotiated() {
+        install_provider();
+        let ca = ca("test ca");
+        let (chain, key) = ca.leaf("localhost");
+        let (addr, server) = serve(
+            chain,
+            key,
+            vec![mlkem(), x25519()],
+            r#"{"pubkey_hex":"ab"}"#,
+        );
+        let url = format!("https://localhost:{}/anchor/authority-pubkey", addr.port());
+        let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
+        assert_eq!(got["pubkey_hex"], "ab");
+        assert_eq!(
+            server.recv().unwrap().unwrap(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
+
+    #[test]
+    fn a_certificate_from_an_unknown_ca_is_refused() {
+        install_provider();
+        let trusted = ca("trusted ca");
+        let other = ca("other ca");
+        let (chain, key) = other.leaf("localhost");
+        let (addr, _server) = serve(chain, key, vec![mlkem(), x25519()], "{}");
+        let url = format!("https://localhost:{}/x", addr.port());
+        let error = get_json_with(&url, tls_trusting(&trusted)).unwrap_err();
+        assert!(
+            matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("UnknownIssuer")),
+            "{error:?}"
+        );
+        // The default roots (the web's) do not trust the test CA either.
+        assert!(get_json(&url).is_err());
+    }
+
+    #[test]
+    fn a_certificate_for_another_name_is_refused() {
+        install_provider();
+        let ca = ca("test ca");
+        let (chain, key) = ca.leaf("other.test");
+        let (addr, _server) = serve(chain, key, vec![mlkem(), x25519()], "{}");
+        let url = format!("https://localhost:{}/x", addr.port());
+        let error = get_json_with(&url, tls_trusting(&ca)).unwrap_err();
+        assert!(
+            matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("not valid for name")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_witness_without_the_hybrid_group_is_read_over_x25519() {
+        install_provider();
+        let ca = ca("test ca");
+        let (chain, key) = ca.leaf("localhost");
+        let (addr, server) = serve(chain, key, vec![x25519()], r#"{"pubkey_hex":"ab"}"#);
+        let url = format!("https://localhost:{}/x", addr.port());
+        let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
+        assert_eq!(got["pubkey_hex"], "ab");
+        assert_eq!(server.recv().unwrap().unwrap(), rustls::NamedGroup::X25519);
+    }
+
+    /// The environment-proxy variables are set only on a child process, never
+    /// in this one (`set_var` races the other tests' name lookups). The child
+    /// runs `proxy_child` against a plain local witness while every proxy
+    /// variable names a proxy of this test that answers 502, with any inherited
+    /// bypass list cleared. Returns whether the child succeeded and how many
+    /// requests the proxy received.
+    fn run_proxy_child(mode: &str) -> (bool, usize) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        let seen = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = seen.clone();
+        std::thread::spawn(move || {
+            for mut tcp in proxy.incoming().flatten() {
+                let mut head = [0u8; 2048];
+                if tcp.read(&mut head).unwrap_or(0) > 0 {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                let _ = tcp.write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "witness_status::https_tests::proxy_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("PROXY_CHILD_MODE", mode)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy");
+        for name in [
+            "ALL_PROXY",
+            "all_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+        ] {
+            child.env(name, &proxy_url);
+        }
+        let ok = child.status().unwrap().success();
+        (ok, seen.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn a_plain_witness_is_reached_without_the_environment_proxy() {
+        let (ok, proxied) = run_proxy_child("plugin");
+        assert!(ok, "the witness was not reached");
+        assert_eq!(proxied, 0, "the plugin's client used the proxy");
+    }
+
+    #[test]
+    fn the_control_client_does_use_the_environment_proxy() {
+        // Without this the test above could pass for any client that ignores
+        // the variables: a default ureq 3 agent must send its request to the proxy.
+        let (ok, proxied) = run_proxy_child("default");
+        assert!(ok);
+        assert!(proxied >= 1, "a default agent did not use the proxy");
+    }
+
+    #[test]
+    #[ignore = "run by the proxy tests in a child process"]
+    fn proxy_child() {
+        install_provider();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut tcp in listener.incoming().flatten() {
+                let mut head = [0u8; 2048];
+                let _ = tcp.read(&mut head);
+                let _ = tcp.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/x");
+        match std::env::var("PROXY_CHILD_MODE").as_deref() {
+            Ok("plugin") => assert!(get_json(&url).is_ok()),
+            Ok("default") => assert!(ureq::get(&url).call().is_err()),
+            _ => panic!("PROXY_CHILD_MODE is not set"),
+        }
+    }
+
+    #[test]
+    fn a_redirect_and_a_404_are_status_errors() {
+        install_provider();
+        for (status_line, expect) in [("302 Found", 302u16), ("404 Not Found", 404)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                if let Some(mut tcp) = listener.incoming().flatten().next() {
+                    let mut head = [0u8; 2048];
+                    let _ = tcp.read(&mut head);
+                    let _ = write!(
+                        tcp,
+                        "HTTP/1.1 {status_line}\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                }
+            });
+            match get_json(&format!("http://127.0.0.1:{port}/x")) {
+                Err(crate::producer::anchor::AnchorError::Status { status, .. }) => {
+                    assert_eq!(status, expect)
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 }

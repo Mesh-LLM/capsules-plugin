@@ -137,7 +137,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The referee's re-answer goes through the host's own OpenAI-compatible API
 # (`referee::live`, only when the operator turned the referee on); the interop
 # tests also drive the plugin's routes with it.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider"] }
 # The capsule producer: every record this plugin seals, its ledger,
 # checkpoints and offline verification come from the capsule-emit crate; the
 # mesh record kinds are written against its extension points in `producer`.
@@ -153,7 +153,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-emit-artifact 0.0.4.
-capsule-emit-lib = { package = "capsule-emit", version = "0.0.15" }
+capsule-emit-lib = { package = "capsule-emit", version = "0.0.16" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-emit.
 cll = { package = "checkpointed-local-log", version = "0.6.1", features = ["sqlite"] }
@@ -210,7 +210,7 @@ capsule-engine = { git = "https://github.com/action-state-group/capsule-engine",
 agent-action-capsule = { version = "0.15.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-emit.
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3.6", features = ["json"] }
 # O_NOFOLLOW for the lock files (`data_dir`). Already in the tree.
 libc = "0.2"
 # A witness's receipt for a checkpoint is checked offline before the page
@@ -225,10 +225,11 @@ k256 = { version = "0.13", default-features = false, features = ["schnorr", "std
 # session id (`agreement`): 128 random bits each. Already in the tree.
 getrandom = "0.2"
 # The announce event goes to each Nostr relay over a WebSocket
-# (`nostr_announce`): blocking tungstenite on a rustls stream with the ring
-# provider the rest of the tree already builds, and the webpki roots.
+# (`nostr_announce`): blocking tungstenite on a rustls stream with the aws-lc-rs
+# provider (hybrid X25519MLKEM768 key exchange; ring has no ML-KEM group), and
+# the webpki roots.
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "0.26"
 # Shortest-round-trip float digits for `python_repr_f64`, the same source the
 # mesh-llm host and Python's repr agree on (Rust Display ties differ).
@@ -257,6 +258,9 @@ coset = "0.4"
 x509-cert = { version = "0.2", features = ["builder"] }
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 sha2 = { version = "0.10", features = ["oid"] }
+# Test CAs and leaf certificates for the TLS provider tests (`tests/tls_provider.rs`,
+# `nostr_announce`): a good certificate passes, another CA's and a wrong name are refused.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 
 [profile.release]
 # Ship the release binary without its symbol table: about a quarter smaller
@@ -285,6 +289,6 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64a
 # of which is in a release yet. Pinned by exact SHA, for every crate that links
 # them, until capsule-emit and checkpointed-local-log release; then drop these
 # three lines and raise the version requirements.
-capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
-capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "3b3816d4f8b08a3aa4c8a9942c08c7cf57a9466d" }
-checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "48f64d9e1bb51cdca40d80d8c582fb81b1be16d8" }
+capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "dafb57c65baa3c0a348b725795429c271ea69779" }
+capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "dafb57c65baa3c0a348b725795429c271ea69779" }
+checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "c4bf89f8340a0e14ba3e0ecbe62b1f03453c1245" }
