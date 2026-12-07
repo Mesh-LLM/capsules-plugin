@@ -1006,6 +1006,13 @@ pub struct SettlementObservation<'a> {
     /// the event carries one. Copied verbatim and omitted otherwise, so the
     /// settlement adapter can check `sha256(preimage) == payment_hash`.
     pub preimage: Option<&'a str>,
+    /// The accepted terms' model and rates, when the event carries them (the
+    /// host puts them on `terms_accepted`). Copied verbatim and omitted
+    /// otherwise; `event_ref` covers them.
+    pub model: Option<&'a str>,
+    pub input_msat_per_million: Option<u64>,
+    pub output_msat_per_million: Option<u64>,
+    pub cache_discount_percent: Option<u8>,
 }
 
 /// Seal a SETTLEMENT record: this payer node's own signed, chained record that
@@ -1069,6 +1076,18 @@ pub fn seal_settlement_record(
     }
     if let Some(preimage) = ev.preimage {
         observation.insert("preimage".into(), json!(preimage));
+    }
+    if let Some(model) = ev.model {
+        observation.insert("model".into(), json!(model));
+    }
+    if let Some(rate) = ev.input_msat_per_million {
+        observation.insert("input_msat_per_million".into(), json!(rate));
+    }
+    if let Some(rate) = ev.output_msat_per_million {
+        observation.insert("output_msat_per_million".into(), json!(rate));
+    }
+    if let Some(percent) = ev.cache_discount_percent {
+        observation.insert("cache_discount_percent".into(), json!(percent));
     }
 
     // The same local-record path as every other record with no served
@@ -3520,6 +3539,10 @@ mod tests {
             credited_msat: None,
             fee_msat: None,
             preimage: None,
+            model: None,
+            input_msat_per_million: None,
+            output_msat_per_million: None,
+            cache_discount_percent: None,
         }
     }
 
@@ -3667,7 +3690,16 @@ mod tests {
         let obs = capsule["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"]
             .as_object()
             .unwrap();
-        for absent in ["settlement", "segment", "payment_hash", "tokens"] {
+        for absent in [
+            "settlement",
+            "segment",
+            "payment_hash",
+            "tokens",
+            "model",
+            "input_msat_per_million",
+            "output_msat_per_million",
+            "cache_discount_percent",
+        ] {
             assert!(
                 !obs.contains_key(absent),
                 "{absent} must be omitted when null"
