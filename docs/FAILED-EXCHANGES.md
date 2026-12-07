@@ -29,8 +29,8 @@ The record's members, beside the ones every exchange record has:
 
 It carries the model name, the role and the asking peer (`serving_provenance.requesting_party`, on
 the provider's record). It carries no request, response, tool-call, reasoning or response-text digest,
-no usage and no body, even when the event carried them. No price is sealed yet: the quoted price
-comes from the payer's `terms_accepted` rates (Mesh-LLM/ln-payments-plugin#12, not merged), and a
+no usage and no body, even when the event carried them. A failed record carries no price: the
+`terms_accepted` settlement record now seals the model and rates when the host sends them, and a
 refused 402 has no accepted terms, so it has none.
 
 A failed record is never pushed to the counterparty. The share gate is unchanged: each side keeps its

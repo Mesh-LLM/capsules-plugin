@@ -3,8 +3,8 @@
 //! `seal_settlement_record`, and the adapter reads the sealed record.
 
 use super::*;
-use crate::producer::capsule::seal_settlement_record;
-use crate::settlement_channel::parse_and_check;
+use crate::producer::capsule::{seal_settlement_record, SETTLEMENT_BLOCK_POINTER};
+use crate::settlement_channel::{parse_and_check, SettlementEventError};
 use serde_json::json;
 
 const EX: &str = "ex-paid-1";
@@ -352,6 +352,101 @@ fn an_older_payer_only_host_event_recomputes() {
     let obs = Observation::from_lifecycle_record(&seal(event)).unwrap();
     assert_eq!(obs.held.status, Status::Pass);
     assert_eq!(obs.side, Side::Payer);
+}
+
+/// The members a host adds to `terms_accepted`, with
+/// `cache_discount_percent` only when the discount is not zero.
+fn terms_event(role: &str, cache_discount_percent: Option<u8>) -> Value {
+    let mut event = host_event(role, "terms_accepted", None, None, 500_000);
+    event["model"] = json!("local-gguf/model-a");
+    event["input_msat_per_million"] = json!(400_000);
+    event["output_msat_per_million"] = json!(1_200_000);
+    if let Some(percent) = cache_discount_percent {
+        event["cache_discount_percent"] = json!(percent);
+    }
+    event
+}
+
+const TERMS_MEMBERS: [&str; 4] = [
+    "model",
+    "input_msat_per_million",
+    "output_msat_per_million",
+    "cache_discount_percent",
+];
+
+/// The price is on the record, and `event_ref` recomputes from the record
+/// alone.
+#[test]
+fn terms_accepted_seals_the_price_and_recomputes() {
+    for role in ["payer", "provider"] {
+        for discount in [None, Some(50)] {
+            let event = terms_event(role, discount);
+            let record = seal(event.clone());
+            let block = record.pointer(SETTLEMENT_BLOCK_POINTER).unwrap();
+            for member in TERMS_MEMBERS {
+                assert_eq!(block.get(member), event.get(member), "{role} {member}");
+            }
+            let obs = Observation::from_lifecycle_record(&record).unwrap();
+            assert_eq!(obs.held.status, Status::Pass, "{role} {discount:?}");
+        }
+    }
+}
+
+/// The same over fixed host bytes whose `event_ref` was computed outside this
+/// crate (Python: SHA-256 of the sorted, compact JSON).
+#[test]
+fn terms_accepted_recomputes_an_independent_digest_from_the_record() {
+    const BODY: &[u8] = br#"{"exchange_id":"ex-paid-1","event_ref":"97dc67504622a4f364e3038e8253e63411bd5ecbd7102508b572fa9b5f67eb70","terms_digest":"7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d","role":"payer","phase":"terms_accepted","source":"payer_asserted","settlement":null,"segment":null,"payment_hash":null,"amount_msat":500000,"tokens":null,"model":"local-gguf/model-a","input_msat_per_million":400000,"output_msat_per_million":1200000,"cache_discount_percent":50}"#;
+    let checked = parse_and_check(BODY).unwrap();
+    let key = crate::producer::keys::KeyPair::generate();
+    let record = seal_settlement_record(&checked.observation(), None, &key.signing_key).unwrap();
+    let block = record.pointer(SETTLEMENT_BLOCK_POINTER).unwrap();
+    assert_eq!(
+        block["event_ref"],
+        "97dc67504622a4f364e3038e8253e63411bd5ecbd7102508b572fa9b5f67eb70"
+    );
+    let obs = Observation::from_lifecycle_record(&record).unwrap();
+    assert_eq!(obs.held.status, Status::Pass);
+}
+
+/// Records without the price members: an older host's, which still
+/// recomputes, and one sealed before this plugin kept them, which still
+/// parses and reads as not recomputing.
+#[test]
+fn a_terms_record_without_the_price_still_parses() {
+    let old_host = seal(host_event("payer", "terms_accepted", None, None, 5000));
+    let obs = Observation::from_lifecycle_record(&old_host).unwrap();
+    assert_eq!(obs.held.status, Status::Pass);
+
+    let mut dropped = seal(terms_event("payer", Some(50)));
+    let block = dropped["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"]
+        .as_object_mut()
+        .unwrap();
+    for member in TERMS_MEMBERS {
+        block.remove(member);
+    }
+    let obs = Observation::from_lifecycle_record(&dropped).unwrap();
+    assert_eq!(obs.amount_msat, 500_000);
+    assert_eq!(obs.held.status, Status::Inconclusive);
+}
+
+/// A price member of the wrong type, `null` included, is refused, not
+/// sealed.
+#[test]
+fn a_price_member_of_the_wrong_type_is_refused() {
+    let nulls = TERMS_MEMBERS.map(|member| (member, Value::Null));
+    for (member, value) in nulls
+        .into_iter()
+        .chain([("input_msat_per_million", json!("400000"))])
+    {
+        let mut event = terms_event("payer", Some(50));
+        event[member] = value.clone();
+        let body = serde_json::to_vec(&digest(event)).unwrap();
+        assert!(
+            matches!(parse_and_check(&body), Err(SettlementEventError::Shape(_))),
+            "{member}: {value}"
+        );
+    }
 }
 
 #[test]

@@ -211,6 +211,10 @@ fn lifecycle_event_ref(block: &Map<String, Value>) -> Check {
         "credited_msat",
         "fee_msat",
         "preimage",
+        "model",
+        "input_msat_per_million",
+        "output_msat_per_million",
+        "cache_discount_percent",
     ] {
         if let Some(v) = block.get(key) {
             base.insert(key.into(), v.clone());
