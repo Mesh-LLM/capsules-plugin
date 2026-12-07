@@ -164,15 +164,42 @@ pub struct PaymentLifecycleEvent {
     /// The accepted terms' model and rates, as the host puts them on
     /// `terms_accepted`: sealed so the price is read from the record and
     /// `event_ref` recomputes from it. Absent from older hosts;
-    /// `cache_discount_percent` is also absent when the discount is zero.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `cache_discount_percent` is also absent when the discount is zero. A
+    /// `null` is refused (see [`present`]).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub input_msat_per_million: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub output_msat_per_million: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cache_discount_percent: Option<u8>,
+}
+
+/// A member that may be absent but, when present, holds a value. The record
+/// omits an absent member, so a digested `null` would not recompute from it.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 impl PaymentLifecycleEvent {

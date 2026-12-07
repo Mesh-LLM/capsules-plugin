@@ -430,16 +430,23 @@ fn a_terms_record_without_the_price_still_parses() {
     assert_eq!(obs.held.status, Status::Inconclusive);
 }
 
-/// A price member of the wrong type is refused, not sealed.
+/// A price member of the wrong type, `null` included, is refused, not
+/// sealed.
 #[test]
-fn a_rate_that_is_not_an_integer_is_refused() {
-    let mut event = terms_event("payer", None);
-    event["input_msat_per_million"] = json!("400000");
-    let body = serde_json::to_vec(&digest(event)).unwrap();
-    assert!(matches!(
-        parse_and_check(&body),
-        Err(SettlementEventError::Shape(_))
-    ));
+fn a_price_member_of_the_wrong_type_is_refused() {
+    let nulls = TERMS_MEMBERS.map(|member| (member, Value::Null));
+    for (member, value) in nulls
+        .into_iter()
+        .chain([("input_msat_per_million", json!("400000"))])
+    {
+        let mut event = terms_event("payer", Some(50));
+        event[member] = value.clone();
+        let body = serde_json::to_vec(&digest(event)).unwrap();
+        assert!(
+            matches!(parse_and_check(&body), Err(SettlementEventError::Shape(_))),
+            "{member}: {value}"
+        );
+    }
 }
 
 #[test]
