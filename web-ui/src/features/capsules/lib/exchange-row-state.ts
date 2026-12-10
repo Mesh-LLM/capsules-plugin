@@ -353,9 +353,11 @@ function counterpartyHalfState(
   localRecord: CapsuleRecord | null | undefined,
   source: RecordSource,
   served: ServedBinding | null
-): RightCellStateKind {
+): Pick<RightCellState, 'kind' | 'altered'> {
   const verdict = recordVerdict(evidence, localRecord, source, served)
-  return verdict.kind === 'no_verdict' ? 'open_not_held' : verdict.kind
+  if (verdict.kind === 'no_verdict') return { kind: 'open_not_held' }
+  const altered = verdict.kind === 'contradicted' && verdict.why === 'altered'
+  return { kind: verdict.kind, ...(altered ? { altered: true as const } : {}) }
 }
 
 /** A real sealed capsule id is 64 lower-hex (`capsule-emit-mesh`
@@ -400,7 +402,7 @@ export function deriveRightCellState(
   if (evidence) {
     const ours = localRecord ?? (row.mine.record as CapsuleRecord | undefined) ?? null
     return {
-      kind: counterpartyHalfState(evidence, ours, fetchedHalf ? 'fetched' : 'pushed', servedBinding(row.mine)),
+      ...counterpartyHalfState(evidence, ours, fetchedHalf ? 'fetched' : 'pushed', servedBinding(row.mine)),
       date: null
     }
   }
@@ -526,7 +528,11 @@ export function rightCellText(state: RightCellState): string {
     case 'closed':
       return '✓ They recorded the same request and answer'
     case 'contradicted':
-      return '✗ Their record disagrees with yours'
+      // A record that doesn't produce its own id is not the one they sealed:
+      // nothing was compared, so no disagreement is claimed.
+      return state.altered
+        ? '✗ Their copy isn’t the record they sealed: it doesn’t match its own id'
+        : '✗ Their record disagrees with yours'
     case 'open_refused':
       return `They declined, and signed the refusal — ${dateOrFallback(state.date)}`
     case 'open_absent':
