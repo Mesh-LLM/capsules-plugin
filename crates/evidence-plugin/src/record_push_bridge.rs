@@ -1073,6 +1073,53 @@ async fn push_bundle(
     push_plain_bundle(context, peer_id, self_peer_id, capsule_json, coverage, gate).await
 }
 
+type QueuedPush = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// Run `push` off the caller, after every push queued for `peer_id` before it.
+/// A push waits on its peer, and the caller is the host's one ordered channel
+/// handler. One peer's pushes stay in order, because a receiver refuses a
+/// bundle under a checkpoint older than one it holds; a slow peer delays only
+/// its own. A peer has a worker only while it has a push waiting.
+pub fn queue_push(peer_id: &str, push: impl std::future::Future<Output = ()> + Send + 'static) {
+    static QUEUES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<QueuedPush>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let queues = || {
+        QUEUES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let push: QueuedPush = Box::pin(push);
+    let mut waiting = queues();
+    if let Some(queue) = waiting.get_mut(peer_id) {
+        queue.push_back(push);
+        return;
+    }
+    waiting.insert(peer_id.to_string(), Default::default());
+    let peer_id = peer_id.to_string();
+    tokio::spawn(async move {
+        let mut push = push;
+        loop {
+            // Its own task, so a push that panics does not leave the peer's
+            // queue with no worker.
+            if let Err(error) = tokio::spawn(push).await {
+                tracing::warn!(%error, %peer_id, "a record push did not complete");
+            }
+            let mut waiting = queues();
+            match waiting
+                .get_mut(&peer_id)
+                .and_then(std::collections::VecDeque::pop_front)
+            {
+                Some(next) => push = next,
+                None => {
+                    waiting.remove(&peer_id);
+                    return;
+                }
+            }
+        }
+    });
+}
+
 /// Decides, at each transmission, whether the sharing policy still allows the
 /// push: the first send and every retry after a reply, which may come long
 /// after the decision that started the push.
@@ -1171,10 +1218,15 @@ pub(crate) async fn send_push(
         idle_timeout_ms: Some(requester_idle_timeout_ms()),
     };
 
-    let stream: LocalStream = context
-        .connect_mesh_stream(open_request)
-        .await
-        .map_err(|error| anyhow::anyhow!("could not reach peer {peer_id}: {error}"))?;
+    let stream: LocalStream = tokio::time::timeout(
+        Duration::from_millis(requester_idle_timeout_ms()),
+        context.connect_mesh_stream(open_request),
+    )
+    .await
+    .map_err(|_| {
+        anyhow::anyhow!("could not reach peer {peer_id}: the stream did not open in time")
+    })?
+    .map_err(|error| anyhow::anyhow!("could not reach peer {peer_id}: {error}"))?;
     let (mut read_half, mut write_half) = stream.into_split();
     // The connection may have taken a while: the policy is asked once more
     // after it is up and before a byte is written.
@@ -2032,5 +2084,49 @@ pub(crate) mod tests {
             .join("../../vectors/record_push_bundle_rust.json");
         std::fs::write(&out, serde_json::to_string_pretty(&body).unwrap() + "\n").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod queue_push_tests {
+    use super::queue_push;
+    use std::time::Duration;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// One peer's pushes go in the order queued, so a record under a newer
+    /// checkpoint never overtakes an older one; another peer's do not wait.
+    #[tokio::test]
+    async fn one_peers_pushes_keep_their_order_and_delay_no_other_peer() {
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        let (release, held) = oneshot::channel::<()>();
+        let first = sent.clone();
+        queue_push("queue-slow", async move {
+            let _ = held.await;
+            let _ = first.send("first");
+        });
+        let second = sent.clone();
+        queue_push("queue-slow", async move {
+            let _ = second.send("second");
+        });
+        queue_push("queue-other", async move {
+            let _ = sent.send("other");
+        });
+        let wait = Duration::from_secs(10);
+        let mut next = async || tokio::time::timeout(wait, seen.recv()).await.unwrap();
+        assert_eq!(next().await, Some("other"));
+        release.send(()).unwrap();
+        assert_eq!(next().await, Some("first"));
+        assert_eq!(next().await, Some("second"));
+    }
+
+    #[tokio::test]
+    async fn a_push_that_panics_does_not_strand_its_peers_queue() {
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        queue_push("queue-panic", async { panic!("a push that unwinds") });
+        queue_push("queue-panic", async move {
+            let _ = sent.send("next");
+        });
+        let next = tokio::time::timeout(Duration::from_secs(10), seen.recv()).await;
+        assert_eq!(next.unwrap(), Some("next"));
     }
 }

@@ -123,6 +123,11 @@ impl Deal {
             }
             Ok(Value::Object(m))
         };
+        // A local GGUF is named by its weights' hash. The profile's
+        // personal-data scan reads seven digits in a row as a phone number and
+        // exempts only a string that is all hex, so the item is the hash
+        // alone; `asked_text` keeps the whole name.
+        let item = model.strip_prefix("local-gguf/sha256-").unwrap_or(model);
         let mut b = block(&self.deal_id, deal::TYPE_BASELINE, 1, at);
         b.insert("channel".into(), json!(CHANNEL));
         b.insert(
@@ -136,9 +141,9 @@ impl Deal {
                 "deal_type": DEAL_TYPE,
                 "intent": {
                     "verbatim_commitment": deal::commit_text(nonce, asked_text),
-                    "asked": {"item": model},
+                    "asked": {"item": item},
                 },
-                "terms": {"item": model},
+                "terms": {"item": item},
                 "recourse": {"rail": RAIL, "refundable": false},
             },
         });

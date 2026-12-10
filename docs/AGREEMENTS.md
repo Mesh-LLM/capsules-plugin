@@ -71,6 +71,10 @@ no digest and the provider falls back to the status's model. The
 requester's events carry no digest, so a requester still proposes only to
 a provider serving one model.
 
+A paid exchange's `x-deal-v0` deal takes the same model name. For a local GGUF its `item` is the
+weights digest alone (the deal profile's personal-data scan refuses most prefixed hashes), and the
+committed ask keeps the whole `local-gguf/sha256-` name.
+
 A provider whose plugin predates agreements answers the proposal with
 something else at once, and the requester goes on without an agreement.
 After a set-up that does not end in an agreement, the requester waits ten

@@ -155,10 +155,10 @@ pub struct PaymentLifecycleEvent {
     /// provider: deducted on receipt). Absent from hosts that do not pass it.
     #[serde(default)]
     pub fee_msat: Option<u64>,
-    /// A terminal settlement's Lightning preimage, 64 lowercase hex. No host
-    /// sends it yet (Mesh-LLM/capsules-plugin#83): it is post-payment proof
-    /// that the invoice was paid, checked by the settlement adapter as
-    /// `sha256(preimage) == payment_hash`.
+    /// A terminal settlement's Lightning preimage, 64 lowercase hex, as
+    /// `pay-lightning` sends it (Mesh-LLM/ln-payments-plugin#34): post-payment
+    /// proof that the invoice was paid, checked by the settlement adapter as
+    /// `sha256(preimage) == payment_hash`. Absent from older senders.
     #[serde(default)]
     pub preimage: Option<String>,
     /// The accepted terms' model and rates, as the host puts them on

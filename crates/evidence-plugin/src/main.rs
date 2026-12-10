@@ -511,6 +511,7 @@ fn seal_unsealed_failures(
         twin_bracket_id: None,
         response_text_digest: None,
         failure: Some(FailedExchange {
+            price: Default::default(),
             class: None,
             unsealed: Some(UnsealedFailures {
                 count: summary.unsealed,
@@ -569,6 +570,20 @@ fn seal_observed_split_exchange(
     seal_observed(capsules, checkpoints, envelope, Some(plan))
 }
 
+/// [`settlement_adapter::exchange_price`] for this node's ledger. A read
+/// failure leaves the price off the record; it never holds the record back.
+fn failed_price(capsules: &CapsuleState, exchange_id: &str) -> producer::capsule::ExchangePrice {
+    settlement_adapter::exchange_price(
+        capsules.ledger_dir(),
+        &commitment::key_id(capsules.signing_key()),
+        exchange_id,
+    )
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "the price of a failed exchange could not be read");
+        Default::default()
+    })
+}
+
 /// The half is sealed with its own checkpoint when the cadence is on
 /// (`checkpoint_cadence::seal_half`).
 fn seal_observed(
@@ -612,6 +627,11 @@ fn seal_observed(
         twin_bracket_id: envelope.twin_bracket_id.as_deref(),
         response_text_digest: envelope.response_text_digest.as_deref(),
         failure: failed.then(|| FailedExchange {
+            price: envelope
+                .exchange_id
+                .as_deref()
+                .map(|id| failed_price(capsules, id))
+                .unwrap_or_default(),
             class: envelope
                 .failure_class
                 .and_then(lifecycle_channel::failure_class_wire_value)
@@ -897,17 +917,23 @@ async fn settlement_legs_on_exchange(
 }
 
 /// The payer's deal ([`deal_flow`]) learns the exchange's own record is
-/// sealed: its id, the serving peer, the request digest and the model. A free
+/// sealed: its id, the serving peer, the request digest and the model (the
+/// event's, else the one `status_model` gives for the peer from the host's
+/// status, which names one only when the peer serves exactly one). A free
 /// exchange has no invoice and gets no deal.
-async fn deal_on_exchange(
+fn deal_on_exchange<F>(
     capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
     capsule: &serde_json::Value,
-) {
+    status_model: impl FnOnce(String) -> F + Send + 'static,
+) -> Option<tokio::task::JoinHandle<()>>
+where
+    F: std::future::Future<Output = Option<String>> + Send,
+{
     if envelope.dispatch_path != lifecycle_channel::DispatchPath::RemoteMesh {
-        return;
+        return None;
     }
-    let (Some(exchange_id), Some(peer), Some(capsule_id), Some(digest), Some(model)) = (
+    let (Some(exchange_id), Some(peer), Some(capsule_id), Some(digest)) = (
         envelope.exchange_id.clone(),
         push_counterparty(envelope).map(str::to_string),
         capsule
@@ -918,28 +944,41 @@ async fn deal_on_exchange(
             .pointer("/effect/request_digest")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
-        envelope
-            .serving_provenance
-            .as_ref()
-            .and_then(|p| p.model_canonical_ref.clone()),
     ) else {
-        return;
+        return None;
     };
+    let stated = envelope
+        .serving_provenance
+        .as_ref()
+        .and_then(|p| p.model_canonical_ref.clone());
     let capsules = capsules.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        capsules.deals().on_exchange(
-            &*capsules,
-            &exchange_id,
-            &deal_flow::SealedExchange {
-                capsule_id: &capsule_id,
-                peer: &peer,
-                request_digest: &digest,
-                model: &model,
-            },
-            chrono::Utc::now().timestamp(),
-        );
-    })
-    .await;
+    // Off the caller: reading the status is an HTTP request to the host, and
+    // the caller is the ordered channel handler.
+    Some(tokio::spawn(async move {
+        let Some(model) =
+            agreement_model(stated, true, async { true }, status_model(peer.clone())).await
+        else {
+            tracing::info!(
+                %peer,
+                "no deal for this exchange: neither its event nor the host status names one model"
+            );
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            capsules.deals().on_exchange(
+                &*capsules,
+                &exchange_id,
+                &deal_flow::SealedExchange {
+                    capsule_id: &capsule_id,
+                    peer: &peer,
+                    request_digest: &digest,
+                    model: &model,
+                },
+                chrono::Utc::now().timestamp(),
+            );
+        })
+        .await;
+    }))
 }
 
 /// Push payer terms legs; one not sent (pushing off, own peer id unknown, or
@@ -949,7 +988,7 @@ async fn deal_on_exchange(
 /// (loop step 05 `pushed_under_checkpoint`).
 async fn push_settlement_legs(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     pushes: Vec<settlement_legs::Push>,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_peer: &self_peer::SelfPeer,
@@ -978,41 +1017,88 @@ async fn push_settlement_legs(
     }
     let self_id = self_id.unwrap_or_default();
     for push in pushes {
-        // A leg sealed under a looser policy version is not pushed after a
-        // tightening; it stays held for the catch-up, which decides again.
-        let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
-        // Decided after the coverage wait, just before the bytes go out, so a
-        // switch changed meanwhile holds this leg back; it stays held for
-        // the catch-up, which decides again.
-        if !push_allowed(capsules, &push.capsule) {
-            capsules.settlement_legs().requeue(&push);
-            continue;
-        }
-        match record_push_bridge::push_capsule_to_peer(
+        queue_terms_leg(
             context,
-            &push.peer,
+            capsules.clone(),
+            push,
+            checkpoints.cloned(),
+            self_id.clone(),
+        );
+    }
+}
+
+/// Queue one terms leg to its serving peer. A retry that is already due goes
+/// to the back of the queue, behind what else waits for that peer.
+fn queue_terms_leg(
+    context: &mut mesh_llm_plugin::PluginContext<'_>,
+    capsules: Arc<CapsuleState>,
+    push: settlement_legs::Push,
+    checkpoints: Option<checkpoint_cadence::CheckpointHandle>,
+    self_id: String,
+) {
+    let mut context = context.owned();
+    record_push_bridge::queue_push(&push.peer.clone(), async move {
+        let due = push_terms_leg(
+            &mut context,
+            &capsules,
+            &push,
+            checkpoints.as_ref(),
             &self_id,
-            &push.capsule,
-            coverage.as_ref(),
-            &[],
-            record_push_bridge::own_binding(capsules).as_ref(),
-            &|| push_allowed(capsules, &push.capsule),
         )
-        .await
-        {
-            Ok(reply) => {
-                tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
-                // Only `covered` is final here: a leg pushed bare (the
-                // cadence off, or no checkpoint) is still the catch-up's.
-                if leg_catch_up::names_inclusion(&push.capsule, &reply) {
-                    let covered = leg_catch_up::Outcome::Covered;
-                    record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
-                }
+        .await;
+        if due {
+            queue_terms_leg(&mut context, capsules, push, checkpoints, self_id);
+        }
+    });
+}
+
+/// One terms leg to its serving peer; held for retry when it does not go.
+/// `true` when it failed and a payment event it missed makes the retry due.
+async fn push_terms_leg(
+    context: &mut mesh_llm_plugin::PluginContext<'_>,
+    capsules: &CapsuleState,
+    push: &settlement_legs::Push,
+    checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
+    self_id: &str,
+) -> bool {
+    let since = capsules.settlement_legs().retries();
+    // A leg sealed under a looser policy version is not pushed after a
+    // tightening; it stays held for the catch-up, which decides again.
+    let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
+    // Decided after the coverage wait, just before the bytes go out, so a
+    // switch changed meanwhile holds this leg back; it stays held for the
+    // catch-up, which decides again.
+    if !push_allowed(capsules, &push.capsule) {
+        capsules.settlement_legs().requeue(push);
+        return false;
+    }
+    match record_push_bridge::push_capsule_to_peer(
+        context,
+        &push.peer,
+        self_id,
+        &push.capsule,
+        coverage.as_ref(),
+        &[],
+        record_push_bridge::own_binding(capsules).as_ref(),
+        &|| push_allowed(capsules, &push.capsule),
+    )
+    .await
+    {
+        Ok(reply) => {
+            tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
+            // Only `covered` is final here: a leg pushed bare (the cadence
+            // off, or no checkpoint) is still the catch-up's.
+            if leg_catch_up::names_inclusion(&push.capsule, &reply) {
+                let covered = leg_catch_up::Outcome::Covered;
+                record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
             }
-            Err(error) => {
-                tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
-                capsules.settlement_legs().requeue(&push);
-            }
+            false
+        }
+        Err(error) => {
+            tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
+            capsules
+                .settlement_legs()
+                .requeue_unless_missed(push, since)
         }
     }
 }
@@ -1172,7 +1258,7 @@ async fn push_coverage(
 /// as before -- the half is never held back for want of a proof.
 async fn push_at_completion_if_configured(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
     capsule_json: Value,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
@@ -1197,30 +1283,35 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
-    let coverage = push_coverage(checkpoints, &capsule_json, peer_id).await;
-    // Decided after the coverage wait, just before the bytes go out.
-    if !push_allowed(capsules, &capsule_json) {
-        return;
-    }
-    match record_push_bridge::push_capsule_to_peer(
-        context,
-        peer_id,
-        self_id,
-        &capsule_json,
-        coverage.as_ref(),
-        split_stage_records,
-        record_push_bridge::own_binding(capsules).as_ref(),
-        &|| push_allowed(capsules, &capsule_json),
-    )
-    .await
-    {
-        Ok(_) => {
-            tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
+    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let (checkpoints, peer_id) = (checkpoints.cloned(), peer_id.to_string());
+    let (self_id, split_stage_records) = (self_id.to_string(), split_stage_records.to_vec());
+    record_push_bridge::queue_push(&peer_id.clone(), async move {
+        let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
+        // Decided after the coverage wait, just before the bytes go out.
+        if !push_allowed(&capsules, &capsule_json) {
+            return;
         }
-        Err(error) => {
-            tracing::warn!(%error, %peer_id, "record-push at completion failed");
+        match record_push_bridge::push_capsule_to_peer(
+            &mut context,
+            &peer_id,
+            &self_id,
+            &capsule_json,
+            coverage.as_ref(),
+            &split_stage_records,
+            record_push_bridge::own_binding(&capsules).as_ref(),
+            &|| push_allowed(&capsules, &capsule_json),
+        )
+        .await
+        {
+            Ok(_) => {
+                tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
+            }
+            Err(error) => {
+                tracing::warn!(%error, %peer_id, "record-push at completion failed");
+            }
         }
-    }
+    });
 }
 
 /// The shared split state: the collector, and main records sealed on the
@@ -1357,7 +1448,7 @@ fn spawn_split_tick(
 /// records they cite.
 async fn drain_split_pushes(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     splits: &Splits,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_peer: &self_peer::SelfPeer,
@@ -1421,25 +1512,29 @@ async fn handle_stage_event(
         tracing::warn!(%coordinator, "stage record not pushed: this node's own peer id is unknown");
         return;
     };
-    let coverage = push_coverage(checkpoints, &sealed.capsule, &coordinator).await;
-    // Decided after the coverage wait, just before the bytes go out.
-    if !push_allowed(capsules, &sealed.capsule) {
-        return;
-    }
-    if let Err(error) = record_push_bridge::push_capsule_to_peer(
-        context,
-        &coordinator,
-        &self_id,
-        &sealed.capsule,
-        coverage.as_ref(),
-        &[],
-        record_push_bridge::own_binding(capsules).as_ref(),
-        &|| push_allowed(capsules, &sealed.capsule),
-    )
-    .await
-    {
-        tracing::warn!(%error, %coordinator, "stage record push to the coordinator failed");
-    }
+    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let checkpoints = checkpoints.cloned();
+    record_push_bridge::queue_push(&coordinator.clone(), async move {
+        let coverage = push_coverage(checkpoints.as_ref(), &sealed.capsule, &coordinator).await;
+        // Decided after the coverage wait, just before the bytes go out.
+        if !push_allowed(&capsules, &sealed.capsule) {
+            return;
+        }
+        if let Err(error) = record_push_bridge::push_capsule_to_peer(
+            &mut context,
+            &coordinator,
+            &self_id,
+            &sealed.capsule,
+            coverage.as_ref(),
+            &[],
+            record_push_bridge::own_binding(&capsules).as_ref(),
+            &|| push_allowed(&capsules, &sealed.capsule),
+        )
+        .await
+        {
+            tracing::warn!(%error, %coordinator, "stage record push to the coordinator failed");
+        }
+    });
 }
 
 async fn list_models(State(state): State<AppState>) -> Json<Value> {
@@ -2363,7 +2458,9 @@ async fn main() -> anyhow::Result<()> {
                     )
                     .await
                     {
-                        deal_on_exchange(&capsules, &envelope, &capsule_json).await;
+                        deal_on_exchange(&capsules, &envelope, &capsule_json, |peer| async move {
+                            host_status::peer_model_now(&peer).await
+                        });
                         // Seam A1: push this node's own just-sealed capsule
                         // to the counterparty at completion, when one is
                         // knowable and pushing is configured on. See
@@ -3402,6 +3499,92 @@ mod paid_push_tests {
     }
 }
 
+/// The payer's deal when the exchange event names no model.
+#[cfg(test)]
+mod payer_deal_tests {
+    use super::*;
+    use serde_json::json;
+
+    const PEER: &str = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22";
+
+    /// Whether any deal record was sealed, and the model the deal holds, for
+    /// a peer the host status lists as serving `serving`.
+    async fn deal_sealed(serving: &[&str]) -> (bool, Option<String>) {
+        let status = json!({"peers": [{"id": &PEER[..10], "serving_models": serving}]});
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = Arc::new(CapsuleState::open(dir.path(), "deal-test").unwrap());
+        let envelope: OpenAiExchangeEnvelope = serde_json::from_value(json!({
+            "dispatch_path": "remote_mesh",
+            "phase": "terminal",
+            "model": "auto",
+            "status": 200,
+            "exchange_id": "ex-deal",
+            "serving_provenance": {"served_by_node_id": PEER, "model_canonical_ref": null},
+        }))
+        .unwrap();
+        capsules
+            .deals()
+            .on_invoice(&*capsules, "ex-deal", &"a".repeat(64), 1000, 1_790_000_000);
+        let capsule = json!({
+            "capsule_id": "e".repeat(64),
+            "effect": {"request_digest": "d".repeat(64)},
+        });
+        deal_on_exchange(&capsules, &envelope, &capsule, |peer| async move {
+            host_status::peer_model(&status, &peer)
+        })
+        .expect("a paid remote exchange")
+        .await
+        .unwrap();
+        let sealed = evidence_panes::read_capsule_records(capsules.ledger_dir())
+            .iter()
+            .any(|r| r.get("deal_id").is_some());
+        let saved: serde_json::Value = std::fs::read(capsules.ledger_dir().join("deals.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let model = saved["ex-deal"]["model"].as_str().map(String::from);
+        (sealed, model)
+    }
+
+    /// A local GGUF names no `canonical_ref`; the status lists it by its
+    /// weights' hash, which here holds a long run of digits.
+    #[tokio::test]
+    async fn the_deal_takes_the_one_model_the_status_names() {
+        let gguf = format!("local-gguf/sha256-{}", "7".repeat(64));
+        assert_eq!(deal_sealed(&[&gguf]).await, (true, Some(gguf.clone())));
+    }
+
+    /// With no single model the deal is skipped, and the log says so.
+    #[tokio::test]
+    async fn no_model_from_the_status_leaves_the_deal_unsealed() {
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || LogWriter(writer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        for serving in [&[][..], &["one", "other"][..]] {
+            log.lock().unwrap().clear();
+            assert_eq!(deal_sealed(serving).await, (false, None));
+            let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            assert!(logged.contains("no deal for this exchange"), "{logged}");
+        }
+    }
+
+    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+}
+
 /// A failed exchange leaves a record on each side that saw the request
 /// (evidencebook#205), through the channel handler's own path.
 #[cfg(test)]
@@ -3483,6 +3666,189 @@ mod failed_exchange_tests {
 
     fn poc(record: &Value) -> &Value {
         &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    /// Seal one of this node's own payment events for `exchange_id`, with
+    /// `extra` members on it, as the lifecycle channel does.
+    fn pay(
+        node: &Node,
+        exchange_id: &str,
+        phase: settlement_channel::Phase,
+        segment: Option<u32>,
+        hash: Option<&str>,
+        amount_msat: u64,
+        extra: Value,
+    ) {
+        let mut event =
+            settlement_channel::host_shaped_event(exchange_id, phase, segment, hash, amount_msat);
+        for (key, value) in extra.as_object().unwrap() {
+            event[key] = value.clone();
+        }
+        event["event_ref"] = json!("");
+        event["event_ref"] = json!(producer::jcs::json_digest(&event).unwrap());
+        let event = settlement_channel::parse_and_check(event.to_string().as_bytes()).unwrap();
+        node.capsules
+            .emit_settlement_record(&event.observation())
+            .unwrap()
+            .unwrap();
+    }
+
+    fn accept_terms(node: &Node, exchange_id: &str, extra: Value) {
+        let mut rates = json!({
+            "model": "qwen",
+            "input_msat_per_million": 1_000_000,
+            "output_msat_per_million": 2_000_000,
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            rates[key] = value.clone();
+        }
+        let phase = settlement_channel::Phase::TermsAccepted;
+        pay(node, exchange_id, phase, None, None, 20_000, rates);
+    }
+
+    fn settle(node: &Node, exchange_id: &str, hash: &str, amount_msat: u64, extra: Value) {
+        let phase = settlement_channel::Phase::InputSettlementObserved;
+        let hash = hash.repeat(32);
+        pay(
+            node,
+            exchange_id,
+            phase,
+            Some(0),
+            Some(&hash),
+            amount_msat,
+            extra,
+        );
+    }
+
+    const ID: &str = "ex-remote_mesh-timeout";
+
+    async fn price_of(node: &Node) -> (Value, Value) {
+        node.observe(&failed_event("remote_mesh", None, "timeout"))
+            .await;
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| poc(r)["outcome"] == "failed")
+            .unwrap();
+        (poc(&record)["quoted"].clone(), poc(&record)["paid"].clone())
+    }
+
+    /// What was quoted and what was paid are separate members, each only
+    /// from evidence this node holds when it seals.
+    #[tokio::test]
+    async fn a_failed_record_states_the_quote_and_the_payment_apart() {
+        let rates =
+            json!({"input_msat_per_million": 1_000_000, "output_msat_per_million": 2_000_000});
+        let node = Node::new();
+        assert_eq!(price_of(&node).await, (Value::Null, Value::Null));
+
+        let node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        assert_eq!(price_of(&node).await, (rates.clone(), Value::Null));
+
+        // A partial payment: the deposit only. The same payment seen twice
+        // counts once.
+        let node = Node::new();
+        accept_terms(&node, ID, json!({"cache_discount_percent": 50}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "ab", 1000, json!({"fee_msat": 1}));
+        let (quoted, paid) = price_of(&node).await;
+        assert_eq!(quoted["cache_discount_percent"], 50);
+        assert_eq!(paid, json!({"amount_msat": 1000}));
+
+        // Another exchange's payments are not this one's.
+        let node = Node::new();
+        accept_terms(&node, "other", json!({}));
+        settle(&node, "other", "ab", 1000, json!({}));
+        assert_eq!(price_of(&node).await, (Value::Null, Value::Null));
+    }
+
+    #[tokio::test]
+    async fn two_payments_add_and_a_disagreement_states_no_total() {
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "cd", 500, json!({}));
+        assert_eq!(price_of(&node).await.1, json!({"amount_msat": 1500}));
+
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "ab", 999, json!({}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+
+        // Seen with and without its hash: one payment or two.
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({}));
+        let phase = settlement_channel::Phase::InputSettlementObserved;
+        pay(&node, ID, phase, Some(0), None, 1000, json!({}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+
+        // A preimage that does not hash to the payment hash.
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({"preimage": "07".repeat(32)}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+
+        let node = Node::new();
+        settle(&node, ID, "ab", (1 << 53) - 1, json!({}));
+        settle(&node, ID, "cd", 1, json!({}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+    }
+
+    /// A settlement after the seal is not added, a restart keeps the earlier
+    /// ones, and a served record never carries a price.
+    #[tokio::test]
+    async fn the_price_is_what_was_held_at_the_seal() {
+        let node = Node::new();
+        node.observe(&failed_event("remote_mesh", None, "timeout"))
+            .await;
+        settle(&node, ID, "ab", 1000, json!({}));
+        let record = node.sealed().remove(0);
+        assert!(poc(&record).get("paid").is_none());
+
+        let mut node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        node.capsules = Arc::new(CapsuleState::open(node.dir.path(), "failed-test").unwrap());
+        let (quoted, paid) = price_of(&node).await;
+        assert!(quoted.is_object());
+        assert_eq!(paid, json!({"amount_msat": 1000}));
+
+        let node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        let mut served = failed_event("remote_mesh", Some(200), "timeout");
+        served.as_object_mut().unwrap().remove("failure_class");
+        node.observe_any(&served).await.unwrap();
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| {
+                r["model_attestation"]["compute_attestation"]
+                    .get("x-mesh-poc-v1")
+                    .is_some()
+            })
+            .unwrap();
+        assert!(poc(&record).get("quoted").is_none() && poc(&record).get("paid").is_none());
+    }
+
+    /// The provider is never the payer: its own accepted terms quote nothing.
+    #[tokio::test]
+    async fn a_provider_half_carries_no_quote() {
+        let node = Node::new();
+        let id = "ex-raw_proxy-payment_required";
+        accept_terms(
+            &node,
+            id,
+            json!({"role": "provider", "source": "provider_asserted"}),
+        );
+        let mut event = failed_event("raw_proxy", Some(402), "payment_required");
+        event["requested_by_node_id"] = json!(ASKER);
+        node.observe(&event).await;
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| poc(r)["outcome"] == "failed")
+            .unwrap();
+        assert!(poc(&record).get("quoted").is_none());
     }
 
     /// A 402, a 5xx, a timeout and a dropped stream each leave exactly one

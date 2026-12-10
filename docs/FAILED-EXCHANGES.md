@@ -26,12 +26,14 @@ The record's members, beside the ones every exchange record has:
 | `x-mesh-poc-v1.failure_class` | The class above. Absent when the host sent a class this plugin predates. |
 | `effect.status` | `failed` |
 | `x-mesh-poc-v1.role` | As for any exchange: `requested` on the requester's node, `served` on the provider's. |
+| `x-mesh-poc-v1.quoted` | The accepted rates, `input_msat_per_million` and `output_msat_per_million` (msat per million tokens), with `cache_discount_percent` when there is one. Only the payer's record, from its `terms_accepted` record. |
+| `x-mesh-poc-v1.paid` | `{"amount_msat": n}`, the sum of this exchange's terminal settlements this node holds. Absent when it holds none or they give no one total, so absent means unknown, never zero. On either side's record it is the payer's settled `amount_msat` as this node observed it, not `credited_msat`. |
 
 It carries the model name, the role and the asking peer (`serving_provenance.requesting_party`, on
 the provider's record). It carries no request, response, tool-call, reasoning or response-text digest,
-no usage and no body, even when the event carried them. A failed record carries no price: the
-`terms_accepted` settlement record now seals the model and rates when the host sends them, and a
-refused 402 has no accepted terms, so it has none.
+no usage and no body, even when the event carried them. `quoted` and `paid` state only what this node
+held when it sealed the record: a settlement that arrives later does not change it. A refused 402 has
+no accepted terms and no payment, so it has neither.
 
 A failed record is never pushed to the counterparty. The share gate is unchanged: each side keeps its
 half, and a counterparty gets only what the gate already gives it.
