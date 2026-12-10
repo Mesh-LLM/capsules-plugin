@@ -568,7 +568,7 @@ A profile file is optional:
   `CAPSULES_ADMISSION_DENY` names peers), the plugin
   cannot merge two lists: the profile is refused (every peer gets NO, and the log says why)
   until you remove one of them and restart mesh-llm. A rate over a cap, a rate the peer did not
-  state, or a peer that list refuses gets NO, naming the rule. On a host that sends rates, a free route (no price) is GO.
+  state, or a peer that list refuses gets NO, naming the rule. On a host that sends rates, a request that names a model and carries no price is a free route, checked at a zero rate.
   With no file set, the shipped caps apply: 100,000,000 input and 250,000,000 output msat per million, far above
   any real price, so they only stop an outlier. A file that does not read gives every peer NO
   until you fix it and restart mesh-llm. Your file is yours: an upgrade never rewrites it.
