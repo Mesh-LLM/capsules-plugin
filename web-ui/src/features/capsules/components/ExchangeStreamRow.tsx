@@ -411,7 +411,9 @@ export function ExchangeStreamRow({
   // The bracket strip, drawn in words (UX §3): `Yours ● sealed —— Theirs ●
   // same`. Same state the badge renders.
   const bracket = bracketStrip(row.raw, state)
-  const strip = bracketStripText(localOnly ? { ...bracket, theirs: { glyph: '○', word: 'no other side' } } : bracket)
+  // With no key for them a reply did come back, so "no reply" would be false.
+  const theirsWord = localOnly ? 'no other side' : noKey ? 'asked, reply not checked' : null
+  const strip = bracketStripText(theirsWord ? { ...bracket, theirs: { glyph: '○', word: theirsWord } } : bracket)
   // One hover on the strip for what the badge and the chips say together.
   const combination = rowCombinationText({
     state: state.kind,
@@ -644,6 +646,8 @@ export function ExchangeStreamRow({
                     ? FAILED_LABEL
                     : localOnly
                       ? NO_OTHER_SIDE_LABEL
+                      : noKey
+                      ? 'Asked, reply not checked'
                       : rowStatusLabel(state, row.raw.theirs.in_their_log)}
                 </StatusBadge>
                 {/* Terse state on the face; the fuller story behind the (i). */}

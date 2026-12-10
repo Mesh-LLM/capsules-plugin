@@ -844,5 +844,15 @@ describe('a Confirmed record’s model weights, in the words Sherlock2 ruled on 
     expect(weightsStanding(named as never, {})).toBe('their_record')
     expect(weightsStanding({} as never, named)).toBe('your_record')
     expect(weightsStanding(null, null)).toBe('neither')
+    // Two disagreeing digests on one side are never a match.
+    const two = {
+      model_attestation: {
+        compute_attestation: {
+          weights_digest: { digest: 'a'.repeat(64) },
+          'x-mesh-poc-v1': { serving_provenance: { model: { weights_digest: 'b'.repeat(64) } } }
+        }
+      }
+    }
+    expect(weightsStanding(two as never, named)).toBeUndefined()
   })
 })

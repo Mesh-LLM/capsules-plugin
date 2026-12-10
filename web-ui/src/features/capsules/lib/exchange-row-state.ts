@@ -254,14 +254,16 @@ function fromServedRequester(
   return providerMatches(localRecord, peerRecord) && producerSignatureVerifies(peerRecord, served.requesterKeyId)
 }
 
-/** Which side names model weights, for a record `modelSwapped` let through:
- *  both naming them means they match. */
+/** Which side names model weights, for a record `modelSwapped` let through.
+ *  `matched` only when each names exactly one, which is then the same one; a
+ *  record naming two that disagree supports no sentence about weights. */
 export function weightsStanding(
   localRecord: CapsuleRecord | null | undefined,
   peerRecord: Record<string, unknown> | null
-): WeightsStanding {
-  const ours = weightsClaims(localRecord as Record<string, unknown> | null | undefined).size > 0
-  const theirs = weightsClaims(peerRecord).size > 0
+): WeightsStanding | undefined {
+  const ours = weightsClaims(localRecord as Record<string, unknown> | null | undefined).size
+  const theirs = weightsClaims(peerRecord).size
+  if (ours > 1 || theirs > 1) return undefined
   if (ours && theirs) return 'matched'
   if (ours) return 'their_record'
   return theirs ? 'your_record' : 'neither'
@@ -320,7 +322,7 @@ export function isVerifiedRecord(evidence: PeerRecomputeState): boolean {
  *  nothing: it is not from the node that served this exchange, or it names
  *  neither our request and answer nor different ones. */
 export type RecordVerdict =
-  | { kind: 'closed'; weights: WeightsStanding }
+  | { kind: 'closed'; weights: WeightsStanding | undefined }
   /** `altered`: its contents don't produce the id it claims. */
   | { kind: 'contradicted'; why: 'altered' | 'differs' }
   | { kind: 'no_verdict'; why: 'not_verified' | 'other_provider' | 'other_exchange' }
