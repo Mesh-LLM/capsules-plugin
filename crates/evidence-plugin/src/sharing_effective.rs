@@ -109,6 +109,7 @@ fn refresh(dir: &Path, doc: Value) -> std::io::Result<Value> {
 /// Write the file now (a failure is logged, never fatal) and keep it
 /// current while the process runs.
 pub fn keep_current(dir: std::path::PathBuf) {
+    let notice = crate::share_policy::standard_history_notice(&dir);
     let check = move || {
         if let Err(error) = refresh(&dir, current()) {
             tracing::warn!(%error, file = FILE, "could not write the effective sharing setting");
@@ -117,7 +118,7 @@ pub fn keep_current(dir: std::path::PathBuf) {
     check();
     // Written to stderr directly: the log filter shows only errors when
     // `RUST_LOG` is unset, and this is not one.
-    if let Some(notice) = crate::share_policy::standard_history_notice() {
+    if let Some(notice) = notice {
         eprintln!("{notice}");
     }
     tokio::spawn(async move {
