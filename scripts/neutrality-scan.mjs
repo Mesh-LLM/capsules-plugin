@@ -228,7 +228,7 @@ export function revealRequested(value) {
 export function report(offenders, reveal) {
   if (!reveal) {
     return [
-      'neutrality: content check failed. Details are withheld on untrusted runs; ' +
+      'neutrality: content check failed. Details are withheld on pull request runs; ' +
         'CONTRIBUTING.md says how a maintainer sees them.',
     ]
   }

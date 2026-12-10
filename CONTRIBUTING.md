@@ -95,8 +95,9 @@ Once, on Linux:
   pull request, a failing run says only that it failed, with no term, file or
   line. Push and manual runs print details only for the ref they scan, so for a
   pull request a maintainer who holds the term list runs `main`'s scanner on a
-  checkout of its head with `NEUTRALITY_REVEAL=true`. The scanner's own tests (`node --test scripts/*.test.mjs`) run on every
-  pull request in `ci.yml`. The check runs on `workflow_run` of the `dco`
+  checkout of its head with the list in `NEUTRALITY_TERMS` and
+  `NEUTRALITY_REVEAL=true`. The scanner's own tests
+  (`node --test scripts/*.test.mjs`) run on every pull request in `ci.yml`. The check runs on `workflow_run` of the `dco`
   workflow so that fork pull requests get the secret; that is safe only because
   the workflow never runs, builds or installs anything from the pull request (it
   reads the files as text with the default branch's scanner). Its result is the
