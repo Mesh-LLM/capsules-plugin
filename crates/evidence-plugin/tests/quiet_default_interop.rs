@@ -494,13 +494,15 @@ async fn a_stream_that_never_opens_is_given_up() {
     let mut host = Host::spawn(&[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "500")]).await;
     host.completed_exchange().await;
     host.streams(SERVING_PEER, 1).await;
-    let started = std::time::Instant::now();
     host.completed_exchange().await;
-    host.streams(SERVING_PEER, 2).await;
-    assert!(
-        started.elapsed() < Duration::from_secs(6),
-        "the 500 ms limit did not end the first push: {:?}",
-        started.elapsed()
+    host.watch(Duration::from_secs(6), |host| {
+        host.streams_to(SERVING_PEER) >= 2
+    })
+    .await;
+    assert_eq!(
+        host.streams_to(SERVING_PEER),
+        2,
+        "the 500 ms limit did not end the first push"
     );
     host.stop().await;
 }
@@ -616,6 +618,9 @@ async fn a_leg_retries_for_an_event_that_arrived_while_it_was_in_flight() {
         invoice("another-exchange", "cd"),
     )
     .await;
+    // The handler takes one event at a time, so once it records the second of
+    // these it has queued the first one's push.
+    host.completed_exchange().await;
     let barrier = host.completed_exchange().await;
     host.records(&barrier).await;
     drop(socket);
@@ -627,7 +632,12 @@ async fn a_leg_retries_for_an_event_that_arrived_while_it_was_in_flight() {
         record_of(&leg),
         "the retry jumped the queue"
     );
-    assert_eq!(record_of(&host.take_push().await), record_of(&leg));
+    // The retry was queued before or after the second one's push.
+    let mut next = record_of(&host.take_push().await);
+    if next != record_of(&leg) {
+        next = record_of(&host.take_push().await);
+    }
+    assert_eq!(next, record_of(&leg), "the held leg, sent again");
     host.stop().await;
 }
 
