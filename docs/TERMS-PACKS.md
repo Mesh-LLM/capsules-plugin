@@ -10,7 +10,8 @@ node signs no verdict. This is the same request and answer as
 ## Opting a pack in
 
 A node serves no pack until you add one. Put one file per pack, at most 64, in
-`<data dir>/ledger/terms-packs/`. Starting a new history moves `ledger/` aside,
+`<data dir>/ledger/terms-packs/`, named like `my-terms.json`: only `.json`
+files are read or counted. Starting a new history moves `ledger/` aside,
 packs included, so add them again after one.
 
 ```json

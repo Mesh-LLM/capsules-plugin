@@ -315,6 +315,42 @@ fn a_record_that_never_leaves_reads_as_one_that_does_not_exist() {
     assert_eq!(rows[0]["leaf_index"], json!(2));
 }
 
+/// 256 rows are answered and 257 are not; a row the requester may not have
+/// refuses the whole answer wherever it lies, past the limit too.
+#[test]
+fn the_row_limit_is_applied_after_every_row_is_gated() {
+    let served = |node: &str, i: usize| {
+        crate::evidence_request_parity::served(
+            node,
+            "model-x",
+            "confirmed",
+            "10.000",
+            json!({"nonce": format!("n-{i}")}),
+        )
+    };
+    let ledger: Vec<Value> = (0..300)
+        .map(|i| served(if i == 270 { "node-b" } else { "node-a" }, i))
+        .collect();
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({})).to_string(),
+    );
+    let ask_range = |first: u64, last: u64| {
+        let subject = json!({"range": [first, last]});
+        let bytes = signed("node-a", &request(&ledger, subject, 1, &digest_of(1)));
+        (bytes.clone(), ask(dir.path(), &bytes, "counterparties"))
+    };
+    let (bytes, outcome) = ask_range(0, 255);
+    assert_eq!(proven_rows(&bytes, &outcome).len(), 256);
+    assert_eq!(
+        refused(&ask_range(0, 256).1),
+        Some(Reason::CapacityExceeded)
+    );
+    assert_eq!(refused(&ask_range(0, 299).1), Some(Reason::NotAuthorized));
+}
+
 /// An asker no row could go to is refused the same whether or not the record
 /// exists.
 #[test]
@@ -347,10 +383,12 @@ fn an_asker_with_no_records_here_learns_nothing_of_the_log() {
 fn only_a_signed_request_of_a_granted_node_is_answered() {
     let (dir, ledger) = node_with_pack();
     let request = request(&ledger, json!({"record": id(&ledger, 1)}), 1, &digest_of(1));
+    let reads = crate::evidence_log::index_reads();
     assert_eq!(
         refused(&ask(dir.path(), &signed("node-b", &request), "peers")),
         Some(Reason::NotAuthorized)
     );
+    assert_eq!(crate::evidence_log::index_reads(), reads, "no ledger read");
     // Unsigned, the pack's digest reads like any other: no file is read.
     let unsigned = serde_json::to_vec(&request).unwrap();
     assert_eq!(

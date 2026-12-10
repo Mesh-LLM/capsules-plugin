@@ -384,16 +384,25 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
         .as_ref()
         .and_then(|_| terms_pack::registry_for(responder.ledger_dir, req.derivation.as_ref()));
     asker.pack = packs.is_some();
+    // Who a pack is granted to is decided before the ledger is read.
+    let pack = match (&packs, principal.as_ref()) {
+        (Some(registry), Some(principal)) => match terms_pack::grant(&req, registry, principal) {
+            Ok(requester) => Some((registry, principal, requester)),
+            Err(reason) => return refuse(reason, kind),
+        },
+        _ => None,
+    };
 
     let key_id = hex::encode(responder.signing_key.verifying_key().to_bytes());
     let built = evidence_log::with_index(responder.ledger_dir, &key_id, |index| {
         let view = index.view()?;
-        if let Some(registry) = &packs {
+        if let Some((registry, principal, requester)) = pack {
             return Ok::<_, std::io::Error>(terms_pack::answer(
                 &req,
                 request_bytes,
                 registry,
-                principal.as_ref(),
+                principal,
+                requester,
                 responder,
                 &view,
             ));

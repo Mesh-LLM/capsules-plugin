@@ -70,16 +70,25 @@ fn is_own_definition(id: &str) -> bool {
 /// logged and left out; two files that declare one document differently
 /// leave that digest out altogether, whichever comes first.
 fn load(dir: &Path) -> Derivations {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Derivations::new();
+    // A file left unread could declare a served document narrower, so a
+    // directory that is not read whole, or holds more than the limit, serves
+    // none.
+    let listed = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|e| e.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<_>>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Derivations::new(),
+        Err(e) => Err(e),
     };
-    let mut paths: Vec<_> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
+    let mut paths = match listed {
+        Ok(paths) => paths,
+        Err(error) => {
+            tracing::warn!(dir = %dir.display(), %error, "the terms packs could not be listed; none is served");
+            return Derivations::new();
+        }
+    };
+    paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
     paths.sort();
-    // A file left unread could declare a served document narrower, so past
-    // the limit none is served.
     if paths.len() > MAX_PACK_FILES {
         tracing::warn!(dir = %dir.display(), max = MAX_PACK_FILES, "too many terms pack files; none is served");
         return Derivations::new();
@@ -220,26 +229,34 @@ fn granted<'a>(registered: &Registered, principal: &'a Principal) -> &'a str {
         .unwrap_or(&principal.node_id)
 }
 
-/// Steps 6 to 10 for a registered pack: the grant, the subject at the anchor,
-/// the sharing policy over the rows it selects, the size, then the signed
-/// answer.
-pub(super) fn answer(
+/// The grant, decided before the ledger is read: the identity the pack is
+/// served to, or the refusal.
+pub(super) fn grant<'a>(
     req: &Request,
-    request_bytes: &[u8],
     registry: &Derivations,
-    principal: Option<&Principal>,
-    responder: &Responder<'_>,
-    view: &LogView<'_>,
-) -> Result<Value, Reason> {
-    let index = view.index;
-    // The registry is read only for a proven requester.
-    let principal = principal.ok_or(Reason::NotAuthorized)?;
+    principal: &'a Principal,
+) -> Result<&'a str, Reason> {
     let Some(Derivation::Digest(id)) = &req.derivation else {
         return Err(Reason::DerivationUnsupported);
     };
     let registered = registry.get(id).ok_or(Reason::DerivationUnsupported)?;
     let requester = granted(registered, principal);
     registry.check(req, Some(requester), false)?;
+    Ok(requester)
+}
+
+/// Steps 7 to 10 for a pack [`grant`] allowed: the subject at the anchor, the
+/// sharing policy over the rows it selects, the size, then the signed answer.
+pub(super) fn answer(
+    req: &Request,
+    request_bytes: &[u8],
+    registry: &Derivations,
+    principal: &Principal,
+    requester: &str,
+    responder: &Responder<'_>,
+    view: &LogView<'_>,
+) -> Result<Value, Reason> {
+    let index = view.index;
     // Before anything is resolved, as for record bodies: an asker no row
     // could go to learns nothing of what this log holds.
     if policy_gate_applies()
