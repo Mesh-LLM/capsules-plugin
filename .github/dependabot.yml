@@ -20,6 +20,13 @@ updates:
       - "evidencebook*"
       - "capsule-*"
       - "checkpointed-local-log"
+    cooldown:
+      default-days: 3
+      exclude:
+        - "agent-action-capsule*"
+        - "evidencebook*"
+        - "capsule-*"
+        - "checkpointed-local-log"
     allow:
       - dependency-name: "agent-action-capsule*"
       - dependency-name: "evidencebook*"
