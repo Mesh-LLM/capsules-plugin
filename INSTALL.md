@@ -557,11 +557,13 @@ This plugin's price rule does not read that ceiling. A `rate_cap` in a profile f
 second ceiling: on a host that sends no rates it checks nothing, and the file gives every mesh
 peer NO.
 
-A profile file is optional:
+A profile file is optional, and on current mesh-llm, which sends no rates, **any file set, with a
+`rate_cap` or without, gives every mesh peer NO**. To admit or refuse peers, use the console lists
+above instead.
 
 - `CAPSULES_ADMISSION_PROFILE`: the path of a `policy-profile/v0` JSON file.
 
-  It may also set the pack's `counterparty_list`. With a file set, the plugin folds the console's
+  The file may set the pack's `counterparty_list`. With a file set, the plugin folds the console's
   peers-to-admit list and default into the file's profile, as the pack's `counterparty_list`
   (fingerprints, never node ids), and a sealed decision cites that combined profile's digest, by a salted commitment as for any file.
   If your file sets its own `counterparty_list` while the console default is no (or the deprecated
