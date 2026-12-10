@@ -21,8 +21,10 @@ node's own book. The tool seals nothing and contacts nobody.
 | mesh-llm, `mesh/crates/mesh-llm-host-runtime/src/network/payments/lifecycle.rs` | `main` at `3947de0cb` | the `payment.lifecycle.v1` event: its members, which side emits which phase, and the `event_ref` digest |
 | mesh-llm, `mesh/crates/mesh-llm-wallet/src/invoice.rs` | same | the invoice's `payment_hash`, and `sha256(preimage) == payment_hash` |
 | Agent Action Capsule, `spec/interop-profile-v0.md` and `spec/adapters/x402-v0.md` | `main` at `40549d239` | the five statuses (§7.1), the `native_check` report (§7.2), and the shape of x402's per-check results (§7) |
-| Agent Action Capsule, `vectors/settlement/cases.json`, and pull request #440 (`spec/standard-history-v0.md` §5.3) | `main` at `40549d239`; #440 open at `a3d1fc08` | a Lightning amount as `assetCode` `BTC`, `assetScale` 11; the card's value band as `(currency, decade)`. #440 is to adopt the signed decade this declaration uses; at `a3d1fc08` it still uses the unsigned whole-part rule |
-| mesh-llm#2654 | draft, head `4e5ce22d6` | the `pay-lightning` plugin, its `pay.ln.v1` channel, and the host's local channel broadcast (`PluginManager::broadcast_channel_message`); see [Sources](#sources) |
+| Agent Action Capsule, `vectors/settlement/cases.json` | `main` at `40549d239` | a Lightning amount as `assetCode` `BTC`, `assetScale` 11 |
+| Agent Action Capsule, `spec/standard-history-v0.md` §5.3 | `1037a1cf` (action-state-group/agent-action-capsule#440, merged) | the card's value band as `(currency, decade)`, the signed decade this declaration uses |
+| mesh-llm#2654 | merged as `b63cea23` | payments moved out of the host into a plugin; see [Sources](#sources) |
+| ln-payments-plugin, `crates/mesh-llm-pay-lightning/src/lifecycle.rs` | `main` at `933b029` | the `pay-lightning` sender of `payment.lifecycle.v1`, with `preimage` |
 | loop#183, `steps/06-settle` (`crosscheck`) | merged as `64ebb55` | the rule that pairs a payment hash across two nodes' books by role and amount |
 
 ## (a) The native object
@@ -42,10 +44,9 @@ For each paid exchange, the adapter reads these members:
 | `input_settlement_observed`, `output_settlement_observed` | `wallet_reported`, `settlement: "terminal"` | `segment`, `payment_hash` (may be `null`), `amount_msat`, `fee_msat`, and on the provider side `credited_msat` |
 
 A settlement event may also carry the payment's `preimage`, 64 lowercase hex, which the plugin
-seals with the other members. No host sends it today: mesh-llm's own test
-(`event_contract_is_private_stable_and_bounded`) forbids the preimage and the BOLT11 string in
-the event, so passing the preimage is an ask of the source (Mesh-LLM/mesh-llm#2731). The
-event never carries the BOLT11 string.
+seals with the other members. `pay-lightning` sends it when the wallet gives one that hashes to
+the `payment_hash` (Mesh-LLM/ln-payments-plugin#34); an older sender does not. The event never
+carries the BOLT11 string.
 
 ## (b) Issuers
 
@@ -111,7 +112,7 @@ was not run.
 | `invoice_join` | `payment_hash` equals an invoice's for the same exchange, side and segment | invoices are held for the segment and none has that hash | the wallet reported no hash, or no invoice is held for the segment | — | — |
 | `amount` | the settled `amount_msat` equals the joined invoice's | they differ | no invoice to compare with, or the invoice names no amount | — | — |
 | `finality` | the preimage check passes, method `preimage_verified`; or, with no preimage, the wallet reported the payment terminal, method `wallet_reported` | the preimage check fails, or the settlement is not reported terminal | — | — | — |
-| `preimage` | `sha256(preimage) == payment_hash` | the preimage is not 32 bytes of hex, or does not hash to `payment_hash` | the object carries no preimage (every object today), or names no `payment_hash` | — | — |
+| `preimage` | `sha256(preimage) == payment_hash` | the preimage is not 32 bytes of hex, or does not hash to `payment_hash` | the object carries no preimage, or names no `payment_hash` | — | — |
 | `payee_credit` | provider side: `credited_msat + fee_msat` equals the amount | the sum differs | the receiving wallet gave no numbers | payer side: the paying wallet does not see the credit | — |
 
 Every invoice also reports its own `object_held`, so a reader can see why an exchange whose
@@ -121,8 +122,7 @@ settlements pass is not `settled`.
 payee releases the preimage, and the payer holds it only once the payment completed. A settlement
 whose preimage hashes to its `payment_hash` has `finality` `PASS` by method `preimage_verified`;
 one whose preimage does not fails `finality`, whatever the wallet said. Without a preimage,
-`finality` is the wallet's report (method `wallet_reported`), not a proof. No host passes the
-preimage yet, so today every `finality` `PASS` is `wallet_reported`.
+`finality` is the wallet's report (method `wallet_reported`), not a proof.
 
 ## Band
 
@@ -137,7 +137,7 @@ payment.
   number of digits of `value`, minus `assetScale`, minus one. So 1 msat is `BTC` decade -11, 1 sat
   is -8, 250 sats is -6, and 1 BTC is 0.
 - A side whose settlements sum to zero has no decade: its band is `"decade": null`, still in its
-  currency, as #440 is to define it. A side with no terminal settlement has no band.
+  currency, as `standard-history-v0.md` §5.3 defines it. A side with no terminal settlement has no band.
 
 The currency is part of the band. A band is never compared with, or converted to, another
 currency's band: a `BTC` band and a `USDC` band of the same decade are not comparable. A relying
@@ -202,14 +202,8 @@ the reader that adds them.
 The adapter reads through one reader per source into a rail-neutral observation. Today there is
 one reader, for `payment.lifecycle.v1`.
 
-mesh-llm#2654 (draft) moves Lightning into a `pay-lightning` plugin. It removes the host's
-`payment.lifecycle.v1` emitter, and settlement travels between payment plugins on their own
-`pay.ln.v1` channel. At its head the host broadcasts its own messages to the local plugins that
-declare a channel, while a plugin's own channel message goes to the mesh, so no path carries one
-plugin's message to another on the same node.
-
-The reader keys on the event's shape, not on who emits it. On that path the plugin needs no second
-reader if `pay-lightning` emits `payment.lifecycle.v1` with the same members and the host relays a
-plugin's message on that channel to the local plugins declaring it, as it does its own (the ask
-in Mesh-LLM/mesh-llm#2731). Until then, a node on that path holds no settlement records, and
-`settlement_check` reports none.
+The first sender was mesh-llm's host. mesh-llm#2654 moved Lightning into the `pay-lightning`
+plugin (Mesh-LLM/ln-payments-plugin), which emits `payment.lifecycle.v1` with the same members;
+the host relays it to the local plugins declaring the channel, stamped `plugin:pay-lightning`,
+and this plugin accepts that source and no other plugin's. The reader keys on the event's shape,
+so it needs no second reader.

@@ -244,8 +244,9 @@ fn lifecycle_event_ref(block: &Map<String, Value>) -> Check {
     )
 }
 
-/// The `(currency, decade)` band of an amount (the signed decade the
-/// standard history card is to adopt, AAC #440): `currency` is the
+/// The `(currency, decade)` band of an amount (the signed decade of the
+/// standard history card, `standard-history-v0.md` §5.3 at AAC `1037a1cf`,
+/// action-state-group/agent-action-capsule#440): `currency` is the
 /// `assetCode`, and `decade` is
 /// `floor(log10(value / 10^assetScale))`, signed, which in exact integer
 /// arithmetic is the digits of `value` minus `assetScale` minus one. So
