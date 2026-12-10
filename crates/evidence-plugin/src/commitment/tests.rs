@@ -1145,15 +1145,14 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
-    // `tracing` caches, per callsite, whether anyone listens. With only one
-    // thread's capture alive, a thread with no subscriber that reaches a
-    // callsite first caches "nobody", and the capture comes out empty. A
-    // process-wide subscriber that writes nothing keeps every callsite heard.
-    static HEARD: std::sync::Once = std::sync::Once::new();
-    HEARD.call_once(|| {
-        tracing::subscriber::set_global_default(tracing_subscriber::registry())
-            .expect("no other test sets a process-wide subscriber");
-    });
+    // `tracing` caches, per callsite, whether anyone listens. While only one
+    // dispatcher is alive it asks just the registering thread's, so a thread
+    // with no subscriber that reaches a callsite first caches "nobody" and the
+    // capture comes out empty (#496). A second dispatcher kept alive makes it
+    // ask every live one instead. It is no thread's default, so it takes no
+    // event.
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
     let buf = Buf::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buf.clone())
@@ -1423,9 +1422,30 @@ fn answers_within_child() {
 }
 
 /// A capture keeps its own thread's line, and no other thread's, when another
-/// thread reaches the same callsite first (#496).
+/// thread reaches the same callsite first (#496). Run in a child process, where
+/// no other test's capture is alive to hide a regression.
 #[test]
 fn a_capture_keeps_its_line_while_another_thread_logs_it() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "commitment::tests::captured_line_child",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{out}");
+    assert!(
+        out.contains("1 passed"),
+        "the child test did not run: {out}"
+    );
+}
+
+#[test]
+#[ignore = "run by a_capture_keeps_its_line_while_another_thread_logs_it"]
+fn captured_line_child() {
     fn line(who: &str) {
         tracing::info!(who, "a captured line");
     }
@@ -1434,5 +1454,5 @@ fn a_capture_keeps_its_line_while_another_thread_logs_it() {
         line("own");
     });
     assert_eq!(out.matches("a captured line").count(), 1, "{out}");
-    assert!(out.contains("own"), "{out}");
+    assert!(out.contains("who=\"own\""), "{out}");
 }
