@@ -24,7 +24,12 @@
 // This file is bundled twice: into the Evidence page (tests) and, as an IIFE,
 // into every saved page (`saved-pages.ts`), so it imports only the cll
 // browser build and the DOM-free `cose.ts` (to read a checkpoint's key), and uses no DOM.
-import { checkAnchorWitnessed, checkpointDigest, type AnchorWitnessPolicy } from '@action-state-group/agent-action-capsule/witness'
+import {
+  checkAnchorReceipt,
+  checkAnchorWitnessed,
+  checkpointDigest,
+  type AnchorWitnessPolicy
+} from '@action-state-group/agent-action-capsule/witness'
 import { formatUtcTimestamp } from '@/features/capsules/lib/local-time'
 import { claimsKeysOutOfOrder, coseSign1KeyId, verifyCoseSign1 } from '@/features/capsules/lib/cose'
 import { checkpointMetadata, checkpointRejectionField, leafCount, verifyCheckpoint, verifyConsistency } from '@cll-browser'
@@ -75,7 +80,8 @@ export type Check = { id: VerifierCheckId; status: CheckStatus; detail: string }
 
 /** What a checkpoint's time-stamp slot shows, from that checkpoint's own witness receipts. */
 export type WitnessSlot =
-  | { state: 'passed'; by: string; at: string }
+  // `own`: the receipt shown also verifies under the directory's own witness key (#443).
+  | { state: 'passed'; by: string; at: string; own?: true }
   | { state: 'failed' }
   // `unregistered`: the answer holds no registered receipt for this checkpoint (none, or only stubs). Other reasons
   // for "not checked" (no keys, a receipt without a time, an algorithm this browser cannot check) never say it.
@@ -89,7 +95,8 @@ export type HistoryVerdict = {
   verified: boolean
   checks: Check[]
   /** The checkpoints the card lists, when it was read. */
-  checkpoints: { size: number; time: string; anchor: string; witness?: WitnessSlot }[]
+  /** `size` is the log's MMR size at the checkpoint, `entries` its entry count. */
+  checkpoints: { size: number; entries: number; time: string; anchor: string; witness?: WitnessSlot }[]
   /** The refusal's reason, for a refusal. */
   reason?: string
   /** The key every checkpoint was checked under: the one the reply names as
@@ -313,9 +320,14 @@ const base64ToBytes = (text: string): Uint8Array | null => {
 type WitnessReport =
   | { status: 'not_run'; detail: string; unregistered?: true }
   | { status: 'fail'; detail: string }
-  | { status: 'pass'; detail: string; by: string; at: string }
+  | { status: 'pass'; detail: string; by: string; at: string; own?: true }
 
-async function witnessReport(reply: Record<string, unknown>, link: Link, readerWitnesses: ReaderWitnesses | undefined): Promise<WitnessReport> {
+async function witnessReport(
+  reply: Record<string, unknown>,
+  link: Link,
+  readerWitnesses: ReaderWitnesses | undefined,
+  ownKey: ReaderWitnesses | undefined
+): Promise<WitnessReport> {
   const notRun = (detail: string, unregistered?: true): WitnessReport => (unregistered ? { status: 'not_run', detail, unregistered } : { status: 'not_run', detail })
   const carried = Array.isArray(reply.witness_receipts) ? reply.witness_receipts : []
   const forLink = carried.flatMap((item) => {
@@ -353,6 +365,7 @@ async function witnessReport(reply: Record<string, unknown>, link: Link, readerW
       if (report.witnessed_time === null) return notRun('A witness you accept holds this checkpoint but its receipt states no registration time, so it is not shown as time-stamped.')
       return {
         status: 'pass',
+        ...(ownKey && (await isOwn(entryHex!, receipts, report.receipts, ownKey)) ? { own: true as const } : {}),
         by: report.witness ?? 'unnamed',
         at: new Date(report.witnessed_time * 1000).toISOString(),
         detail: `A witness you accept (${report.witness ?? 'unnamed'}) holds this checkpoint, registered at ${formatUtcTimestamp(new Date(report.witnessed_time * 1000).toISOString())}.`
@@ -364,8 +377,36 @@ async function witnessReport(reply: Record<string, unknown>, link: Link, readerW
   }
 }
 
-/** Check one reply, given as the exact text the node served, with the reader's own witness list, if any. */
-export async function verifyHistoryReply(replyText: string, readerWitnesses?: ReaderWitnesses): Promise<HistoryVerdict> {
+/** Whether the receipt the page shows -- the earliest passing one, the first
+ *  received winning a tie, as `checkAnchorWitnessed` picks it -- also verifies
+ *  under the directory's own witness key: that one receipt, never another. */
+async function isOwn(
+  anchorDigest: string,
+  receipts: Uint8Array[],
+  reports: Awaited<ReturnType<typeof checkAnchorWitnessed>>['receipts'],
+  ownKey: ReaderWitnesses
+): Promise<boolean> {
+  let shown = -1
+  reports.forEach((r, i) => {
+    if (r.status !== 'PASS' || r.registration_time === null) return
+    if (shown < 0 || r.registration_time < reports[shown]!.registration_time!) shown = i
+  })
+  return shown >= 0 && (await checkAnchorReceipt(anchorDigest, receipts[shown]!, ownKey)).status === 'PASS'
+}
+
+/** An Ed25519 key in hex as a witness policy that accepts only it. */
+function ownPolicy(ownKeyHex: string | undefined): ReaderWitnesses | undefined {
+  const key = ownKeyHex?.toLowerCase()
+  return key && /^[0-9a-f]{64}$/.test(key) ? { witnesses: [{ name: 'own', keys: [`302a300506032b6570032100${key}`] }] } : undefined
+}
+
+/** Check one reply, given as the exact text the node served, with the reader's own witness list, if any, and the
+ *  directory's own witness key (hex), which only marks a passed time stamp as its own. */
+export async function verifyHistoryReply(
+  replyText: string,
+  readerWitnesses?: ReaderWitnesses,
+  ownWitnessKey?: string
+): Promise<HistoryVerdict> {
   const unreadable = (detail: string): HistoryVerdict => ({
     kind: 'unreadable',
     verified: false,
@@ -622,7 +663,8 @@ export async function verifyHistoryReply(replyText: string, readerWitnesses?: Re
   // is checked on its own receipts; the last one's report is the check's. A receipt that fails on an
   // earlier checkpoint fails the check too, so the list never says Checked next to a badge that says it
   // didn't verify.
-  const reports = await Promise.all(links.map((l) => witnessReport(reply, l, readerWitnesses)))
+  const own = ownPolicy(ownWitnessKey)
+  const reports = await Promise.all(links.map((l) => witnessReport(reply, l, readerWitnesses, own)))
   const anchorReport = reports[reports.length - 1]
   const earlierFailed = reports.slice(0, -1).some((r) => r.status === 'fail')
   // The list, the chip and the badges read one result: "Checked" needs every checkpoint stamped, not only the
@@ -635,7 +677,7 @@ export async function verifyHistoryReply(replyText: string, readerWitnesses?: Re
       : { id: 'witness_receipts', status: anchorReport.status, detail: anchorReport.detail }
   const witnessSlot = (r: WitnessReport): WitnessSlot =>
     r.status === 'pass'
-      ? { state: 'passed', by: r.by, at: r.at }
+      ? { state: 'passed', by: r.by, at: r.at, ...(r.own ? { own: r.own } : {}) }
       : r.status === 'fail'
         ? { state: 'failed' }
         : r.unregistered
@@ -645,7 +687,13 @@ export async function verifyHistoryReply(replyText: string, readerWitnesses?: Re
     kind: 'answered',
     verified: witnessCheck.status !== 'fail',
     checks: [...checks, ...(counts ? [PERIOD_COUNTS_NOT_RUN] : []), witnessCheck, ...NOT_RUN.filter((c) => c.id !== 'witness_receipts')],
-    checkpoints: links.map((l, i) => ({ size: Number(l.size), time: l.time, anchor: l.digest, witness: witnessSlot(reports[i]) })),
+    checkpoints: links.map((l, i) => ({
+      size: Number(l.size),
+      entries: Number(leafCount(l.size)),
+      time: l.time,
+      anchor: l.digest,
+      witness: witnessSlot(reports[i])
+    })),
     keyId: last.keyId,
     form: counts ? 'service_history' : 'history_card',
     ...(counts ? { counts } : {})

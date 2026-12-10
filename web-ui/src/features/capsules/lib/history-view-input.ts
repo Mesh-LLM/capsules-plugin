@@ -14,6 +14,8 @@ export type HistoryPageContext = {
   sharing: HistorySharing
   /** The tool that built the page, named in the view's "How this was checked". */
   builtBy: string
+  /** The directory's own witness key (hex), for the mark on a time stamp. */
+  ownWitnessKey?: string
 }
 
 type CheckStatus = 'pass' | 'fail' | 'not_run'
@@ -48,32 +50,46 @@ function cell(what: string, value: string) {
 
 const NOT_CHECKED = { state: 'not_checked' } as const
 
-// The witness check's `values`, for the one case the list can name: the reader's witness list time-stamped every
-// checkpoint but one, and the answer holds no registered receipt for that one (none or stubs only), wherever it
-// sits. Any other reason a slot reads "not checked" (no list, a receipt without a time, an algorithm this browser
-// cannot check) is not "not registered", and two or more open checkpoints are not named, so the line stays bare.
-// `at` is the checkpoint's own signed cut time, which the view requires to equal the row's.
 // The row's slot, without the verifier's own `unregistered` note: the view takes only a state and what a pass says.
 function slotOf(slot: WitnessSlot | undefined) {
-  if (!slot) return NOT_CHECKED
-  return slot.state === 'not_checked' ? NOT_CHECKED : slot
+  if (!slot || slot.state === 'not_checked') return NOT_CHECKED
+  return slot
 }
 
-function unregisteredOne(verdict: HistoryVerdict): { n: number; at: string } | undefined {
-  const cps = verdict.checkpoints
-  if (cps.length < 2) return undefined
-  const open = cps.flatMap((c, i) => (c.witness?.state === 'passed' ? [] : [i]))
-  const [i] = open
-  const slot = i === undefined ? undefined : cps[i]?.witness
-  if (open.length !== 1 || slot?.state !== 'not_checked' || slot.unregistered !== true) return undefined
-  return { n: i! + 1, at: cps[i!]!.time }
+// One witness name, as the view compares them when it asks whether two spellings carry the same mark.
+const witnessName = (name: string): string =>
+  name.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[./]+$/, '')
+
+/** The chain's witness slot and the sharing settings, with a name marked "own"
+ *  in both or in neither: the view refuses a page that marks one spelling of a
+ *  witness and not another, and a mark we are not sure of is not made. */
+function withOwnMarks(witness: ReturnType<typeof slotOf>, sharing: HistorySharing) {
+  const marked = new Set(sharing.own_witnesses ?? [])
+  const names = (sharing.witnesses ?? []).map(witnessName)
+  const unmarked = new Set(names.filter((_, i) => !marked.has(i)))
+  const ownInSharing = new Set(names.filter((_, i) => marked.has(i)))
+  let slot = witness
+  const by = witness.state === 'passed' ? witnessName(witness.by) : null
+  let dropped: string | null = null
+  if (by !== null && witness.state === 'passed') {
+    if (witness.own && unmarked.has(by)) {
+      const { own: _own, ...rest } = witness
+      slot = rest
+      dropped = by
+    } else if (!witness.own && ownInSharing.has(by)) {
+      dropped = by
+    }
+  }
+  const own = [...marked].filter((i) => names[i] !== dropped && !unmarked.has(names[i]!))
+  const { own_witnesses: _marks, ...rest } = sharing
+  return { witness: slot, sharing: { ...rest, ...(own.length ? { own_witnesses: own } : {}) } }
 }
 
 export function historyViewInput(verdict: HistoryVerdict, context: HistoryPageContext) {
-  // A witness check that fails is drawn in its slots, never as a reason to hide the rows.
+  // A witness check that fails is drawn in its slots, never as a reason to hide the chain.
   const onlyWitnessFailed = verdict.kind === 'answered' && !verdict.checks.some((c) => c.status === 'fail' && c.id !== 'witness_receipts')
   const drawn = verdict.verified || onlyWitnessFailed
-  const checks: { id: string; status: CheckStatus; values?: { n: number; at: string } }[] = []
+  const checks: { id: string; status: CheckStatus }[] = []
   for (const check of verdict.checks) {
     const id = CHECK_ID[check.id]
     // A check the view has no words for would be refused; the verifier's own
@@ -82,23 +98,18 @@ export function historyViewInput(verdict: HistoryVerdict, context: HistoryPageCo
     // A later failure of a check that passed before (a Service History's card
     // shape after its digest) wins.
     const seen = checks.find((c) => c.id === id)
-    const values = id === 'witness' && check.status === 'not_run' && drawn ? unregisteredOne(verdict) : undefined
-    if (!seen) checks.push(values ? { id, status: check.status, values } : { id, status: check.status })
+    if (!seen) checks.push({ id, status: check.status })
     else if (check.status === 'fail') seen.status = 'fail'
   }
   // The chain check covers the consistency proofs it runs.
   if (drawn && !checks.some((c) => c.id === 'consistency')) checks.push({ id: 'consistency', status: 'pass' })
-  const rows = drawn
-    ? verdict.checkpoints.map((c) => ({
-        kind: 'checkpoint' as const,
-        cut_at: c.time,
-        log_size: c.size,
-        anchor: c.anchor,
-        signature: 'pass' as const,
-        witness: slotOf(c.witness),
-        second_signature: NOT_CHECKED
-      }))
-    : []
+  // The node's checkpoint log is one trust row, never a list: its last
+  // checkpoint, whose time stamp is the witness slot.
+  const last = drawn && verdict.kind === 'answered' ? verdict.checkpoints.at(-1) : undefined
+  const marks = withOwnMarks(slotOf(last?.witness), context.sharing)
+  const chain = last
+    ? { entries: last.entries, last_sealed_at: last.time, anchor: last.anchor, witness: marks.witness }
+    : undefined
   const periods = drawn
     ? verdict.counts?.map((p) => ({
         from: p.from,
@@ -108,7 +119,7 @@ export function historyViewInput(verdict: HistoryVerdict, context: HistoryPageCo
     : undefined
   return {
     view: 'history-view/v0' as const,
-    kind: 'checkpoint' as const,
+    kind: 'deal' as const,
     surface: 'neutral' as const,
     reader: 'recipient' as const,
     holder: { node: verdict.keyId ?? context.nodeKeyId },
@@ -121,9 +132,12 @@ export function historyViewInput(verdict: HistoryVerdict, context: HistoryPageCo
         : verdict.kind === 'refused'
           ? { kind: 'refused' as const, reason: clamp(verdict.reason || 'unknown', 200) }
           : { kind: 'unreadable' as const },
-    rows,
+    // A history card holds no exchanges, and a node shows a stranger none.
+    rows: [],
+    rows_shared: false,
+    ...(chain ? { chain } : {}),
     checks,
     ...(periods && periods.length ? { periods } : {}),
-    sharing: context.sharing
+    sharing: marks.sharing
   }
 }

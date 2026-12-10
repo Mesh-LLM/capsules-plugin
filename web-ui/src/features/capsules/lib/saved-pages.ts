@@ -97,7 +97,7 @@ const RUNTIME = `
   var context=JSON.parse(document.getElementById('${CONTEXT_ELEMENT_ID}').textContent);
   var latest=0;
   function draw(verdict){out.textContent='';CapsulesSavedPage.renderHistoryView(CapsulesSavedPage.historyViewInput(verdict,context),out)}
-  function run(readerWitnesses){var mine=++latest;CapsulesSavedPage.verifyHistoryReply(text,readerWitnesses).then(function(v){if(mine===latest)draw(v)},function(){if(mine===latest)draw({kind:'unreadable',verified:false,checks:[{id:'readable',status:'fail',detail:''}],checkpoints:[]})})}
+  function run(readerWitnesses){var mine=++latest;CapsulesSavedPage.verifyHistoryReply(text,readerWitnesses,context.ownWitnessKey).then(function(v){if(mine===latest)draw(v)},function(){if(mine===latest)draw({kind:'unreadable',verified:false,checks:[{id:'readable',status:'fail',detail:''}],checkpoints:[]})})}
   run();
   var apply=document.getElementById('witness-apply');
   if(apply)apply.addEventListener('click',function(){
@@ -165,7 +165,7 @@ const stamp = (when: string): string => when.replace(/[^0-9TZ]/g, '').slice(0, 1
 export function historyPage(
   replyText: string,
   savedAt: string,
-  node: { nodeKeyId: string; sharing: HistorySharing }
+  node: { nodeKeyId: string; sharing: HistorySharing; ownWitnessKey?: string }
 ): SavedPage {
   const name = `mesh-history-${stamp(savedAt)}`
   return {
@@ -177,7 +177,13 @@ export function historyPage(
       bundleText: replyText,
       jsonName: `${name}.json`,
       inside: 'This page carries the exact bytes the node served, below. Save them to check them with your own tools.',
-      context: { nodeKeyId: node.nodeKeyId, savedAt, sharing: node.sharing, builtBy: BUILT_BY }
+      context: {
+        nodeKeyId: node.nodeKeyId,
+        savedAt,
+        sharing: node.sharing,
+        builtBy: BUILT_BY,
+        ...(node.ownWitnessKey ? { ownWitnessKey: node.ownWitnessKey } : {})
+      }
     })
   }
 }
