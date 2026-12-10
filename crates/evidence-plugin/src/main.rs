@@ -1149,8 +1149,7 @@ fn start_leg_catch_up(
     if share_policy::record_at_completion_is_off() || !leg_catch_up::claim_run() {
         return;
     }
-    let (mut context, capsules, checkpoints) =
-        (context.owned(), capsules.clone(), checkpoints.clone());
+    let (context, capsules, checkpoints) = (context.owned(), capsules.clone(), checkpoints.clone());
     tokio::spawn(async move {
         let ledger_dir = capsules.ledger_dir().to_path_buf();
         let plan = tokio::task::spawn_blocking(move || leg_catch_up::plan(&ledger_dir))
@@ -1164,46 +1163,48 @@ fn start_leg_catch_up(
             );
         }
         let due = plan.due.len();
-        let mut run = leg_catch_up::Run::new(plan.due, leg_catch_up::MAX_PER_RUN);
-        let (mut attempted, mut covered) = (0usize, 0usize);
-        while let Some(leg) = run.next() {
-            // Only a covered push adds anything: the provider holds the leg.
-            let Some(coverage) = push_coverage(Some(&checkpoints), &leg.capsule, &leg.peer).await
-            else {
-                continue;
-            };
-            // Decided after the coverage wait, just before the bytes go out.
-            if !push_allowed(&capsules, &leg.capsule) {
-                run.unreached(&leg.peer);
-                continue;
-            }
-            attempted += 1;
-            let pushed = record_push_bridge::push_capsule_to_peer(
-                &mut context,
-                &leg.peer,
-                &self_id,
-                &leg.capsule,
-                Some(&coverage),
-                &[],
-                record_push_bridge::own_binding(&capsules).as_ref(),
-                &|| push_allowed(&capsules, &leg.capsule),
-            )
-            .await;
-            match leg_catch_up::outcome_of(&leg.capsule, &pushed) {
-                Some(outcome) => {
-                    if outcome == leg_catch_up::Outcome::Covered {
-                        covered += 1;
-                    }
-                    record_leg_outcome(&capsules, &leg.capsule, &leg.peer, outcome).await;
+        let run = leg_catch_up::Run::new(plan.due, leg_catch_up::MAX_PER_RUN);
+        let (attempted, covered) = leg_catch_up::drive(run, |leg| {
+            let mut context = context.owned();
+            let (capsules, checkpoints) = (capsules.clone(), checkpoints.clone());
+            let self_id = self_id.clone();
+            async move {
+                // Only a covered push adds anything: the provider holds the leg.
+                let Some(coverage) =
+                    push_coverage(Some(&checkpoints), &leg.capsule, &leg.peer).await
+                else {
+                    return leg_catch_up::Sent::Uncovered;
+                };
+                // Decided after the coverage wait, just before the bytes go out.
+                if !push_allowed(&capsules, &leg.capsule) {
+                    return leg_catch_up::Sent::Withheld;
                 }
-                None => {
-                    if let Err(error) = &pushed {
-                        tracing::warn!(%error, peer = %leg.peer, "terms leg catch-up push did not reach the peer; its legs wait for the next run");
+                let pushed = record_push_bridge::push_capsule_to_peer(
+                    &mut context,
+                    &leg.peer,
+                    &self_id,
+                    &leg.capsule,
+                    Some(&coverage),
+                    &[],
+                    record_push_bridge::own_binding(&capsules).as_ref(),
+                    &|| push_allowed(&capsules, &leg.capsule),
+                )
+                .await;
+                match leg_catch_up::outcome_of(&leg.capsule, &pushed) {
+                    Some(outcome) => {
+                        record_leg_outcome(&capsules, &leg.capsule, &leg.peer, outcome).await;
+                        leg_catch_up::Sent::Ended(outcome)
                     }
-                    run.unreached(&leg.peer);
+                    None => {
+                        if let Err(error) = &pushed {
+                            tracing::warn!(%error, peer = %leg.peer, "terms leg catch-up push did not reach the peer; its legs wait for the next run");
+                        }
+                        leg_catch_up::Sent::Failed
+                    }
                 }
             }
-        }
+        })
+        .await;
         if due > 0 {
             tracing::info!(due, attempted, covered, "terms leg catch-up done");
         }
