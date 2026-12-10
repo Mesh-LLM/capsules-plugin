@@ -1,0 +1,119 @@
+---
+title: Releases
+description: How a tag becomes deterministic packages, and what is inside them.
+---
+
+# Releases
+
+## What this page covers
+
+Push a `v*` tag and `.github/workflows/release.yml` builds, packages and
+publishes one archive per target, plus a `SHA256SUMS` file and build
+provenance attestations, to the GitHub release. Only this workflow's builds
+are published; a locally built package is a dry run.
+
+## The shortest useful example
+
+First prepare the release in a commit on `main`: set the new version in
+`plugin.toml` and `crates/evidence-plugin/Cargo.toml` (the release workflow
+refuses a tag that does not match both), and in
+`crates/evidence-plugin/Cargo.lock` and `web-ui/package.json`, and add the
+`CHANGELOG.md` entry, as earlier `chore(release): prepare …` commits do. Then, with that commit checked out,
+tag it with the version `plugin.toml` declares:
+
+```sh
+VERSION=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' plugin.toml | head -n 1)
+git tag "v$VERSION" && git push origin "v$VERSION"
+```
+
+The release appears on the
+[releases page](https://github.com/Mesh-LLM/capsules-plugin/releases) with
+assets named `capsules-<version>-<target-triple>.tar.gz` (`.zip` for
+Windows), the archives mesh-llm's installer resolves for each target.
+
+## The pipeline
+
+| Job | What it does |
+| --- | --- |
+| Validate the tag | The tag is a release tag, is what was checked out, and matches the version in `plugin.toml` and the crate. |
+| Build (matrix) | `cargo build --locked --release` per target, with build paths remapped; a check confirms no build-machine paths leak into the executable, and the Linux glibc floor. |
+| Package | Builds the Evidence page (`pnpm install --frozen-lockfile && pnpm build` in `web-ui/`), then runs `scripts/package.sh` per target, which copies that bundle into a deterministic archive (it builds no bundle itself, and fails if there is none), and writes `SHA256SUMS`. |
+| Publish | Uploads the archives, `SHA256SUMS`, and provenance attestations to the release. |
+
+Five targets: `aarch64-apple-darwin` (macOS arm64),
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` (Windows ARM64; a
+manual rerun for a tag from before ARM64 support builds the other four). Unix ships `.tar.gz` only — mesh-llm's `.zip`
+extractor does not restore the executable bit — and Windows ships `.zip`,
+the archive mesh-llm resolves for a windows target.
+
+## What is in a package
+
+The archive follows mesh-llm's plugin package contract: the root is one
+directory named exactly `capsules`, holding the executable, `plugin.toml`,
+`plugin-manifest.json` (printed by the executable itself and required to
+equal the reviewed
+[plugin.package.json](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.package.json)),
+`bundle/` (the Evidence page), `README.md` (a copy of `INSTALL.md`) and
+`LICENSE`. Nothing else — never keys, ledgers or demo data.
+
+`plugin.toml` carries the release version and `min_host_version` (0.78.0 for
+the current release; no `max_host_version` is known).
+`scripts/check-plugin-toml.sh` checks it, and `scripts/package.sh` runs it.
+
+## Reproducibility and verification
+
+Packaging is deterministic: `scripts/package.sh` gives the same archive
+digest for the same inputs — the executable, the Evidence page bundle,
+`plugin.toml`, the package manifest, `INSTALL.md`, `LICENSE` — and the same
+`SOURCE_DATE_EPOCH`, which it writes as every entry's time. The release sets
+`SOURCE_DATE_EPOCH` to the tagged commit's time; a local run defaults it to
+`0`, so to compare a local package with a published one, set it the same way
+from the tagged checkout:
+
+```sh
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) make package
+```
+
+A different compiler or build machine can still give a different executable,
+and so a different digest; a locally built executable also embeds the build
+machine's paths. `SHA256SUMS` covers the published packages. Verify a download with
+`shasum -a 256 -c SHA256SUMS --ignore-missing`, and its origin with
+`gh attestation verify <archive> --repo Mesh-LLM/capsules-plugin` — see
+[Install into Mesh](/getting-started/install/).
+
+## The gates a release stands on
+
+- **Pinned test vectors** under `vectors/`, with
+  [vectors/SOURCES.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/vectors/SOURCES.md)
+  recording where each set comes from and checksums checked by
+  `scripts/check.sh repo`.
+- **The mutant table** in `gates/`, run by `scripts/mutants.sh`: the check
+  suite must fail on each mutation of the plugin, or the mutant is explained
+  in the table.
+- **Two CI tiers** — see [Build and test](/getting-started/).
+- **DCO**: every commit needs a sign-off (`git commit -s`). Apache-2.0.
+
+## What commonly goes wrong
+
+- **Building a package for another machine locally.** It embeds your build
+  paths and won't match `SHA256SUMS`; it is for smoke-testing only.
+- **A tag without a matching version.** The tag must be `vMAJOR.MINOR.PATCH`
+  or `vMAJOR.MINOR.PATCH-rc.N`, point at the checked-out commit, and match
+  the version in both `plugin.toml` and
+  `crates/evidence-plugin/Cargo.toml` (the crate version is sealed into
+  every record's developer header).
+- **Missing GNU tar** when running the packaging step locally — `make
+  check-tar` tells you.
+- **A manifest that drifted.** The package-time `plugin-manifest.json` must
+  equal the reviewed `plugin.package.json`; a code change that alters printed
+  behavior without updating the manifest fails packaging checks.
+
+## Exact entry points
+
+| Where | What |
+| --- | --- |
+| [release.yml](https://github.com/Mesh-LLM/capsules-plugin/blob/main/.github/workflows/release.yml) | Tag validation, build matrix, packaging, publishing. |
+| [scripts/package.sh](https://github.com/Mesh-LLM/capsules-plugin/blob/main/scripts/package.sh) | The deterministic packaging step. |
+| [plugin.toml](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.toml) | Version and `min_host_version`. |
+| [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/CHANGELOG.md) | What changed in each release. |
