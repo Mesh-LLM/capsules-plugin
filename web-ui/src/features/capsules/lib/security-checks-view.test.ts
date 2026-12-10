@@ -957,6 +957,6 @@ describe('buildChecksRows — a fetched record with no announced key (#414)', ()
     })
     const signature = rows.find((row) => row.key === 'producer_signature')!.theirs!
     expect(signature).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
-    expect(signature.detail).toBe('not checked: their node announced no signing key')
+    expect(signature.detail).toBe('not checked: no announced signing key is available')
   })
 })

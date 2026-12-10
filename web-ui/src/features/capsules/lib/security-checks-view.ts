@@ -695,7 +695,7 @@ export function buildChecksRows(
             result !== null
               ? theirsDetailFor(key, theirsRecompute)
               : key === 'producer_signature'
-                ? 'not checked: their node announced no signing key'
+                ? 'not checked: no announced signing key is available'
                 : 'not checked',
           recomputed: result !== null
         }
