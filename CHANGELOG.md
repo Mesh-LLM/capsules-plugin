@@ -6,7 +6,7 @@
 
 - **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration in whole minutes and seconds from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
 
-- **`mesh_evidence_request` can return the exact request octets it sent (Mesh-LLM/capsules-plugin#71).** With `"include_sent": true` the verified reply carries `sent`, standard padded base64 of what went to the peer; SHA-256 of the decoded bytes is `request_digest`, so a saved (`sent`, `answer`) pair can be checked offline for request binding. Off by default, because the bytes carry the node's signature and nonce. Not with `"verify": false`.
+- **`mesh_evidence_request` can return the exact request octets it sent (Mesh-LLM/capsules-plugin#71).** With `"include_sent": true` the verified reply carries `sent`, standard padded base64 of what went to the peer; SHA-256 of the decoded bytes is `request_digest`, so a saved (`sent`, `answer`) pair can be checked offline for request binding. Off by default, because the bytes carry the node's signature and nonce. Refused with `"verify": false`.
 
 - **A request the node cannot sign says so in the log (Mesh-LLM/capsules-plugin#160).** An `adjudicate` request with non-integer numbers (such as `logprobs`) has no canonical JSON form to sign, so it still goes unsigned, now with an error-level log line naming why, so it shows without `RUST_LOG`. Signing and the referee's checks are unchanged.
 
