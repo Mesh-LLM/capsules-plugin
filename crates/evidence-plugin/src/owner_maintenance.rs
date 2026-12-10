@@ -529,7 +529,7 @@ impl Maintenance {
             "sharing": sharing_status(),
             // The setup notice while `share_standard_history` is unset, in
             // the words the startup log used.
-            "standard_history_notice": crate::share_policy::standard_history_notice(),
+            "standard_history_notice": crate::share_policy::standard_history_notice(&self.data_dir),
             // Whether the requests this node sends are signed: only once its
             // host took its key (`requester_auth::AskerKey`).
             "requests_signed": asker.is_announced(),

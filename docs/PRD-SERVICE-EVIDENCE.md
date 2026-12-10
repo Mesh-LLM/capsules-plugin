@@ -168,7 +168,7 @@ separate operator settings. Each is its own switch; none implies another.
 | Setting (working names) | What it governs | Default |
 | --- | --- | --- |
 | `advertise_evidence_requests` | Whether the node advertises that it answers evidence requests at all (mesh capability, A2A Agent Card extension) | **off**: operator opt-in |
-| `share_standard_history` | The rest of Standard Service History (`service_history/1` and other derivations but `exchange_corroboration/1`, which has its own setting) to a requester with no prior exchange with this node; checkpoints and `history_card/1` are stranger-safe (R-8) | **off** until the operator enables it |
+| `share_standard_history` | The rest of Standard Service History (`service_history/1` and other derivations but `exchange_corroboration/1`, which has its own setting) to a requester with no prior exchange with this node; checkpoints and `history_card/1` are stranger-safe (R-8) | **on** until the operator turns it off (Mesh-LLM/capsules-plugin#73) |
 | Protected exchange records (§5.3) | Any subject carrying record bodies | Authenticated **and** authorized requesters only; never on a stated id alone |
 | `public_summary_policy` | A broad, public-safe summary any requester may read | **none**; only under an explicit policy with bounded periods and anti-differencing controls (R-9) |
 
@@ -182,8 +182,8 @@ policy, and every evidence refusal names the digest it was refused under
 - **R-7 Opt-in advertisement.** A node that has not enabled
   `advertise_evidence_requests` advertises no evidence capability. It may still
   answer a counterparty that asks, under the other settings.
-- **R-8 Two stranger-safe classes; the rest of Standard History is not
-  public by default.** The checkpoint list (`checkpoints` with no
+- **R-8 Two stranger-safe classes; the rest of Standard History is the
+  operator's to turn off.** The checkpoint list (`checkpoints` with no
   derivation) and `history_card/1` go to any requester under every setting,
   unsigned or signed (a signature that fails is still refused). They carry
   only this node's signed checkpoints and their consistency proofs, the same

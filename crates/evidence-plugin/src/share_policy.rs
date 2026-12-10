@@ -149,24 +149,50 @@ pub(crate) fn history_segments_for(raw: Option<&str>) -> &'static str {
 pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 
 /// The setup notice for a node that has not set `share_standard_history`:
-/// the same words in the startup log and on the Evidence page.
-pub const STANDARD_HISTORY_NOTICE: &str = "Standard History is shared by default: any node that \
-    asks, not only one this node has exchanged with, can get this node's Service History \
-    (exchanges served per model and week), the referee verdicts counted about this node (counts \
-    under 5 are withheld in both), and whether it holds a given referee verdict. A node upgraded \
-    with its old key serves no Service History or verdict counts. These answers carry no record \
-    body. To answer only nodes this node has exchanged with, set share_standard_history to \
-    \"off\" (or CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Checkpoints and the \
-    history card go to anyone either way.";
+/// the same words in the startup log and on the Evidence page
+/// ([`standard_history_notice`]).
+const NOTICE_SHARED: &str = "Standard History is shared by default: any node that asks, not only \
+    one this node has exchanged with, can get this node's Service History (exchanges served per \
+    model and week), the referee verdicts counted about this node (counts under 5 are withheld in \
+    both), and whether it holds a given referee verdict.";
 
-/// [`STANDARD_HISTORY_NOTICE`] while the switch is unset.
-pub(crate) fn standard_history_notice_for(raw: Option<&str>) -> Option<&'static str> {
-    normalized(raw).is_none().then_some(STANDARD_HISTORY_NOTICE)
+/// Said only while it is true: this node's key serves no Service History.
+const NOTICE_OLD_KEY: &str = "This node still uses its key from before upgrading, so it serves no \
+    Service History or verdict counts; see SERVICE-HISTORY.md.";
+
+const NOTICE_TURN_OFF: &str = "These answers carry no record body. To answer only nodes this node \
+    has exchanged with, set share_standard_history to \"off\" (or \
+    CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Set it to \"on\" to keep sharing \
+    and stop this notice. Checkpoints and the history card go to anyone either way.";
+
+/// The notice while the switch is unset, for a node whose key serves a
+/// Service History or does not.
+fn standard_history_notice_for(raw: Option<&str>, serves_history: bool) -> Option<String> {
+    normalized(raw).is_none().then(|| {
+        [
+            Some(NOTICE_SHARED),
+            (!serves_history).then_some(NOTICE_OLD_KEY),
+            Some(NOTICE_TURN_OFF),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+    })
 }
 
-/// [`standard_history_notice_for`] this process's value.
-pub(crate) fn standard_history_notice() -> Option<&'static str> {
-    standard_history_notice_for(var_or_unreadable(ENV_STANDARD_HISTORY).as_deref())
+/// [`standard_history_notice_for`] this process's value and the node whose
+/// data directory is `data_dir`. Reads an existing node key and never mints
+/// one: with none yet, the key about to be minted serves a Service History.
+pub(crate) fn standard_history_notice(data_dir: &std::path::Path) -> Option<String> {
+    let serves_history = std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
+        .ok()
+        .and_then(|pem| crate::producer::keys::load_signing_key_pem(&pem).ok())
+        .is_none_or(|key| crate::service_history::key_serves(&data_dir.join("ledger"), &key));
+    standard_history_notice_for(
+        var_or_unreadable(ENV_STANDARD_HISTORY).as_deref(),
+        serves_history,
+    )
 }
 
 /// Whether the rest of Standard Service History (not checkpoints or
@@ -622,14 +648,37 @@ mod tests {
     #[test]
     fn the_setup_notice_shows_only_while_standard_history_is_unset() {
         for unset in [None, Some(""), Some("  ")] {
-            assert_eq!(
-                super::standard_history_notice_for(unset),
-                Some(super::STANDARD_HISTORY_NOTICE)
-            );
+            let notice = super::standard_history_notice_for(unset, true).unwrap();
+            assert!(notice.contains("stop this notice"), "{notice}");
+            assert!(!notice.contains("before upgrading"), "{notice}");
         }
         for set in ["on", "off", "perhaps", "unreadable"] {
-            assert_eq!(super::standard_history_notice_for(Some(set)), None, "{set}");
+            assert_eq!(
+                super::standard_history_notice_for(Some(set), true),
+                None,
+                "{set}"
+            );
         }
+        let old = super::standard_history_notice_for(None, false).unwrap();
+        assert!(old.contains("before upgrading"), "{old}");
+    }
+
+    /// The key is only read: a node with none gets none, and one whose key
+    /// has no revision record is told it serves no Service History.
+    #[test]
+    fn the_setup_notice_reads_the_node_key_and_never_mints_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("keys");
+        if std::env::var_os(super::ENV_STANDARD_HISTORY).is_some() {
+            return;
+        }
+        let fresh = super::standard_history_notice(dir.path()).unwrap();
+        assert!(!fresh.contains("before upgrading"), "{fresh}");
+        assert!(!keys.exists(), "the notice must not create the key");
+        std::fs::create_dir_all(&keys).unwrap();
+        crate::producer::keys::load_or_create(&keys).unwrap();
+        let old = super::standard_history_notice(dir.path()).unwrap();
+        assert!(old.contains("before upgrading"), "{old}");
     }
 
     #[test]
