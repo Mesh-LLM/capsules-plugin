@@ -413,10 +413,10 @@ describe('tooltip census -- the copy itself', () => {
   })
 
   it('a Confirmed sentence whose weights weren’t compared adds Sherlock2’s one note, with no banned word', () => {
-    for (const weights of ['their_record', 'your_record', 'neither'] as const) {
+    for (const weights of ['their_record', 'your_record', 'neither', 'yours_differ'] as const) {
       const [text, note] = COPY.confirmedWords(weights, (same) => `It names ${same} as yours.`).split(' Model weights ')
       expect(text).toBe('It names the same request and answer as yours.')
-      expect(note).toMatch(/^not compared: .* them\.$/)
+      expect(note).toMatch(/^not compared: .* (them|ones)\.$/)
       expect(checkWords(`Model weights ${note}`, 'face')).toEqual([])
     }
   })

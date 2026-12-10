@@ -136,12 +136,13 @@ export const PEER_ATTENTION = {
 /** How a Confirmed record's model weights stand against ours: compared and
  *  equal, or not compared, naming which side's record lacks them
  *  (Sherlock2's wording on #511). */
-export type WeightsStanding = 'matched' | 'their_record' | 'your_record' | 'neither'
+export type WeightsStanding = 'matched' | 'their_record' | 'your_record' | 'neither' | 'yours_differ'
 
 const WEIGHTS_NOT_COMPARED: Record<Exclude<WeightsStanding, 'matched'>, string> = {
   their_record: 'their record doesn’t name them',
   your_record: 'your record doesn’t name them',
-  neither: 'neither record names them'
+  neither: 'neither record names them',
+  yours_differ: 'your record names two different ones'
 }
 
 /** A Confirmed sentence in the words for `weights`. `build` takes what the two

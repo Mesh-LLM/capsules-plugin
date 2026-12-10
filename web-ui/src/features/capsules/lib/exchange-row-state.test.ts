@@ -830,6 +830,11 @@ describe('a Confirmed record’s model weights, in the words Sherlock2 ruled on 
     ['matched', '✓ They recorded the same request, answer and model weights', 'the same request, answer and model weights as yours.'],
     ['their_record', '✓ They recorded the same request and answer. Model weights not compared: their record doesn’t name them.', 'their record doesn’t name them.'],
     ['your_record', '✓ They recorded the same request and answer. Model weights not compared: your record doesn’t name them.', 'your record doesn’t name them.'],
+    [
+      'yours_differ',
+      '✓ They recorded the same request and answer. Model weights not compared: your record names two different ones.',
+      'your record names two different ones.'
+    ],
     ['neither', '✓ They recorded the same request and answer. Model weights not compared: neither record names them.', 'neither record names them.']
   ] as const)('%s', (weights, face, detail) => {
     const state = { kind: 'closed' as const, date: null, weights }
@@ -853,6 +858,6 @@ describe('a Confirmed record’s model weights, in the words Sherlock2 ruled on 
         }
       }
     }
-    expect(weightsStanding(two as never, named)).toBeUndefined()
+    expect(weightsStanding(two as never, named)).toBe('yours_differ')
   })
 })
