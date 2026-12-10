@@ -446,7 +446,7 @@ fn seal_verdict(
 }
 
 /// Tell the audit trail the record of an exchange this node asked a peer for is
-/// sealed, and wait out the bound for a verdict that has not come.
+/// sealed.
 async fn audit_sealed_exchange(
     capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
@@ -461,25 +461,30 @@ async fn audit_sealed_exchange(
     ) else {
         return;
     };
-    let sealing = capsules.clone();
-    let pending = tokio::task::spawn_blocking(move || {
+    let capsules = capsules.clone();
+    let _ = tokio::task::spawn_blocking(move || {
         exchange_ctx::audits().on_sealed(&exchange_id, &capsule_id, &|record| {
-            seal_verdict(&sealing, record)
-        })
+            seal_verdict(&capsules, record)
+        });
     })
-    .await
-    .ok()
-    .flatten();
-    let Some(attempt_id) = pending else {
+    .await;
+}
+
+/// Record the verdicts whose bound has passed, for as long as the plugin runs.
+fn sweep_verdicts(capsules: Arc<CapsuleState>) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    let sealing = capsules.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(exchange_ctx::VERDICT_BOUND).await;
-        let _ = tokio::task::spawn_blocking(move || {
-            exchange_ctx::audits().expire(&attempt_id, &|record| seal_verdict(&sealing, record));
-        })
-        .await;
+    runtime.spawn(async move {
+        let mut tick = tokio::time::interval(exchange_ctx::SWEEP_EVERY);
+        loop {
+            tick.tick().await;
+            let capsules = capsules.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                exchange_ctx::audits().sweep(&|record| seal_verdict(&capsules, record));
+            })
+            .await;
+        }
     });
 }
 
@@ -2742,6 +2747,7 @@ fn with_admission_hook(
 ) -> mesh_llm_plugin::SimplePlugin {
     let mut manifest = mesh_llm_plugin::Plugin::manifest(&plugin).unwrap_or_default();
     manifest.openai_exchange_hook = Some(Box::new(admission::hook_manifest()));
+    sweep_verdicts(capsules.clone());
     plugin
         .with_manifest(manifest)
         .with_openai_exchange_handler(move |_handler, event, context| {

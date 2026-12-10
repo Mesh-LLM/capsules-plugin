@@ -657,7 +657,8 @@ header the grant does not allow makes mesh-llm refuse the plugin's whole answer,
 `failure_policy = "required"` refuses the request (503). So leave the variable unset until the grant
 above is in place. Each response from the node the client talked to then carries `x-plugin-63617073756c6573-exchange-id`, the id of the
 dispatch that served it. A grant that lists only `backend_selected` loses the header and the request
-headers, and nothing else: admission works as before. The two request headers matter only on a mesh-llm
+headers, and admission works as before. Receipt audit verdicts also need `exchange_finished` in the
+grant: without it, each pending audit is recorded `unverified`. The two request headers matter only on a mesh-llm
 that no longer reports the nonce and the twin bracket on the `openai.exchange.v1` envelope
 (Mesh-LLM/mesh-llm#3066); on the current host the envelope still carries them.
 

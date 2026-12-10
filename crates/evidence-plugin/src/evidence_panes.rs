@@ -621,6 +621,9 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
                 .and_then(|(cited_id, prov)| {
                     artifacts.get(cited_id).map(|body| (cited_id, prov, body))
                 });
+            // A peer's verdict record, if one is ever pushed, is not a half.
+            let cited =
+                cited.filter(|(_, _, body)| !crate::producer::capsule::is_receipt_audit(body));
             if let Some((cited_id, prov, body)) = cited {
                 received_provenance.insert(cited_id.to_string(), prov);
                 resolved_foreign
@@ -1926,6 +1929,13 @@ fn peer_row_key(identity: &PeerIdentity) -> Option<String> {
 /// truncations). `None` when the record names no distinct node.
 pub(crate) fn full_counterparty_node_id(record: &Value) -> Option<String> {
     let poc = poc_block(record)?;
+    // A verdict goes to whoever its exchange goes to: the audited peer.
+    if let Some(peer) = poc
+        .pointer("/receipt_audit/target_peer_id")
+        .and_then(Value::as_str)
+    {
+        return Some(peer.to_string());
+    }
     let sp = poc.get("serving_provenance")?;
     let requested = poc.get("role").and_then(Value::as_str) == Some("requested");
     if let Some(served_by) = sp
