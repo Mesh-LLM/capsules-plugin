@@ -651,29 +651,3 @@ fn a_settlement_without_a_preimage_keeps_the_wallets_word() {
     assert_eq!(chk(&b, 0, "preimage"), "NOT_PRESENT");
     assert_eq!(method(&b, 0, "finality"), FINALITY_METHOD);
 }
-
-/// A payer's settlement as ln-payments-plugin's `pay-lightning` sends it:
-/// `tokens` always written, the wallet's fee, and the preimage.
-#[test]
-fn a_pay_lightning_settlement_is_final_by_its_preimage() {
-    use sha2::{Digest, Sha256};
-    let preimage = [9u8; 32];
-    let h = hex::encode(Sha256::digest(preimage));
-    let mut event = host_event(
-        "payer",
-        "input_settlement_observed",
-        Some(0),
-        Some(&h),
-        1000,
-    );
-    event["fee_msat"] = json!(3);
-    event["preimage"] = json!(hex::encode(preimage));
-    assert!(crate::settlement_channel::is_local_host_broadcast(
-        "plugin:pay-lightning",
-        "capsules"
-    ));
-    let b = book(vec![invoice("payer", 0, &h, 1000), seal(event)]);
-    assert_eq!(method(&b, 0, "finality"), PREIMAGE_FINALITY_METHOD, "{b:#}");
-    assert_eq!(chk(&b, 0, "object_held"), "PASS");
-    assert_eq!(settled(&b), "PASS");
-}

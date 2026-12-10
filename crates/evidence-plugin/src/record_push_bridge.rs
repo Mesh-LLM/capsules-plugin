@@ -1079,32 +1079,41 @@ type QueuedPush = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>
 /// A push waits on its peer, and the caller is the host's one ordered channel
 /// handler. One peer's pushes stay in order, because a receiver refuses a
 /// bundle under a checkpoint older than one it holds; a slow peer delays only
-/// its own.
+/// its own. A peer has a worker only while it has a push waiting.
 pub fn queue_push(peer_id: &str, push: impl std::future::Future<Output = ()> + Send + 'static) {
     static QUEUES: std::sync::LazyLock<
-        std::sync::Mutex<
-            std::collections::HashMap<String, tokio::sync::mpsc::UnboundedSender<QueuedPush>>,
-        >,
+        std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<QueuedPush>>>,
     > = std::sync::LazyLock::new(Default::default);
-    let mut queues = QUEUES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut push: QueuedPush = Box::pin(push);
-    if let Some(queue) = queues.get(peer_id) {
-        match queue.send(push) {
-            Ok(()) => return,
-            // Its worker is gone: start another.
-            Err(unsent) => push = unsent.0,
-        }
+    let queues = || {
+        QUEUES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let push: QueuedPush = Box::pin(push);
+    let mut waiting = queues();
+    if let Some(queue) = waiting.get_mut(peer_id) {
+        queue.push_back(push);
+        return;
     }
-    let (queue, mut queued) = tokio::sync::mpsc::unbounded_channel::<QueuedPush>();
+    waiting.insert(peer_id.to_string(), Default::default());
+    let peer_id = peer_id.to_string();
     tokio::spawn(async move {
-        while let Some(push) = queued.recv().await {
+        let mut push = push;
+        loop {
             push.await;
+            let mut waiting = queues();
+            match waiting
+                .get_mut(&peer_id)
+                .and_then(std::collections::VecDeque::pop_front)
+            {
+                Some(next) => push = next,
+                None => {
+                    waiting.remove(&peer_id);
+                    return;
+                }
+            }
         }
     });
-    let _ = queue.send(push);
-    queues.insert(peer_id.to_string(), queue);
 }
 
 /// Decides, at each transmission, whether the sharing policy still allows the

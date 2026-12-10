@@ -680,24 +680,36 @@ fn price_from_records(records: &[Value], exchange_id: &str) -> ExchangePrice {
         }
         Some(Value::Object(quoted))
     });
+    // No total is stated when the observations cannot give one: two amounts
+    // for one payment, a preimage that fails its check, or a segment seen both
+    // with and without a hash, which may be one payment or two.
     let mut payments = BTreeMap::new();
-    let mut disagree = false;
+    let mut unsure = false;
+    let (mut hashed, mut hashless) = (BTreeSet::new(), BTreeSet::new());
     for observation in records
         .iter()
         .filter_map(Observation::from_lifecycle_record)
         .filter(|o| o.exchange_id == exchange_id && o.kind == Kind::Settlement && o.terminal)
     {
+        unsure |= preimage_check(&observation).status == Status::Fail;
         let key = match observation.payment_hash {
-            Some(hash) => (Some(hash), None),
-            None => (None, observation.segment),
+            Some(hash) => {
+                hashed.insert(observation.segment);
+                (Some(hash), None)
+            }
+            None => {
+                hashless.insert(observation.segment);
+                (None, observation.segment)
+            }
         };
         let amount = observation.amount_msat;
-        disagree |= *payments.entry(key).or_insert(amount) != amount;
+        unsure |= *payments.entry(key).or_insert(amount) != amount;
     }
+    unsure |= !hashed.is_disjoint(&hashless);
     let paid_msat = payments
         .values()
         .try_fold(0u64, |sum, amount| sum.checked_add(*amount))
-        .filter(|total| !disagree && !payments.is_empty() && *total <= MAX_RECORD_INTEGER);
+        .filter(|total| !unsure && !payments.is_empty() && *total <= MAX_RECORD_INTEGER);
     ExchangePrice { quoted, paid_msat }
 }
 

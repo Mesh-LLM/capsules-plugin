@@ -194,6 +194,10 @@ struct Inner {
     /// Provider: the key that signed the terms leg it cites, by payment
     /// hash: whose agreement the payee leg cites (R12).
     received_from: Bounded<String>,
+    /// How many times [`SettlementLegs::retry`] has run: the payment events a
+    /// push in flight could not be retried at.
+    #[serde(skip)]
+    retries: u64,
 }
 
 /// A payer's delivered leg that is due: the terms leg and the agreement it
@@ -693,6 +697,7 @@ impl Legs {
         self.expire(epoch_secs());
         let pushes = {
             let mut inner = self.inner();
+            inner.retries += 1;
             let ready: Vec<String> = inner
                 .unpushed
                 .order
@@ -726,6 +731,22 @@ impl Legs {
                 })
             })
             .collect()
+    }
+
+    /// The count [`SettlementLegs::requeue_unless_missed`] compares: read it
+    /// before a push starts.
+    pub fn retries(&self) -> u64 {
+        self.inner().retries
+    }
+
+    /// A push that failed: `true` when a payment event arrived since `since`,
+    /// so its retry is due now; otherwise the leg is held for the next one.
+    pub fn requeue_unless_missed(&self, push: &Push, since: u64) -> bool {
+        if self.retries() != since {
+            return true;
+        }
+        self.requeue(push);
+        false
     }
 
     /// A push that failed or was skipped: queue its terms leg again.

@@ -329,6 +329,29 @@ impl Host {
         );
     }
 
+    /// Call the tool `name` and return its structured result.
+    async fn call_tool(&mut self, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+        let id = self.next;
+        self.send(Payload::RpcRequest(proto::RpcRequest {
+            method: "tools/call".to_string(),
+            params_json: serde_json::json!({"name": name, "arguments": arguments}).to_string(),
+            invocation_id: None,
+        }))
+        .await;
+        loop {
+            let envelope = self.recv(SETTLE).await.expect("a reply to the tool call");
+            if envelope.request_id != id {
+                continue;
+            }
+            let Some(Payload::RpcResponse(response)) = envelope.payload else {
+                panic!("expected RpcResponse, got {:?}", envelope.payload);
+            };
+            let result: serde_json::Value = serde_json::from_str(&response.result_json).unwrap();
+            assert_ne!(result["isError"], true, "{name} failed: {result}");
+            return result["structuredContent"].clone();
+        }
+    }
+
     async fn stop(mut self) {
         let _ = self.child.kill().await;
     }
@@ -340,6 +363,8 @@ async fn a_node_with_the_push_off_sends_nothing_to_peers_idle_or_serving() {
     host.watch(Duration::from_secs(5), |_| false).await;
     assert!(host.sent.is_empty(), "idle: {:?}", host.sent);
     host.exchange_and_settle().await;
+    // A push runs off the handler: give a wrongly queued one time to show.
+    host.watch(Duration::from_secs(5), |_| false).await;
     assert!(host.sent.is_empty(), "serving, push off: {:?}", host.sent);
     host.stop().await;
 }
@@ -468,32 +493,49 @@ async fn a_stream_that_never_opens_is_given_up() {
     let mut host = Host::spawn(&[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "2000")]).await;
     host.completed_exchange().await;
     host.streams(SERVING_PEER, 1).await;
+    let started = std::time::Instant::now();
     host.completed_exchange().await;
     host.streams(SERVING_PEER, 2).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "the 2 s limit did not end the first push: {:?}",
+        started.elapsed()
+    );
     host.stop().await;
 }
 
-/// `payment.lifecycle.v1` as pay-lightning publishes it on this node, its
-/// `event_ref` over the object's sorted keys with `event_ref` empty.
-fn invoice(exchange_id: &str, payment: &str) -> Vec<u8> {
+/// `payment.lifecycle.v1` as pay-lightning publishes it on this node: the
+/// members given over its payer's input invoice, with `event_ref` over the
+/// object's sorted keys with `event_ref` empty.
+fn lifecycle(exchange_id: &str, members: serde_json::Value) -> Vec<u8> {
     use serde_json::json;
     use sha2::Digest;
-    let mut event: std::collections::BTreeMap<&str, serde_json::Value> = [
-        ("exchange_id", json!(exchange_id)),
-        ("event_ref", json!("")),
-        ("terms_digest", json!("7d".repeat(32))),
-        ("phase", json!("input_invoice_issued")),
-        ("source", json!("provider_asserted")),
-        ("settlement", json!(null)),
-        ("segment", json!(0)),
-        ("payment_hash", json!(payment.repeat(32))),
-        ("amount_msat", json!(1000)),
-    ]
-    .into_iter()
-    .collect();
+    let mut event: std::collections::BTreeMap<String, serde_json::Value> =
+        serde_json::from_value(json!({
+            "exchange_id": exchange_id,
+            "event_ref": "",
+            "terms_digest": "7d".repeat(32),
+            "phase": "input_invoice_issued",
+            "source": "provider_asserted",
+            "settlement": null,
+            "segment": 0,
+            "amount_msat": 1000,
+            "tokens": null,
+        }))
+        .unwrap();
+    for (key, value) in members.as_object().unwrap() {
+        event.insert(key.clone(), value.clone());
+    }
     let digest = sha2::Sha256::digest(serde_json::to_vec(&event).unwrap());
-    event.insert("event_ref", json!(hex::encode(digest)));
+    event.insert("event_ref".into(), json!(hex::encode(digest)));
     serde_json::to_vec(&event).unwrap()
+}
+
+fn invoice(exchange_id: &str, payment: &str) -> Vec<u8> {
+    lifecycle(
+        exchange_id,
+        serde_json::json!({"payment_hash": payment.repeat(32)}),
+    )
 }
 
 /// The record a push carries, bundled or bare (its checkpoint proof may be a
@@ -538,6 +580,93 @@ async fn an_unacknowledged_terms_leg_is_sent_again() {
         record_of(&leg),
         "the held leg, sent again"
     );
+    host.stop().await;
+}
+
+/// A payment event that arrives while a leg's push is still waiting is not
+/// lost: when that push fails, the leg is sent again at once.
+#[tokio::test]
+async fn a_leg_retries_for_an_event_that_arrived_while_it_was_in_flight() {
+    let mut host = Host::spawn(&[]).await;
+    let exchange = host.completed_exchange().await;
+    let _half = host.take_push().await;
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        invoice(&exchange, "ab"),
+    )
+    .await;
+    host.watch(SETTLE, |host| host.open.is_some()).await;
+    let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+    let listener = UnixListener::bind(&peer).unwrap();
+    host.accept_open_stream(&peer).await;
+    let (mut socket, _) = timeout(STARTUP, listener.accept()).await.unwrap().unwrap();
+    let mut written = Vec::new();
+    timeout(STARTUP, socket.read_to_end(&mut written))
+        .await
+        .unwrap()
+        .unwrap();
+    let leg = String::from_utf8(written).unwrap();
+    // The last payment event, handled while the push still waits.
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        invoice("another-exchange", "cd"),
+    )
+    .await;
+    let barrier = host.completed_exchange().await;
+    host.records(&barrier).await;
+    drop(socket);
+    let _ = std::fs::remove_file(&peer);
+    assert_eq!(record_of(&host.take_push().await), record_of(&leg));
+    host.stop().await;
+}
+
+/// A settlement as pay-lightning sends it, preimage included, taken in by the
+/// channel handler and graded from this node's own records.
+#[tokio::test]
+async fn a_pay_lightning_settlement_with_its_preimage_is_final_by_it() {
+    use serde_json::json;
+    use sha2::Digest;
+    let mut host = Host::spawn(&[("CAPSULES_SHARE_RECORD_AT_COMPLETION", "off")]).await;
+    let preimage = [9u8; 32];
+    let hash = hex::encode(sha2::Sha256::digest(preimage));
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        lifecycle("ex-preimage", json!({"payment_hash": hash})),
+    )
+    .await;
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        lifecycle(
+            "ex-preimage",
+            json!({
+                "phase": "input_settlement_observed",
+                "source": "wallet_reported",
+                "settlement": "terminal",
+                "payment_hash": hash,
+                "fee_msat": 3,
+                "preimage": hex::encode(preimage),
+            }),
+        ),
+    )
+    .await;
+    let barrier = host.completed_exchange().await;
+    host.records(&barrier).await;
+    let report = host
+        .call_tool("settlement_check", json!({"exchange_id": "ex-preimage"}))
+        .await;
+    let checks = &report["exchanges"][0]["books"][0]["settlements"][0]["checks"];
+    let finality = checks
+        .as_array()
+        .unwrap_or_else(|| panic!("no settlement checked: {report:#}"))
+        .iter()
+        .find(|check| check["detail"]["check"] == "finality")
+        .unwrap();
+    assert_eq!(finality["method"], "preimage_verified", "{report:#}");
+    assert_eq!(finality["status"], "PASS");
     host.stop().await;
 }
 
