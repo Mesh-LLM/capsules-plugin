@@ -523,7 +523,7 @@ describe('rightCellText — the load-bearing distinction', () => {
   })
 
   it('renders the exact copy from v3 §2 for each state', () => {
-    expect(rightCellText(stateOf('closed'))).toBe('✓ They recorded the same request and answer')
+    expect(rightCellText(stateOf('closed'))).toBe('✓ They recorded the same request and answer, and no different model weights')
     expect(rightCellText(stateOf('contradicted'))).toBe('✗ Their record disagrees with yours')
     expect(rightCellText({ ...stateOf('contradicted'), altered: true })).toBe(
       '✗ Their copy isn’t the record they sealed: it doesn’t match its own id'
@@ -557,7 +557,7 @@ describe('rightCellDetail — Item 4: the fuller story behind each state, moved 
     expect(text).toContain('their own signed record')
     expect(text).toContain('from the node that served you')
     expect(text).toContain('checks out on this machine')
-    expect(text).toContain('same request, answer and model weights')
+    expect(text).toContain('same request and answer as yours, and no different model weights')
   })
 
   it('#388/#412: on a SERVED row the CLOSED (i) says the node you served signed it with its announced key, never "sent"', () => {

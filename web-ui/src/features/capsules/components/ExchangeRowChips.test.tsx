@@ -46,7 +46,7 @@ function renderChips(rows: ChecksRow[], witnessOff = false, witnessCoverage: Wit
 describe('ExchangeRowChips -- one tooltip per result, not one per chip', () => {
   it('a ✓, a ✗ and a – on the same chip each say what that result means', () => {
     renderChips(checks({ content_binding: 'PASS', producer_signature: 'FAIL' }))
-    expect(screen.getByLabelText('words match: jump to that check')).toHaveAccessibleDescription(
+    expect(screen.getByLabelText('contents match: jump to that check')).toHaveAccessibleDescription(
       ENTRY_CHIP_RESULT_TOOLTIPS.content['✓']
     )
     expect(screen.getByLabelText('signed: jump to that check')).toHaveAccessibleDescription(
@@ -90,7 +90,7 @@ describe('ExchangeRowChips -- one tooltip per result, not one per chip', () => {
   it('with the witness off, no "witnessed" chip: it could only ever read –', () => {
     renderChips(checks({ content_binding: 'PASS' }), true)
     expect(screen.queryByLabelText('witnessed: jump to that check')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('words match: jump to that check')).toBeInTheDocument()
+    expect(screen.getByLabelText('contents match: jump to that check')).toBeInTheDocument()
     expect(screen.getByLabelText('their record: jump to that check')).toBeInTheDocument()
   })
 })

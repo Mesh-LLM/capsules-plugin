@@ -526,7 +526,7 @@ export function closedPropertyCells(row: PaneCRow): string[] {
 export function rightCellText(state: RightCellState): string {
   switch (state.kind) {
     case 'closed':
-      return '✓ They recorded the same request and answer'
+      return '✓ They recorded the same request and answer, and no different model weights'
     case 'contradicted':
       // A record that doesn't produce its own id is not the one they sealed:
       // nothing was compared, so no disagreement is claimed.

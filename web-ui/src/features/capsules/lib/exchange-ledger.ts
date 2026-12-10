@@ -3,6 +3,7 @@
 // table/column rendering so the honesty-backbone invariants (Checks is
 // exceptions-first and NEVER a count; Confirmed is the double-entry fact,
 // not registration) are unit-testable without mounting a table.
+import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import type { PaneBRow, PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { askTarget } from '@/features/capsules/lib/ask-for-record'
@@ -16,6 +17,13 @@ import {
 import { NINE_PROPERTY_LABELS } from '@/features/capsules/lib/nine-properties'
 import { peerExchangeIds } from '@/features/capsules/lib/peer-exchange-timeline'
 import { peerDisplayId } from '@/features/capsules/lib/peer-row-view'
+
+/** `You served`/`You asked`, stated in words on every row and in its export --
+ *  never inferred from position or colour alone (v3 §2). */
+export function roleText(roleTag: string): string {
+  if (roleTag === 'FAILED') return `${dealingSay('noun.deal')} failed`
+  return roleTag === 'SERVED' ? 'You served' : 'You asked'
+}
 
 export type ExchangeLedgerRow = {
   exchangeKey: string

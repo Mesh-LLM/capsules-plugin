@@ -26,9 +26,11 @@ import {
 import { buildChecksRows } from '@/features/capsules/lib/security-checks-view'
 import type { WitnessCoverage } from '@/features/capsules/lib/integrity-view'
 import { theirContentText, yourContentFixedText } from '@/features/capsules/lib/exchange-content-state'
-import { isServedForPay, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import { isServedForPay, roleText, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import {
   NOT_ON_MESH,
+  NO_KEY_DETAIL,
+  NO_KEY_WAITING,
   askTarget,
   otherSideNodeId,
   rowAskControls,
@@ -102,13 +104,6 @@ const FAILED_LABEL = 'Failed'
 const FAILED_FACE_TEXT = `The ${dealingSay('noun.deal.lower')} failed`
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
-
-function roleText(roleTag: string): string {
-  // `You served`/`You asked` are stated in words on every row -- never
-  // inferred from position or colour alone (v3 §2).
-  if (roleTag === 'FAILED') return `${dealingSay('noun.deal')} failed`
-  return roleTag === 'SERVED' ? 'You served' : 'You asked'
-}
 
 /** Design §3A: "one colour per state ... taken from the console palette,
  *  nowhere else." CLOSED gets the Logs card's COMPLETED green, CONTRADICTED
@@ -212,7 +207,7 @@ function CopyableId({ label, value }: { label: string; value: string }) {
         tabIndex={0}
         title={value}
       >
-        {shortId(value)}
+        {shortId(value.replace(/^digest:/, ''))}
       </span>
       {copyState === 'copied' ? <span className="text-fg-faint">copied</span> : null}
     </span>
@@ -353,6 +348,9 @@ export function ExchangeStreamRow({
   const latestAsk = askOutcome?.latest ?? null
   const notOnMesh = latestAsk?.kind === 'no_reply' && latestAsk.plain === true && latestAsk.detail === NOT_ON_MESH
   const failed = row.roleTag === 'FAILED'
+  // The latest ask found no key for the other node: the waiting texts stop
+  // inviting another ask, and the reason is said once.
+  const noKey = latestAsk?.kind === 'no_reply' && latestAsk.detail === NO_KEY_DETAIL && isWaitingForTheirRecord(state.kind)
   const unsealedFailures = row.raw.unsealed_failures ?? null
   const faceText = failed
     ? unsealedFailures
@@ -373,7 +371,7 @@ export function ExchangeStreamRow({
   // Their signed refusal, when an ask brought it, says the decline with its
   // time and reason; the state's own "They declined…" would say it twice.
   const refusalFromAsk = state.kind === 'open_refused' && askNote !== null
-  const verdictDetail = [refusalFromAsk ? null : cellText, savedByAsk, askNote ? askNote.text : null, retryNote]
+  const verdictDetail = [refusalFromAsk ? null : noKey ? cellText.replace(' No verified reply yet.', '') : cellText, savedByAsk, askNote ? askNote.text : null, retryNote]
     .filter((text): text is string => text !== null)
     .map(sentence)
     .filter((text) => text !== sentence(faceText))
@@ -407,7 +405,7 @@ export function ExchangeStreamRow({
     witnessCoverage,
     ownerLinked
   })
-  // Your own copy failed "words match" or "signed". Whatever
+  // Your own copy failed "contents match" or "signed". Whatever
   // the badge says (Confirmed included), the row says so.
   const ownRecordFails = entryRowChipMark(checksRows, 'content') === '✗' || entryRowChipMark(checksRows, 'sig') === '✗'
   // The bracket strip, drawn in words (UX §3): `Yours ● sealed —— Theirs ●
@@ -481,7 +479,7 @@ export function ExchangeStreamRow({
   const [highlightedCheckKey, setHighlightedCheckKey] = useState<string | null>(null)
 
   function scrollToCheck(propertyKey: string) {
-    document.getElementById(checkRowDomId(row.exchangeKey, propertyKey))?.scrollIntoView({ block: 'nearest' })
+    document.getElementById(checkRowDomId(row.exchangeKey, propertyKey))?.scrollIntoView({ block: 'center' })
     setHighlightedCheckKey(propertyKey)
     window.setTimeout(() => {
       setHighlightedCheckKey((prev) => (prev === propertyKey ? null : prev))
@@ -522,7 +520,7 @@ export function ExchangeStreamRow({
               {row.contentToggleState.your.kind === 'populated' ? (
                 <>
                   <p className="text-xs text-foreground">
-                    <span className="text-fg-faint">You asked</span> · {row.raw.mine.text ?? '—'}
+                    <span className="text-fg-faint">You asked</span> · {row.raw.mine.text ?? 'not in your record'}
                   </p>
                   {row.raw.mine.reply_text ? (
                     <p className="text-xs text-foreground">
@@ -633,7 +631,7 @@ export function ExchangeStreamRow({
                 <p className="font-mono text-[11px] text-fg-faint" data-bracket-strip="true">
                   {strip}
                 </p>
-                <InfoHover census="row:combination" describes="this row as a whole" label={combination} side="left" />
+                <InfoHover census="row:combination" describes="this row as a whole" label={noKey ? NO_KEY_WAITING : combination} side="left" />
               </span>
               <span className="inline-flex items-center gap-1" data-row-tone={tone}>
                 {/* L-A/L-B: only CONTRADICTED gets the alarm dot; the tone
@@ -663,6 +661,8 @@ export function ExchangeStreamRow({
                       ? LOCAL_ONLY_TOOLTIP
                       : servedForPay && gatedByCounterparty
                         ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+                        : noKey
+                        ? NO_KEY_WAITING
                         : rightCellDetail(state, row.roleTag)
                   }
                   side="left"

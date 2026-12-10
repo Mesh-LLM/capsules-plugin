@@ -137,7 +137,7 @@ export const PEER_ATTENTION = {
  *  theirs and the rest. */
 export const ROW_STATE_TOOLTIPS = {
   closed:
-    'They sent their own signed record of this exchange, from the node that served you, and it checks out on this machine. It names the same request, answer and model weights as yours.',
+    'They sent their own signed record of this exchange, from the node that served you, and it checks out on this machine. It names the same request and answer as yours, and no different model weights.',
   contradicted:
     'You both have signed records of this exchange and they disagree: the request, the answer, the model or who served it differs, or their record doesn’t match its own id. Use Compare to see where.',
   open_refused:
@@ -160,7 +160,7 @@ export const ROW_STATE_TOOLTIPS = {
  *  88dc84a8 and 60d4b649). Every other state reads the same for both roles. */
 export const ROW_STATE_TOOLTIPS_SERVED = {
   closed:
-    'The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names the same request, answer and model weights as yours.',
+    'The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names the same request and answer as yours, and no different model weights.',
   open_not_given:
     'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
   open_not_held:
@@ -204,7 +204,7 @@ export const ENTRY_CHIP_RESULT_TOOLTIPS = {
     '–': 'No witness you don’t run holds a checkpoint covering this record.'
   },
   theirs: {
-    '✓': 'Confirmed: their own signed record, from the node that served you, names the same request, answer and model weights as yours.',
+    '✓': 'Confirmed: their own signed record, from the node that served you, names the same request and answer as yours, and no different model weights.',
     '✗': 'Their signed record disagrees with yours, or doesn’t match its own id. The state on the right says more.',
     '–': 'No confirmed record from them yet; the state on the right says why.'
   }
@@ -223,7 +223,7 @@ export const WITNESS_CHIP_LINE = {
 
 /** The "their record ✓" chip on a SERVED row (#388). */
 export const THEIRS_CONFIRMED_SERVED =
-  'Confirmed: the node you served signed a record, with the key it announced, naming you as the node that served it, with the same request, answer and model weights as yours.'
+  'Confirmed: the node you served signed a record, with the key it announced, naming you as the node that served it, with the same request and answer as yours, and no different model weights.'
 
 /** The LOCAL badge's (i): a served exchange with no other side recorded. */
 export const LOCAL_ONLY_TOOLTIP =
