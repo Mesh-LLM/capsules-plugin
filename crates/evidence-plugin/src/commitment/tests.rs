@@ -1145,6 +1145,15 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
+    // `tracing` caches, per callsite, whether anyone listens. With only one
+    // thread's capture alive, a thread with no subscriber that reaches a
+    // callsite first caches "nobody", and the capture comes out empty. A
+    // process-wide subscriber that writes nothing keeps every callsite heard.
+    static HEARD: std::sync::Once = std::sync::Once::new();
+    HEARD.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry())
+            .expect("no other test sets a process-wide subscriber");
+    });
     let buf = Buf::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buf.clone())
@@ -1411,4 +1420,19 @@ fn answers_within_child() {
     assert_eq!(promised(), "PT2M");
     std::env::set_var(ENV_ANSWERS_WITHIN, "PT3M");
     assert_eq!(promised(), "PT3M");
+}
+
+/// A capture keeps its own thread's line, and no other thread's, when another
+/// thread reaches the same callsite first (#496).
+#[test]
+fn a_capture_keeps_its_line_while_another_thread_logs_it() {
+    fn line(who: &str) {
+        tracing::info!(who, "a captured line");
+    }
+    let out = logged(|| {
+        std::thread::spawn(|| line("other")).join().unwrap();
+        line("own");
+    });
+    assert_eq!(out.matches("a captured line").count(), 1, "{out}");
+    assert!(out.contains("own"), "{out}");
 }

@@ -4,9 +4,6 @@ use std::collections::HashMap;
 
 const T: &str = "2026-11-28T12:00:00Z";
 
-/// Held by the tests that seal while another test captures the seal's log.
-static LOG_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn state() -> (CapsuleState, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let capsules = CapsuleState::open(dir.path(), "node-under-test").expect("open state");
@@ -148,46 +145,66 @@ fn a_sealed_version_never_leaves_the_node() {
 
 /// The checkpoint cadence holds the writer's turn when it asks for a
 /// prelude, and a push check seals a policy: neither waits on the other
-/// (a lock-order inversion here would hang this test).
+/// (a lock-order inversion here would stop all progress). The bound is on the
+/// time between two finished iterations, not on the whole run, which takes as
+/// long as the machine's disk and the other tests make it (#484).
 #[test]
 fn a_policy_seal_and_a_prelude_under_the_writers_turn_never_deadlock() {
+    const NO_PROGRESS: std::time::Duration = std::time::Duration::from_secs(60);
+    const ROUNDS: usize = 40;
     let (capsules, _dir) = state();
     let capsules = std::sync::Arc::new(capsules);
-    let (done, finished) = std::sync::mpsc::channel();
+    let (progress, reports) = std::sync::mpsc::channel();
     let a = {
-        let (capsules, done) = (capsules.clone(), done.clone());
+        let (capsules, progress) = (capsules.clone(), progress.clone());
         std::thread::spawn(move || {
-            for _ in 0..40 {
-                let _turn = capsules.hold_appends();
-                capsules.seal_exchange_prelude(Some("nonce-1")).unwrap();
+            for _ in 0..ROUNDS {
+                {
+                    let _turn = capsules.hold_appends();
+                    capsules.seal_exchange_prelude(Some("nonce-1")).unwrap();
+                }
+                progress.send("prelude").unwrap();
             }
-            done.send("prelude").unwrap();
         })
     };
     let b = {
-        let (capsules, done) = (capsules.clone(), done);
+        let capsules = capsules.clone();
         std::thread::spawn(move || {
-            for i in 0..40 {
+            for i in 0..ROUNDS {
                 let p = policy(if i % 2 == 0 { "off" } else { "counterparty" });
                 seal_policy(&capsules, T, &p).unwrap();
+                progress.send("policy").unwrap();
             }
-            done.send("policy").unwrap();
         })
     };
-    for _ in 0..2 {
-        finished
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("no lock-order inversion");
+    // Disconnected once both paths have dropped their sender.
+    let (mut preludes, mut policies) = (0, 0);
+    loop {
+        match reports.recv_timeout(NO_PROGRESS) {
+            Ok("prelude") => preludes += 1,
+            Ok(_) => policies += 1,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
+                "no progress for {NO_PROGRESS:?}, a lock-order inversion? \
+                 prelude {preludes}/{ROUNDS} (ended: {}), policy {policies}/{ROUNDS} (ended: {})",
+                a.is_finished(),
+                b.is_finished()
+            ),
+        }
     }
-    a.join().unwrap();
-    b.join().unwrap();
+    // Joined on another thread: a join has no timeout of its own.
+    let (joined, ends) = std::sync::mpsc::channel();
+    std::thread::spawn(move || joined.send((a.join(), b.join())));
+    let (a, b) = ends.recv_timeout(NO_PROGRESS).expect("both paths exit");
+    a.expect("the prelude path");
+    b.expect("the policy path");
+    assert_eq!((preludes, policies), (ROUNDS, ROUNDS));
 }
 
 /// Sealing a version logs its record id, digest and `stranger_safe`, once;
 /// the same settings seal and log nothing more (#442).
 #[test]
 fn a_sealed_version_is_logged_once() {
-    let _turn = LOG_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (capsules, _dir) = state();
     let p = policy("counterparty");
     let out = crate::commitment::tests::logged(|| {
@@ -222,10 +239,6 @@ fn named(capsules: &CapsuleState, now: &str) -> Vec<String> {
 #[test]
 fn the_signed_policy_names_the_same_subjects_before_and_after_an_exchange() {
     let (capsules, _dir) = state();
-    // Seals through the logged callsite, so it takes turns with
-    // `a_sealed_version_is_logged_once`: two threads first-hitting a callsite
-    // under different scoped subscribers can leave one capture empty.
-    let _turn = LOG_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let millis = "2026-11-28T12:00:00.719Z";
     // A node with a checkpointed history, far under the answer cap: the
     // measurement only runs over a log that has a checkpoint.
