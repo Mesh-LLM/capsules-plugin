@@ -1145,6 +1145,17 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
+    // `tracing` caches, per callsite, whether anyone listens. While only one
+    // dispatcher is alive it asks just the registering thread's, so a thread
+    // with no subscriber that reaches a callsite first caches "nobody" and the
+    // capture comes out empty (#496). With two kept alive it asks every live
+    // one, under a lock, and each later capture asks them all again. Neither is
+    // any thread's default, so neither takes an event.
+    static KEPT: std::sync::OnceLock<[tracing::Dispatch; 2]> = std::sync::OnceLock::new();
+    KEPT.get_or_init(|| {
+        let quiet = || tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        [quiet(), quiet()]
+    });
     let buf = Buf::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buf.clone())
@@ -1411,4 +1422,40 @@ fn answers_within_child() {
     assert_eq!(promised(), "PT2M");
     std::env::set_var(ENV_ANSWERS_WITHIN, "PT3M");
     assert_eq!(promised(), "PT3M");
+}
+
+/// A capture keeps its own thread's line, and no other thread's, when another
+/// thread reaches the same callsite first (#496). Run in a child process, where
+/// no other test's capture is alive to hide a regression.
+#[test]
+fn a_capture_keeps_its_line_while_another_thread_logs_it() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "commitment::tests::captured_line_child",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{out}");
+    assert!(
+        out.contains("1 passed"),
+        "the child test did not run: {out}"
+    );
+}
+
+#[test]
+#[ignore = "run by a_capture_keeps_its_line_while_another_thread_logs_it"]
+fn captured_line_child() {
+    fn line(who: &str) {
+        tracing::info!(who, "a captured line");
+    }
+    let out = logged(|| {
+        std::thread::spawn(|| line("other")).join().unwrap();
+        line("own");
+    });
+    assert_eq!(out.matches("a captured line").count(), 1, "{out}");
+    assert!(out.contains("who=\"own\""), "{out}");
 }
