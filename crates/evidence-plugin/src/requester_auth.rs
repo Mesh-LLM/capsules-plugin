@@ -492,7 +492,7 @@ impl Horizon {
             }
             Err(error) => {
                 if !self.failing {
-                    tracing::warn!(%error, file = %file.display(), "the replay horizon cannot be written; signed requests from bound keys are refused capacity_exceeded until it can");
+                    tracing::error!(%error, file = %file.display(), "the replay horizon cannot be written; signed requests from bound keys are refused capacity_exceeded until it can");
                 }
                 self.failing = true;
                 false
