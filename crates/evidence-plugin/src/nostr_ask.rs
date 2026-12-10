@@ -300,7 +300,7 @@ fn caller_wait() -> Duration {
 }
 
 /// The `nostr_evidence_request` tool. Returns `{answer, request_digest,
-/// verification}` as `mesh_evidence_request` does (minus its `held`, which only the mesh path records), or an error; an ask the
+/// verification}` (the mesh tool's `held` is only recorded on the mesh path), or an error; an ask the
 /// reply to which has not come yet is recorded as pending until its window
 /// closes and sealed as the response or the absence then.
 pub async fn handle_nostr_evidence_request(

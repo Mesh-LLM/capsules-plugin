@@ -20,7 +20,7 @@ use mesh_llm_plugin::{
     PROTOCOL_VERSION,
 };
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UnixListener};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -47,6 +47,8 @@ struct Harness {
     stream: LocalStream,
     next_request_id: u64,
     data_dir: std::path::PathBuf,
+    /// The plugin's stderr, line by line, when spawned with `RUST_LOG`.
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Harness {
@@ -86,7 +88,21 @@ impl Harness {
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
-        let child = cmd.spawn().expect("spawn the capsules plugin");
+        let logged = extra_env.iter().any(|(key, _)| *key == "RUST_LOG");
+        if logged {
+            cmd.stderr(std::process::Stdio::piped());
+        }
+        let mut child = cmd.spawn().expect("spawn the capsules plugin");
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut lines = tokio::io::BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    log.lock().unwrap().push(line);
+                }
+            });
+        }
 
         let stream = timeout(
             TEST_TIMEOUT,
@@ -101,7 +117,30 @@ impl Harness {
             stream,
             next_request_id: 1,
             data_dir,
+            log,
         }
+    }
+
+    /// Wait until the plugin has logged a line containing `needle`.
+    async fn wait_for_log(&self, needle: &str) {
+        timeout(TEST_TIMEOUT, async {
+            while !self
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains(needle))
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "no log line with {needle:?}: {:?}",
+                self.log.lock().unwrap()
+            )
+        });
     }
 
     fn next_id(&mut self) -> u64 {
@@ -134,10 +173,42 @@ impl Harness {
     }
 
     async fn initialize(&mut self) {
+        self.initialize_with(Vec::new()).await;
+    }
+
+    /// Initialize as a host that takes plugin keys, and take this plugin's,
+    /// so it signs the requests it sends. Spawn with `RUST_LOG=info`.
+    async fn initialize_announced(&mut self) {
+        self.initialize_with(vec!["plugin_keys.v1".to_string()])
+            .await;
+        let envelope = self.recv().await;
+        match envelope.payload {
+            Some(Payload::PluginKeyRequest(_)) => {}
+            other => panic!("expected the PluginKeyRequest, got {other:?}"),
+        }
+        write_envelope(
+            &mut self.stream,
+            &proto::Envelope {
+                protocol_version: PROTOCOL_VERSION,
+                plugin_id: "capsules".to_string(),
+                request_id: envelope.request_id,
+                payload: Some(Payload::PluginKeyResponse(proto::PluginKeyResponse {
+                    node_id: "ee".repeat(32),
+                    binding_signature: vec![0; 64],
+                })),
+            },
+        )
+        .await
+        .expect("take the plugin's key");
+        self.wait_for_log("this node's key is announced by the host")
+            .await;
+    }
+
+    async fn initialize_with(&mut self, host_capabilities: Vec<String>) {
         let request_id = self
             .send(Payload::InitializeRequest(proto::InitializeRequest {
                 host_protocol_version: PROTOCOL_VERSION,
-                host_capabilities: Vec::new(),
+                host_capabilities,
                 host_version: "mesh-evidence-interop-test".to_string(),
                 host_info_json: "{}".to_string(),
                 mesh_visibility: proto::MeshVisibility::Private as i32,
@@ -250,6 +321,284 @@ impl Harness {
         assert_eq!(response_envelope.request_id, call_request_id);
         response_envelope
     }
+}
+
+impl Harness {
+    /// Call `mesh_evidence_request` with `arguments`, serving each outbound
+    /// stream it opens from the next of `peers`, and return the tool's
+    /// result: its structured content, or the error's message.
+    async fn call_tool(
+        &mut self,
+        arguments: serde_json::Value,
+        peers: &[&std::path::Path],
+    ) -> Result<serde_json::Value, String> {
+        let params_json = serde_json::json!({
+            "name": "mesh_evidence_request",
+            "arguments": arguments,
+        })
+        .to_string();
+        let call_request_id = self
+            .send(Payload::RpcRequest(proto::RpcRequest {
+                method: "tools/call".to_string(),
+                params_json,
+                invocation_id: None,
+            }))
+            .await;
+        let mut peers = peers.iter();
+        loop {
+            let envelope = self.recv().await;
+            match envelope.payload {
+                Some(Payload::OpenMeshStreamRequest(_)) => {
+                    let peer = peers.next().expect("one stream per peer");
+                    write_envelope(
+                        &mut self.stream,
+                        &proto::Envelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            plugin_id: "capsules".to_string(),
+                            request_id: envelope.request_id,
+                            payload: Some(Payload::OpenMeshStreamResponse(
+                                proto::OpenMeshStreamResponse {
+                                    stream_id: "test".to_string(),
+                                    accepted: true,
+                                    transport_kind: proto::StreamTransportKind::StreamUnixSocket
+                                        as i32,
+                                    endpoint: Some(peer.to_str().unwrap().to_string()),
+                                    token: None,
+                                    expires_at_unix_ms: None,
+                                    message: None,
+                                },
+                            )),
+                        },
+                    )
+                    .await
+                    .expect("write OpenMeshStreamResponse");
+                }
+                Some(Payload::RpcResponse(response)) => {
+                    assert_eq!(envelope.request_id, call_request_id);
+                    assert_eq!(peers.next(), None, "every peer was asked");
+                    let result: rmcp::model::CallToolResult =
+                        serde_json::from_str(&response.result_json).expect("CallToolResult");
+                    return Ok(result.structured_content.expect("structured JSON"));
+                }
+                Some(Payload::ErrorResponse(error)) => {
+                    assert_eq!(envelope.request_id, call_request_id);
+                    assert_eq!(peers.next(), None, "every peer was asked");
+                    return Err(error.message);
+                }
+                other => panic!("unexpected envelope: {other:?}"),
+            }
+        }
+    }
+}
+
+/// A peer that answers one request with what `answer` makes of the bytes it
+/// read, which it hands back.
+async fn peer_answering<F, Fut>(answer: F) -> (std::path::PathBuf, tokio::task::JoinHandle<Vec<u8>>)
+where
+    F: FnOnce(Vec<u8>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Vec<u8>> + Send,
+{
+    let (listener, path) = accept_one_remote_peer_connection().await;
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept from requester");
+        let mut request = Vec::new();
+        socket
+            .read_to_end(&mut request)
+            .await
+            .expect("read the request");
+        let response = answer(request.clone()).await;
+        socket.write_all(&response).await.expect("write response");
+        socket.shutdown().await.expect("half-close response");
+        request
+    });
+    (path, task)
+}
+
+async fn read_by(task: tokio::task::JoinHandle<Vec<u8>>) -> Vec<u8> {
+    timeout(TEST_TIMEOUT, task)
+        .await
+        .expect("peer task finished")
+        .expect("peer task did not panic")
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha256::digest(bytes))
+}
+
+fn decoded_sent(reply: &serde_json::Value) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(reply["sent"].as_str().expect("sent"))
+        .expect("sent is standard base64")
+}
+
+fn plain_request() -> serde_json::Value {
+    serde_json::json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}})
+}
+
+/// The saved pair `tests/fixtures/request-binding` holds is made here, by a
+/// real responder answering the bytes a real requester sent (#71): `sent`
+/// is exactly what the peer read, and both digests are its SHA-256.
+/// `CAPSULES_WRITE_FIXTURES=1` rewrites the fixture from this run.
+#[tokio::test]
+async fn include_sent_returns_the_octets_the_peer_read() {
+    let mut harness = Harness::spawn(&[
+        ("RUST_LOG", "info"),
+        ("CAPSULES_HOST_CONSOLE_URL", "http://127.0.0.1:1"),
+    ])
+    .await;
+    harness.initialize_announced().await;
+    let mut responder = Harness::spawn(&[("CAPSULES_SHARE_STANDARD_HISTORY", "on")]).await;
+    responder.initialize().await;
+    let (path, peer) = peer_answering(move |request| async move {
+        let stream = responder.open_evidence_stream().await;
+        let answer = ask_over_stream(stream, &request).await;
+        responder.shutdown_process().await;
+        answer
+    })
+    .await;
+
+    let reply = harness
+        .call_tool(
+            serde_json::json!({
+                "peer_id": "aa".repeat(32),
+                "request": plain_request(),
+                "include_sent": true,
+            }),
+            &[&path],
+        )
+        .await
+        .expect("the tool answers");
+    let read = read_by(peer).await;
+
+    let sent = decoded_sent(&reply);
+    assert_eq!(sent, read, "the member is what the peer read");
+    let digest = sha256_hex(&sent);
+    assert_eq!(reply["request_digest"], digest.as_str());
+    assert_eq!(
+        reply["answer"]["request_digest"],
+        digest.as_str(),
+        "{reply}"
+    );
+    let request: serde_json::Value = serde_json::from_slice(&sent).unwrap();
+    assert!(request["requester_auth"].is_object(), "{request}");
+
+    if std::env::var_os("CAPSULES_WRITE_FIXTURES").is_some() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/request-binding");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sent.json"), &sent).unwrap();
+        std::fs::write(
+            dir.join("answer.json"),
+            serde_json::to_vec(&reply["answer"]).unwrap(),
+        )
+        .unwrap();
+    }
+    harness.shutdown_process().await;
+}
+
+/// The saved pair binds: the refusal names the SHA-256 of the saved octets.
+/// AAC's verifier checks the same pair (`tests/fixtures/request-binding`).
+#[test]
+fn the_saved_pair_binds_offline() {
+    let sent = include_bytes!("fixtures/request-binding/sent.json");
+    let answer: serde_json::Value =
+        serde_json::from_slice(include_bytes!("fixtures/request-binding/answer.json")).unwrap();
+    assert_eq!(answer["request_digest"], sha256_hex(sent).as_str());
+}
+
+/// A /1 ask the peer refuses `request_malformed` is sent again under /0, and
+/// `sent` is that second send's octets.
+#[tokio::test]
+async fn include_sent_returns_the_final_send_after_a_fallback() {
+    let mut harness = Harness::spawn(&[]).await;
+    harness.initialize().await;
+    let (first_path, first) =
+        peer_answering(|_| async { br#"{"reason":"request_malformed"}"#.to_vec() }).await;
+    let (second_path, second) =
+        peer_answering(|_| async { br#"{"reason":"no_such_subject"}"#.to_vec() }).await;
+
+    let reply = harness
+        .call_tool(
+            serde_json::json!({
+                "peer_id": "aa".repeat(32),
+                "request": plain_request(),
+                "include_sent": true,
+            }),
+            &[&first_path, &second_path],
+        )
+        .await
+        .expect("the tool answers");
+    let (first, second) = (read_by(first).await, read_by(second).await);
+
+    assert_ne!(first, second);
+    assert_eq!(decoded_sent(&reply), second);
+    assert_eq!(reply["request_digest"], sha256_hex(&second).as_str());
+    harness.shutdown_process().await;
+}
+
+/// `include_sent` with `"verify": false` is refused before anything is
+/// recorded or sent: no stream is opened, and an adjudicate request is not
+/// put in the list of asked adjudications.
+#[tokio::test]
+async fn include_sent_without_verification_is_refused_before_anything_happens() {
+    let mut harness = Harness::spawn(&[]).await;
+    harness.initialize().await;
+    let request = serde_json::json!({
+        "subject": {"kind": "adjudicate"},
+        "halves": [{"capsule": {"capsule_id": "a"}}, {"capsule": {"capsule_id": "b"}}],
+    });
+
+    let error = harness
+        .call_tool(
+            serde_json::json!({
+                "peer_id": "aa".repeat(32),
+                "request": request,
+                "include_sent": true,
+                "verify": false,
+            }),
+            &[],
+        )
+        .await
+        .expect_err("refused");
+
+    assert!(error.contains("include_sent"), "{error}");
+    assert!(!harness
+        .data_dir
+        .join("ledger/requested-adjudications.jsonl")
+        .exists());
+    harness.shutdown_process().await;
+}
+
+/// A signing node cannot sign an `adjudicate` request with non-integer
+/// numbers (#160): it goes unsigned, and the log says why.
+#[tokio::test]
+async fn an_unsignable_adjudicate_request_is_reported() {
+    let mut harness = Harness::spawn(&[
+        ("RUST_LOG", "info"),
+        ("CAPSULES_HOST_CONSOLE_URL", "http://127.0.0.1:1"),
+    ])
+    .await;
+    harness.initialize_announced().await;
+    let (path, peer) =
+        peer_answering(|_| async { br#"{"reason":"no_such_subject"}"#.to_vec() }).await;
+
+    harness
+        .call_tool(
+            serde_json::json!({
+                "peer_id": "aa".repeat(32),
+                "request": {"subject": {"kind": "adjudicate"}, "logprobs": [-0.25]},
+            }),
+            &[&path],
+        )
+        .await
+        .expect("the tool answers");
+
+    let sent: serde_json::Value = serde_json::from_slice(&read_by(peer).await).unwrap();
+    assert_eq!(sent.get("requester_auth"), None, "{sent}");
+    harness.wait_for_log("no signature could be made").await;
+    harness.shutdown_process().await;
 }
 
 fn nonce() -> String {
@@ -623,6 +972,11 @@ async fn requester_verifies_by_default() {
     assert!(structured["request_digest"]
         .as_str()
         .is_some_and(|d| d.len() == 64));
+    assert_eq!(
+        structured.get("sent"),
+        None,
+        "only on request: {structured}"
+    );
 
     harness.shutdown_process().await;
 }
