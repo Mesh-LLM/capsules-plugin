@@ -87,16 +87,18 @@ cd crates/evidence-plugin
 # receiver and not only the data. The mutant must build first, so a compile
 # error can never pass as "the mutant was caught".
 cargo test --locked --bin capsules --features mutant-record-push-skips-claims --no-run
+# The mutant runs' stderr, kept apart from stdout (scripts/failed-tests.sh).
+errors=$(mktemp "$out/mutant-stderr.XXXXXX")
 if out_text=$(E2E_REQUESTER_DIR="$out/data/requester" E2E_PROVIDER_DIR="$out/data/provider" E2E_EXCHANGES=3 \
     cargo test --locked --bin capsules --features mutant-record-push-skips-claims \
-    -- --ignored --test-threads=1 two_node_e2e::attack_ 2>"$out/mutant.stderr"); then
+    -- --ignored --test-threads=1 two_node_e2e::attack_ 2>"$errors"); then
   echo "$out_text"
-  cat "$out/mutant.stderr"
+  cat "$errors"
   echo "::error::the attack checks passed a receiver that skips the claim checks"
   exit 1
 fi
 missing=$(each_failed "$(failed_tests <<<"$out_text")" 'two_node_e2e::attack_b_[a-z_]*' 'two_node_e2e::attack_d_[a-z_]*') \
-  || { echo "$out_text"; cat "$out/mutant.stderr"; echo "::error::the mutant was not caught: no failed test matches $missing"; exit 1; }
+  || { echo "$out_text"; cat "$errors"; echo "::error::the mutant was not caught: no failed test matches $missing"; exit 1; }
 
 # The plugin under the real host (tests/host_runtime_e2e.rs, ignored unless
 # MESH_LLM_HOST_BIN is set), then a build that serves a blocked model, which
@@ -106,13 +108,13 @@ export MESH_LLM_HOST_BIN="$mesh_llm"
 cargo test --locked --test host_runtime_e2e -- --ignored --test-threads=1
 cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served --no-run
 if out_text=$(cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served \
-    -- --ignored --test-threads=1 denies_blocked_model_end_to_end_through_real_host 2>"$out/mutant.stderr"); then
+    -- --ignored --test-threads=1 denies_blocked_model_end_to_end_through_real_host 2>"$errors"); then
   echo "$out_text"
-  cat "$out/mutant.stderr"
+  cat "$errors"
   echo "::error::the real-host tests passed a build that serves a blocked model"
   exit 1
 fi
 each_failed "$(failed_tests <<<"$out_text")" denies_blocked_model_end_to_end_through_real_host >/dev/null \
-  || { echo "$out_text"; cat "$out/mutant.stderr"; echo "::error::the mutant failed, but not on the blocked-model case"; exit 1; }
+  || { echo "$out_text"; cat "$errors"; echo "::error::the mutant failed, but not on the blocked-model case"; exit 1; }
 
 echo "e2e: ok"

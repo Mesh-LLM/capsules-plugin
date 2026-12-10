@@ -69,8 +69,14 @@ trap 'rm -rf "$fake"' EXIT
 cat > "$fake/cargo" <<'EOF'
 #!/usr/bin/env bash
 # The mutant build: report the stand-in test binary, which is this script.
-case " $* " in *" rustc "*) printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$0"; exit 0 ;; esac
+# With $FAKE_BUILD_FAIL the build reports that binary and then fails.
+case " $* " in *" rustc "*)
+  printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$0"
+  [ -z "${FAKE_BUILD_FAIL:-}" ] || exit 101
+  exit 0 ;;
+esac
 case " $* " in *" --no-run "*) exit 0 ;; esac
+echo ran >> "$(dirname "$0")/ran"
 printf 'test %s ... ' "$FAKE_NAME"
 printf '%s\n' "$FAKE_STDERR" >&2
 printf 'FAILED\n%s\n' "$FAKE_STDOUT"
@@ -87,6 +93,9 @@ judged() {
 }
 
 name=denies_malformed_body_fail_safe feature=mutant-malformed-body-served
+# A row of the binary's own tests.
+line_free_feature=mutant-answer-ignores-witness-keys
+line_free_name=a_receipt_under_its_witnesss_configured_key_is_counted_witnessed
 judged 0 "$feature" "$name" 'Error: early eof' "$(summary "$name")" "a split FAILED line"
 judged 0 "$feature" "$name" 'Error: early eof' "$(summary "interop::$name")" "a name with its module path"
 judged 1 "$feature" other_test '' "$(summary other_test)" "only an unrelated test failed"
@@ -95,6 +104,20 @@ failures:
     $name
 
 $(summary other_test)" "the name only in a test's own output"
+
+# Only the summary counts, not the progress lines.
+judged 0 "$line_free_feature" other_test '' "$(summary "$line_free_name")" "the name only in the summary"
+judged 1 "$line_free_feature" "$line_free_name" '' "$(summary other_test)" "the name only on a progress line"
+
+# A build that fails is an error, and its binary is never run.
+for script in mutants.sh:mutant-answer-ignores-witness-keys referee-mutants.sh:mutant-referee-select-mixes-tiers; do
+  rm -f "$fake/ran"
+  if FAKE_BUILD_FAIL=1 FAKE_NAME=x FAKE_STDERR='' FAKE_STDOUT='' PATH="$fake:$PATH" \
+    bash "$root/scripts/${script%%:*}" "${script#*:}" >"$fake/log" 2>&1; then
+    cat "$fake/log" >&2; fail "${script%%:*} passed over a failed build"
+  fi
+  [ ! -e "$fake/ran" ] && ! grep -q '^caught:' "$fake/log" || fail "${script%%:*} ran the binary of a failed build"
+done
 
 # A `line` expectation is found on stderr too.
 line_row=$(python3 -c 'import json,sys
