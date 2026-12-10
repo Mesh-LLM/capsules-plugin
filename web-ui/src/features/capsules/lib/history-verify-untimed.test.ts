@@ -4,17 +4,18 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-// `only`: the 1-based calls (one per checkpoint, in checkpoint order) that lose their time; null means all.
-const untimed: { only: number[] | null; calls: number } = { only: null, calls: 0 }
+// `only`: the receipt of the one checkpoint that loses its time; null means all lose it. The checkpoints are
+// checked in parallel, so the order of the calls says nothing about which checkpoint a call is for.
+const untimed: { only: Uint8Array | null } = { only: null }
 
 vi.mock('@action-state-group/agent-action-capsule/witness', async (importOriginal) => {
   const real = await importOriginal<typeof import('@action-state-group/agent-action-capsule/witness')>()
   return {
     ...real,
     checkAnchorWitnessed: async (...args: Parameters<typeof real.checkAnchorWitnessed>) => {
-      const call = ++untimed.calls
       const report = await real.checkAnchorWitnessed(...args)
-      return untimed.only === null || untimed.only.includes(call) ? { ...report, witnessed_time: null } : report
+      const lose = untimed.only === null || Buffer.from(args[1][0]!).equals(untimed.only)
+      return lose ? { ...report, witnessed_time: null } : report
     }
   }
 })
@@ -33,8 +34,8 @@ describe('a verified receipt with no registration time', () => {
   })
 
   it('is not Checked in the list when only an earlier checkpoint lacks its time and the last one passes (#359)', async () => {
-    untimed.only = [1]
-    untimed.calls = 0
+    // The fixture lists one receipt per checkpoint, in checkpoint order: this is the first checkpoint's.
+    untimed.only = Buffer.from(JSON.parse(witnessed).witness_receipts[0].witness.receipt_b64, 'base64')
     try {
       const v = await verifyHistoryReply(witnessed, { witnesses: [{ name: 'w', keys: [KEY] }] })
       expect(v.verified).toBe(true)
