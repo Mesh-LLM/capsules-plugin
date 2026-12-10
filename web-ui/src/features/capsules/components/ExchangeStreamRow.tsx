@@ -101,6 +101,7 @@ const NO_OTHER_SIDE_TEXT = 'Local — no other side'
 /** The badge on a served exchange with no other side anywhere. */
 const NO_OTHER_SIDE_LABEL = 'No other side'
 const FAILED_LABEL = 'Failed'
+const NO_KEY_STATUS_LABEL = 'Asked, reply not checked'
 const FAILED_FACE_TEXT = `The ${dealingSay('noun.deal.lower')} failed`
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
@@ -647,7 +648,7 @@ export function ExchangeStreamRow({
                     : localOnly
                       ? NO_OTHER_SIDE_LABEL
                       : noKey
-                      ? 'Asked, reply not checked'
+                      ? NO_KEY_STATUS_LABEL
                       : rowStatusLabel(state, row.raw.theirs.in_their_log)}
                 </StatusBadge>
                 {/* Terse state on the face; the fuller story behind the (i). */}
@@ -658,7 +659,7 @@ export function ExchangeStreamRow({
                       ? `the ${FAILED_LABEL} state`
                       : localOnly
                         ? `the ${NO_OTHER_SIDE_LABEL} state`
-                        : `the ${rightCellStatusLabel(state)} state`
+                        : `the ${noKey ? NO_KEY_STATUS_LABEL : rightCellStatusLabel(state)} state`
                   }
                   label={
                     failed

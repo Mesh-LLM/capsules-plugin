@@ -1949,6 +1949,7 @@ describe('ExchangeStreamRow — an ask that found no key for the other node (#50
     const detail = document.querySelector('[data-verdict-detail]')
     expect(detail).toHaveTextContent(NO_KEY_DETAIL)
     // A reply did come back: the row never says it didn't.
+    expect(screen.getByRole('button', { name: 'About the Asked, reply not checked state' })).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/asked, no reply/i)
     expect(document.querySelector('[data-bracket-strip]')).toHaveTextContent('Theirs ○ asked, reply not checked')
     expect(detail?.textContent?.match(/verified reply/gi)).toHaveLength(1)
