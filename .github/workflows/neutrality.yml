@@ -37,8 +37,8 @@
 # successful `neutrality` status has not been checked.
 #
 # WHICH COMMIT: each run scans the head its branch has when the run starts, not
-# the head the event named. A late or re-run `dco` event can then cancel a
-# newer run without losing that run's check.
+# the head the event named, so a late or re-run `dco` event checks the current
+# head. No run cancels another: a late one could then drop a newer head's check.
 name: neutrality
 
 on:
@@ -60,14 +60,6 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    # A new run for the same branch cancels the one before it. Push and manual
-    # runs get a group of their own and are never cancelled.
-    concurrency:
-      group: >-
-        neutrality-${{ github.event_name == 'workflow_run'
-        && format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)
-        || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'workflow_run' }}
     env:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -78,15 +70,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          sha=$EVENT_SHA
           # A branch name may hold `#` or `%`, which a URL would cut or decode.
           path=$(jq -rn --arg b "$HEAD_BRANCH" '$b | split("/") | map(@uri) | join("/")')
-          if now=$(gh api "repos/$HEAD_REPO/git/ref/heads/$path" --jq '.ref + " " + .object.sha') &&
-            [ "${now% *}" = "refs/heads/$HEAD_BRANCH" ]; then
-            sha=${now##* }
-          fi
+          # A failed lookup ends the run: no commit is scanned or reported.
+          now=$(gh api "repos/$HEAD_REPO/git/ref/heads/$path" --jq '.ref + " " + .object.sha')
+          [ "${now% *}" = "refs/heads/$HEAD_BRANCH" ]
+          sha=${now##* }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" \
             -f state=pending -f context=neutrality -f target_url="$RUN_URL" >/dev/null
@@ -136,7 +126,7 @@ jobs:
           node scripts/neutrality-scan.mjs "$root"
 
       - name: Report the result on the head
-        if: ${{ !cancelled() && github.event_name == 'workflow_run' }}
+        if: ${{ !cancelled() && steps.head.outputs.sha != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.head.outputs.sha }}
