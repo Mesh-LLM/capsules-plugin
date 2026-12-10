@@ -241,6 +241,10 @@ pub fn setting_problems() -> Vec<String> {
         (crate::checkpoint_cadence::ENV_ENABLE, ON_OFF),
         (crate::network_join::ENV_JOIN_NETWORK, ON_OFF),
     ];
+    let within = crate::commitment::answers_within_for(
+        var_or_unreadable(crate::commitment::ENV_ANSWERS_WITHIN).as_deref(),
+    )
+    .err();
     known
         .iter()
         .filter_map(|(env, values)| {
@@ -252,6 +256,7 @@ pub fn setting_problems() -> Vec<String> {
                 )
             })
         })
+        .chain(within)
         .collect()
 }
 

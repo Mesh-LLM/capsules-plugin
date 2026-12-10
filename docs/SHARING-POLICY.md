@@ -537,7 +537,8 @@ change with it.
   `full_history` (`full_history` only through a derivation), plus `record`,
   `exchange` and `correlation` unless `share_history_segments` is `off`.
   It answers without a person in the loop (`human_gated: false`), within a
-  minute (`answers_within: PT1M`). Its predicate class is
+  minute by default (`answers_within: PT1M`; `CAPSULES_ANSWERS_WITHIN` sets
+  up to `PT5M`, the Nostr mailbox's lookback). Its predicate class is
   `performed:counterparty_half`.
 - **What it carries.** The node's latest signed checkpoint, whole, and the
   `history_card/2` answer this node gives any stranger at that checkpoint

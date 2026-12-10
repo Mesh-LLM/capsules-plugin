@@ -78,14 +78,15 @@ static LAST: Slot = std::sync::Mutex::new(None);
 type Slot = std::sync::Mutex<Option<(BuiltFrom, Result<Signed, String>)>>;
 
 /// This node's id, the policy's digest, the latest checkpoint's anchor, the
-/// digest of the held controller binding that applies, if any, and the Nostr
-/// route it advertises, if any.
+/// digest of the held controller binding that applies, if any, the Nostr
+/// route it advertises, if any, and the window it promises.
 type BuiltFrom = (
     String,
     String,
     String,
     Option<String>,
     Option<crate::nostr_announce::Route>,
+    String,
 );
 
 /// What `slot` holds for `key`, or `build`'s result, kept in `slot` unless
@@ -128,6 +129,7 @@ pub(crate) fn own(capsules: &CapsuleState, node_id: Option<&str>) -> Result<Sign
                 .ok()
                 .flatten()
         });
+        let within = commitment::answers_within();
         cached(
             &LAST,
             (
@@ -136,6 +138,7 @@ pub(crate) fn own(capsules: &CapsuleState, node_id: Option<&str>) -> Result<Sign
                 anchor,
                 binding.clone(),
                 route.clone(),
+                within.clone(),
             ),
             || {
                 commitment::build(
@@ -144,6 +147,7 @@ pub(crate) fn own(capsules: &CapsuleState, node_id: Option<&str>) -> Result<Sign
                     policy,
                     binding.as_deref(),
                     route.as_ref(),
+                    &within,
                 )
             },
         )
@@ -454,6 +458,7 @@ mod tests {
                 anchor.to_string(),
                 None,
                 None,
+                "PT1M".to_string(),
             )
         };
         let builds = std::sync::atomic::AtomicUsize::new(0);
@@ -488,6 +493,7 @@ mod tests {
             "a".to_string(),
             Some("b".repeat(64)),
             None,
+            "PT1M".to_string(),
         );
         assert_eq!(cached(&slot, bound, ok), Ok(signed.clone()));
         assert_eq!(count(), 2, "a new binding builds a new commitment");

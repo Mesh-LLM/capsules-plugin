@@ -4,6 +4,8 @@
 
 ### Added
 
+- **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
+
 - **A witness list entry can name a SCRAPI Transparency Service (Mesh-LLM/capsules-plugin#458; action-state-group/checkpointed-local-log#164).** `scrapi+https://host` in the `witness` setting (or `CAPSULES_CHECKPOINT_WITNESS_URLS`) selects registration through SCRAPI `POST /entries` instead of a CLL `POST /checkpoints`, the prefix the agent-action-capsule witness clients already use. The plugin makes no key or holdings request to such an entry, takes its key only from the key the operator gave, and counts its Receipt (on the Evidence page and in a verified answer) only when it verifies under that key for the checkpoint statement the line or answer carries, whose SHA-256 is the entry. Existing `/checkpoints` witnesses are unchanged, and unset still means no witness. `INSTALL.md` says which transports work.
 
 ### Changed

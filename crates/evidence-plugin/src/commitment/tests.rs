@@ -23,6 +23,13 @@ pub(crate) fn built(policy: &Policy) -> Signed {
 
 /// A commitment over the ledger in `dir`, signed by the node, under `policy`.
 fn built_over(dir: &std::path::Path, policy: &Policy) -> Signed {
+    over(dir, policy, |r| {
+        build(r, NODE, policy, None, None, ANSWERS_WITHIN).unwrap()
+    })
+}
+
+/// `f` with the node's responder over the ledger in `dir` under `policy`.
+fn over<T>(dir: &std::path::Path, policy: &Policy, f: impl FnOnce(&Responder<'_>) -> T) -> T {
     let key = key();
     let digest = policy.digest(&key);
     let announced = BTreeMap::new();
@@ -43,7 +50,7 @@ fn built_over(dir: &std::path::Path, policy: &Policy) -> Signed {
         node_id: Some(NODE),
         policy_digest: Some(&digest),
     };
-    build(&responder, NODE, policy, None, None).unwrap()
+    f(&responder)
 }
 
 /// `signed` with `edit` applied to its commitment, signed again.
@@ -545,7 +552,7 @@ fn no_checkpoint_means_no_commitment() {
         node_id: Some(NODE),
         policy_digest: None,
     };
-    let err = build(&responder, NODE, &policy, None, None).unwrap_err();
+    let err = build(&responder, NODE, &policy, None, None, ANSWERS_WITHIN).unwrap_err();
     assert!(err.why.contains("no checkpoint"), "{err:?}");
     assert!(!err.lasting);
 }
@@ -1317,4 +1324,46 @@ fn answers_fit_does_not_latch_on_a_now_it_cannot_sign_under() {
     crate::evidence_request_parity::long_ledger_dir(over.path(), &key(), 500);
     assert_eq!(answers_fit(over.path(), &key(), "not a time"), Fit::ALL);
     assert!(!answers_fit(over.path(), &key(), NOW).history_card_1);
+}
+
+#[test]
+fn the_answers_within_setting_is_read_as_a_duration_from_one_to_five_minutes() {
+    for unset in [None, Some(""), Some("  ")] {
+        assert_eq!(answers_within_for(unset).unwrap(), "PT1M", "{unset:?}");
+    }
+    for (raw, want) in [
+        ("PT2M", "PT2M"),
+        (" pt90s ", "PT90S"),
+        ("PT60S", "PT60S"),
+        ("PT5M", "PT5M"),
+    ] {
+        assert_eq!(answers_within_for(Some(raw)).unwrap(), want, "{raw}");
+    }
+    for raw in [
+        "PT59S",
+        "PT5M1S",
+        "PT1H",
+        "P1D",
+        "PT0M",
+        "120",
+        "2m",
+        "PT",
+        "unreadable",
+        "PT99999999999999999999S",
+    ] {
+        let problem = answers_within_for(Some(raw)).unwrap_err();
+        assert!(problem.contains(ENV_ANSWERS_WITHIN), "{raw}: {problem}");
+    }
+}
+
+#[test]
+fn a_set_window_is_signed_into_the_commitment_and_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    corpus_ledger_dir(dir.path(), &key());
+    let policy = defaults();
+    let signed = over(dir.path(), &policy, |r| {
+        build(r, NODE, &policy, None, None, "PT2M").unwrap()
+    });
+    assert_eq!(signed.commitment["answers_within"], "PT2M");
+    assert!(verify(&signed).is_empty(), "{:?}", verify(&signed));
 }

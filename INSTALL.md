@@ -514,6 +514,11 @@ To leave, turn the switch off.
 `join` and `doctor` seal nothing and contact nobody; `join` writes only a binding or a pending one.
 <!-- /join-quickstart -->
 
+The signed commitment promises how soon this node answers an evidence request:
+`answers_within`, `PT1M` by default. A peer whose client will not ask through a window that short
+needs a longer one: start mesh-llm with `CAPSULES_ANSWERS_WITHIN=PT2M`. It takes an ISO 8601
+duration from `PT1M` to `PT5M`; any other value promises `PT1M`.
+
 ## Admit or refuse peers
 
 When this node routes a request to a mesh peer, it can first decide GO or NO for that peer from
@@ -560,7 +565,7 @@ profile file:
   cannot merge two lists: the profile is refused (every peer gets NO, and the log says why)
   until you remove one of them and restart mesh-llm. A rate over a cap, a rate the peer did not
   state, or a peer that list refuses gets NO, naming the rule. A free route (no price) is GO.
-  With no file set, the shipped caps apply: 500,000 and 1,500,000 msat per million, far above
+  With no file set, the shipped caps apply: 100,000,000 input and 250,000,000 output msat per million, far above
   any real price, so they only stop an outlier. A file that does not read gives every peer NO
   until you fix it and restart mesh-llm. Your file is yours: an upgrade never rewrites it.
 
