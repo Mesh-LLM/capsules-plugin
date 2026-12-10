@@ -979,7 +979,7 @@ async fn deal_on_exchange<F>(
 /// (loop step 05 `pushed_under_checkpoint`).
 async fn push_settlement_legs(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     pushes: Vec<settlement_legs::Push>,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_peer: &self_peer::SelfPeer,
@@ -1008,41 +1008,63 @@ async fn push_settlement_legs(
     }
     let self_id = self_id.unwrap_or_default();
     for push in pushes {
-        // A leg sealed under a looser policy version is not pushed after a
-        // tightening; it stays held for the catch-up, which decides again.
-        let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
-        // Decided after the coverage wait, just before the bytes go out, so a
-        // switch changed meanwhile holds this leg back; it stays held for
-        // the catch-up, which decides again.
-        if !push_allowed(capsules, &push.capsule) {
-            capsules.settlement_legs().requeue(&push);
-            continue;
+        let (mut context, capsules) = (context.owned(), capsules.clone());
+        let (checkpoints, self_id) = (checkpoints.cloned(), self_id.clone());
+        record_push_bridge::queue_push(&push.peer.clone(), async move {
+            push_terms_leg(
+                &mut context,
+                &capsules,
+                push,
+                checkpoints.as_ref(),
+                &self_id,
+            )
+            .await;
+        });
+    }
+}
+
+/// One terms leg to its serving peer; held for retry when it does not go.
+async fn push_terms_leg(
+    context: &mut mesh_llm_plugin::PluginContext<'_>,
+    capsules: &CapsuleState,
+    push: settlement_legs::Push,
+    checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
+    self_id: &str,
+) {
+    // A leg sealed under a looser policy version is not pushed after a
+    // tightening; it stays held for the catch-up, which decides again.
+    let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
+    // Decided after the coverage wait, just before the bytes go out, so a
+    // switch changed meanwhile holds this leg back; it stays held for the
+    // catch-up, which decides again.
+    if !push_allowed(capsules, &push.capsule) {
+        capsules.settlement_legs().requeue(&push);
+        return;
+    }
+    match record_push_bridge::push_capsule_to_peer(
+        context,
+        &push.peer,
+        self_id,
+        &push.capsule,
+        coverage.as_ref(),
+        &[],
+        record_push_bridge::own_binding(capsules).as_ref(),
+        &|| push_allowed(capsules, &push.capsule),
+    )
+    .await
+    {
+        Ok(reply) => {
+            tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
+            // Only `covered` is final here: a leg pushed bare (the cadence
+            // off, or no checkpoint) is still the catch-up's.
+            if leg_catch_up::names_inclusion(&push.capsule, &reply) {
+                let covered = leg_catch_up::Outcome::Covered;
+                record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
+            }
         }
-        match record_push_bridge::push_capsule_to_peer(
-            context,
-            &push.peer,
-            &self_id,
-            &push.capsule,
-            coverage.as_ref(),
-            &[],
-            record_push_bridge::own_binding(capsules).as_ref(),
-            &|| push_allowed(capsules, &push.capsule),
-        )
-        .await
-        {
-            Ok(reply) => {
-                tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
-                // Only `covered` is final here: a leg pushed bare (the
-                // cadence off, or no checkpoint) is still the catch-up's.
-                if leg_catch_up::names_inclusion(&push.capsule, &reply) {
-                    let covered = leg_catch_up::Outcome::Covered;
-                    record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
-                capsules.settlement_legs().requeue(&push);
-            }
+        Err(error) => {
+            tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
+            capsules.settlement_legs().requeue(&push);
         }
     }
 }
@@ -1202,7 +1224,7 @@ async fn push_coverage(
 /// as before -- the half is never held back for want of a proof.
 async fn push_at_completion_if_configured(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
     capsule_json: Value,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
@@ -1227,30 +1249,35 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
-    let coverage = push_coverage(checkpoints, &capsule_json, peer_id).await;
-    // Decided after the coverage wait, just before the bytes go out.
-    if !push_allowed(capsules, &capsule_json) {
-        return;
-    }
-    match record_push_bridge::push_capsule_to_peer(
-        context,
-        peer_id,
-        self_id,
-        &capsule_json,
-        coverage.as_ref(),
-        split_stage_records,
-        record_push_bridge::own_binding(capsules).as_ref(),
-        &|| push_allowed(capsules, &capsule_json),
-    )
-    .await
-    {
-        Ok(_) => {
-            tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
+    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let (checkpoints, peer_id) = (checkpoints.cloned(), peer_id.to_string());
+    let (self_id, split_stage_records) = (self_id.to_string(), split_stage_records.to_vec());
+    record_push_bridge::queue_push(&peer_id.clone(), async move {
+        let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
+        // Decided after the coverage wait, just before the bytes go out.
+        if !push_allowed(&capsules, &capsule_json) {
+            return;
         }
-        Err(error) => {
-            tracing::warn!(%error, %peer_id, "record-push at completion failed");
+        match record_push_bridge::push_capsule_to_peer(
+            &mut context,
+            &peer_id,
+            &self_id,
+            &capsule_json,
+            coverage.as_ref(),
+            &split_stage_records,
+            record_push_bridge::own_binding(&capsules).as_ref(),
+            &|| push_allowed(&capsules, &capsule_json),
+        )
+        .await
+        {
+            Ok(_) => {
+                tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
+            }
+            Err(error) => {
+                tracing::warn!(%error, %peer_id, "record-push at completion failed");
+            }
         }
-    }
+    });
 }
 
 /// The shared split state: the collector, and main records sealed on the
@@ -1387,7 +1414,7 @@ fn spawn_split_tick(
 /// records they cite.
 async fn drain_split_pushes(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &CapsuleState,
+    capsules: &Arc<CapsuleState>,
     splits: &Splits,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_peer: &self_peer::SelfPeer,
@@ -1451,25 +1478,29 @@ async fn handle_stage_event(
         tracing::warn!(%coordinator, "stage record not pushed: this node's own peer id is unknown");
         return;
     };
-    let coverage = push_coverage(checkpoints, &sealed.capsule, &coordinator).await;
-    // Decided after the coverage wait, just before the bytes go out.
-    if !push_allowed(capsules, &sealed.capsule) {
-        return;
-    }
-    if let Err(error) = record_push_bridge::push_capsule_to_peer(
-        context,
-        &coordinator,
-        &self_id,
-        &sealed.capsule,
-        coverage.as_ref(),
-        &[],
-        record_push_bridge::own_binding(capsules).as_ref(),
-        &|| push_allowed(capsules, &sealed.capsule),
-    )
-    .await
-    {
-        tracing::warn!(%error, %coordinator, "stage record push to the coordinator failed");
-    }
+    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let checkpoints = checkpoints.cloned();
+    record_push_bridge::queue_push(&coordinator.clone(), async move {
+        let coverage = push_coverage(checkpoints.as_ref(), &sealed.capsule, &coordinator).await;
+        // Decided after the coverage wait, just before the bytes go out.
+        if !push_allowed(&capsules, &sealed.capsule) {
+            return;
+        }
+        if let Err(error) = record_push_bridge::push_capsule_to_peer(
+            &mut context,
+            &coordinator,
+            &self_id,
+            &sealed.capsule,
+            coverage.as_ref(),
+            &[],
+            record_push_bridge::own_binding(&capsules).as_ref(),
+            &|| push_allowed(&capsules, &sealed.capsule),
+        )
+        .await
+        {
+            tracing::warn!(%error, %coordinator, "stage record push to the coordinator failed");
+        }
+    });
 }
 
 async fn list_models(State(state): State<AppState>) -> Json<Value> {

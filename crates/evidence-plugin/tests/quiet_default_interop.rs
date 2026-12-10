@@ -266,6 +266,69 @@ impl Host {
         exchange_id
     }
 
+    /// A host message on `channel`, as the host's own broadcast or, with a
+    /// `source`, as a local plugin's.
+    async fn channel(&mut self, channel: &str, source: &str, body: Vec<u8>) {
+        self.send(Payload::ChannelMessage(proto::ChannelMessage {
+            channel: channel.into(),
+            source_peer_id: source.into(),
+            target_peer_id: "capsules".into(),
+            content_type: "application/json".into(),
+            body,
+            ..Default::default()
+        }))
+        .await;
+    }
+
+    /// The streams the plugin has asked for toward `peer`.
+    fn streams_to(&self, peer: &str) -> usize {
+        self.sent
+            .iter()
+            .filter(|s| s.starts_with("open_mesh_stream") && s.contains(peer))
+            .count()
+    }
+
+    /// Wait until the plugin has asked for `count` streams toward `peer`.
+    async fn streams(&mut self, peer: &str, count: usize) {
+        self.watch(SETTLE, |host| host.streams_to(peer) >= count)
+            .await;
+        assert!(
+            self.streams_to(peer) >= count,
+            "expected {count} streams to {peer}, saw {:?}",
+            self.sent
+        );
+    }
+
+    /// Accept the next stream the plugin asks for, read what it writes and
+    /// close without an acknowledgement.
+    async fn take_push(&mut self) -> String {
+        self.watch(SETTLE, |host| host.open.is_some()).await;
+        let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+        let listener = UnixListener::bind(&peer).unwrap();
+        self.accept_open_stream(&peer).await;
+        let (mut socket, _) = timeout(STARTUP, listener.accept())
+            .await
+            .expect("the plugin connects to the stream the host opened")
+            .unwrap();
+        let mut written = Vec::new();
+        timeout(STARTUP, socket.read_to_end(&mut written))
+            .await
+            .expect("the plugin finishes writing")
+            .unwrap();
+        let _ = std::fs::remove_file(&peer);
+        String::from_utf8(written).unwrap()
+    }
+
+    /// Wait for the plugin to record `exchange_id`.
+    async fn records(&mut self, exchange_id: &str) {
+        self.watch(SETTLE, |host| host.has_recorded(exchange_id))
+            .await;
+        assert!(
+            self.has_recorded(exchange_id),
+            "the channel handler did not reach the next exchange"
+        );
+    }
+
     async fn stop(mut self) {
         let _ = self.child.kill().await;
     }
@@ -362,6 +425,155 @@ async fn a_push_waiting_for_its_connection_writes_nothing_once_sharing_is_turned
         "no byte of the record may be written after sharing is turned off: {} bytes",
         written.len()
     );
+    host.stop().await;
+}
+
+/// A push timeout no test outlives: the pushes under it never end.
+const NEVER: &[(&str, &str)] = &[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "600000")];
+
+/// A counterparty whose stream never opens does not hold up the channel
+/// handler (#74): the next exchange is recorded while the push still waits,
+/// and its own push waits behind it.
+#[tokio::test]
+async fn a_stream_that_never_opens_does_not_stall_the_next_exchange() {
+    let mut host = Host::spawn(NEVER).await;
+    host.completed_exchange().await;
+    host.streams(SERVING_PEER, 1).await;
+    let next = host.completed_exchange().await;
+    host.records(&next).await;
+    assert_eq!(host.streams_to(SERVING_PEER), 1, "one push at a time");
+    host.stop().await;
+}
+
+/// Nor does a peer that opens the stream and never acknowledges.
+#[tokio::test]
+async fn a_push_never_acknowledged_does_not_stall_the_next_exchange() {
+    let mut host = Host::spawn(NEVER).await;
+    host.completed_exchange().await;
+    host.watch(SETTLE, |host| host.open.is_some()).await;
+    let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+    let listener = UnixListener::bind(&peer).unwrap();
+    host.accept_open_stream(&peer).await;
+    let _held = timeout(STARTUP, listener.accept()).await.unwrap().unwrap();
+    let next = host.completed_exchange().await;
+    host.records(&next).await;
+    let _ = std::fs::remove_file(&peer);
+    host.stop().await;
+}
+
+/// Opening the stream has its own limit: the push gives up and the next one
+/// to that peer starts.
+#[tokio::test]
+async fn a_stream_that_never_opens_is_given_up() {
+    let mut host = Host::spawn(&[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "2000")]).await;
+    host.completed_exchange().await;
+    host.streams(SERVING_PEER, 1).await;
+    host.completed_exchange().await;
+    host.streams(SERVING_PEER, 2).await;
+    host.stop().await;
+}
+
+/// `payment.lifecycle.v1` as pay-lightning publishes it on this node, its
+/// `event_ref` over the object's sorted keys with `event_ref` empty.
+fn invoice(exchange_id: &str, payment: &str) -> Vec<u8> {
+    use serde_json::json;
+    use sha2::Digest;
+    let mut event: std::collections::BTreeMap<&str, serde_json::Value> = [
+        ("exchange_id", json!(exchange_id)),
+        ("event_ref", json!("")),
+        ("terms_digest", json!("7d".repeat(32))),
+        ("phase", json!("input_invoice_issued")),
+        ("source", json!("provider_asserted")),
+        ("settlement", json!(null)),
+        ("segment", json!(0)),
+        ("payment_hash", json!(payment.repeat(32))),
+        ("amount_msat", json!(1000)),
+    ]
+    .into_iter()
+    .collect();
+    let digest = sha2::Sha256::digest(serde_json::to_vec(&event).unwrap());
+    event.insert("event_ref", json!(hex::encode(digest)));
+    serde_json::to_vec(&event).unwrap()
+}
+
+/// The record a push carries, bundled or bare (its checkpoint proof may be a
+/// later one when it is sent again).
+fn record_of(push: &str) -> serde_json::Value {
+    let (_sender, body) = push.split_once('\n').unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    body.get("capsule").unwrap_or(&body).clone()
+}
+
+/// A payer's terms leg the provider never acknowledges is held and sent
+/// again at the next payment event, and the handler does not wait for it.
+#[tokio::test]
+async fn an_unacknowledged_terms_leg_is_sent_again() {
+    let mut host = Host::spawn(&[]).await;
+    let exchange = host.completed_exchange().await;
+    let half = host.take_push().await;
+    assert!(
+        !half.contains("\"terms\""),
+        "the completion push first: {half}"
+    );
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        invoice(&exchange, "ab"),
+    )
+    .await;
+    let leg = host.take_push().await;
+    assert!(leg.contains("\"terms\""), "{leg}");
+    // Any later payment event retries it, ahead of its own leg.
+    let next = host.completed_exchange().await;
+    let _half = host.take_push().await;
+    host.channel(
+        "payment.lifecycle.v1",
+        "plugin:pay-lightning",
+        invoice(&next, "cd"),
+    )
+    .await;
+    let again = host.take_push().await;
+    assert_eq!(
+        record_of(&again),
+        record_of(&leg),
+        "the held leg, sent again"
+    );
+    host.stop().await;
+}
+
+/// A split stage's record push to a coordinator that never answers does not
+/// stall the handler either.
+#[tokio::test]
+async fn a_stage_push_never_answered_does_not_stall_the_next_exchange() {
+    use serde_json::json;
+    let mut host = Host::spawn(NEVER).await;
+    let fold = json!({"frames": 1, "digest": format!("sha256:{}", "33".repeat(32))});
+    let coordinator = "cc33".repeat(16);
+    let stage = json!({
+        "v": 1,
+        "side": "stage",
+        "coordinator_node_id": coordinator,
+        "run_id": "run-1",
+        "request_id": "1",
+        "topology_hash": "topology",
+        "stage_index": 1,
+        "stage_count": 2,
+        "layer_start": 1,
+        "layer_end": 2,
+        "package_id": format!("sha256:{}", "44".repeat(32)),
+        "manifest_sha256": "55".repeat(32),
+        "source_model_sha256": "66".repeat(32),
+        "return_mode": "relayed",
+        "upstream": {"received": fold, "replies_sent": fold},
+        "tokens": {"prefill_received": 1, "decode": 1},
+        "terminal_state": "completed",
+    });
+    let stage = json!({ "block": stage });
+    host.channel("skippy.stage.v1", "", serde_json::to_vec(&stage).unwrap())
+        .await;
+    host.streams(&coordinator, 1).await;
+    let next = host.completed_exchange().await;
+    host.records(&next).await;
     host.stop().await;
 }
 
