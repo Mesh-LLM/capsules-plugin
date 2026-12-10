@@ -119,7 +119,7 @@ pub(crate) fn next_stream_id(prefix: &str) -> String {
 /// -- 1 MiB is generous headroom, not a constraint anyone legitimate hits.
 pub(crate) const MAX_SIDE_STREAM_BYTES: u64 = 1024 * 1024;
 
-/// `signed`, unless it carries a floats signature that takes it past
+/// `signed`, unless signing added a floats signature that takes it past
 /// [`MAX_SIDE_STREAM_BYTES`] where `unsigned` fits: the responder refuses an
 /// oversize request, so that one goes unsigned, as every float request did
 /// before it could be signed.
@@ -127,7 +127,9 @@ fn deliverable(unsigned: serde_json::Value, signed: serde_json::Value) -> serde_
     let fits = |request: &serde_json::Value| {
         serde_json::to_vec(request).is_ok_and(|bytes| bytes.len() as u64 <= MAX_SIDE_STREAM_BYTES)
     };
-    if signed.get(crate::requester_auth::FLOATS_MEMBER).is_some()
+    let floats = crate::requester_auth::FLOATS_MEMBER;
+    if unsigned.get(floats).is_none()
+        && signed.get(floats).is_some()
         && !fits(&signed)
         && fits(&unsigned)
     {
@@ -1330,6 +1332,12 @@ mod tests {
             deliverable(request(at_cap + 1), signed(at_cap + 1)),
             request(at_cap + 1)
         );
+        // A member the caller supplied is not this signing's: a request
+        // signed in `requester_auth` keeps its signature.
+        let theirs = signed(at_cap);
+        let mut plain = theirs.clone();
+        plain[crate::requester_auth::MEMBER] = serde_json::json!({"sig": "s"});
+        assert_eq!(deliverable(theirs, plain.clone()), plain);
     }
 
     /// Only the records whose leaf indices were proven are taken from an
