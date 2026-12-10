@@ -151,6 +151,8 @@ use crate::evidence_artifact::{self, Build, CheckError, ReceiptStatus};
 use crate::evidence_log::{self, LedgerIndex, LogView};
 use crate::requester_auth::{self, Form, Principal};
 
+mod terms_pack;
+
 /// The largest request answered. A -00 request is a few hundred bytes; this
 /// turns a large one away before it is parsed.
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -270,6 +272,9 @@ pub struct Asker {
     /// `unchecked` when it could not, because the unbound pool was full
     /// (ruling u290 §2).
     pub replay: Option<&'static str>,
+    /// The request named a Terms Pack this node serves, so its answer
+    /// discloses to this asker and is sealed.
+    pub pack: bool,
 }
 
 /// Answer `request_bytes`, exactly as received, without logging it.
@@ -372,10 +377,36 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     };
     let principal_nodes = principal.as_ref().map_or(&[][..], |p| &p.node_ids[..]);
     let principal_key = principal.as_ref().map(|p| p.key_id.as_str());
+    // A Terms Pack is answered to its grant only, so the pack files are read
+    // for a proven requester alone: to anyone else a pack's digest is a
+    // derivation like any other.
+    let packs = principal
+        .as_ref()
+        .and_then(|_| terms_pack::registry_for(responder.ledger_dir, req.derivation.as_ref()));
+    asker.pack = packs.is_some();
+    // Who a pack is granted to is decided before the ledger is read.
+    let pack = match (&packs, principal.as_ref()) {
+        (Some(registry), Some(principal)) => match terms_pack::grant(&req, registry, principal) {
+            Ok(requester) => Some((registry, principal, requester)),
+            Err(reason) => return refuse(reason, kind),
+        },
+        _ => None,
+    };
 
     let key_id = hex::encode(responder.signing_key.verifying_key().to_bytes());
     let built = evidence_log::with_index(responder.ledger_dir, &key_id, |index| {
         let view = index.view()?;
+        if let Some((registry, principal, requester)) = pack {
+            return Ok::<_, std::io::Error>(terms_pack::answer(
+                &req,
+                request_bytes,
+                registry,
+                principal,
+                requester,
+                responder,
+                &view,
+            ));
+        }
         Ok::<_, std::io::Error>(answer_from(
             &req,
             request_bytes,
@@ -784,6 +815,7 @@ fn answer_from(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -836,6 +868,7 @@ fn corroboration_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -871,6 +904,7 @@ fn verdict_held_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -944,6 +978,7 @@ fn bundle_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -1133,7 +1168,8 @@ pub fn answer_log_and_seal(
                     }
                 }
             };
-            if let Some(key_id) = principal.filter(|_| needs_requester(&req, responder)) {
+            let disclosed = asker.pack || needs_requester(&req, responder);
+            if let Some(key_id) = principal.filter(|_| disclosed) {
                 let disclosure = Disclosure {
                     request_digest: digest.clone(),
                     derivation: req.derivation.as_ref().map(|d| match d {

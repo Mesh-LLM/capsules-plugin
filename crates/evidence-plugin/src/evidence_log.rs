@@ -63,7 +63,7 @@ use cll::mmr::{
 use evidence_request::registry::{SubjectForm, DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use evidence_request::request::Derivation;
 use evidence_request::resolve::{Anchor, Responder};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use evidencebook::served_summary::{latency, LeafFacts, Outcome, ServedFacts};
@@ -942,6 +942,40 @@ impl evidencebook::store::RecordSource for LogView<'_> {
     }
     fn citing(&self, half_digest: &str) -> Vec<u64> {
         self.index.leaving(self.index.citing(half_digest))
+    }
+    /// What a Terms Pack may read of a record (#326): any path it declares in
+    /// the signed record, which is the header's `statement`, and no other. A
+    /// deal's record carries its own record header; any other capsule states
+    /// two of the header's members itself.
+    fn header_of(&self, record: &evidencebook::store::Record) -> Option<Map<String, Value>> {
+        // A row's values come from the very record its proof is for: a line
+        // that no longer hashes to its id has none. Decoded as the producer
+        // decodes, so a value is shown as it was sealed.
+        if record_digest(&record.body)? != record.digest {
+            return None;
+        }
+        let mut capsule = crate::producer::jcs::decode_record(&record.body).ok()?;
+        // The producer's envelope is no part of the id, so no proof covers it.
+        let signed = capsule.as_object_mut()?;
+        signed.remove("signature");
+        signed.remove("key_id");
+        let mut header = match capsule.get("evidence_record_header") {
+            Some(Value::Object(header)) => header.clone(),
+            _ => {
+                let mut header = Map::new();
+                if let Some(kind) =
+                    capsule.pointer("/model_attestation/compute_attestation/epistemic_type")
+                {
+                    header.insert("epistemic_type".into(), kind.clone());
+                }
+                if let Some(at) = capsule.get("timestamp") {
+                    header.insert("event_time_claim".into(), at.clone());
+                }
+                header
+            }
+        };
+        header.entry("statement").or_insert(capsule);
+        Some(header)
     }
     /// The `capsule_id` the line states, as [`LogView::record_at`] checks a
     /// line against the one indexed; `None` for octets that are no JSON

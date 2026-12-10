@@ -131,6 +131,14 @@ pub struct Build<'a> {
     pub records: &'a [u64],
     pub signing_key: &'a ed25519_dalek::SigningKey,
     pub issued_at: &'a str,
+    /// The request names a Terms Pack this node serves (#326).
+    pub pack: Option<PackAnswer<'a>>,
+}
+
+/// The registry a pack is served from, and the identity it is granted to.
+pub struct PackAnswer<'a> {
+    pub registry: &'a evidencebook::derivation::Derivations,
+    pub requester: &'a str,
 }
 
 /// Build and sign the answer: the profile's flat reply, carried in a JSON
@@ -258,8 +266,8 @@ fn signed_envelope(
         Options {
             prove_beyond_profile: true,
             derive: Some(&derive),
-            derivations: None,
-            requester: None,
+            derivations: b.pack.as_ref().map(|p| p.registry),
+            requester: b.pack.as_ref().map(|p| p.requester),
             // The plugin answers no standard_history derivation; None is the
             // behavior it had before the field existed (DerivationUnsupported).
             standard_card: None,
@@ -269,9 +277,10 @@ fn signed_envelope(
         b.issued_at,
     )
     .map_err(|e| match e {
-        AnswerError::RecordNotFound | AnswerError::NoRecords | AnswerError::RecordDigest => {
-            Reason::NoSuchSubject
-        }
+        AnswerError::RecordNotFound
+        | AnswerError::NoRecords
+        | AnswerError::RecordDigest
+        | AnswerError::RecordHeader => Reason::NoSuchSubject,
         AnswerError::AnchorNotFound | AnswerError::CitingNotAnchored => {
             Reason::CoverageUnsatisfiable
         }
@@ -2968,6 +2977,7 @@ mod tests {
                         records: &[leaf],
                         signing_key: &key(),
                         issued_at: NOW,
+                        pack: None,
                     },
                     &view,
                 )
