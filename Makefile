@@ -7,8 +7,9 @@
 VERSION   := $(shell sed -n 's/^version *= *"\([^"]*\)".*/\1/p' plugin.toml)
 override TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 MESH_LLM  ?= mesh-llm
-BINARY    := crates/evidence-plugin/target/release/capsules
-ARCHIVE   := dist/capsules-$(VERSION)-$(TARGET).tar.gz
+WINDOWS   := $(findstring -windows-,$(TARGET))
+BINARY    := crates/evidence-plugin/target/release/capsules$(if $(WINDOWS),.exe)
+ARCHIVE   := dist/capsules-$(VERSION)-$(TARGET).$(if $(WINDOWS),zip,tar.gz)
 
 .DEFAULT_GOAL := help
 .PHONY: help web-ui plugin package install clean check-tar
@@ -28,7 +29,7 @@ check-tar:
 	@command -v gtar >/dev/null 2>&1 || tar --version 2>/dev/null | grep -q 'GNU tar' || \
 	  { echo "make: GNU tar is required (macOS: brew install gnu-tar)" >&2; exit 1; }
 
-package: check-tar ## Build both and write dist/capsules-<version>-<target>.tar.gz
+package: check-tar ## Build both and write the platform archive under dist/
 	$(MAKE) web-ui plugin
 	scripts/package.sh $(VERSION) $(TARGET) $(BINARY) dist
 

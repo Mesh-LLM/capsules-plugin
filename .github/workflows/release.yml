@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Plugin release: builds the plugin for each target mesh-llm's plugin installer
-# resolves, packages it with its web UI bundle, and uploads one archive per
+# Plugin release: builds the plugin for each MeshLLM host release target,
+# packages it with its web UI bundle, and uploads one archive per
 # target, one SHA256SUMS file and build provenance attestations to the GitHub
 # Release.
 #
@@ -8,7 +8,7 @@
 # the same archive. It follows mesh-llm's plugin package contract
 # (docs/plugins/README.md in Mesh-LLM/mesh-llm):
 #   - asset name:      <plugin-name>-<version>-<target-triple>.tar.gz
-#                      (.zip for x86_64-pc-windows-msvc)
+#                      (.zip for Windows targets)
 #   - archive root:    one directory named exactly <plugin-name>
 #   - inside the root: the executable (.exe on Windows), plugin.toml, plugin-manifest.json
 #     (printed by the executable itself and required to equal the reviewed
@@ -66,6 +66,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.check.outputs.version }}
+      platforms: ${{ steps.platforms.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -105,6 +106,23 @@ jobs:
           fi
           echo "version=${release}" >> "$GITHUB_OUTPUT"
 
+      - name: Select the targets supported by the tagged packager
+        id: platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          matrix='[
+            {"target":"aarch64-apple-darwin","os":"macos-15","exe":""},
+            {"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04","exe":""},
+            {"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04-arm","exe":""},
+            {"target":"x86_64-pc-windows-msvc","os":"windows-2025","exe":".exe"}
+          ]'
+          # A manual rerun can build a tag from before ARM64 ZIP support.
+          if grep -Fq aarch64-pc-windows-msvc scripts/package.sh; then
+            matrix="$(jq '. + [{"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","exe":".exe"}]' <<< "$matrix")"
+          fi
+          printf 'matrix=%s\n' "$(jq -c . <<< "$matrix")" >> "$GITHUB_OUTPUT"
+
   build:
     name: build (${{ matrix.target }})
     needs: tag
@@ -113,19 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-            exe: ""
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-            exe: ""
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
-            exe: ""
-          - target: x86_64-pc-windows-msvc
-            os: windows-2025
-            exe: .exe
+        include: ${{ fromJSON(needs.tag.outputs.platforms) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -243,19 +249,21 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.tag.outputs.version }}
+          PLATFORMS: ${{ needs.tag.outputs.platforms }}
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
-          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+          targets="$(jq -r '.[].target' <<< "$PLATFORMS")"
+          while IFS= read -r target; do
             dir="bins/bin-$target"
             exe=
             case "$target" in *-windows-*) exe=.exe ;; esac
             chmod +x "$dir/$PLUGIN_NAME$exe"   # artifacts do not keep the executable bit
             scripts/package.sh "$VERSION" "$target" "$dir/$PLUGIN_NAME$exe" dist "$dir/plugin-manifest.json"
-          done
+          done <<< "$targets"
           (cd dist && sha256sum ./*.tar.gz ./*.zip | sed 's#  \./#  #' | sort -k2 > SHA256SUMS && cat SHA256SUMS)
-          test "$(wc -l < dist/SHA256SUMS)" -eq 4
+          test "$(wc -l < dist/SHA256SUMS)" -eq "$(jq length <<< "$PLATFORMS")"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

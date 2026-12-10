@@ -62,8 +62,8 @@ only_keepme() { [ "$(listing)" = capsules-package.keepme ] && [ -f "$tmp/capsule
 
 run ok
 [ "$status" = 0 ] || { cat "$work/o"; fail "success: status $status"; }
-# The tar listing and the unzip listing each print the one member, "bin".
-[ "$(grep -cx bin "$work/o")" = 2 ] || { cat "$work/o"; fail "success: archive listings not printed"; }
+# The tar listing and both unzip listings each print the one member, "bin".
+[ "$(grep -cx bin "$work/o")" = 3 ] || { cat "$work/o"; fail "success: archive listings not printed"; }
 only_keepme || fail "success: left $(listing)"
 
 run fail

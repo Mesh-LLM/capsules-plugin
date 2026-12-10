@@ -309,8 +309,8 @@ through.
 ## Install
 
 One path, the same on macOS 11 or newer (Apple Silicon) and on Linux with
-glibc 2.35 or newer (x86_64 or arm64). Windows x86_64 takes the same steps in
-PowerShell with a `.zip`, shown after step 3.
+glibc 2.35 or newer (x86_64 or arm64). Windows x86_64 and ARM64 take the same
+steps in PowerShell with a `.zip`, shown after step 3.
 
 **1. Download the package for your machine and the checksum file** from the
 [releases page](https://github.com/Mesh-LLM/capsules-plugin/releases),
@@ -354,11 +354,15 @@ mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.tar.gz" \
   --name capsules --version "$VERSION"
 ```
 
-On Windows 10 or 11 (x86_64), in PowerShell, with `$VERSION` set to the
-release as above:
+On Windows, set `$VERSION` to a release that lists the ZIP for your
+architecture, then run in PowerShell:
 
 ```powershell
-$TARGET = "x86_64-pc-windows-msvc"
+$TARGET = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+  "X64" { "x86_64-pc-windows-msvc" }
+  "Arm64" { "aarch64-pc-windows-msvc" }
+  default { throw "Unsupported Windows architecture: $_" }
+}
 $BASE = "https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION"
 Invoke-WebRequest "$BASE/capsules-$VERSION-$TARGET.zip" -OutFile "capsules-$VERSION-$TARGET.zip"
 Invoke-WebRequest "$BASE/SHA256SUMS" -OutFile SHA256SUMS
@@ -946,14 +950,16 @@ from a checkout of a release tag (the packaging step needs GNU tar):
 ```bash
 cargo build --locked --release --manifest-path crates/evidence-plugin/Cargo.toml
 (cd web-ui && pnpm install --frozen-lockfile && pnpm build)
-scripts/package.sh "$VERSION" "$TARGET" crates/evidence-plugin/target/release/capsules dist
+case "$TARGET" in *-windows-*) EXE=.exe ;; *) EXE= ;; esac
+scripts/package.sh "$VERSION" "$TARGET" "crates/evidence-plugin/target/release/capsules$EXE" dist
 ```
 
 With `make` installed, one command does the same, from any checkout (it needs
-`pnpm`, `cargo`, `jq` and GNU tar, which is `gtar` on macOS):
+`pnpm`, `cargo`, `jq` and GNU tar, which is `gtar` on macOS).
+On Windows it also needs GNU touch, `zip` and `unzip`:
 
 ```bash
-make package    # builds the page and the plugin, writes dist/capsules-<version>-<target>.tar.gz
+make package    # builds the page and the plugin, writes the platform archive under dist/
 make install    # package, then `mesh-llm plugins install --archive ...`
 make install MESH_LLM=~/Github/mesh-llm/target/debug/mesh-llm   # a locally built mesh-llm
 ```

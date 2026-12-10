@@ -132,8 +132,18 @@ jobs:
   # refuses to start) and the data directory's lock tests on Windows,
   # and the ask book's, whose reply keeping syncs a directory only on unix.
   rust-windows:
-    name: plugin (windows-x86_64, chain store and lock)
-    runs-on: windows-2025
+    name: plugin (${{ matrix.name }}, chain store and lock)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+          - name: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
@@ -146,6 +156,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12 (the action publishes no release tags)
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
 
       - id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -154,11 +165,11 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             crates/evidence-plugin/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-windows-${{ hashFiles('crates/evidence-plugin/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-windows-
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-windows-${{ matrix.target }}-${{ hashFiles('crates/evidence-plugin/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-windows-${{ matrix.target }}-
 
       - name: Chain store, import and lock tests
-        run: 'cargo test --locked --bin capsules -- chain_store:: data_dir:: ask_book::'
+        run: 'cargo test --locked --target ${{ matrix.target }} --bin capsules -- chain_store:: data_dir:: ask_book::'
 
       - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

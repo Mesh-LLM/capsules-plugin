@@ -159,7 +159,7 @@ package_cleanup() {
 # failing command, Ctrl-C, SIGTERM) after whatever failed has printed; INT and
 # TERM exit, so the EXIT trap runs for them too. Mesh-LLM/capsules-plugin#452.
 package_archives() {
-  local version=$1 bin=$2 out
+  local version=$1 bin=$2 out target
   trap package_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -171,12 +171,13 @@ package_archives() {
   SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-unknown-linux-gnu "$bin" "$out/b"
   cmp "$out"/a/*.tar.gz "$out"/b/*.tar.gz
   tar -tzf "$out"/a/*.tar.gz | sort
-  # The Windows .zip path, with this build standing in for the Windows
-  # executable (only the archive format differs).
-  SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-pc-windows-msvc "$bin" "$out/zip-a"
-  SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" x86_64-pc-windows-msvc "$bin" "$out/zip-b"
-  cmp "$out"/zip-a/*.zip "$out"/zip-b/*.zip
-  unzip -Z1 "$out"/zip-a/*.zip
+  # Check both Windows target names with this build standing in for the executable.
+  for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+    SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" "$target" "$bin" "$out/zip-a"
+    SOURCE_DATE_EPOCH=0 scripts/package.sh "$version" "$target" "$bin" "$out/zip-b"
+    cmp "$out/zip-a/capsules-$version-$target.zip" "$out/zip-b/capsules-$version-$target.zip"
+    unzip -Z1 "$out/zip-a/capsules-$version-$target.zip"
+  done
 }
 
 # The release packaging, end to end on a debug build, twice per archive
