@@ -190,6 +190,28 @@ if run; then fail "a run was accepted while another held the lock"; fi
 grep -q "another run holds" "$work/run.log" || fail "the lock's refusal does not say why"
 rmdir "$work/report/.lock"
 
+# A chain that ends in padding records, which carry a capsule_id and no
+# timestamp (as a node's chain does, #471), in a reporting book of its own:
+# the next run must not take a padding record for the last one published.
+mv "$work/report" "$work/report.main"
+pad() { printf '{"capsule_id":"%064d","record_type":"padding"}\n' "$1"; }
+{ head -n 10 "$fixture"; pad 1; pad 2; } >"$work/chain.jsonl"
+run || { cat "$work/run.log"; fail "the first run over a chain ending in padding did not seal"; }
+[ "$(field published_lines)" = 12 ] || fail "the padding lines did not move the watermark"
+[ "$(field last_capsule_id)" = "$(id_at 10)" ] || fail "the last capsule published is not the last one with a timestamp"
+run || { cat "$work/run.log"; fail "a second run over a chain ending in padding was refused"; }
+[ "$(held)" = 10 ] || fail "a second run with nothing new published a record again"
+{ head -n 10 "$fixture"; pad 1; pad 2; sed -n 11p "$fixture"; } >"$work/chain.jsonl"
+run || { cat "$work/run.log"; fail "a record added after padding was not published"; }
+[ "$(held)" = 11 ] || fail "the book does not hold exactly the record added after the padding"
+[ "$(field published_lines)" = 13 ] || fail "the watermark did not move past the added record"
+# The published record at the watermark replaced by another, same length.
+{ head -n 10 "$fixture"; pad 1; pad 2; sed -n 12p "$fixture"; } >"$work/chain.jsonl"
+if run; then fail "a chain whose last published record differs was accepted"; fi
+grep -q "not the one published" "$work/run.log" || fail "the changed chain's refusal does not say why"
+rm -rf "$work/report"
+mv "$work/report.main" "$work/report"
+
 openssl genpkey -algorithm ed25519 -out "$work/data/keys/node-key.pem" 2>/dev/null
 if run; then fail "a node key other than the book's was accepted"; fi
 grep -q "not this node's" "$work/run.log" || fail "the foreign key's refusal does not say why"
