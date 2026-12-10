@@ -3,7 +3,7 @@
 # Build one platform's plugin package, following mesh-llm's plugin package
 # contract (docs/plugins/README.md in Mesh-LLM/mesh-llm):
 #
-#   capsules-<version>-<target>.tar.gz   (.zip for x86_64-pc-windows-msvc)
+#   capsules-<version>-<target>.tar.gz   (.zip for Windows targets)
 #     capsules/
 #       capsules                   the executable (capsules.exe on Windows)
 #       plugin.toml
@@ -36,7 +36,7 @@ fail() { echo "package: $*" >&2; exit 1; }
 
 case "$target" in
   aarch64-apple-darwin|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) exe= ext=tar.gz ;;
-  x86_64-pc-windows-msvc) exe=.exe ext=zip ;;
+  x86_64-pc-windows-msvc|aarch64-pc-windows-msvc) exe=.exe ext=zip ;;
   *) fail "unsupported target $target" ;;
 esac
 core=$(printf '%s' "$version" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\(-[0-9A-Za-z.-][0-9A-Za-z.-]*\)\{0,1\}$/\1/p')

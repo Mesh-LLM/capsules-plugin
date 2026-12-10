@@ -75,6 +75,9 @@ On Linux x86_64, Linux arm64 and macOS arm64:
   `unbounded_depth` must not reach the plugin binary.
 - The web UI: typecheck, unit tests, and the bundle build.
 
+On Windows x86_64 and ARM64, the plugin's chain store, ledger import, locking
+and ask-book tests run against the native target.
+
 Once, on Linux:
 
 - The mutants: each build with one deliberate fault must fail the tests named
@@ -88,8 +91,8 @@ Once, on Linux:
   and no file that never belongs here (Python, demo or red-team material, key
   or token files, node ledgers or data directories, a NOTICE file).
 - The vector checksums in `vectors/SHA256SUMS`.
-- The release packaging, run twice on one build; the two archives must be
-  byte-identical.
+- The release packaging, run twice on one build for the tarball and each
+  Windows ZIP target; the matching archives must be byte-identical.
 - The neutrality check (`.github/workflows/neutrality.yml`): the repository
   carries none of a reserved vocabulary, supplied as a repository secret. On a
   pull request from a fork, a failing run says only that it failed, with no

@@ -35,7 +35,7 @@ it keeps its key and records: see "Upgrading from capsule-emit-mesh" in
 
 Needs a mesh-llm node (0.77 or newer; 0.78 or newer for exchanges confirmed by
 both sides), on macOS arm64, Linux x86_64/arm64 (glibc 2.35 or newer) or
-Windows x86_64. On macOS or Linux, from the directory you want the download in
+Windows x86_64 or ARM64. On macOS or Linux, from the download directory
 (`VERSION` is the release GitHub marks Latest, without the leading `v`, resolved
 here from the redirect of the Latest URL):
 
