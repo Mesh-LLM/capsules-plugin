@@ -141,7 +141,7 @@ Details in [CHANGELOG.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/
 default settings this version refuses its unsigned requests for records and `served_summary/1`.
 
 **Requests are signed only on a host that announces plugin keys** (`plugin_keys.v1`,
-Mesh-LLM/mesh-llm#2299, expected in mesh-llm 0.79.0; no release has it yet). On mesh-llm 0.78.1 or older, requests
+Mesh-LLM/mesh-llm#2299, in mesh-llm 0.79.0 or later). On mesh-llm 0.78.1 or older, requests
 go out unsigned, and two upgraded nodes answer each other no record, and with the default settings
 no `served_summary/1`; see the CHANGELOG for the setting that keeps answering the latter.
 
@@ -608,7 +608,7 @@ peer (`unreadable_policy` in the log and the records) until you fix it and resta
 never admits a peer you meant to refuse.
 
 mesh-llm asks the plugin only on a build with the OpenAI exchange lifecycle
-(Mesh-LLM/mesh-llm#2226; no release carries it yet), and only when your host config grants it,
+(Mesh-LLM/mesh-llm#2226, in mesh-llm 0.79.0 or later), and only when your host config grants it,
 under the plugin's `[[plugin]]` entry:
 
 ```toml
