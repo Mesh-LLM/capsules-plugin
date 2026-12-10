@@ -917,17 +917,22 @@ async fn settlement_legs_on_exchange(
 }
 
 /// The payer's deal ([`deal_flow`]) learns the exchange's own record is
-/// sealed: its id, the serving peer, the request digest and the model. A free
+/// sealed: its id, the serving peer, the request digest and the model (the
+/// event's, else the one `status_model` gives for the peer from the host's
+/// status, which names one only when the peer serves exactly one). A free
 /// exchange has no invoice and gets no deal.
-async fn deal_on_exchange(
+async fn deal_on_exchange<F>(
     capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
     capsule: &serde_json::Value,
-) {
+    status_model: impl FnOnce(String) -> F,
+) where
+    F: std::future::Future<Output = Option<String>>,
+{
     if envelope.dispatch_path != lifecycle_channel::DispatchPath::RemoteMesh {
         return;
     }
-    let (Some(exchange_id), Some(peer), Some(capsule_id), Some(digest), Some(model)) = (
+    let (Some(exchange_id), Some(peer), Some(capsule_id), Some(digest)) = (
         envelope.exchange_id.clone(),
         push_counterparty(envelope).map(str::to_string),
         capsule
@@ -938,11 +943,16 @@ async fn deal_on_exchange(
             .pointer("/effect/request_digest")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
-        envelope
-            .serving_provenance
-            .as_ref()
-            .and_then(|p| p.model_canonical_ref.clone()),
     ) else {
+        return;
+    };
+    let stated = envelope
+        .serving_provenance
+        .as_ref()
+        .and_then(|p| p.model_canonical_ref.clone());
+    let Some(model) =
+        agreement_model(stated, true, async { true }, status_model(peer.clone())).await
+    else {
         return;
     };
     let capsules = capsules.clone();
@@ -2383,7 +2393,10 @@ async fn main() -> anyhow::Result<()> {
                     )
                     .await
                     {
-                        deal_on_exchange(&capsules, &envelope, &capsule_json).await;
+                        deal_on_exchange(&capsules, &envelope, &capsule_json, |peer| async move {
+                            host_status::peer_model_now(&peer).await
+                        })
+                        .await;
                         // Seam A1: push this node's own just-sealed capsule
                         // to the counterparty at completion, when one is
                         // knowable and pushing is configured on. See
@@ -3419,6 +3432,55 @@ mod paid_push_tests {
         assert!(body["inclusion"]["proof"].is_object(), "{body}");
         assert!(body["checkpoint"]["root"].is_string(), "{body}");
         assert!(push_coverage(None, leg, "provider").await.is_none());
+    }
+}
+
+/// The payer's deal when the exchange event names no model.
+#[cfg(test)]
+mod payer_deal_tests {
+    use super::*;
+    use serde_json::json;
+
+    const PEER: &str = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22";
+
+    /// Whether any deal record was sealed.
+    async fn deal_sealed(status_model: Option<&'static str>) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = Arc::new(CapsuleState::open(dir.path(), "deal-test").unwrap());
+        let envelope: OpenAiExchangeEnvelope = serde_json::from_value(json!({
+            "dispatch_path": "remote_mesh",
+            "phase": "terminal",
+            "model": "auto",
+            "status": 200,
+            "exchange_id": "ex-deal",
+            "serving_provenance": {"served_by_node_id": PEER, "model_canonical_ref": null},
+        }))
+        .unwrap();
+        capsules
+            .deals()
+            .on_invoice(&*capsules, "ex-deal", &"a".repeat(64), 1000, 1_790_000_000);
+        let capsule = json!({
+            "capsule_id": "e".repeat(64),
+            "effect": {"request_digest": "d".repeat(64)},
+        });
+        deal_on_exchange(&capsules, &envelope, &capsule, |peer| async move {
+            assert_eq!(peer, PEER);
+            status_model.map(String::from)
+        })
+        .await;
+        evidence_panes::read_capsule_records(capsules.ledger_dir())
+            .iter()
+            .any(|r| r.get("deal_id").is_some())
+    }
+
+    #[tokio::test]
+    async fn the_deal_takes_the_one_model_the_status_names() {
+        assert!(deal_sealed(Some("model-x")).await);
+    }
+
+    #[tokio::test]
+    async fn no_model_from_the_status_leaves_the_deal_unsealed() {
+        assert!(!deal_sealed(None).await);
     }
 }
 
