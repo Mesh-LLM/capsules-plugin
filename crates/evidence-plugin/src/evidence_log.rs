@@ -63,7 +63,7 @@ use cll::mmr::{
 use evidence_request::registry::{SubjectForm, DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use evidence_request::request::Derivation;
 use evidence_request::resolve::{Anchor, Responder};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use evidencebook::served_summary::{latency, LeafFacts, Outcome, ServedFacts};
@@ -942,6 +942,25 @@ impl evidencebook::store::RecordSource for LogView<'_> {
     }
     fn citing(&self, half_digest: &str) -> Vec<u64> {
         self.index.leaving(self.index.citing(half_digest))
+    }
+    /// What a Terms Pack may read of a record (#326). A deal's record carries
+    /// its own record header and that is it. Any other capsule has only what
+    /// it states under the header's own meaning; which more of it a pack may
+    /// read is a disclosure choice that is not made yet.
+    fn header_of(&self, record: &evidencebook::store::Record) -> Option<Map<String, Value>> {
+        let capsule: Value = serde_json::from_slice(&record.body).ok()?;
+        if let Some(Value::Object(header)) = capsule.get("evidence_record_header") {
+            return Some(header.clone());
+        }
+        let mut header = Map::new();
+        if let Some(kind) = capsule.pointer("/model_attestation/compute_attestation/epistemic_type")
+        {
+            header.insert("epistemic_type".into(), kind.clone());
+        }
+        if let Some(at) = capsule.get("timestamp") {
+            header.insert("event_time_claim".into(), at.clone());
+        }
+        Some(header)
     }
     /// The `capsule_id` the line states, as [`LogView::record_at`] checks a
     /// line against the one indexed; `None` for octets that are no JSON

@@ -1,0 +1,411 @@
+use super::*;
+use crate::evidence_answer::{answer, answer_log_and_seal, Disclosure, Outcome};
+use crate::evidence_request_parity::{
+    announced_keys, asker_key, corpus_checkpoints, corpus_ledger, sealed, write_jsonl,
+    NODE_KEY_SEED, RESPONDER_NODE,
+};
+use crate::requester_auth::{self, Keys, ReplayCache};
+use ed25519_dalek::SigningKey;
+use evidence_request::envelope::{parse_reply, Binding, Envelope, Reply};
+use evidencebook::derived::verify_set_inclusion;
+use std::cell::RefCell;
+
+const NOW: &str = "2026-09-29T00:00:00Z";
+/// The members of a row a pack with [`FIELDS`] may be shown.
+const FIELDS: [&str; 2] = ["epistemic_type", "event_time_claim"];
+
+fn key() -> SigningKey {
+    SigningKey::from_bytes(&NODE_KEY_SEED)
+}
+
+/// The corpus with, near its start, a deal report that never leaves the node
+/// and cites `ex-1` as the served record beside it does.
+fn ledger() -> Vec<Value> {
+    let mut ledger = corpus_ledger();
+    ledger.insert(
+        3,
+        sealed(json!({
+            "action_id": "capsulectl-deal-report",
+            "action_type": "fyi",
+            "timestamp": "2026-09-25T00:00:00Z",
+            "model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {"exchange_id": "ex-1"}}},
+        })),
+    );
+    ledger
+}
+
+fn id(ledger: &[Value], i: usize) -> &str {
+    ledger[i]["capsule_id"].as_str().unwrap()
+}
+
+fn node(ledger: &[Value]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write_jsonl(&dir.path().join("capsules.jsonl"), ledger);
+    let cps: Vec<Value> = corpus_checkpoints(ledger, &key())
+        .iter()
+        .map(|cp| cp.line())
+        .collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &cps);
+    dir
+}
+
+fn pack_file(version: u32, extra: Value) -> Value {
+    let mut pack = json!({
+        "document": {"pack": "terms", "version": version},
+        "recipients": ["node-a"],
+        "forms": ["record", "exchange", "correlation", "range", "full_history"],
+        "fields": FIELDS,
+    });
+    for (name, value) in extra.as_object().unwrap() {
+        pack[name] = value.clone();
+    }
+    pack
+}
+
+fn write_pack(dir: &Path, name: &str, text: &str) {
+    let packs = dir.join(PACK_DIR);
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join(name), text).unwrap();
+}
+
+fn digest_of(version: u32) -> String {
+    let mut registry = Derivations::new();
+    registry
+        .register(DerivationDefinition {
+            document: serde_json::to_vec(&json!({"pack": "terms", "version": version})).unwrap(),
+            forms: vec![SubjectKind::Record],
+            fields: vec!["seq".into()],
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+/// A node with the version-1 pack opted in.
+fn node_with_pack() -> (tempfile::TempDir, Vec<Value>) {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({})).to_string(),
+    );
+    (dir, ledger)
+}
+
+fn request(ledger: &[Value], subject: Value, checkpoint: usize, digest: &str) -> Value {
+    let pin = corpus_checkpoints(ledger, &key())[checkpoint].anchor();
+    json!({
+        "profile": "evidence-interop/1",
+        "subject": subject,
+        "coverage": {"expected_pin": pin},
+        "derivation": digest,
+    })
+}
+
+fn signed(node: &str, request: &Value) -> Vec<u8> {
+    let mut request = request.clone();
+    requester_auth::sign(
+        requester_auth::Channel::EvidenceRequest,
+        &mut request,
+        &asker_key(node),
+        chrono::DateTime::parse_from_rfc3339(NOW).unwrap().into(),
+        RESPONDER_NODE,
+    );
+    serde_json::to_vec(&request).unwrap()
+}
+
+fn with_responder<T>(dir: &Path, segments: &str, f: impl FnOnce(&Responder<'_>) -> T) -> T {
+    let (key, announced, replay) = (key(), announced_keys(), ReplayCache::default());
+    f(&Responder {
+        ledger_dir: dir,
+        signing_key: &key,
+        now: NOW,
+        history_segments: segments,
+        share_standard_history: true,
+        share_exchange_corroboration: true,
+        keys: Keys {
+            announced: &announced,
+            configured: None,
+            own_key: None,
+        },
+        replay: &replay,
+        node_id: Some(RESPONDER_NODE),
+        policy_digest: None,
+    })
+}
+
+fn ask(dir: &Path, bytes: &[u8], segments: &str) -> Outcome {
+    with_responder(dir, segments, |r| answer(bytes, r))
+}
+
+fn refused(outcome: &Outcome) -> Option<Reason> {
+    match outcome {
+        Outcome::Refused { reason, .. } => Some(*reason),
+        _ => None,
+    }
+}
+
+fn envelope(outcome: &Outcome) -> Envelope {
+    let Outcome::Answered { wire, .. } = outcome else {
+        panic!("answered: {outcome:?}");
+    };
+    let mut frame = wire.clone();
+    frame
+        .as_object_mut()
+        .unwrap()
+        .remove(evidence_artifact::WITNESS_RECEIPTS);
+    match parse_reply(&serde_json::to_vec(&frame).unwrap(), Binding::Json).unwrap() {
+        Reply::Envelope(e) => *e,
+        Reply::Refusal(_) => panic!("a refusal"),
+    }
+}
+
+/// The rows of an answer, after the requester's check of its proofs.
+fn proven_rows(bytes: &[u8], outcome: &Outcome) -> Vec<Value> {
+    let envelope = envelope(outcome);
+    let request = evidence_request::request::parse_json(bytes).unwrap();
+    let node_key = hex::encode(key().verifying_key().to_bytes());
+    verify_set_inclusion(&envelope, &request, &node_key).expect("the rows are proven");
+    let artifact: Value = serde_json::from_slice(&envelope.artifact).unwrap();
+    assert_eq!(
+        artifact
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        [
+            "anchor",
+            "derivation",
+            "evidence_stream",
+            "records",
+            "subject"
+        ]
+        .into()
+    );
+    artifact["records"].as_array().unwrap().clone()
+}
+
+fn assert_only_declared(rows: &[Value]) {
+    let allowed: BTreeSet<&str> = ["digest", "leaf_index"].into_iter().chain(FIELDS).collect();
+    for row in rows {
+        for name in row.as_object().unwrap().keys() {
+            assert!(allowed.contains(name.as_str()), "{name} in {row}");
+        }
+    }
+}
+
+#[test]
+fn a_granted_requester_is_answered_the_declared_fields_with_proofs() {
+    let (dir, ledger) = node_with_pack();
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "counterparties"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["digest"], json!(id(&ledger, 0)));
+    assert_only_declared(&rows);
+}
+
+#[test]
+fn rows_are_in_ledger_order_each_proven_without_those_that_never_leave() {
+    let (dir, ledger) = node_with_pack();
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"range": [0, 8]}), 1, &digest_of(1)),
+    );
+    // Under `peers` a granted node may have every row; under the default it
+    // may not have another peer's, and the answer is refused whole.
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "peers"));
+    let leaves: Vec<u64> = rows
+        .iter()
+        .map(|r| r["leaf_index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(leaves, [0, 1, 2, 4, 5, 6, 7, 8]);
+    assert_only_declared(&rows);
+    assert_eq!(
+        refused(&ask(dir.path(), &bytes, "counterparties")),
+        Some(Reason::NotAuthorized)
+    );
+    assert_eq!(
+        refused(&ask(dir.path(), &bytes, "off")),
+        Some(Reason::NotAuthorized)
+    );
+}
+
+/// A pin of the later checkpoint carries the proof that it extends the
+/// earlier one.
+#[test]
+fn a_later_checkpoint_comes_with_its_consistency_proof() {
+    let (dir, ledger) = node_with_pack();
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    let outcome = ask(dir.path(), &bytes, "counterparties");
+    proven_rows(&bytes, &outcome);
+    let kinds: Vec<String> = envelope(&outcome)
+        .verification
+        .iter()
+        .map(|v| v.kind.clone())
+        .collect();
+    assert!(
+        kinds.iter().any(|k| k == "cll-consistency-proof"),
+        "{kinds:?}"
+    );
+}
+
+#[test]
+fn a_record_that_never_leaves_reads_as_one_that_does_not_exist() {
+    let (dir, ledger) = node_with_pack();
+    for digest in [id(&ledger, 3).to_string(), "9".repeat(64)] {
+        let bytes = signed(
+            "node-a",
+            &request(&ledger, json!({"record": digest}), 1, &digest_of(1)),
+        );
+        assert_eq!(
+            refused(&ask(dir.path(), &bytes, "peers")),
+            Some(Reason::NoSuchSubject)
+        );
+    }
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"correlation": "ex-1"}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "counterparties"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["leaf_index"], json!(2));
+}
+
+#[test]
+fn only_a_signed_request_of_a_granted_node_is_answered() {
+    let (dir, ledger) = node_with_pack();
+    let request = request(&ledger, json!({"record": id(&ledger, 1)}), 1, &digest_of(1));
+    let unsigned = serde_json::to_vec(&request).unwrap();
+    for bytes in [unsigned, signed("node-b", &request)] {
+        assert_eq!(
+            refused(&ask(dir.path(), &bytes, "peers")),
+            Some(Reason::NotAuthorized)
+        );
+    }
+}
+
+#[test]
+fn a_subject_form_the_pack_does_not_declare_is_no_such_subject() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"forms": ["range"]})).to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    assert_eq!(
+        refused(&ask(dir.path(), &bytes, "counterparties")),
+        Some(Reason::NoSuchSubject)
+    );
+}
+
+/// A digest no file opts in is refused as it was before packs, whatever other
+/// packs there are.
+#[test]
+fn a_pack_not_opted_in_is_derivation_unsupported() {
+    let ledger = ledger();
+    let subject = json!({"record": id(&ledger, 0)});
+    let bytes = signed("node-a", &request(&ledger, subject, 1, &digest_of(2)));
+    let (with_other, _) = node_with_pack();
+    for dir in [node(&ledger), with_other] {
+        assert_eq!(
+            refused(&ask(dir.path(), &bytes, "counterparties")),
+            Some(Reason::DerivationUnsupported)
+        );
+    }
+}
+
+/// Each bad file leaves its own digest unserved and the good pack beside it
+/// served.
+#[test]
+fn a_pack_file_that_is_not_exact_is_not_served() {
+    let good = pack_file(2, json!({}));
+    let two = pack_file(1, json!({})).to_string();
+    let bad = [
+        pack_file(1, json!({"proofs": false})).to_string(),
+        pack_file(1, json!({"proofs": null})).to_string(),
+        pack_file(1, json!({"recipients": []})).to_string(),
+        pack_file(1, json!({"recipients": null})).to_string(),
+        pack_file(1, json!({"extra": 1})).to_string(),
+        pack_file(1, json!({"forms": ["checkpoints"]})).to_string(),
+        pack_file(1, json!({"forms": ["nothing"]})).to_string(),
+        pack_file(1, json!({"fields": ["compute_attestation"]})).to_string(),
+        two.replacen('{', r#"{"proofs":true,"proofs":true,"#, 1),
+        " ".repeat(MAX_PACK_BYTES as usize) + &two,
+    ];
+    for text in bad {
+        let dir = tempfile::tempdir().unwrap();
+        write_pack(dir.path(), "a.json", &text);
+        write_pack(dir.path(), "b.json", &good.to_string());
+        let registry = load(&dir.path().join(PACK_DIR));
+        assert!(registry.get(&digest_of(1)).is_none(), "{text}");
+        assert!(registry.get(&digest_of(2)).is_some(), "{text}");
+    }
+}
+
+#[test]
+fn two_declarations_of_one_document_serve_neither_in_either_order() {
+    let narrow = pack_file(1, json!({"fields": ["epistemic_type"]})).to_string();
+    let wide = pack_file(1, json!({})).to_string();
+    for (a, b) in [(&narrow, &wide), (&wide, &narrow)] {
+        let dir = tempfile::tempdir().unwrap();
+        write_pack(dir.path(), "a.json", a);
+        write_pack(dir.path(), "b.json", b);
+        assert!(load(&dir.path().join(PACK_DIR))
+            .get(&digest_of(1))
+            .is_none());
+    }
+}
+
+/// A file whose document is one of this node's own definitions never takes it
+/// over.
+#[test]
+fn a_pack_cannot_take_over_a_definition_this_node_answers() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    let document: Value = serde_json::from_str(crate::verdict_held::DEFINITION_DOCUMENT).unwrap();
+    write_pack(
+        dir.path(),
+        "own.json",
+        &pack_file(1, json!({"document": document})).to_string(),
+    );
+    let derivation = Derivation::Digest(crate::verdict_held::DEFINITION_DIGEST.to_string());
+    assert!(registry_for(dir.path(), Some(&derivation)).is_none());
+}
+
+#[test]
+fn an_answer_is_sealed_as_a_disclosure_and_refused_when_it_is_not() {
+    let (dir, ledger) = node_with_pack();
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    let sealed = RefCell::new(Vec::<Disclosure>::new());
+    let seal = |d: &Disclosure| {
+        sealed.borrow_mut().push(d.clone());
+        Ok(())
+    };
+    let outcome = with_responder(dir.path(), "counterparties", |r| {
+        answer_log_and_seal(&bytes, false, r, None, Some(&seal))
+    });
+    assert!(matches!(outcome, Outcome::Answered { .. }), "{outcome:?}");
+    assert_eq!(sealed.borrow().len(), 1);
+    assert_eq!(sealed.borrow()[0].derivation, Some(digest_of(1)));
+
+    let broken = |_: &Disclosure| Err("no".to_string());
+    let outcome = with_responder(dir.path(), "counterparties", |r| {
+        answer_log_and_seal(&bytes, false, r, None, Some(&broken))
+    });
+    assert_eq!(refused(&outcome), Some(Reason::CapacityExceeded));
+}

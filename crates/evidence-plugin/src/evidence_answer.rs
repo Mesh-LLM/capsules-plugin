@@ -151,6 +151,8 @@ use crate::evidence_artifact::{self, Build, CheckError, ReceiptStatus};
 use crate::evidence_log::{self, LedgerIndex, LogView};
 use crate::requester_auth::{self, Form, Principal};
 
+mod terms_pack;
+
 /// The largest request answered. A -00 request is a few hundred bytes; this
 /// turns a large one away before it is parsed.
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -270,6 +272,9 @@ pub struct Asker {
     /// `unchecked` when it could not, because the unbound pool was full
     /// (ruling u290 §2).
     pub replay: Option<&'static str>,
+    /// The request named a Terms Pack this node serves, so its answer
+    /// discloses to this asker and is sealed.
+    pub pack: bool,
 }
 
 /// Answer `request_bytes`, exactly as received, without logging it.
@@ -365,6 +370,10 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     {
         return refuse(Reason::NotAuthorized, kind);
     }
+    // A Terms Pack the operator opted in is answered to its grant only, so it
+    // needs a requester whatever the sharing switches say.
+    let packs = terms_pack::registry_for(responder.ledger_dir, req.derivation.as_ref());
+    asker.pack = packs.is_some();
     // 5. Who asks: the requester's signature, before anything is looked up.
     let principal = match requester(&map, form, &req, now, responder, asker, v1.get()) {
         Ok(principal) => principal,
@@ -376,6 +385,16 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     let key_id = hex::encode(responder.signing_key.verifying_key().to_bytes());
     let built = evidence_log::with_index(responder.ledger_dir, &key_id, |index| {
         let view = index.view()?;
+        if let Some(registry) = &packs {
+            return Ok::<_, std::io::Error>(terms_pack::answer(
+                &req,
+                request_bytes,
+                registry,
+                principal.as_ref(),
+                responder,
+                &view,
+            ));
+        }
         Ok::<_, std::io::Error>(answer_from(
             &req,
             request_bytes,
@@ -486,8 +505,9 @@ fn requester(
     asker: &mut Asker,
     v1: bool,
 ) -> Result<Option<Principal>, Reason> {
-    let needed = needs_requester(req, responder);
-    let refused = if carries_records(req) {
+    // A pack discloses its rows' fields, so it is refused as a record is.
+    let needed = asker.pack || needs_requester(req, responder);
+    let refused = if asker.pack || carries_records(req) {
         Reason::NotAuthorized
     } else {
         Reason::PolicyDeclined
@@ -784,6 +804,7 @@ fn answer_from(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -836,6 +857,7 @@ fn corroboration_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -871,6 +893,7 @@ fn verdict_held_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -944,6 +967,7 @@ fn bundle_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            pack: None,
         },
         view,
     )
@@ -1133,7 +1157,8 @@ pub fn answer_log_and_seal(
                     }
                 }
             };
-            if let Some(key_id) = principal.filter(|_| needs_requester(&req, responder)) {
+            let disclosed = asker.pack || needs_requester(&req, responder);
+            if let Some(key_id) = principal.filter(|_| disclosed) {
                 let disclosure = Disclosure {
                     request_digest: digest.clone(),
                     derivation: req.derivation.as_ref().map(|d| match d {
@@ -1152,7 +1177,7 @@ pub fn answer_log_and_seal(
                     tracing::warn!(%why, "a disclosure record was not sealed; the answer is refused");
                     outcome = refused(Reason::CapacityExceeded, subject_kind);
                 }
-            } else if principal.is_none() && carries_records(&req) {
+            } else if principal.is_none() && (asker.pack || carries_records(&req)) {
                 outcome = refused(Reason::NotAuthorized, subject_kind);
             }
         }
