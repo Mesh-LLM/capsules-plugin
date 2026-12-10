@@ -943,23 +943,28 @@ impl evidencebook::store::RecordSource for LogView<'_> {
     fn citing(&self, half_digest: &str) -> Vec<u64> {
         self.index.leaving(self.index.citing(half_digest))
     }
-    /// What a Terms Pack may read of a record (#326). A deal's record carries
-    /// its own record header and that is it. Any other capsule has only what
-    /// it states under the header's own meaning; which more of it a pack may
-    /// read is a disclosure choice that is not made yet.
+    /// What a Terms Pack may read of a record (#326): any path it declares in
+    /// the signed record, which is the header's `statement`, and no other. A
+    /// deal's record carries its own record header; any other capsule states
+    /// two of the header's members itself.
     fn header_of(&self, record: &evidencebook::store::Record) -> Option<Map<String, Value>> {
         let capsule: Value = serde_json::from_slice(&record.body).ok()?;
-        if let Some(Value::Object(header)) = capsule.get("evidence_record_header") {
-            return Some(header.clone());
-        }
-        let mut header = Map::new();
-        if let Some(kind) = capsule.pointer("/model_attestation/compute_attestation/epistemic_type")
-        {
-            header.insert("epistemic_type".into(), kind.clone());
-        }
-        if let Some(at) = capsule.get("timestamp") {
-            header.insert("event_time_claim".into(), at.clone());
-        }
+        let mut header = match capsule.get("evidence_record_header") {
+            Some(Value::Object(header)) => header.clone(),
+            _ => {
+                let mut header = Map::new();
+                if let Some(kind) =
+                    capsule.pointer("/model_attestation/compute_attestation/epistemic_type")
+                {
+                    header.insert("epistemic_type".into(), kind.clone());
+                }
+                if let Some(at) = capsule.get("timestamp") {
+                    header.insert("event_time_claim".into(), at.clone());
+                }
+                header
+            }
+        };
+        header.entry("statement").or_insert(capsule);
         Some(header)
     }
     /// The `capsule_id` the line states, as [`LogView::record_at`] checks a

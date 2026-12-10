@@ -29,6 +29,15 @@ the subjects the pack is served over (`record`, `exchange`, `correlation`,
 `range`, `full_history`). `fields` are what each answer shows of a record,
 header members or dotted paths into one.
 
+Read `fields` before you add the file: it is everything a requester the pack
+names is shown of each record. `statement` is your node's signed record, so
+`statement.timestamp` shows that one member of it and `statement` alone shows
+the whole record. A path name is letters, digits and `_`, so a member with a
+hyphen, such as `x-mesh-poc-v1`, cannot be named: a pack reads it only by
+declaring the member above it
+(`statement.model_attestation.compute_attestation`), which shows everything
+under that.
+
 This node is stricter than the format allows in two ways: `recipients` must
 name at least one node, and `proofs` may not be `false`. A file that does not
 read exactly, or two files that declare one `document` differently, leave that
@@ -44,8 +53,9 @@ the checkpoint extends an earlier one, a consistency proof. The proofs show the
 rows are in this node's log at that checkpoint. They do not show that no row was
 left out, and the field values are the node's own word.
 
-A record header today is a deal step's own record header or, for any other
-record, `epistemic_type` and `event_time_claim`.
+A record's header members are a deal step's own record header or, for any other
+record, `epistemic_type` and `event_time_claim`. `statement` is the signed
+record itself, unless a deal step's header has a `statement` of its own.
 
 ## Who gets it
 

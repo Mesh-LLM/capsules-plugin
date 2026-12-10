@@ -230,6 +230,107 @@ fn a_granted_requester_is_answered_the_declared_fields_with_proofs() {
     );
 }
 
+/// `statement` is the signed record: a pack reads the paths it declares in it,
+/// and a member beside a declared path is not shown.
+#[test]
+fn a_pack_reads_the_paths_it_declares_in_the_record_and_no_other() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    let fields = [
+        "statement.timestamp",
+        "statement.model_attestation.compute_attestation.epistemic_type",
+        "statement.model_attestation.compute_attestation.absent",
+    ];
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"fields": fields})).to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "peers"));
+    assert_eq!(
+        rows,
+        [json!({
+            "digest": id(&ledger, 0),
+            "leaf_index": 0,
+            "statement": {
+                "timestamp": "2026-09-24T10:00:00Z",
+                "model_attestation": {"compute_attestation": {"epistemic_type": "producer_claim"}},
+            },
+        })]
+    );
+}
+
+/// A pack may declare the whole record, and gets it as the log holds it.
+#[test]
+fn a_pack_declaring_statement_reads_the_whole_record() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"fields": ["statement"]})).to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"correlation": "ex-1"}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "counterparties"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["statement"], ledger[2]);
+}
+
+/// A hyphen is outside the field-path grammar, so `x-mesh-poc-v1` is read only
+/// through a path above it: a pack that names it is not served.
+#[test]
+fn a_pack_naming_a_hyphenated_member_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let fields = ["statement.model_attestation.compute_attestation.x-mesh-poc-v1"];
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"fields": fields})).to_string(),
+    );
+    assert!(load(&dir.path().join(PACK_DIR))
+        .get(&digest_of(1))
+        .is_none());
+}
+
+/// A deal step's header members are its own record header's, and a `statement`
+/// that header has stays.
+#[test]
+fn a_deal_step_keeps_a_statement_of_its_own() {
+    let mut ledger = ledger();
+    ledger[4] = sealed(json!({
+        "action_type": "fyi",
+        "timestamp": "2026-09-25T00:00:00Z",
+        "evidence_record_header": {"seq": 7, "statement": {"item": "widget"}},
+    }));
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(
+            1,
+            json!({"fields": ["seq", "statement.item", "statement.action_type"]}),
+        )
+        .to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 4)}), 1, &digest_of(1)),
+    );
+    assert_eq!(
+        proven_rows(&bytes, &ask(dir.path(), &bytes, "peers")),
+        [
+            json!({"digest": id(&ledger, 4), "leaf_index": 4, "seq": 7, "statement": {"item": "widget"}})
+        ]
+    );
+}
+
 /// A deal step's row comes from its own record header, not from the capsule.
 #[test]
 fn a_deal_step_is_read_by_its_own_record_header() {
