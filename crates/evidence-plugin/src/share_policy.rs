@@ -151,11 +151,13 @@ pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 /// The setup notice for a node that has not set `share_standard_history`:
 /// the same words in the startup log and on the Evidence page.
 pub const STANDARD_HISTORY_NOTICE: &str = "Standard History is shared by default: any node that \
-    asks is answered with this node's Service History (exchanges served per model and week, counts \
-    under 5 withheld), the referee verdicts counted about this node and verdict_held/1, not only a \
-    node it has exchanged with. No record body is sent. To answer only counterparties, set \
-    share_standard_history to \"off\" (or CAPSULES_SHARE_STANDARD_HISTORY=off) and restart \
-    mesh-llm. Checkpoints and the history card go to anyone either way.";
+    asks, not only one this node has exchanged with, can get this node's Service History \
+    (exchanges served per model and week), the referee verdicts counted about this node (counts \
+    under 5 are withheld in both), and whether it holds a given referee verdict. A node upgraded \
+    with its old key serves no Service History or verdict counts. These answers carry no record \
+    body. To answer only nodes this node has exchanged with, set share_standard_history to \
+    \"off\" (or CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Checkpoints and the \
+    history card go to anyone either way.";
 
 /// [`STANDARD_HISTORY_NOTICE`] while the switch is unset.
 pub(crate) fn standard_history_notice_for(raw: Option<&str>) -> Option<&'static str> {
