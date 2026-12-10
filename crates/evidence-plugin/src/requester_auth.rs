@@ -177,34 +177,39 @@ fn tagged(tag: &str, body: &Value) -> Option<Vec<u8>> {
     Some(input)
 }
 
-/// `value` with every non-integer number written as `"f<its literal text>"`
-/// and every string value as `"s<text>"`: what JCS can encode, keeping each
-/// value's type and each number's precision.
-fn typed(value: &Value) -> Value {
+/// `value` with every non-integer number written as `"f<its text>"` and
+/// every string value as `"s<text>"`: what JCS can encode, keeping each
+/// value's type and each number's precision. The text is `serde_json`'s
+/// reading of it, which writes an exponent as `e+N` or `e-N` (`2E0` is
+/// `2e+0`). Sets `float` when `value` holds such a number.
+fn typed(value: &Value, float: &mut bool) -> Value {
     match value {
-        Value::Number(n) if n.is_f64() => Value::String(format!("f{n}")),
-        Value::String(s) => Value::String(format!("s{s}")),
-        Value::Array(items) => Value::Array(items.iter().map(typed).collect()),
-        Value::Object(map) => {
-            Value::Object(map.iter().map(|(k, v)| (k.clone(), typed(v))).collect())
+        Value::Number(n) if n.is_f64() => {
+            *float = true;
+            Value::String(format!("f{n}"))
         }
+        Value::String(s) => Value::String(format!("s{s}")),
+        Value::Array(items) => Value::Array(items.iter().map(|v| typed(v, float)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), typed(v, float)))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
 
 /// The signing input of the floats form, for `map` without [`FLOATS_MEMBER`]:
-/// only a referee's `adjudicate` request that [`signing_input`] cannot encode
-/// has one.
+/// only a referee's `adjudicate` request with a non-integer number has one.
 pub fn float_signing_input(channel: Channel, map: &Map<String, Value>) -> Option<Vec<u8>> {
-    if channel != Channel::RefereeAdjudicate {
+    if channel != Channel::RefereeAdjudicate || map.contains_key(MEMBER) {
         return None;
     }
     let mut covered = map.clone();
     covered.remove(FLOATS_MEMBER);
-    if covered.contains_key(MEMBER) || signing_input(channel, &covered).is_some() {
-        return None;
-    }
-    tagged(FLOATS_TAG, &typed(&Value::Object(covered)))
+    let mut float = false;
+    let body = typed(&Value::Object(covered), &mut float);
+    float.then(|| tagged(FLOATS_TAG, &body)).flatten()
 }
 
 /// The member `map`, received on `channel`, is signed in.
@@ -1720,6 +1725,19 @@ mod tests {
                 .unwrap(),
             "referee-adjudicate/1/requester-auth-floats\0\
              {\"a\":{\"k\":\"sv\",\"~/\":\"f-0.0\"},\"z\":[\"f1.5\",-2,\"s1.5\",\"f9.07e-06\",null,true]}"
+        );
+    }
+
+    /// The number text signed is `serde_json`'s reading of the bytes sent.
+    #[test]
+    fn an_exponent_is_signed_in_one_spelling() {
+        let Ok(Value::Object(map)) = crate::strict_json::parse(br#"{"t": 2E0, "u": 1.0}"#) else {
+            panic!("parses");
+        };
+        assert_eq!(
+            String::from_utf8(float_signing_input(Channel::RefereeAdjudicate, &map).unwrap())
+                .unwrap(),
+            "referee-adjudicate/1/requester-auth-floats\0{\"t\":\"f2e+0\",\"u\":\"f1.0\"}"
         );
     }
 
