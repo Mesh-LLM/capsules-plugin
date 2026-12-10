@@ -979,6 +979,14 @@ pub struct MeshEvidenceRequestArgs {
     /// verifies it itself.
     #[serde(default = "verify_by_default")]
     pub verify: bool,
+    /// Also return `sent`: the exact request octets this node wrote to the
+    /// peer, as standard padded base64. SHA-256 of the decoded bytes is the
+    /// reply's `request_digest`, so a saved (`sent`, `answer`) pair can be
+    /// checked offline for request binding. They carry what this node added
+    /// to `request`, its signature and nonce included, so they come back only
+    /// on request. Not with `"verify": false`.
+    #[serde(default)]
+    pub include_sent: bool,
 }
 
 /// `verify` is on unless a caller names the opt-out.
@@ -1001,6 +1009,13 @@ pub async fn handle_mesh_evidence_request(
     let ledger_dir = capsules.ledger_dir().to_path_buf();
     if args.peer_id.trim().is_empty() {
         return Err(PluginError::invalid_params("peer_id must not be empty"));
+    }
+    // Refused before anything is recorded or sent: the unverified reply is
+    // the peer's JSON alone, with nowhere to carry `sent`.
+    if args.include_sent && !args.verify {
+        return Err(PluginError::invalid_params(
+            "include_sent needs verification: with \"verify\": false the reply is the peer's JSON alone",
+        ));
     }
     // An adjudicate request names the referee this node CHOSE for a pair:
     // recorded before it is sent, so a verdict about that pair is only ever
@@ -1055,12 +1070,19 @@ pub async fn handle_mesh_evidence_request(
         &verification,
     )
     .await;
-    Ok(serde_json::json!({
+    let mut reply = serde_json::json!({
         "answer": answer,
         "request_digest": evidence_request::digest::request_digest(&request_bytes),
         "verification": verification,
         "held": held,
-    }))
+    });
+    if args.include_sent {
+        use base64::Engine as _;
+        reply["sent"] = serde_json::Value::String(
+            base64::engine::general_purpose::STANDARD.encode(&request_bytes),
+        );
+    }
+    Ok(reply)
 }
 
 /// The record this node asked for, held on this node

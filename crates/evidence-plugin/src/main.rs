@@ -1710,7 +1710,8 @@ fn with_evidence_operations(
                 "Ask a mesh peer's capsules plugin for evidence (a \
                  draft-mih-agent-evidence-request-00 request map) over the plugin mesh stream. \
                  Returns the peer's own artifact or signed refusal unchanged, beside its \
-                 verification against the peer's announced key (verify: false returns it alone).",
+                 verification against the peer's announced key (verify: false returns it alone). \
+                 include_sent: true adds the exact request octets sent, as base64.",
             )
             .input::<MeshEvidenceRequestArgs>()
             .handle({
@@ -2731,6 +2732,7 @@ where
     let announced = peer_keys::own::announce(announces, public_key, send).await;
     if announced == peer_keys::own::Announced::Sent {
         asker.set_announced(signing_key);
+        tracing::info!("requests this node sends are now signed");
     }
     announced
 }

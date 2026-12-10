@@ -183,6 +183,11 @@ pub fn sign(
         json!(deadline.format("%Y-%m-%dT%H:%M:%SZ").to_string())
     });
     let Some(input) = signing_input(channel, &map) else {
+        // `error!`: with `RUST_LOG` unset nothing below it is written.
+        tracing::error!(
+            channel = channel.tag(),
+            "no signature could be made: the request has no canonical JSON form (for example a non-integer number), so it carries no requester_auth"
+        );
         return;
     };
     let sig = key.sign(&input);
