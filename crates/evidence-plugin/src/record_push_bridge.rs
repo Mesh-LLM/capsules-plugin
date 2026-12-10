@@ -1100,7 +1100,11 @@ pub fn queue_push(peer_id: &str, push: impl std::future::Future<Output = ()> + S
     tokio::spawn(async move {
         let mut push = push;
         loop {
-            push.await;
+            // Its own task, so a push that panics does not leave the peer's
+            // queue with no worker.
+            if let Err(error) = tokio::spawn(push).await {
+                tracing::warn!(%error, %peer_id, "a record push did not complete");
+            }
             let mut waiting = queues();
             match waiting
                 .get_mut(&peer_id)
@@ -2113,5 +2117,16 @@ mod queue_push_tests {
         release.send(()).unwrap();
         assert_eq!(next().await, Some("first"));
         assert_eq!(next().await, Some("second"));
+    }
+
+    #[tokio::test]
+    async fn a_push_that_panics_does_not_strand_its_peers_queue() {
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        queue_push("queue-panic", async { panic!("a push that unwinds") });
+        queue_push("queue-panic", async move {
+            let _ = sent.send("next");
+        });
+        let next = tokio::time::timeout(Duration::from_secs(10), seen.recv()).await;
+        assert_eq!(next.unwrap(), Some("next"));
     }
 }

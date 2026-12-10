@@ -742,27 +742,34 @@ impl Legs {
     /// A push that failed: `true` when a payment event arrived since `since`,
     /// so its retry is due now; otherwise the leg is held for the next one.
     pub fn requeue_unless_missed(&self, push: &Push, since: u64) -> bool {
-        if self.retries() != since {
-            return true;
+        {
+            // One lock: an event between the check and the insert would find
+            // nothing to retry.
+            let mut inner = self.inner();
+            if inner.retries != since {
+                return true;
+            }
+            Self::hold(&mut inner, push);
         }
-        self.requeue(push);
+        self.persist();
         false
     }
 
     /// A push that failed or was skipped: queue its terms leg again.
     pub fn requeue(&self, push: &Push) {
-        {
-            let mut inner = self.inner();
-            let mut waiting = inner.unpushed.remove(&push.exchange_id).unwrap_or_default();
-            if !waiting.contains(&push.hash) {
-                waiting.push(push.hash.clone());
-            }
-            inner.unpushed.insert(push.exchange_id.clone(), waiting);
-            inner
-                .peer
-                .insert(push.exchange_id.clone(), push.peer.clone());
-        }
+        Self::hold(&mut self.inner(), push);
         self.persist();
+    }
+
+    fn hold(inner: &mut Inner, push: &Push) {
+        let mut waiting = inner.unpushed.remove(&push.exchange_id).unwrap_or_default();
+        if !waiting.contains(&push.hash) {
+            waiting.push(push.hash.clone());
+        }
+        inner.unpushed.insert(push.exchange_id.clone(), waiting);
+        inner
+            .peer
+            .insert(push.exchange_id.clone(), push.peer.clone());
     }
 
     /// Payer: the host accounted the exchange's bill (`final_accounted`), so

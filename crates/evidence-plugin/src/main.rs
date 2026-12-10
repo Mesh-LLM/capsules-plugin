@@ -1017,72 +1017,88 @@ async fn push_settlement_legs(
     }
     let self_id = self_id.unwrap_or_default();
     for push in pushes {
-        let (mut context, capsules) = (context.owned(), capsules.clone());
-        let (checkpoints, self_id) = (checkpoints.cloned(), self_id.clone());
-        record_push_bridge::queue_push(&push.peer.clone(), async move {
-            push_terms_leg(
-                &mut context,
-                &capsules,
-                push,
-                checkpoints.as_ref(),
-                &self_id,
-            )
-            .await;
-        });
+        queue_terms_leg(
+            context,
+            capsules.clone(),
+            push,
+            checkpoints.cloned(),
+            self_id.clone(),
+        );
     }
 }
 
+/// Queue one terms leg to its serving peer. A retry that is already due goes
+/// to the back of the queue, behind what else waits for that peer.
+fn queue_terms_leg(
+    context: &mut mesh_llm_plugin::PluginContext<'_>,
+    capsules: Arc<CapsuleState>,
+    push: settlement_legs::Push,
+    checkpoints: Option<checkpoint_cadence::CheckpointHandle>,
+    self_id: String,
+) {
+    let mut context = context.owned();
+    record_push_bridge::queue_push(&push.peer.clone(), async move {
+        let due = push_terms_leg(
+            &mut context,
+            &capsules,
+            &push,
+            checkpoints.as_ref(),
+            &self_id,
+        )
+        .await;
+        if due {
+            queue_terms_leg(&mut context, capsules, push, checkpoints, self_id);
+        }
+    });
+}
+
 /// One terms leg to its serving peer; held for retry when it does not go.
+/// `true` when it failed and a payment event it missed makes the retry due.
 async fn push_terms_leg(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
     capsules: &CapsuleState,
-    push: settlement_legs::Push,
+    push: &settlement_legs::Push,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_id: &str,
-) {
-    loop {
-        let since = capsules.settlement_legs().retries();
-        // A leg sealed under a looser policy version is not pushed after a
-        // tightening; it stays held for the catch-up, which decides again.
-        let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
-        // Decided after the coverage wait, just before the bytes go out, so a
-        // switch changed meanwhile holds this leg back; it stays held for the
-        // catch-up, which decides again.
-        if !push_allowed(capsules, &push.capsule) {
-            capsules.settlement_legs().requeue(&push);
-            return;
+) -> bool {
+    let since = capsules.settlement_legs().retries();
+    // A leg sealed under a looser policy version is not pushed after a
+    // tightening; it stays held for the catch-up, which decides again.
+    let coverage = push_coverage(checkpoints, &push.capsule, &push.peer).await;
+    // Decided after the coverage wait, just before the bytes go out, so a
+    // switch changed meanwhile holds this leg back; it stays held for the
+    // catch-up, which decides again.
+    if !push_allowed(capsules, &push.capsule) {
+        capsules.settlement_legs().requeue(push);
+        return false;
+    }
+    match record_push_bridge::push_capsule_to_peer(
+        context,
+        &push.peer,
+        self_id,
+        &push.capsule,
+        coverage.as_ref(),
+        &[],
+        record_push_bridge::own_binding(capsules).as_ref(),
+        &|| push_allowed(capsules, &push.capsule),
+    )
+    .await
+    {
+        Ok(reply) => {
+            tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
+            // Only `covered` is final here: a leg pushed bare (the cadence
+            // off, or no checkpoint) is still the catch-up's.
+            if leg_catch_up::names_inclusion(&push.capsule, &reply) {
+                let covered = leg_catch_up::Outcome::Covered;
+                record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
+            }
+            false
         }
-        match record_push_bridge::push_capsule_to_peer(
-            context,
-            &push.peer,
-            self_id,
-            &push.capsule,
-            coverage.as_ref(),
-            &[],
-            record_push_bridge::own_binding(capsules).as_ref(),
-            &|| push_allowed(capsules, &push.capsule),
-        )
-        .await
-        {
-            Ok(reply) => {
-                tracing::debug!(peer = %push.peer, "pushed settlement terms leg");
-                // Only `covered` is final here: a leg pushed bare (the cadence
-                // off, or no checkpoint) is still the catch-up's.
-                if leg_catch_up::names_inclusion(&push.capsule, &reply) {
-                    let covered = leg_catch_up::Outcome::Covered;
-                    record_leg_outcome(capsules, &push.capsule, &push.peer, covered).await;
-                }
-                return;
-            }
-            Err(error) => {
-                tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
-                if !capsules
-                    .settlement_legs()
-                    .requeue_unless_missed(&push, since)
-                {
-                    return;
-                }
-            }
+        Err(error) => {
+            tracing::warn!(%error, peer = %push.peer, "settlement terms leg push failed; held for retry");
+            capsules
+                .settlement_legs()
+                .requeue_unless_missed(push, since)
         }
     }
 }

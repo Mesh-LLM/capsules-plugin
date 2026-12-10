@@ -490,15 +490,16 @@ async fn a_push_never_acknowledged_does_not_stall_the_next_exchange() {
 /// to that peer starts.
 #[tokio::test]
 async fn a_stream_that_never_opens_is_given_up() {
-    let mut host = Host::spawn(&[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "2000")]).await;
+    // Well under the 8 s default, so the assertion below tells them apart.
+    let mut host = Host::spawn(&[("CAPSULES_MESH_REQUEST_TIMEOUT_MS", "500")]).await;
     host.completed_exchange().await;
     host.streams(SERVING_PEER, 1).await;
     let started = std::time::Instant::now();
     host.completed_exchange().await;
     host.streams(SERVING_PEER, 2).await;
     assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "the 2 s limit did not end the first push: {:?}",
+        started.elapsed() < Duration::from_secs(6),
+        "the 500 ms limit did not end the first push: {:?}",
         started.elapsed()
     );
     host.stop().await;
@@ -520,6 +521,7 @@ fn lifecycle(exchange_id: &str, members: serde_json::Value) -> Vec<u8> {
             "settlement": null,
             "segment": 0,
             "amount_msat": 1000,
+            "role": "payer",
             "tokens": null,
         }))
         .unwrap();
@@ -618,6 +620,13 @@ async fn a_leg_retries_for_an_event_that_arrived_while_it_was_in_flight() {
     host.records(&barrier).await;
     drop(socket);
     let _ = std::fs::remove_file(&peer);
+    // The retry takes its turn behind the push already waiting for this peer.
+    let half = host.take_push().await;
+    assert_ne!(
+        record_of(&half),
+        record_of(&leg),
+        "the retry jumped the queue"
+    );
     assert_eq!(record_of(&host.take_push().await), record_of(&leg));
     host.stop().await;
 }
@@ -667,6 +676,8 @@ async fn a_pay_lightning_settlement_with_its_preimage_is_final_by_it() {
         .unwrap();
     assert_eq!(finality["method"], "preimage_verified", "{report:#}");
     assert_eq!(finality["status"], "PASS");
+    let book = &report["exchanges"][0]["books"][0];
+    assert_eq!(book["settled"]["status"], "PASS", "{report:#}");
     host.stop().await;
 }
 
