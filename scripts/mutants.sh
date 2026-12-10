@@ -2,6 +2,7 @@
 # Every plugin mutant in gates/mutants.json must fail its tests, and print
 # what the table says it must: an exact line, or a named test reported FAILED.
 # Each mutant is built first, so a compile error never passes as "caught".
+# A named test is looked up in libtest's summary (scripts/failed-tests.sh).
 # cargo gets no stdin: the loop reads the rows from it.
 #
 #   scripts/mutants.sh [--shard K/N] [--list] [feature ...]
@@ -16,6 +17,8 @@
 # tab, feature) and runs nothing.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=failed-tests.sh
+. "$root/scripts/failed-tests.sh"
 table="$root/gates/mutants.json"
 cd "$root/crates/evidence-plugin"
 
@@ -76,6 +79,9 @@ fi
 [ -n "$rows" ] || { echo "shard $shard: no mutant"; exit 0; }
 
 status=0
+# The run's stderr, kept apart from the stdout libtest writes.
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
 while IFS=$'\x1f' read -r _row feature test filter kind text; do
   if [ -n "$test" ]; then
     # Integration tests start the plugin process; they run one at a time.
@@ -86,20 +92,21 @@ while IFS=$'\x1f' read -r _row feature test filter kind text; do
     threads=()
   fi
   cargo test --locked "${target[@]}" --features "$feature" --no-run -q </dev/null
-  if out=$(cargo test --locked "${target[@]}" --features "$feature" -- "$filter" ${threads[@]+"${threads[@]}"} </dev/null 2>&1); then
+  if out=$(cargo test --locked "${target[@]}" --features "$feature" -- "$filter" ${threads[@]+"${threads[@]}"} </dev/null 2>"$errors"); then
     echo "::error::the tests passed a build with $feature"
     status=1
     continue
   fi
   case "$kind" in
-    line) grep -qxF -- "$text" <<<"$out" && found=1 || found=0 ;;
-    failed_test) grep -qE "^test (.*::)?${text} \.\.\. FAILED$" <<<"$out" && found=1 || found=0 ;;
+    line) printf '%s\n' "$out" | cat - "$errors" | grep -xF -- "$text" >/dev/null && found=1 || found=0 ;;
+    failed_test) each_failed "$(failed_tests <<<"$out")" "$text" >/dev/null && found=1 || found=0 ;;
     *) echo "::error::$feature: unknown expectation $kind"; status=1; continue ;;
   esac
   if [ "$found" = 1 ]; then
     echo "caught: $feature"
   else
     echo "$out"
+    cat "$errors"
     echo "::error::$feature failed, but did not print its $kind: $text"
     status=1
   fi

@@ -6,6 +6,8 @@
 # integration test is in shard 1; and a bad K/N or a shard combined with
 # named features is refused. A row in no shard would be a mutant CI never
 # runs; a row in two would run twice.
+# And a mutant is judged by libtest's failure summary (scripts/failed-tests.sh),
+# so a child process's stderr cannot split what is matched.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -48,6 +50,55 @@ for n in 2 3 5 8; do
       ! grep -qx "$i" <<<"$others" || fail "integration row $i is in shard $k of $n"
     done
   done
+done
+
+# The real scripts/mutants.sh over a stand-in cargo, which plays a failing run:
+# $FAKE_STDOUT and $FAKE_STDERR are what it writes, stderr in the middle of a
+# "test ... FAILED" line.
+fake=$(mktemp -d)
+trap 'rm -rf "$fake"' EXIT
+cat > "$fake/cargo" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --no-run "*) exit 0 ;; esac
+printf 'test %s ... ' "$FAKE_NAME"
+printf '%s\n' "$FAKE_STDERR" >&2
+printf 'FAILED\n%s\n' "$FAKE_STDOUT"
+exit 101
+EOF
+chmod +x "$fake/cargo"
+summary() { printf '\nfailures:\n'; printf '    %s\n' "$@"; printf '\ntest result: FAILED. 0 passed; 1 failed\n'; }
+# judged WANT_STATUS FEATURE NAME STDERR STDOUT WHY
+judged() {
+  local got=0
+  FAKE_NAME=$3 FAKE_STDERR=$4 FAKE_STDOUT=$5 PATH="$fake:$PATH" \
+    bash "$root/scripts/mutants.sh" "$2" >"$fake/log" 2>&1 || got=$?
+  [ "$got" = "$1" ] || { cat "$fake/log" >&2; fail "$6: mutants.sh exit $got, want $1"; }
+}
+
+name=denies_malformed_body_fail_safe feature=mutant-malformed-body-served
+judged 0 "$feature" "$name" 'Error: early eof' "$(summary "$name")" "a split FAILED line"
+judged 0 "$feature" "$name" 'Error: early eof' "$(summary "interop::$name")" "a name with its module path"
+judged 1 "$feature" other_test '' "$(summary other_test)" "only an unrelated test failed"
+judged 1 "$feature" other_test '' "---- other_test stdout ----
+failures:
+    $name
+
+$(summary other_test)" "the name only in a test's own output"
+
+# A `line` expectation is found on stderr too.
+line_row=$(python3 -c 'import json,sys
+m=next(m for m in json.load(open(sys.argv[1]))["mutants"] if "line" in m["must_print"] and not m.get("test"))
+print(m["feature"], m["must_print"]["line"])' "$root/gates/mutants.json")
+judged 0 "${line_row%% *}" other_test "${line_row#* }" "$(summary other_test)" "an expected line on stderr"
+
+# scripts/e2e.sh wants attacks B and D both to fail, not either.
+# shellcheck source=failed-tests.sh
+. "$root/scripts/failed-tests.sh"
+b=two_node_e2e::attack_b_x d=two_node_e2e::attack_d_y
+want=('two_node_e2e::attack_b_[a-z_]*' 'two_node_e2e::attack_d_[a-z_]*')
+each_failed "$(summary "$b" "$d" | failed_tests)" "${want[@]}" >/dev/null || fail "attacks B and D both listed"
+for one in "$b" "$d"; do
+  ! each_failed "$(summary "$one" | failed_tests)" "${want[@]}" >/dev/null || fail "only $one failed, yet both were taken as failed"
 done
 
 echo "mutant shards: ok"
