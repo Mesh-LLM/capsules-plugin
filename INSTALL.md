@@ -546,16 +546,19 @@ that points to mesh-llm's peer blocks. A later release refuses to start while an
 set, so move them off and unset them.
 
 A peer your lists admit then meets the price rule, decided by capsule-engine's `asg/inference`
-terms pack. It compares the input and output rates the
-peer advertised for the model, in msat per million tokens, with your caps. Set them in a
-profile file:
+terms pack, which compares the input and output rates the peer advertised for the model, in msat
+per million tokens, with a cap. No mesh-llm release sends this plugin those rates yet.
 
-- `CAPSULES_ADMISSION_PROFILE`: the path of a `policy-profile/v0` JSON file. For example:
+**Set your rate ceiling in pay-lightning**, the one place for it: its `policy` command takes
+`max_input_msat_per_million` and `max_output_msat_per_million`
+([ln-payments-plugin README](https://github.com/Mesh-LLM/ln-payments-plugin#buy-inference)).
+This plugin's price rule does not read that ceiling. A `rate_cap` in a profile file here is a
+second ceiling: on a host that sends no rates it checks nothing, and the file gives every mesh
+peer NO.
 
-  ```json
-  {"format":"policy-profile/v0","packs":[{"pack":"asg/inference","parameters":{
-    "rate_cap":{"max_input_msat_per_million":2000000,"max_output_msat_per_million":8000000}}}]}
-  ```
+A profile file is optional:
+
+- `CAPSULES_ADMISSION_PROFILE`: the path of a `policy-profile/v0` JSON file.
 
   It may also set the pack's `counterparty_list`. With a file set, the plugin folds the console's
   peers-to-admit list and default into the file's profile, as the pack's `counterparty_list`
