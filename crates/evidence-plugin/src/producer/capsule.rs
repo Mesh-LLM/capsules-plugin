@@ -1252,6 +1252,20 @@ pub fn is_receipt_audit(record: &Value) -> bool {
     record.pointer(RECEIPT_AUDIT_POINTER).is_some()
 }
 
+/// The capsule id of the exchange record a verdict cites.
+pub fn audited_exchange(record: &Value) -> Option<&str> {
+    record
+        .get("references")?
+        .as_array()?
+        .iter()
+        .find(|r| {
+            r.get("citation_purpose").and_then(Value::as_str)
+                == Some(CITATION_PURPOSE_AUDITED_EXCHANGE)
+        })?
+        .get("digest")?
+        .as_str()
+}
+
 /// Seal one verdict record: `member` is `x-mesh-poc-v1.receipt_audit`, citing
 /// the exchange record and, for a verdict later than a timeout, the record
 /// that said `unverified`. Neither earlier record is touched.

@@ -3764,6 +3764,7 @@ mod failed_exchange_tests {
             let mut envelope = failed_event("remote_mesh", status, name);
             if status.is_some() {
                 envelope["failure_class"] = Value::Null;
+                envelope["serving_provenance"] = json!({"served_by_node_id": peer});
             }
             let exchange = envelope["exchange_id"].as_str().unwrap().to_string();
             let attempt = format!("attempt-{name}");
@@ -3798,6 +3799,16 @@ mod failed_exchange_tests {
             );
             assert_eq!(poc(verdicts[0])["receipt_audit"]["status"], "passed");
             assert_eq!(evidence_panes::label_role(verdicts[0]), "receipt_audit");
+            // Whom the verdict is served to is whom its exchange is served to.
+            let (exchange_peer, verdict_peer) =
+                evidence_log::with_index(node.capsules.ledger_dir(), "failed-test", |index| {
+                    let of = |r: &Value| index.counterparty_of(r["capsule_id"].as_str().unwrap());
+                    (of(exchanges[0]), of(verdicts[0]))
+                })
+                .unwrap();
+            assert_eq!(verdict_peer, exchange_peer, "{name}");
+            // A failed exchange names no counterparty, so neither does it.
+            assert_eq!(exchange_peer.is_some(), status.is_some(), "{name}");
             let pane = evidence_panes::build_pane_json("pane-a", node.capsules.ledger_dir(), None)
                 .unwrap()
                 .to_string();

@@ -500,12 +500,19 @@ impl LedgerIndex {
                 self.policy_versions.push((index, version));
             }
         }
-        let counterparty =
+        // A receipt audit verdict goes to whoever its exchange goes to, and
+        // makes nobody a counterparty the exchange record did not.
+        let counterparty = if crate::producer::capsule::is_receipt_audit(&record) {
+            crate::producer::capsule::audited_exchange(&record)
+                .and_then(|id| self.by_id.get(id))
+                .and_then(|&at| self.leaves.get(at as usize)?.counterparty.clone())
+        } else {
             crate::evidence_panes::full_counterparty_node_id(&record).or_else(|| {
                 is_deal_capsule(&record)
                     .then(|| self.deal_counterparty(&capsule_id))
                     .flatten()
-            });
+            })
+        };
         let counterparty_key = citing_key(&record);
         // An exchange's `subject_root` names no peer and is sealed before its
         // first member, so it is served to the member's counterparty: the one
