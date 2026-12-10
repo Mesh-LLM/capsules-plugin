@@ -7,22 +7,37 @@ description: The capsule format, the verification chain, record sharing, the ref
 
 ## What it is, in one paragraph
 
-Every exchange a node serves or asks for is sealed into an Agent Action
-Capsule — JCS-canonical JSON signed as an Ed25519 COSE_Sign1 — and appended
-to a hash-chained, checkpointed Merkle log on that node's own disk. The
-Evidence page reads that log; peers can ask for records under the sharing
-policy; and the whole log can be verified offline at any time.
+Every exchange a node serves or asks for is sealed, at the time, into an
+[Agent Action Capsule](https://agentactioncapsule.org) — JCS-canonical JSON
+signed as an Ed25519 COSE_Sign1 — and appended to a hash-chained,
+checkpointed Merkle log on that node's own disk. With record push on at both
+ends (mesh-llm 0.78 or later), each side also holds the other side's signed
+record of the same exchange. The Evidence page reads the log; peers can ask
+for records under the sharing policy; and a copy of the log can be checked
+offline against a checkpoint the node signed.
 
 ## The shortest useful example
 
-Seal something, then check it without the node running:
+Read the log while the node runs, then check a copy of it offline. Ask the
+node for a signed checkpoint of its chain first, then take the copy:
 
 ```sh
-capsules ledger-check --data-dir ~/.local/share/capsules
+CONSOLE=http://127.0.0.1:3131   # your mesh-llm console
+curl -fsS "$CONSOLE/api/plugins/capsules/http/ledger-checkpoint?file=capsules.jsonl" > reply.json
+capsules chain-lines --from 0 --to "$(jq .range_proof.to_index reply.json)" > chain.jsonl
+capsules ledger-check --file chain.jsonl --checkpoint reply.json --key <node key id>
 ```
 
-`ledger-check` verifies the log's chain, digests and checkpoints and prints
-what it finds. (`capsules` is the plugin's executable; with the plugin
+The checkpoint reply covers the chain's first `range_proof.to_index + 1`
+lines, so the copy is exactly those lines (the log only grows, so every record
+the node held before the ask is among them). `--key` is the node's key
+id (its raw Ed25519 public key, in hex), taken from somewhere other than the
+reply. `ledger-check` prints `ok: …` and exits 0 when the copy is exactly the
+file at that checkpoint; it prints `fail: <reason>` and exits 1 when it is
+not, and exits 2 on a usage error. It reads no data directory.
+[docs/LEDGER-CHECKPOINTS.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/LEDGER-CHECKPOINTS.md)
+has the full procedure, the other ledger files it covers, and what `ok` does
+and does not show. (`capsules` is the plugin's executable; with the plugin
 installed through mesh-llm, run the binary from the plugin's install
 directory, or build it from `crates/evidence-plugin/`.)
 
@@ -73,8 +88,9 @@ in an argument.
   History card `service_history/3`, self-verdicts `service_history/4` and
   `verdict_held/1` (`share_standard_history`) — see
   [Sharing policy and settings](/configuration/).
-- **The referee.** A pair exists only when a client marks two requests as
-  one, with the `x-mesh-twin-bracket` header. When the twins' answers differ
+- **The referee (off by default).** Only you turn it on. A pair exists only
+  when a client marks two requests as one, with the `x-mesh-twin-bracket`
+  header. When the twins' answers differ
   and `adjudicate_differing_twins = "on"`, an eligible peer — chosen by
   yes/no eligibility rules
   ([docs/TWIN-REFEREE-SELECTION.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/TWIN-REFEREE-SELECTION.md))
@@ -84,8 +100,8 @@ in an argument.
   "Not adjudicated" with the reason, and is never counted against either
   twin.
 - **Checkpoints and witnesses.** Signed checkpoints go to the witness
-  services in `witness` (by default Action State's hosted witness), which
-  keeps one history per log id — so two nodes can never share one.
+  services you name in `witness` (none by default), each of which keeps one
+  history per log id — so two nodes can never share one.
 - **Admission.** `admission_default` (`go`/`no`) and `admission_allow` decide
   which peers this node deals with; the environment adds
   `CAPSULES_ADMISSION_DENY` and `CAPSULES_ADMISSION_PROFILE`.
@@ -102,7 +118,7 @@ for a bad argument, `1` when it refuses or cannot read the log):
 
 | Command | What it does |
 | --- | --- |
-| `ledger-check` | Verify the log offline (chain, digests, checkpoints). |
+| `ledger-check --file <copy> --checkpoint <reply.json> --key <key id> [--from <i> --to <j>]` | Check offline that a copied ledger file (or leaves `i..j` of it) is exactly the file at a checkpoint the node signed. |
 | `chain-lines [--data-dir <dir>] [--from <i>] [--to <j>]` | Print records as `capsules.jsonl` lines; works while the node runs. |
 | `chain-checkpoints [--data-dir <dir>]` | Print checkpoints, oldest first. |
 | `export-flat [--data-dir <dir>]` | Rebuild the pre-shelf flat files, for going back to an earlier release; takes the data directory's lock, so it refuses while the node runs. |
@@ -110,8 +126,8 @@ for a bad argument, `1` when it refuses or cannot read the log):
 | `--print-package-manifest` | Print the package manifest (must equal the reviewed `plugin.package.json`). |
 | `--print-join-quickstart` | Print the join walkthrough. |
 
-The `ledger-check` checks in detail, the `received-provenance.jsonl` sidecar and
-the checkpoint route are specified in
+The `ledger-check` checks in detail, the `ledger-checkpoint` route that
+answers the reply it checks, and the other ledger files it covers are specified in
 [docs/LEDGER-CHECKPOINTS.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/LEDGER-CHECKPOINTS.md).
 
 ## What commonly goes wrong

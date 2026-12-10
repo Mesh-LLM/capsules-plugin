@@ -61,13 +61,15 @@ and GNU touch (`brew install gnu-tar coreutils` on macOS), `zip` and `unzip`.
 
 ## CI
 
-`.github/workflows/ci.yml` runs in two tiers:
+CI runs in two tiers, in two workflows:
 
-- **Tier 1, every pull request and push to main, under ten minutes.** Each
+- **Tier 1, `.github/workflows/ci.yml`: every pull request and push to
+  main, under ten minutes.** Each
   job runs one step of `scripts/check.sh`, with read-only permissions and no
   secrets, so a fork pull request runs exactly what a same-repo one does.
-- **Tier 2, nightly, on the `run-e2e` label, and when a change reaches what a
-  node serves.** The e2e step downloads the pinned mesh-llm release for the
+- **Tier 2, `.github/workflows/e2e.yml`: nightly, on pull requests labelled
+  `run-e2e`, and on pull requests that change what a node serves or what the
+  History page reads.** It runs real mesh-llm nodes on one runner. The e2e step downloads the pinned mesh-llm release for the
   host and the model — about 1 GB — into `~/.cache/capsules-plugin-e2e`,
   checked against pinned SHA-256 digests every run.
 

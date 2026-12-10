@@ -6,53 +6,70 @@ description: A mesh-llm plugin that keeps a signed, hash-chained record of every
 # Introducing the capsules plugin
 
 `capsules` is a [mesh-llm](https://github.com/Mesh-LLM/mesh-llm) plugin that
-keeps a signed, hash-chained record of every exchange a node serves or asks
-for, on that node's own disk, and adds an **Evidence** page to the mesh-llm
-console. The page shows the peers this node exchanged with, each exchange,
-and whether the node's log still verifies. It lives at
-`/plugins/capsules/evidence`, as a primary console tab.
+keeps a two-sided record of the exchanges between nodes. Each node seals its
+own signed record of an exchange at the time it happens, on its own disk; the
+other node holds its own signed half of the same exchange; and anyone can
+check both records offline. The plugin adds an **Evidence** page to the
+mesh-llm console that shows the peers this node exchanged with, each
+exchange, and whether the node's log still verifies. It lives at
+`/plugins/capsules/evidence`, and on mesh-llm 0.78 or later can be a primary
+console tab (the operator decides).
 
-Records follow the Agent Action Capsule format: JCS-canonical JSON, Ed25519
-COSE_Sign1 signatures, and a checkpointed Merkle log. The plugin is Rust; the
-page is a TypeScript bundle the plugin serves through mesh-llm's plugin web
-UI. It requires mesh-llm 0.78.0 or newer (`min_host_version` in
-[plugin.toml](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.toml));
-the current release is 0.1.25.
+Records follow the [Agent Action Capsule](https://agentactioncapsule.org)
+format ([specification repository](https://github.com/action-state-group/agent-action-capsule)):
+JCS-canonical JSON, Ed25519 COSE_Sign1 signatures, and a checkpointed Merkle
+log. The plugin is Rust; the page is a TypeScript bundle the plugin serves
+through mesh-llm's plugin web UI. The oldest host it supports is the
+`min_host_version` in
+[plugin.toml](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.toml)
+(mesh-llm 0.78.0), and the current version is the release GitHub marks
+[Latest](https://github.com/Mesh-LLM/capsules-plugin/releases/latest).
 
 ## Why use it
 
+- **An exchange confirmed by both sides** (mesh-llm 0.78 or later, record
+  push on at both ends). On a mesh, strangers serve each other's inference,
+  and a record made afterwards can be generated to say anything; a record
+  sealed by each side at the time, with each side holding the other's signed
+  half, cannot. Record push is on by default; on an older host, or with it
+  off, each node holds only its own record ([How it works](/architecture/)).
 - **A record you can check later.** Every exchange is sealed when it happens,
-  into a log you can verify offline and pin with witness-signed checkpoints
-  ([How it works](/architecture/)).
-- **Sharing under your control.** By default the only thing the plugin sends
-  a peer on its own is your sealed record of a completed exchange, to the
-  other side of that exchange. Everything else — standard history,
-  advertising, settlement receipts, referee adjudication — is off until you
-  turn it on ([Sharing policy and settings](/configuration/)).
-- **A way to settle disagreements.** When a client marks two requests as one
-  twin pair and their answers differ, a referee can re-answer the request and
-  sign a verdict. Off by default; only you turn it on.
+  into a log you can verify offline and, if you name a witness, pin with
+  witness-signed checkpoints.
+- **Service history.** A node can answer with its Service History: how many
+  exchanges it served per model, per week, with counts under 5 withheld. A
+  counterparty can always ask; anyone else only once you turn it on
+  (`share_standard_history`).
+- **Sharing under your control.** By default the plugin sends a peer only two
+  things on its own: your sealed record of a completed exchange, to the other
+  side of that exchange, and a referee's verdict to the nodes it judges.
+  Everything else — Service History to strangers, advertising, settlement
+  receipts, asking a referee — is off until you turn it on
+  ([Sharing policy and settings](/configuration/)).
 - **It runs on an unmodified host.** The plugin installs with
-  `mesh-llm plugins install`, starts with the node, and depends on no host
+  `mesh-llm plugins install`, starts with the node, and needs no host
   changes beyond what mesh-llm 0.78 ships.
 
 ## The shortest useful example
 
-Install a release package, then start your node:
+Install the latest release package on macOS (Apple Silicon) or Linux, then
+start your node:
 
 ```sh
-VERSION=0.1.25
-TARGET=aarch64-apple-darwin # or x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc
-BASE=https://github.com/Mesh-LLM/capsules/releases/download/v$VERSION
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+  https://github.com/Mesh-LLM/capsules-plugin/releases/latest | sed 's|.*/v||')
+TARGET=aarch64-apple-darwin # or x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+BASE=https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION
 curl -fLO "$BASE/capsules-$VERSION-$TARGET.tar.gz"
 mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.tar.gz" \
   --name capsules --version "$VERSION"
 ```
 
 Start `mesh-llm serve` and open the Evidence page in the console at
-`/plugins/capsules/evidence`. From a checkout of this repository, `make
-install` builds the page and the plugin and installs the package — see
-[Getting started](/getting-started/).
+`/plugins/capsules/evidence`. [Install into Mesh](/getting-started/install/)
+adds the checksum and attestation checks and Windows (x86_64 and ARM64).
+From a checkout of this repository, `make install` builds the page and the
+plugin and installs the package — see [Getting started](/getting-started/).
 
 ## What the plugin does internally
 
@@ -76,16 +93,19 @@ install` builds the page and the plugin and installs the package — see
   other side is checked in-process — key, signature, claims, and a bundle's
   proof and checkpoint — and held only if every check passes; anything else
   gets a signed refusal.
-- The only third party by default is Action State's hosted witness, which
-  sees checkpoint hashes, sizes and times — never content.
+- By default no third party is contacted. A witness you name sees checkpoint
+  hashes, sizes and times, never content; turning on
+  `advertise_evidence_requests` publishes to, and reads from, public Nostr
+  relays ([Sharing policy and settings](/configuration/)).
 
-[How it works](/architecture/) walks the verification chain, the referee and
-the CLI. What commonly goes wrong: an older host (mesh-llm 0.77 or earlier —
-each node then holds only its own record), console settings not reaching the
-plugin on non-Linux hosts without `MESH_LLM_CONFIG`, and the install name —
-the plugin installs as `capsules`, and release packages are published on the
-[Mesh-LLM/capsules releases page](https://github.com/Mesh-LLM/capsules/releases)
-while the sources live in this repository.
+[How it works](/architecture/) walks the verification chain, the referee
+(off by default) and the CLI. What commonly goes wrong: an older host
+(mesh-llm 0.77 or earlier — each node then holds only its own record),
+console settings not reaching the plugin on non-Linux hosts without
+`MESH_LLM_CONFIG`, and the install name —
+the plugin installs as `capsules`, while the repository and its
+[releases page](https://github.com/Mesh-LLM/capsules-plugin/releases) are
+`Mesh-LLM/capsules-plugin` (it was `Mesh-LLM/capsules`; use the new name).
 
 ## Repository layout
 

@@ -14,27 +14,36 @@ are published; a locally built package is a dry run.
 
 ## The shortest useful example
 
+First prepare the release in a commit on `main`: set the new version in
+`plugin.toml` and `crates/evidence-plugin/Cargo.toml` (the release workflow
+refuses a tag that does not match both), and in
+`crates/evidence-plugin/Cargo.lock` and `web-ui/package.json`, and add the
+`CHANGELOG.md` entry, as earlier `chore(release): prepare …` commits do. Then, with that commit checked out,
+tag it with the version `plugin.toml` declares:
+
 ```sh
-git tag v0.1.26 && git push origin v0.1.26
+VERSION=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' plugin.toml | head -n 1)
+git tag "v$VERSION" && git push origin "v$VERSION"
 ```
 
-The release appears with assets named
-`capsules-<version>-<target-triple>.tar.gz` (`.zip` for Windows) — the
-archives [`mesh-llm plugins install
-Mesh-LLM/capsules`](https://github.com/Mesh-LLM/capsules/releases) resolves.
+The release appears on the
+[releases page](https://github.com/Mesh-LLM/capsules-plugin/releases) with
+assets named `capsules-<version>-<target-triple>.tar.gz` (`.zip` for
+Windows), the archives mesh-llm's installer resolves for each target.
 
 ## The pipeline
 
 | Job | What it does |
 | --- | --- |
-| Validate the tag | The tag is a release tag and is what was checked out. |
+| Validate the tag | The tag is a release tag, is what was checked out, and matches the version in `plugin.toml` and the crate. |
 | Build (matrix) | `cargo build --locked --release` per target, with build paths remapped; a check confirms no build-machine paths leak into the executable, and the Linux glibc floor. |
-| Package | `scripts/package.sh` builds the web UI bundle and writes deterministic archives. |
+| Package | Builds the Evidence page (`pnpm install --frozen-lockfile && pnpm build` in `web-ui/`), then runs `scripts/package.sh` per target, which copies that bundle into a deterministic archive (it builds no bundle itself, and fails if there is none), and writes `SHA256SUMS`. |
 | Publish | Uploads the archives, `SHA256SUMS`, and provenance attestations to the release. |
 
-Targets: `aarch64-apple-darwin` (macOS arm64),
-`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, and
-`x86_64-pc-windows-msvc`. Unix ships `.tar.gz` only — mesh-llm's `.zip`
+Five targets: `aarch64-apple-darwin` (macOS arm64),
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` (Windows ARM64; a
+manual rerun for a tag from before ARM64 support builds the other four). Unix ships `.tar.gz` only — mesh-llm's `.zip`
 extractor does not restore the executable bit — and Windows ships `.zip`,
 the archive mesh-llm resolves for a windows target.
 
@@ -54,13 +63,23 @@ the current release; no `max_host_version` is known).
 
 ## Reproducibility and verification
 
-Packaging is deterministic: the same executable always gives the same archive
-digest, so a local build from the tagged commit reproduces the published
-package byte for byte when the executable matches. A different compiler or
-build machine can give a different executable and so a different digest;
-`SHA256SUMS` covers the published packages. Verify a download with
+Packaging is deterministic: `scripts/package.sh` gives the same archive
+digest for the same inputs — the executable, the Evidence page bundle,
+`plugin.toml`, the package manifest, `INSTALL.md`, `LICENSE` — and the same
+`SOURCE_DATE_EPOCH`, which it writes as every entry's time. The release sets
+`SOURCE_DATE_EPOCH` to the tagged commit's time; a local run defaults it to
+`0`, so to compare a local package with a published one, set it the same way
+from the tagged checkout:
+
+```sh
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) make package
+```
+
+A different compiler or build machine can still give a different executable,
+and so a different digest; a locally built executable also embeds the build
+machine's paths. `SHA256SUMS` covers the published packages. Verify a download with
 `shasum -a 256 -c SHA256SUMS --ignore-missing`, and its origin with
-`gh attestation verify <archive> --repo Mesh-LLM/capsules` — see
+`gh attestation verify <archive> --repo Mesh-LLM/capsules-plugin` — see
 [Install into Mesh](/getting-started/install/).
 
 ## The gates a release stands on

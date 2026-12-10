@@ -8,28 +8,32 @@ description: Check, install, and remove the capsules plugin on a mesh-llm node.
 ## The shortest useful example
 
 One path, the same on macOS 11 or newer (Apple Silicon) and on Linux with
-glibc 2.35 or newer (x86_64 or arm64). Windows x86_64 takes the same steps in
-PowerShell with a `.zip`. Set `VERSION` to the release without the leading
-`v` and pick the target for your machine:
+glibc 2.35 or newer (x86_64 or arm64). Windows x86_64 and ARM64 take the same
+steps in PowerShell with a `.zip` (below). `VERSION` is the release GitHub
+marks Latest, without the leading `v`, resolved from the redirect of the
+Latest URL; set it by hand to install another release:
 
 ```sh
-VERSION=0.1.25
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+  https://github.com/Mesh-LLM/capsules-plugin/releases/latest | sed 's|.*/v||')
+test -n "$VERSION" || { echo "could not find the latest release" >&2; exit 1; }
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)  TARGET=aarch64-apple-darwin ;;
   Linux-x86_64)  TARGET=x86_64-unknown-linux-gnu ;;
   Linux-aarch64) TARGET=aarch64-unknown-linux-gnu ;;
   *) echo "unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
-BASE=https://github.com/Mesh-LLM/capsules/releases/download/v$VERSION
+BASE=https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION
 curl -fLO "$BASE/capsules-$VERSION-$TARGET.tar.gz"
 curl -fLO "$BASE/SHA256SUMS"
-shasum -a 256 -c SHA256SUMS --ignore-missing   # must print OK
+{ sha256sum -c SHA256SUMS --ignore-missing || shasum -a 256 -c SHA256SUMS --ignore-missing; }   # must print OK for your file
 mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.tar.gz" \
   --name capsules --version "$VERSION"
+mesh-llm plugins info capsules
 ```
 
-Start `mesh-llm serve`. The plugin starts with the node and adds the Evidence
-page at `/plugins/capsules/evidence`.
+Then restart the node. The plugin starts with it and adds the Evidence page
+at `/plugins/capsules/evidence`.
 
 ## Check the download
 
@@ -37,20 +41,42 @@ The checksum proves your file is the one published. With the GitHub CLI you
 can also check where it was built:
 
 ```sh
-gh attestation verify "capsules-$VERSION-$TARGET.tar.gz" --repo Mesh-LLM/capsules
+gh attestation verify "capsules-$VERSION-$TARGET.tar.gz" \
+  --repo Mesh-LLM/capsules-plugin
 ```
+
+Use the repository's current name, `Mesh-LLM/capsules-plugin`: it was
+`Mesh-LLM/capsules`, and GitHub redirects the old name for downloads, but
+`gh attestation verify --repo` with the old name fails.
 
 The attestation proves it was built by the release workflow from the tagged
 commit. Neither says the code is safe to run; that is a judgement about the
-source, which is public in this repository. On Windows, download
-`capsules-$VERSION-x86_64-pc-windows-msvc.zip` and `SHA256SUMS` with
-`Invoke-WebRequest` and check the archive the same way before installing.
+source, which is public in this repository.
+
+## Windows
+
+On Windows, set `$VERSION` to a release that lists the ZIP for your
+architecture, then run in PowerShell:
+
+```powershell
+$TARGET = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+  "X64" { "x86_64-pc-windows-msvc" }
+  "Arm64" { "aarch64-pc-windows-msvc" }
+  default { throw "Unsupported Windows architecture: $_" }
+}
+$BASE = "https://github.com/Mesh-LLM/capsules-plugin/releases/download/v$VERSION"
+Invoke-WebRequest "$BASE/capsules-$VERSION-$TARGET.zip" -OutFile "capsules-$VERSION-$TARGET.zip"
+Invoke-WebRequest "$BASE/SHA256SUMS" -OutFile SHA256SUMS
+# Must equal the file's line in SHA256SUMS:
+(Get-FileHash "capsules-$VERSION-$TARGET.zip" -Algorithm SHA256).Hash.ToLower()
+mesh-llm plugins install --archive "capsules-$VERSION-$TARGET.zip" --name capsules --version $VERSION
+```
 
 The plugin installs as `capsules`: that name is its data directory, its
-settings' prefix (`CAPSULES_*`), and its page route. Release packages are
-published on the [Mesh-LLM/capsules releases
-page](https://github.com/Mesh-LLM/capsules/releases), so
-`mesh-llm plugins install Mesh-LLM/capsules` also works, with no `--name`.
+settings' prefix (`CAPSULES_*`), and its page route. The package is unpacked
+into the node's plugin directory (`~/.mesh-llm/plugins`, or
+`MESH_LLM_PLUGIN_DIR`) and enabled; `mesh-llm plugins info capsules` shows
+what was installed.
 
 ## Build it yourself
 

@@ -25,9 +25,11 @@ name = "capsules"
 share_record_at_completion = "off"
 ```
 
-Save it in the console, or set the environment variable the same name as
-upper snake case (`CAPSULES_SHARE_RECORD_AT_COMPLETION=off`); settings in the
-environment win over the console.
+Save it in the console, or set the environment variable of the same name in
+upper snake case with the `CAPSULES_` prefix
+(`CAPSULES_SHARE_RECORD_AT_COMPLETION=off`); settings in the environment win
+over the console. The witness is the one exception to the naming rule (see
+[below](#every-setting-and-its-default)).
 
 ## Where settings are read from
 
@@ -65,20 +67,27 @@ never sent to a peer.
 | Service History (`service_history/3`: exchanges served per model and week, counts under 5 withheld) and the verdicts this node holds (`service_history/4`, `verdict_held/1`) | a counterparty always; others only when on | **off** for others | `share_standard_history` |
 | Asking a referee when twins of a client-marked pair answered differently — sends the twins' request and both answers to the referee | one eligible peer | **off** | `adjudicate_differing_twins` |
 | Stopping routing to a peer after N contradictions | a request to your own host | **off** | `stop_routing_after_contradictions` (needs `allow_peer_blocks = true` for this plugin in mesh-llm's config) |
-| Signed checkpoints of the log | the witness services you name | **on**: Action State's hosted witness | `witness` (set `off` to contact none) |
-| A signed commitment to public Nostr relays (latest checkpoint and history card) | public relays | **off** | `advertise_evidence_requests` |
+| Signed checkpoints of the log | the witness services you name | **off**: no witness is contacted until you name one | `witness` |
+| A signed commitment to public Nostr relays (latest checkpoint and history card), and signed answers to requests addressed to this node's mailbox there | public relays, readable by anyone who reads them | **off** | `advertise_evidence_requests` |
 | Each deal's receipt carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
 
-All peer traffic uses mesh-llm's own peer connections. Nothing goes to any
-third party except checkpoint hashes, sizes and times to the witness.
+All peer traffic uses mesh-llm's own peer connections. With the default
+settings nothing goes to any third party. A witness you name receives
+checkpoint hashes, sizes and times, never content. With
+`advertise_evidence_requests` on, the plugin also connects directly to public
+Nostr relays, outside mesh-llm's peer connections, to publish its commitment
+and answer requests there (below); those relays are further third parties.
 [docs/SHARING-POLICY.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SHARING-POLICY.md)
 explains each switch.
 
 ## Every setting and its default
 
-All settings are applied when the plugin loads (`static_on_load`); the
-witness and the checkpoint cadence are read at start, so restart the node
-after changing them. Defaults below are from the reviewed manifest
+The manifest declares every setting `static_on_load`, but that is not the
+whole story at run time: the plugin re-reads mesh-llm's config file whenever
+the file changes, and a setting it reads per use follows the console without
+a restart. `share_record_at_completion` is one: saving it as `"off"` stops
+pushes from then on. The witness and the checkpoint cadence are read once, at
+start: restart the node after changing them. Defaults below are from the reviewed manifest
 [plugin.package.json](https://github.com/Mesh-LLM/capsules-plugin/blob/main/plugin.package.json).
 
 | Setting | Type | Default | Meaning |
@@ -89,14 +98,14 @@ after changing them. Defaults below are from the reviewed manifest
 | `share_record_at_completion` | enum | `"counterparty"` | Push your sealed record of each exchange to the counterparty. Symmetric: `"off"` means you don't receive theirs either. Asks are checked and held either way. |
 | `share_adjudications` | enum | `"deliver_to_subjects"` | Deliver referee verdicts to the nodes they judge, who can ack or dispute on their own side. A delivered verdict cannot be recalled. |
 | `share_settlement_receipts` | enum | `"off"` | Let the settlement report carry each deal's receipt. |
-| `advertise_evidence_requests` | enum | `"off"` | Publish your signed commitment to public Nostr relays. Asks sent there are not read yet. |
+| `advertise_evidence_requests` | enum | `"off"` | Publish your signed commitment to public Nostr relays (it carries your latest checkpoint and history card, which show your log's size), and read and answer the evidence requests addressed to this node's mailbox there. Every asker there is treated as a stranger; requests and answers are not encrypted, so whoever reads the relay sees both. Off: nothing is published or read. |
 | `adjudicate_differing_twins` | enum | `"off"` | Send the prompt and both answers to a third node to re-answer. Once per pair, never retried. |
 | `stop_routing_after_contradictions` | integer | unset (`0`/empty: never) | Stop routing to a peer after this many contradictions you asked for and that signature-checked, once per referee and pair. With N of 2 or more, no single referee can trigger it. Needs the host's `allow_peer_blocks = true` for this plugin. |
 | `stop_routing_window_days` | integer | `30` | The window, in days, contradictions must fall in. |
 | `referee_bar_days` | integer | `30` | After a referee-signed contradiction for a model, don't ask that node to referee that model for this many days. |
 | `split_margin_threshold` | float | `4.41` | A referee only names a node as wrong if the model was sure, at the word where the answers split, by at least this margin. |
-| `witness` | array | unset | Witness services to offer checkpoints to (URL, and public key if you have it). Unset means the default witness, run by Action State — not independent of us — which sees checkpoint hashes, sizes and times, never content. |
-| `join_network` | enum | `"off"` | Add this node to the evidence network: it may be asked (usually daily) for a history summary, never for request, answer or payment content. |
+| `witness` | array | unset (off) | Witness services to offer checkpoints to: each one's URL (`https://…` for a CLL witness, `scrapi+https://…` for a SCRAPI Transparency Service) and, if you have it, its Ed25519 public key in hex. Unset or empty means no witness is contacted. The field suggests Action State's witness, `https://witness.agentactioncapsule.org` (not independent of us), whose key ships with the plugin; it sees checkpoint hashes, sizes and times, never content. Read at start. |
+| `join_network` | enum | `"off"` | Add this node to the evidence network: it may be asked (usually daily) for a history summary, never for request, answer or payment content. A summary of its answers, or that it did not answer, is published. |
 | `admission_allow` | string | unset | Peers to admit, as mesh node ids (64 hex characters), comma-separated. Used only when "Peers on neither list" is no. |
 | `admission_default` | enum | `"go"` | What to do with a peer on neither list: `"go"` (the default) or `"no"`. |
 | `settlement_report_dir` | path | unset | The folder `scripts/settlement-report.sh` keeps your reporting book and settlement report in. Read on each press of the EvidenceBook report button; empty: the button says no report is set up. |
@@ -123,4 +132,8 @@ The authoritative list is
 package time) and
 [docs/SHARING-POLICY.md](https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SHARING-POLICY.md).
 Environment variables are the same names in upper snake case with the
-`CAPSULES_` prefix (for example `CAPSULES_SHARE_HISTORY_SEGMENTS`).
+`CAPSULES_` prefix (for example `CAPSULES_SHARE_HISTORY_SEGMENTS`), except the
+witness: `witness` is `CAPSULES_CHECKPOINT_WITNESS_URLS` (a comma-separated
+list of witness URLs, or `off`), with `CAPSULES_CHECKPOINT_WITNESS_KEYS` (a
+JSON object from witness URL to its public key in hex). Restart the node
+after changing either.
