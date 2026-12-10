@@ -7,8 +7,9 @@ own, so it refuses a signed request `capacity_exceeded`; the refusal still names
 octets it read, which is what `request_binding` checks.
 
 `tests/mesh_evidence_bridge_interop.rs` makes the pair
-(`CAPSULES_WRITE_FIXTURES=1 cargo test --test mesh_evidence_bridge_interop include_sent`) and checks
-the digest offline. AAC's reference verifier checks it too, offline, from a checkout of
+(from the repository root: `CAPSULES_WRITE_FIXTURES=1 cargo test --manifest-path
+crates/evidence-plugin/Cargo.toml --test mesh_evidence_bridge_interop include_sent`) and checks the
+digest offline. AAC's reference verifier checks it too, offline, from a checkout of
 [agent-action-capsule](https://github.com/action-state-group/agent-action-capsule) (stdlib only,
 nothing to install). Run from this directory, with `AAC` set to that checkout:
 

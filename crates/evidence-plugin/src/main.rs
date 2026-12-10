@@ -2732,6 +2732,7 @@ where
     let announced = peer_keys::own::announce(announces, public_key, send).await;
     if announced == peer_keys::own::Announced::Sent {
         asker.set_announced(signing_key);
+        tracing::info!("requests this node sends are now signed");
     }
     announced
 }
