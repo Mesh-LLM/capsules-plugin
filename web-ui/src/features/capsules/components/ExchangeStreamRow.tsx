@@ -620,7 +620,7 @@ export function ExchangeStreamRow({
   }
 
   return (
-    <div className="flex scroll-mt-8 flex-col" id={exchangeRowDomId(row.exchangeKey)}>
+    <div className="flex scroll-mt-14 flex-col" id={exchangeRowDomId(row.exchangeKey)}>
       {rail.isSegmentStart && row.sessionId ? (
         <p className="pl-3 pt-2 type-caption font-mono text-fg-faint">session {row.sessionId}</p>
       ) : null}
