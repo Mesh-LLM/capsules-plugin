@@ -1429,6 +1429,9 @@ describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks
     await user.click(screen.getByLabelText('contents match: jump to that check'))
     expect(onToggleDetails).not.toHaveBeenCalled()
     expect(scrollSpy).toHaveBeenCalled()
+    // Mid-panel, never at the bottom edge (#508).
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'center' })
+    expect(scrollSpy).not.toHaveBeenCalledWith({ block: 'nearest' })
     scrollSpy.mockRestore()
   })
 })

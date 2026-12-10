@@ -9,9 +9,9 @@ const CSV_COLUMNS = ['Time', 'Exchange ID', 'Counterparty', 'Your role', 'Confir
 
 /** Quoted where CSV needs it, and never read as a formula: a counterparty's
  *  name is what their node reports about itself, so a leading `=`, `+`, `-` or
- *  `@` gets a `'` that keeps a spreadsheet from running it. */
+ *  `@` (full-width forms too) gets a `'` that keeps a spreadsheet from running it. */
 function csvCell(value: string): string {
-  const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  const text = /^[=+\-@＝＋－＠\t\r]/.test(value) ? `'${value}` : value
   if (!/[",\n\r]/.test(text)) return text
   return `"${text.replace(/"/g, '""')}"`
 }

@@ -631,7 +631,7 @@ export function ExchangeStreamRow({
                 <p className="font-mono text-[11px] text-fg-faint" data-bracket-strip="true">
                   {strip}
                 </p>
-                <InfoHover census="row:combination" describes="this row as a whole" label={noKey ? NO_KEY_WAITING : combination} side="left" />
+                <InfoHover census="row:combination" describes="this row as a whole" label={noKey && !ownRecordFails ? NO_KEY_WAITING : combination} side="left" />
               </span>
               <span className="inline-flex items-center gap-1" data-row-tone={tone}>
                 {/* L-A/L-B: only CONTRADICTED gets the alarm dot; the tone

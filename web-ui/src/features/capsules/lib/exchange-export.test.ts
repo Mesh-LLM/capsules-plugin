@@ -37,7 +37,7 @@ describe('exchangeRowsToCsv', () => {
   })
 
   it('keeps a self-reported name that looks like a formula as text', () => {
-    for (const name of ['=HYPERLINK("x")', '+1', '-1', '@sum']) {
+    for (const name of ['=HYPERLINK("x")', '+1', '-1', '@sum', '＝1', '＋1', '－1', '＠sum']) {
       const csv = exchangeRowsToCsv([row({})], () => name)
       const cell = csv.split('\n')[1]
       expect(cell).toContain(name.includes('"') ? `"'=HYPERLINK(""x"")"` : `,'${name},`)
