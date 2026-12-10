@@ -526,9 +526,14 @@ interoperability (M1–M5).
   requirement that depends on prior acceptance is `not_evaluable`.
   Citation-only fixture: both halves cite the acceptance digest but there is
   no receipt; the result is the same, "ordering not established". Positive
-  fixture: the requester's acceptance receipt is timed before the served
-  half, and both halves cite the acceptance digest; the result reads
+  fixture: both halves cite the acceptance digest, and the requester's
+  acceptance receipt has a `received_at` strictly earlier than the earliest
+  evidenced time of the exchange (evidence-interop/0 §11.1.5); the result reads
   "accepted before the earliest evidenced time of the exchange".
+  Observed-earlier fixture: as the positive one, but a party other than the
+  provider attests the exchange at a time earlier than the receipt's
+  `received_at`; the result reads "agreement present; ordering not
+  established".
 
 ## 8. Dependencies and status (checked 2026-10-12)
 
