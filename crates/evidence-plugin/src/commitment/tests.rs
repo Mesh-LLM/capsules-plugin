@@ -1148,11 +1148,14 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
     // `tracing` caches, per callsite, whether anyone listens. While only one
     // dispatcher is alive it asks just the registering thread's, so a thread
     // with no subscriber that reaches a callsite first caches "nobody" and the
-    // capture comes out empty (#496). A second dispatcher kept alive makes it
-    // ask every live one instead. It is no thread's default, so it takes no
-    // event.
-    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
-    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    // capture comes out empty (#496). With two kept alive it asks every live
+    // one, under a lock, and each later capture asks them all again. Neither is
+    // any thread's default, so neither takes an event.
+    static KEPT: std::sync::OnceLock<[tracing::Dispatch; 2]> = std::sync::OnceLock::new();
+    KEPT.get_or_init(|| {
+        let quiet = || tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        [quiet(), quiet()]
+    });
     let buf = Buf::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buf.clone())
