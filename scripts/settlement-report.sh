@@ -239,16 +239,24 @@ import json, os, sys
 lines = [l for l in open(sys.argv[1], encoding="utf-8").read().splitlines() if l]
 book = json.load(open(sys.argv[2]))
 done, last = book["published_lines"], book["last_capsule_id"]
+
+
+def publishable(record):
+    # A padding record has a capsule_id and no timestamp: it counts as a line of
+    # the chain, never as a capsule to report on.
+    return isinstance(record.get("capsule_id"), str) and isinstance(record.get("timestamp"), str)
+
+
 if len(lines) < done:
     sys.exit(f"settlement-report: the chain has {len(lines)} records but {done} are published; the node started a new history, so use a new --report-dir")
-prior = [c for c in (json.loads(l).get("capsule_id") for l in lines[:done]) if isinstance(c, str)]
+prior = [r["capsule_id"] for r in map(json.loads, lines[:done]) if publishable(r)]
 if last is not None and (not prior or prior[-1] != last):
     sys.exit("settlement-report: the chain's record at the watermark is not the one published; use a new --report-dir")
 os.makedirs(sys.argv[3])
 for i, line in enumerate(lines[done:], start=done):
     capsule = json.loads(line)
-    if not isinstance(capsule.get("capsule_id"), str) or not isinstance(capsule.get("timestamp"), str):
-        continue  # a padding record: no capsule to report on
+    if not publishable(capsule):
+        continue
     request = {"spec_version": "capsule-seal-request/v1",
                "capsule": {"ActionID": f"urn:mesh-record:{capsule['capsule_id']}", "ActionType": "fyi",
                            "Operator": sys.argv[4], "Developer": "capsules-plugin/settlement-report",
