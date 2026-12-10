@@ -116,5 +116,6 @@ if out_text=$(cargo test --locked --test host_runtime_e2e --features mutant-bloc
 fi
 each_failed "$(failed_tests <<<"$out_text")" denies_blocked_model_end_to_end_through_real_host >/dev/null \
   || { echo "$out_text"; cat "$errors"; echo "::error::the mutant failed, but not on the blocked-model case"; exit 1; }
+rm -f "$errors" # kept after a failure, whose log is printed above
 
 echo "e2e: ok"
