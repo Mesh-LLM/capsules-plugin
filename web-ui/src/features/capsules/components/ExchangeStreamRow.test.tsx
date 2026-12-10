@@ -422,7 +422,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(
       `✓ You and ${FIXTURE_PROVIDER_NODE.slice(0, 10)} recorded the same exchange`
     )
-    expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent('✓ They recorded the same request and answer, and no different model weights.')
+    expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent('✓ They recorded the same request and answer. Model weights not compared: neither record names them.')
     // Collapsed: no engineer cells on the face -- the two toggles, the
     // state (i), the whole-row (i), the verdict's (i) and the two asks only.
     expect(screen.queryByText('signature ✓')).not.toBeInTheDocument()
@@ -480,7 +480,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     const glyph = screen.getByRole('button', { name: 'About the Confirmed state' })
     const description = document.getElementById(glyph.getAttribute('aria-describedby') as string)
     expect(description).toHaveTextContent('They sent their own signed record of this exchange')
-    expect(description).toHaveTextContent('same request and answer as yours, and no different model weights')
+    expect(description).toHaveTextContent('same request and answer as yours. Model weights not compared: neither record names them.')
   })
 
   it('Item 4: a Waiting for theirs state says their record has not arrived yet, behind its (i)', () => {

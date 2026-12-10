@@ -10,7 +10,13 @@ import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { producerSignatureVerifies } from '@/features/capsules/lib/producer-signature'
-import { CLOSED_CELL_TOOLTIPS, ROW_STATE_TOOLTIPS, ROW_STATE_TOOLTIPS_SERVED } from '@/features/capsules/lib/tooltip-copy'
+import {
+  CLOSED_CELL_TOOLTIPS,
+  confirmedWords,
+  ROW_STATE_TOOLTIPS,
+  ROW_STATE_TOOLTIPS_SERVED,
+  type WeightsStanding
+} from '@/features/capsules/lib/tooltip-copy'
 import type { PeerRecomputeState } from '@/features/capsules/lib/recompute-identity'
 
 export type RightCellStateKind =
@@ -31,6 +37,8 @@ export type RightCellState = {
   /** A contradicted row whose record of theirs doesn't produce the id it
    *  claims: it failed, rather than recording something different. */
   altered?: true
+  /** A closed row: how their record's model weights stand against ours. */
+  weights?: WeightsStanding
 }
 
 // Wire vocabulary from v3 §2's "evidence" column. The evidence-request
@@ -246,6 +254,19 @@ function fromServedRequester(
   return providerMatches(localRecord, peerRecord) && producerSignatureVerifies(peerRecord, served.requesterKeyId)
 }
 
+/** Which side names model weights, for a record `modelSwapped` let through:
+ *  both naming them means they match. */
+export function weightsStanding(
+  localRecord: CapsuleRecord | null | undefined,
+  peerRecord: Record<string, unknown> | null
+): WeightsStanding {
+  const ours = weightsClaims(localRecord as Record<string, unknown> | null | undefined).size > 0
+  const theirs = weightsClaims(peerRecord).size > 0
+  if (ours && theirs) return 'matched'
+  if (ours) return 'their_record'
+  return theirs ? 'your_record' : 'neither'
+}
+
 /** Both records name a server and they name different ones: the case
  *  `providerMatches` fails on that a row can call "names another node". It
  *  also fails when either record names none, or says `unknown` (the
@@ -299,7 +320,7 @@ export function isVerifiedRecord(evidence: PeerRecomputeState): boolean {
  *  nothing: it is not from the node that served this exchange, or it names
  *  neither our request and answer nor different ones. */
 export type RecordVerdict =
-  | { kind: 'closed' }
+  | { kind: 'closed'; weights: WeightsStanding }
   /** `altered`: its contents don't produce the id it claims. */
   | { kind: 'contradicted'; why: 'altered' | 'differs' }
   | { kind: 'no_verdict'; why: 'not_verified' | 'other_provider' | 'other_exchange' }
@@ -344,7 +365,9 @@ export function recordVerdict(
   // Matching digests prove the two sides saw the same bytes, not which model
   // made them: a provider record naming other weights is never CLOSED.
   if (modelSwapped(localRecord, evidence.peerRecord)) return { kind: 'contradicted', why: 'differs' }
-  if (digestsCiteOurHalf(localRecord, evidence.peerRecord)) return { kind: 'closed' }
+  if (digestsCiteOurHalf(localRecord, evidence.peerRecord)) {
+    return { kind: 'closed', weights: weightsStanding(localRecord, evidence.peerRecord) }
+  }
   return { kind: 'no_verdict', why: 'other_exchange' }
 }
 
@@ -353,11 +376,15 @@ function counterpartyHalfState(
   localRecord: CapsuleRecord | null | undefined,
   source: RecordSource,
   served: ServedBinding | null
-): Pick<RightCellState, 'kind' | 'altered'> {
+): Pick<RightCellState, 'kind' | 'altered' | 'weights'> {
   const verdict = recordVerdict(evidence, localRecord, source, served)
   if (verdict.kind === 'no_verdict') return { kind: 'open_not_held' }
   const altered = verdict.kind === 'contradicted' && verdict.why === 'altered'
-  return { kind: verdict.kind, ...(altered ? { altered: true as const } : {}) }
+  return {
+    kind: verdict.kind,
+    ...(altered ? { altered: true as const } : {}),
+    ...(verdict.kind === 'closed' ? { weights: verdict.weights } : {})
+  }
 }
 
 /** A real sealed capsule id is 64 lower-hex (`capsule-emit-mesh`
@@ -526,7 +553,9 @@ export function closedPropertyCells(row: PaneCRow): string[] {
 export function rightCellText(state: RightCellState): string {
   switch (state.kind) {
     case 'closed':
-      return '✓ They recorded the same request and answer, and no different model weights'
+      return confirmedWords(state.weights, (same) =>
+        state.weights && state.weights !== 'matched' ? `✓ They recorded ${same}.` : `✓ They recorded ${same}`
+      )
     case 'contradicted':
       // A record that doesn't produce its own id is not the one they sealed:
       // nothing was compared, so no disagreement is claimed.
@@ -556,7 +585,8 @@ export function rightCellText(state: RightCellState): string {
  *  not-held cases are the ones Item 4 calls out; the rest carry the same
  *  discipline so every state's (i) has an honest sentence. */
 export function rightCellDetail(state: RightCellState, roleTag?: string): string {
-  if (roleTag === 'SERVED' && (state.kind === 'closed' || state.kind === 'open_not_held' || state.kind === 'open_not_given')) {
+  if (state.kind === 'closed') return (roleTag === 'SERVED' ? ROW_STATE_TOOLTIPS_SERVED : ROW_STATE_TOOLTIPS).closed(state.weights)
+  if (roleTag === 'SERVED' && (state.kind === 'open_not_held' || state.kind === 'open_not_given')) {
     return ROW_STATE_TOOLTIPS_SERVED[state.kind]
   }
   return ROW_STATE_TOOLTIPS[state.kind]

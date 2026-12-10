@@ -4,9 +4,12 @@
 // the gate's state, the chip results, whose record is held and the row's age.
 import type { EntryRowChipMark } from '@/features/capsules/lib/entry-row-chips'
 import type { RightCellStateKind } from '@/features/capsules/lib/exchange-row-state'
+import { confirmedWords, type WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
 
 export type RowCombinationInput = {
   state: RightCellStateKind
+  /** A closed row's model weights, against ours. */
+  weights?: WeightsStanding
   /** `SERVED` or `ASKED`. */
   roleTag: string
   /** A served row that holds this node's book as the provider of a paid
@@ -67,8 +70,8 @@ export function rowCombinationText(input: RowCombinationInput): string {
       // ruling, buzz 60d4b649).
       return marks.inclusion === '✓' || marks.inclusion === '◐'
         ? input.roleTag === 'SERVED'
-          ? `Both records agree and check out: yours is unchanged and signed; the node you served signed its own record with the key it announced, and it names you as the node that served it, with the same request and answer as yours, and no different model weights.${witnessed}`
-          : `Both records agree and check out: yours is unchanged and signed, and theirs is signed, from the node that served you, with the same request and answer as yours, and no different model weights.${witnessed}`
+          ? `${confirmedWords(input.weights, (same) => `Both records agree and check out: yours is unchanged and signed; the node you served signed its own record with the key it announced, and it names you as the node that served it, with ${same} as yours.`)}${witnessed}`
+          : `${confirmedWords(input.weights, (same) => `Both records agree and check out: yours is unchanged and signed, and theirs is signed, from the node that served you, with ${same} as yours.`)}${witnessed}`
         : `Confirmed by them; your record is newer than your last checkpoint and the next one will cover it.${witnessed}`
     case 'contradicted':
       return input.refusedAtTheDoor

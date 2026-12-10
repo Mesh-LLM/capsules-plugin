@@ -133,11 +133,35 @@ export const PEER_ATTENTION = {
   }
 } as const
 
+/** How a Confirmed record's model weights stand against ours: compared and
+ *  equal, or not compared, naming which side's record lacks them
+ *  (Sherlock2's wording on #511). */
+export type WeightsStanding = 'matched' | 'their_record' | 'your_record' | 'neither'
+
+const WEIGHTS_NOT_COMPARED: Record<Exclude<WeightsStanding, 'matched'>, string> = {
+  their_record: 'their record doesn’t name them',
+  your_record: 'your record doesn’t name them',
+  neither: 'neither record names them'
+}
+
+/** A Confirmed sentence in the words for `weights`. `build` takes what the two
+ *  records name alike; the note that weights weren't compared follows it.
+ *  Unknown standing claims nothing about weights. */
+export function confirmedWords(weights: WeightsStanding | undefined, build: (same: string) => string): string {
+  if (weights === 'matched') return build('the same request, answer and model weights')
+  const sentence = build('the same request and answer')
+  return weights ? `${sentence} Model weights not compared: ${WEIGHTS_NOT_COMPARED[weights]}.` : sentence
+}
+
 /** The row's state badge: the (i) beside Confirmed / Disagree / Waiting for
  *  theirs and the rest. */
 export const ROW_STATE_TOOLTIPS = {
-  closed:
-    'They sent their own signed record of this exchange, from the node that served you, and it checks out on this machine. It names the same request and answer as yours, and no different model weights.',
+  closed: (weights?: WeightsStanding) =>
+    confirmedWords(
+      weights,
+      (same) =>
+        `They sent their own signed record of this exchange, from the node that served you, and it checks out on this machine. It names ${same} as yours.`
+    ),
   contradicted:
     'You both have signed records of this exchange and they disagree: the request, the answer, the model or who served it differs, or their record doesn’t match its own id. Use Compare to see where.',
   open_refused:
@@ -159,8 +183,12 @@ export const ROW_STATE_TOOLTIPS = {
  *  announced (#412); never who sent it (Sherlock2's rulings on #388, buzz
  *  88dc84a8 and 60d4b649). Every other state reads the same for both roles. */
 export const ROW_STATE_TOOLTIPS_SERVED = {
-  closed:
-    'The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names the same request and answer as yours, and no different model weights.',
+  closed: (weights?: WeightsStanding) =>
+    confirmedWords(
+      weights,
+      (same) =>
+        `The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names ${same} as yours.`
+    ),
   open_not_given:
     'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
   open_not_held:
@@ -204,7 +232,6 @@ export const ENTRY_CHIP_RESULT_TOOLTIPS = {
     '–': 'No witness you don’t run holds a checkpoint covering this record.'
   },
   theirs: {
-    '✓': 'Confirmed: their own signed record, from the node that served you, names the same request and answer as yours, and no different model weights.',
     '✗': 'Their signed record disagrees with yours, or doesn’t match its own id. The state on the right says more.',
     '–': 'No confirmed record from them yet; the state on the right says why.'
   }
@@ -222,8 +249,12 @@ export const WITNESS_CHIP_LINE = {
 } as const
 
 /** The "their record ✓" chip on a SERVED row (#388). */
-export const THEIRS_CONFIRMED_SERVED =
-  'Confirmed: the node you served signed a record, with the key it announced, naming you as the node that served it, with the same request and answer as yours, and no different model weights.'
+export const theirsConfirmed = (served: boolean, weights?: WeightsStanding) =>
+  confirmedWords(weights, (same) =>
+    served
+      ? `Confirmed: the node you served signed a record, with the key it announced, naming you as the node that served it, with ${same} as yours.`
+      : `Confirmed: their own signed record, from the node that served you, names ${same} as yours.`
+  )
 
 /** The LOCAL badge's (i): a served exchange with no other side recorded. */
 export const LOCAL_ONLY_TOOLTIP =

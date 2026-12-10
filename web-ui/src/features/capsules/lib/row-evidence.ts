@@ -204,7 +204,11 @@ export function judgeRow(
       : (doorRefused as RightCellState)
   } else if (confirming) {
     shown = confirming
-    state = { kind: 'closed', date: null }
+    state = {
+      kind: 'closed',
+      date: null,
+      ...(confirming.verdict.kind === 'closed' ? { weights: confirming.verdict.weights } : {})
+    }
   } else {
     // 4. The newest verified claim.
     const paneClaim = pane && (pane.kind === 'open_refused' || pane.kind === 'open_absent') ? pane : null

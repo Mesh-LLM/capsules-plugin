@@ -415,6 +415,7 @@ export function ExchangeStreamRow({
   // One hover on the strip for what the badge and the chips say together.
   const combination = rowCombinationText({
     state: state.kind,
+    weights: state.weights,
     roleTag: row.roleTag,
     servedForPay,
     yoursHeld: row.raw.mine.state !== 'absent',
@@ -562,6 +563,7 @@ export function ExchangeStreamRow({
             onChipActivate={handleChipActivate}
             witnessCoverage={witnessCoverage}
             served={row.roleTag === 'SERVED'}
+            weights={state.weights}
             witnessOff={witnessOff}
           />
           {/* UX §3: the engineer's facts lead the expansion -- the CLOSED

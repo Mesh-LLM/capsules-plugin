@@ -19,7 +19,11 @@ import {
 import type { EntryRowChipKey, EntryRowChipMark } from '@/features/capsules/lib/entry-row-chips'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
 import { HoverChip } from '@/features/capsules/components/HoverChip'
-import { ENTRY_CHIP_RESULT_TOOLTIPS, THEIRS_CONFIRMED_SERVED } from '@/features/capsules/lib/tooltip-copy'
+import {
+  ENTRY_CHIP_RESULT_TOOLTIPS,
+  theirsConfirmed,
+  type WeightsStanding
+} from '@/features/capsules/lib/tooltip-copy'
 import { witnessCoverageLine, type WitnessCoverage } from '@/features/capsules/lib/integrity-view'
 
 /** The hover for one chip's result. The checkpoint chip has a `◐`, and the
@@ -30,10 +34,11 @@ function chipTooltip(
   chip: EntryRowChipKey,
   mark: EntryRowChipMark,
   witnessCoverage: WitnessCoverage | null,
-  served: boolean
+  served: boolean,
+  weights: WeightsStanding | undefined
 ): string {
   if (chip === 'registered' && witnessCoverage && (mark === '–' || mark === '◐')) return witnessCoverageLine(witnessCoverage)
-  if (served && chip === 'theirs' && mark === '✓') return THEIRS_CONFIRMED_SERVED
+  if (chip === 'theirs' && mark === '✓') return theirsConfirmed(served, weights)
   const byMark: Partial<Record<EntryRowChipMark, string>> = ENTRY_CHIP_RESULT_TOOLTIPS[chip]
   return byMark[mark] ?? ENTRY_CHIP_RESULT_TOOLTIPS[chip]['–']
 }
@@ -50,6 +55,7 @@ export function ExchangeRowChips({
   checkpointCovered = null,
   witnessCoverage = null,
   served = false,
+  weights,
   witnessOff = false,
   onChipActivate
 }: {
@@ -63,6 +69,8 @@ export function ExchangeRowChips({
   witnessCoverage?: WitnessCoverage | null
   /** This node served the row's exchange (`SERVED`). */
   served?: boolean
+  /** A Confirmed row's model weights, against ours. */
+  weights?: WeightsStanding
   /** No witness is set on this node (`checkpointRegistration`'s `off`): the
    *  "witnessed" chip would only ever read `–`, so it isn't shown. */
   witnessOff?: boolean
@@ -78,7 +86,7 @@ export function ExchangeRowChips({
         const propertyKey = entryRowChipPropertyKey(chip)
         // Hover for the meaning, click for the full check (UX §8 rule 2).
         return (
-          <HoverChip census={`entry_chip:${chip}`} key={chip} label={chipTooltip(chip, mark, witnessCoverage, served)}>
+          <HoverChip census={`entry_chip:${chip}`} key={chip} label={chipTooltip(chip, mark, witnessCoverage, served, weights)}>
             <span
               aria-label={`${label}: jump to that check`}
               className="ui-control-ghost inline-flex cursor-pointer items-center gap-1 font-mono text-xs"
