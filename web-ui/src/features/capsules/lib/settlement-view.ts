@@ -96,10 +96,16 @@ function walletPayments(settlement: PayerBook): number[] {
     .map((entry) => entry.amount_msat as number)
 }
 
-/** "your wallet paid for this exchange: 1,000 msat, then 24 msat". */
-function walletPaidText(settlement: PayerBook): string | null {
+/** "1,000 msat, then 24 msat": the wallet's own payments in a book. */
+export function walletPaymentsText(settlement: PayerBook): string | null {
   const paid = walletPayments(settlement)
-  return paid.length > 0 ? `your wallet paid for this exchange: ${paid.map(msatText).join(', then ')}` : null
+  return paid.length > 0 ? paid.map(msatText).join(', then ') : null
+}
+
+/** "your wallet paid for this deal: 1,000 msat, then 24 msat". */
+function walletPaidText(settlement: PayerBook): string | null {
+  const paid = walletPaymentsText(settlement)
+  return paid ? `your wallet paid for this deal: ${paid}` : null
 }
 
 export const DEPOSIT_KEPT_TEXT =

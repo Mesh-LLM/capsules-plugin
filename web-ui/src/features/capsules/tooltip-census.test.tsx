@@ -82,7 +82,10 @@ const REQUIRED = {
     'row:verdict_detail',
     'twin:no_verdict',
     'split:stage_cell',
-    'split:handoffs',
+    'split:handoffs'
+  ],
+  // The "Payment steps" part of a row's "Technical details".
+  payments: [
     // A paid exchange’s payment chips.
     'settlement:paid',
     'settlement_state:settled',
@@ -102,7 +105,7 @@ const REQUIRED = {
   // checked in the browser); every other chip it shows must carry one too.
   // UX §3: the CLOSED per-property cells lead the expansion of a CLOSED row.
   checks: [
-    // The per-check chips sit at the top of "How we checked".
+    // The per-check chips sit at the top of the "Checks" part.
     'entry_chip:content',
     'entry_chip:sig',
     'entry_chip:inclusion',
@@ -314,14 +317,21 @@ describe('tooltip census -- every chip type the Evidence tab ships has a plain o
     await user.click(await screen.findByRole('tab', { name: /exchanges/i }))
     await screen.findAllByText('Waiting for theirs')
     expectCovered(REQUIRED.exchanges, censusOnScreen(), 'face')
-  })
+    // One row's details are open at a time: gather the payment chips row by row.
+    const seen = new Map<string, string>()
+    for (const toggle of screen.getAllByRole('button', { name: /Technical details/ })) {
+      await user.click(toggle)
+      for (const [key, tooltip] of censusOnScreen()) if (!seen.has(key)) seen.set(key, tooltip)
+    }
+    expectCovered(REQUIRED.payments, seen, 'face')
+  }, 30_000)
 
   it('row expansion (Dig): every chip in the checks panel has a hover, and the click still opens the full explanation', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper })
     await user.click(await screen.findByRole('tab', { name: /exchanges/i }))
-    const closedRow = await screen.findByRole('group', { name: 'Exchange exch-closed' })
-    await user.click(within(closedRow).getByRole('button', { name: /How we checked/ }))
+    const closedRow = await screen.findByRole('group', { name: 'Deal exch-closed' })
+    await user.click(within(closedRow).getByRole('button', { name: /Technical details/ }))
     const panel = await screen.findByLabelText('Security checks for exch-closed')
     // The checks sit in groups that open on their own.
     for (const question of [
@@ -346,7 +356,7 @@ describe('tooltip census -- every chip type the Evidence tab ships has a plain o
     // Click-through still works: the four-part explanation opens.
     await user.click(triggers[0] as HTMLElement)
     expect(await screen.findByText(/What this means:/)).toBeInTheDocument()
-  })
+  }, 30_000)
 
   it('Integrity: every tile and the chain strip', async () => {
     const user = userEvent.setup()

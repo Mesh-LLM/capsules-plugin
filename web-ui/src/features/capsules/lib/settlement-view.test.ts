@@ -263,7 +263,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
 
   it('#410: the lab case reads wallet paid, then the metered bill, then who keeps the unused deposit; no difference printed', () => {
     const view = settlementRowView(lab())
-    expect(view?.walletPaid).toBe('your wallet paid for this exchange: 1,000 msat')
+    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat')
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 34 msat')
     expect(view?.depositKept).toBe(DEPOSIT_KEPT_TEXT)
     expect(`${view?.walletPaid} ${view?.finalAmount} ${view?.depositKept}`).not.toMatch(/966/)
@@ -279,7 +279,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
         { capsule_id: 'p2', timestamp: null, phase: 'output_settlement_observed', source: 'wallet_reported', segment: 1, payment_hash: 'bb', amount_msat: 24 }
       ]
     })
-    expect(view?.walletPaid).toBe('your wallet paid for this exchange: 1,000 msat, then 24 msat')
+    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat, then 24 msat')
     expect(view?.walletPaid).not.toMatch(/1,024/)
     expect(view?.depositKept).toBeNull()
   })

@@ -603,17 +603,11 @@ function ExchangesSection({
   const [pageIndex, setPageIndex] = useState(0)
   const [focusedRowIndex, setFocusedRowIndex] = useState(0)
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null)
-  const [checksExpandedKey, setChecksExpandedKey] = useState<string | null>(null)
-  const [contentExpandedKey, setContentExpandedKey] = useState<string | null>(null)
-  // the row's own `▸/▾ content` / `▸/▾
-  // checks` toggles (the `o`/`c` keyboard shortcuts below drive the same
-  // state for the keyboard-focused row).
-  const handleToggleContent = useCallback(
-    (row: ExchangeLedgerRow) => setContentExpandedKey((prev) => (prev === row.exchangeKey ? null : row.exchangeKey)),
-    []
-  )
-  const handleToggleChecks = useCallback(
-    (row: ExchangeLedgerRow) => setChecksExpandedKey((prev) => (prev === row.exchangeKey ? null : row.exchangeKey)),
+  const [detailsKey, setDetailsKey] = useState<string | null>(null)
+  // The one row whose "Technical details" is open (the `o`/`c` keys below
+  // drive the same state for the keyboard-focused row).
+  const handleToggleDetails = useCallback(
+    (row: ExchangeLedgerRow) => setDetailsKey((prev) => (prev === row.exchangeKey ? null : row.exchangeKey)),
     []
   )
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -702,7 +696,7 @@ function ExchangesSection({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional deep-link (external URL) to state sync, guarded above to run once per key
     setPageIndex(targetPage)
     setHighlightedKey(focusExchangeKey)
-    setChecksExpandedKey(focusExchangeKey)
+    setDetailsKey(focusExchangeKey)
     const rowIndexOnPage = flattenPage(pages[targetPage]).findIndex((row) => row.exchangeKey === focusExchangeKey)
     setFocusedRowIndex(rowIndexOnPage >= 0 ? rowIndexOnPage : 0)
   }, [focusExchangeKey, pages])
@@ -734,16 +728,12 @@ function ExchangesSection({
     setFocusedRowIndex(rowIndexOnPage >= 0 ? rowIndexOnPage : 0)
   }, [streamRows, pages, pageStart, focusedRowIndex])
 
-  // Keyboard map (v3 §2a): j/k row, o toggle content (v3
-  // §3's real inline toggle -- one populated side, one
-  // empty side, flipping with role), c toggle checks (v3
-  // §4's real inline toggle), / search, n next contradiction,
-  // Escape closes whichever expansion is open
-  // (there is no modal left to close, so Escape's job is the two per-row
-  // toggles). Ignored while typing in a text field so normal typing (e.g.
-  // "close" in the search box) never fires a shortcut -- Escape is the one
-  // exception, checked before that guard, since closing an expansion should
-  // work even if the search box happens to hold focus.
+  // Keyboard map (v3 §2a): j/k row, o or c toggle the row's "Technical
+  // details", / search, n next contradiction, Escape closes whichever row is
+  // open. Ignored while typing in a text field so normal typing (e.g. "close"
+  // in the search box) never fires a shortcut -- Escape is the one exception,
+  // checked before that guard, since closing an expansion should work even if
+  // the search box happens to hold focus.
   useEffect(() => {
     function isTypingTarget(target: EventTarget | null): boolean {
       return (
@@ -760,10 +750,9 @@ function ExchangesSection({
         return
       }
       if (event.key === 'Escape') {
-        if (checksExpandedKey === null && contentExpandedKey === null) return
+        if (detailsKey === null) return
         event.preventDefault()
-        setChecksExpandedKey(null)
-        setContentExpandedKey(null)
+        setDetailsKey(null)
         return
       }
       if (isTypingTarget(event.target) || currentPageRows.length === 0) return
@@ -776,16 +765,11 @@ function ExchangesSection({
           event.preventDefault()
           setFocusedRowIndex((i) => Math.max(i - 1, 0))
           break
-        case 'o': {
-          event.preventDefault()
-          const row = currentPageRows[focusedRowIndex]
-          if (row) setContentExpandedKey((prev) => (prev === row.exchangeKey ? null : row.exchangeKey))
-          break
-        }
+        case 'o':
         case 'c': {
           event.preventDefault()
           const row = currentPageRows[focusedRowIndex]
-          if (row) setChecksExpandedKey((prev) => (prev === row.exchangeKey ? null : row.exchangeKey))
+          if (row) handleToggleDetails(row)
           break
         }
         case 'n':
@@ -798,7 +782,7 @@ function ExchangesSection({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [currentPageRows, focusedRowIndex, jumpToNextContradiction, checksExpandedKey, contentExpandedKey])
+  }, [currentPageRows, focusedRowIndex, jumpToNextContradiction, detailsKey, handleToggleDetails])
 
   if (query.isLoading) {
     return (
@@ -1007,10 +991,8 @@ function ExchangesSection({
 
       {/* v3 §2 — one time-ordered, append-only stream (L-N), replacing the
          flat table + `Confirmed` chip column with a real two-sided row per
-         exchange. Toggle ① content (§3) is
-         the `o` keyboard toggle below; a row click (or its in-cell action)
-         still opens the existing full-detail inspector modal, a separate
-         concern. */}
+         exchange. A row's only detail surface is its "Technical details" disclosure (the
+         `o` and `c` keys above). */}
       {streamRows.length === 0 ? (
         <p aria-label="Exchange records" className="py-6 text-center text-sm text-fg-dim" role="status">
           No exchanges match this filter.
@@ -1090,8 +1072,7 @@ function ExchangesSection({
                         </div>
                       ) : null}
                       <ExchangeStreamRow
-                        checksExpanded={checksExpandedKey === row.exchangeKey}
-                        contentExpanded={contentExpandedKey === row.exchangeKey}
+                        detailsExpanded={detailsKey === row.exchangeKey}
                         focused={index === focusedRowIndex}
                         highlighted={highlightedKey === row.exchangeKey}
                         localRecord={
@@ -1125,8 +1106,7 @@ function ExchangesSection({
                         witnessOff={witnessOff}
                         counterpartyNodeId={row.counterparty ? (keyNodeIds.get(row.counterparty) ?? null) : null}
                         otherRow={group.rows.find((r) => r.exchangeKey === row.raw.twin?.other_row) ?? null}
-                        onToggleChecks={handleToggleChecks}
-                        onToggleContent={handleToggleContent}
+                        onToggleDetails={handleToggleDetails}
                         rail={railSegments[pageStart + index]}
                         row={row}
                       />

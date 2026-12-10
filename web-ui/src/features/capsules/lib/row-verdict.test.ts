@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rightCellText, type RightCellStateKind } from '@/features/capsules/lib/exchange-row-state'
-import { isWaitingForTheirRecord, rowSteps, rowVerdictText } from '@/features/capsules/lib/row-verdict'
+import { isWaitingForTheirRecord, rowVerdictText } from '@/features/capsules/lib/row-verdict'
 
 const state = (kind: RightCellStateKind) => ({ kind, date: '2026-10-22T10:00:00Z' })
 
@@ -34,14 +34,6 @@ describe('the row verdict, in plain words', () => {
   it('keeps the Disagree wording, and their signed "no record"', () => {
     expect(rowVerdictText(state('contradicted'), 'x')).toBe(rightCellText(state('contradicted')))
     expect(rowVerdictText(state('open_absent'), 'x')).toBe(rightCellText(state('open_absent')))
-  })
-})
-
-describe('the three steps', () => {
-  it('in order, each reached on its own evidence', () => {
-    const steps = rowSteps({ sealed: true, inCheckpoint: false, confirmed: true })
-    expect(steps.map((s) => s.label)).toEqual(['Sealed', 'In a checkpoint', 'Confirmed by them'])
-    expect(steps.map((s) => s.reached)).toEqual([true, false, true])
   })
 })
 

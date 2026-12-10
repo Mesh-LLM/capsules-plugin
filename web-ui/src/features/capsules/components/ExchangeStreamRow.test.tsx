@@ -201,8 +201,7 @@ const NO_RAIL: RailSegment = { hasRail: false, isSegmentStart: false }
 function toggleProps() {
   return {
     localRecord: LOCAL_RECORD_WITH_DIGESTS,
-    onToggleChecks: vi.fn(),
-    onToggleContent: vi.fn(),
+    onToggleDetails: vi.fn(),
     onAskForRecord: vi.fn(),
     onAskForHistory: vi.fn()
   }
@@ -402,7 +401,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
       else expect(screen.queryByRole('button', { name: /for their record/ })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Ask for their history' })).toBeEnabled()
       if (compare) expect(screen.getByRole('button', { name: 'Compare' })).toBeEnabled()
-      expect(screen.getAllByRole('button')).toHaveLength((ask ? 6 : 5) + (compare ? 1 : 0) + (detail ? 1 : 0))
+      expect(screen.getAllByRole('button')).toHaveLength((ask ? 5 : 4) + (compare ? 1 : 0) + (detail ? 1 : 0))
       unmount()
     })
   }
@@ -421,11 +420,11 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     // Collapsed: no engineer cells on the face -- the two toggles, the
     // state (i), the whole-row (i), the verdict's (i) and the two asks only.
     expect(screen.queryByText('signature ✓')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('button')).toHaveLength(6)
+    expect(screen.getAllByRole('button')).toHaveLength(5)
     expect(screen.queryByRole('button', { name: /for their record/ })).not.toBeInTheDocument()
 
     rerender(
-      <ExchangeStreamRow checksExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
+      <ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
     )
     // The four cells: their id · signature ✓ · request = · response = --
     // each restating a fact the gate's own inputs established -- first in
@@ -447,7 +446,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
 
   it('UX §8: each CLOSED property cell carries its own one-sentence (i)', () => {
     render(
-      <ExchangeStreamRow checksExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
+      <ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
     )
     const expected: Array<[string, string]> = [
       [`their id ${'a'.repeat(12)}…`, 'The id of their record; it’s a fingerprint of the record itself.'],
@@ -632,11 +631,11 @@ describe('ExchangeStreamRow — a failed exchange (evidencebook#205)', () => {
         row={makeRow('open_not_asked', { counterparty: null, roleTag: 'FAILED' })}
       />
     )
-    expect(screen.getByText('Exchange failed')).toBeInTheDocument()
+    expect(screen.getByText('Deal failed')).toBeInTheDocument()
     expect(screen.queryByText('You asked')).not.toBeInTheDocument()
     expect(screen.queryByText('You served')).not.toBeInTheDocument()
     // Its own state: not the served-with-no-other-side one, and no ask is offered.
-    expect(screen.getByText('The exchange failed')).toBeInTheDocument()
+    expect(screen.getByText('The deal failed')).toBeInTheDocument()
     expect(screen.queryByText('No other side')).not.toBeInTheDocument()
     expect(screen.queryByText('Local — no other side')).not.toBeInTheDocument()
     for (const name of ['Ask for their record']) {
@@ -689,9 +688,8 @@ describe('ExchangeStreamRow — counterparty gating (unaffected by the modal rem
         'Your record doesn’t name the node that answered, so there is no one to ask.'
       )
     }
-    // The two disclosure toggles still render -- only the ask action is gated.
-    expect(screen.getByRole('button', { name: 'What was said ▸' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'How we checked ▸' })).toBeInTheDocument()
+    // The disclosure still renders -- only the ask action is gated.
+    expect(screen.getByRole('button', { name: 'Technical details ▸' })).toBeInTheDocument()
   })
 
   it('SERVED row, no recorded counterparty: "Local — no other side" gated text (a distinct truth from the ASKED case)', () => {
@@ -762,41 +760,39 @@ describe('ExchangeStreamRow — "Ask for their record" only where their half did
   })
 })
 
-describe('ExchangeStreamRow — the two row toggles replace the modal', () => {
+describe('ExchangeStreamRow — one "Technical details" disclosure, no modal', () => {
   it('never renders a dialog/alertdialog, in any state, expanded or not', () => {
-    for (const checksExpanded of [false, true]) {
-      for (const contentExpanded of [false, true]) {
-        const { unmount } = render(
-          <ExchangeStreamRow
-            checksExpanded={checksExpanded}
-            contentExpanded={contentExpanded}
-            
-            {...toggleProps()}
-            rail={NO_RAIL}
-            row={makeRow('closed')}
-          />
-        )
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-        unmount()
-      }
+    for (const detailsExpanded of [false, true]) {
+      const { unmount } = render(
+        <ExchangeStreamRow detailsExpanded={detailsExpanded} {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
+      )
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      unmount()
     }
   })
 
-  it('renders both toggles collapsed by default, independent of each other', () => {
-    render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
-    const contentToggle = screen.getByRole('button', { name: 'What was said ▸' })
-    const checksToggle = screen.getByRole('button', { name: 'How we checked ▸' })
-    expect(contentToggle).toHaveAttribute('aria-expanded', 'false')
-    expect(checksToggle).toHaveAttribute('aria-expanded', 'false')
+  it('is collapsed by default, and open it holds content, payment steps and checks in that order', () => {
+    const { container, rerender } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
+    const toggle = () => screen.getByRole('button', { name: /^Technical details/ })
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(container.querySelector('[data-technical-part]')).toBeNull()
+
+    rerender(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+    const parts = Array.from(container.querySelectorAll('[data-technical-part]'))
+    expect(parts.map((part) => part.querySelector('h3')!.textContent)).toEqual(['Content', 'Payment steps', 'Checks'])
   })
 
-  it('flips its own label and aria-expanded when its prop is true, independent of the other toggle', () => {
-    render(
-      <ExchangeStreamRow checksExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
-    )
-    expect(screen.getByRole('button', { name: 'How we checked ▾' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: 'What was said ▸' })).toHaveAttribute('aria-expanded', 'false')
+  it('lays the row out as verdict, facts, trust, technical', () => {
+    const { container } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
+    expect(Array.from(container.querySelectorAll('[data-layer]')).map((el) => el.getAttribute('data-layer'))).toEqual([
+      'verdict',
+      'facts',
+      'trust',
+      'technical'
+    ])
+    expect(container.querySelector('[data-does-not-show]')!.textContent).toMatch(/^What this does not show: /)
   })
 
   it('a CLOSED row whose own copy fails its checks says so, never a silent CLOSED', () => {
@@ -822,74 +818,34 @@ describe('ExchangeStreamRow — the two row toggles replace the modal', () => {
   it('Compare on a CONTRADICTED row opens its checks (yours beside theirs), never a silent no-op', async () => {
     const user = userEvent.setup()
     const onAskForRecord = vi.fn()
-    const onToggleChecks = vi.fn()
+    const onToggleDetails = vi.fn()
     const row = makeRow('contradicted')
     render(
       <ExchangeStreamRow
         localRecord={LOCAL_RECORD_WITH_DIGESTS}
         onAskForRecord={onAskForRecord}
-        onToggleChecks={onToggleChecks}
-        onToggleContent={vi.fn()}
+        onToggleDetails={onToggleDetails}
         rail={NO_RAIL}
         row={row}
       />
     )
     await user.click(screen.getByRole('button', { name: 'Compare' }))
-    expect(onToggleChecks).toHaveBeenCalledWith(row)
+    expect(onToggleDetails).toHaveBeenCalledWith(row)
     expect(onAskForRecord).not.toHaveBeenCalled()
   })
 
-  it('clicking `▸ content` calls onToggleContent with this row only; clicking `▸ checks` calls onToggleChecks only', async () => {
+  it('the disclosure calls onToggleDetails with this row; the ask button never does', async () => {
     const user = userEvent.setup()
-    const onToggleContent = vi.fn()
-    const onToggleChecks = vi.fn()
-    const row = makeRow('closed')
-    render(
-      <ExchangeStreamRow
-        onToggleChecks={onToggleChecks}
-        onToggleContent={onToggleContent}
-        rail={NO_RAIL}
-        row={row}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: 'What was said ▸' }))
-    expect(onToggleContent).toHaveBeenCalledWith(row)
-    expect(onToggleChecks).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'How we checked ▸' }))
-    expect(onToggleChecks).toHaveBeenCalledWith(row)
-    expect(onToggleContent).toHaveBeenCalledTimes(1)
-  })
-
-  it('the ask/compare action cell button and the two toggles are independent siblings, never nested', () => {
-    render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
-    const actionButton = screen.getByRole('button', { name: 'Ask for their record' })
-    const contentToggle = screen.getByRole('button', { name: 'What was said ▸' })
-    const checksToggle = screen.getByRole('button', { name: 'How we checked ▸' })
-    expect(actionButton.contains(contentToggle)).toBe(false)
-    expect(contentToggle.contains(actionButton)).toBe(false)
-    expect(actionButton.contains(checksToggle)).toBe(false)
-  })
-
-  it('clicking the ask/compare action never fires either toggle callback', async () => {
-    const user = userEvent.setup()
-    const onToggleContent = vi.fn()
-    const onToggleChecks = vi.fn()
-    render(
-      <ExchangeStreamRow
-        localRecord={LOCAL_RECORD_WITH_DIGESTS}
-        onAskForRecord={vi.fn()}
-        
-        onToggleChecks={onToggleChecks}
-        onToggleContent={onToggleContent}
-        rail={NO_RAIL}
-        row={makeRow('open_not_asked')}
-      />
-    )
+    const onToggleDetails = vi.fn()
+    const row = makeRow('open_not_asked')
+    render(<ExchangeStreamRow {...toggleProps()} onToggleDetails={onToggleDetails} rail={NO_RAIL} row={row} />)
     await user.click(screen.getByRole('button', { name: 'Ask for their record' }))
-    expect(onToggleContent).not.toHaveBeenCalled()
-    expect(onToggleChecks).not.toHaveBeenCalled()
+    expect(onToggleDetails).not.toHaveBeenCalled()
+
+    const toggle = screen.getByRole('button', { name: /^Technical details/ })
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(onToggleDetails).toHaveBeenCalledWith(row)
   })
 })
 
@@ -904,14 +860,14 @@ describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
     render(
       <ExchangeStreamRow highlighted  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
     )
-    const rowEl = screen.getByLabelText(`Exchange ${makeRow('closed').exchangeKey}`)
+    const rowEl = screen.getByLabelText(`Deal ${makeRow('closed').exchangeKey}`)
     expect(rowEl).toHaveAttribute('aria-current', 'true')
     expect(rowEl).toHaveAttribute('data-highlighted', 'true')
   })
 
   it('a non-highlighted, non-focused row carries neither flag', () => {
     render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
-    const rowEl = screen.getByLabelText(`Exchange ${makeRow('closed').exchangeKey}`)
+    const rowEl = screen.getByLabelText(`Deal ${makeRow('closed').exchangeKey}`)
     expect(rowEl).not.toHaveAttribute('aria-current')
     expect(rowEl).not.toHaveAttribute('data-highlighted')
     expect(rowEl).not.toHaveAttribute('data-focused')
@@ -921,7 +877,7 @@ describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
     const row = makeRow('closed')
     const { rerender } = render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.queryByRole('region', { name: /Security checks/ })).not.toBeInTheDocument()
-    rerender(<ExchangeStreamRow checksExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
+    rerender(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByRole('region', { name: /Security checks/ })).toBeInTheDocument()
     // Never a modal (v3 §4) -- the toggle stays inline under the row.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -1027,7 +983,7 @@ describe('ExchangeStreamRow — UX §3: the bracket strip is drawn in words, wit
 })
 
 describe('ExchangeStreamRow — toggle ① content', () => {
-  it('hidden by default, revealed by contentExpanded', () => {
+  it('hidden by default, revealed by detailsExpanded', () => {
     const row = makeRow('closed', {
       raw: {
         mine: { state: 'present', capsule_id: 'mine-1', text: 'Summarise this thread…' },
@@ -1036,7 +992,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
     })
     const { rerender } = render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.queryByText(/Summarise this thread/)).not.toBeInTheDocument()
-    rerender(<ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
+    rerender(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByText(/Summarise this thread/)).toBeInTheDocument()
   })
 
@@ -1062,7 +1018,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
         }
       } as PaneCRow
     })
-    render(<ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
+    render(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     const content = document.querySelector('[data-content-toggle="expanded"]') as HTMLElement
     expect(within(content).getByText(/You asked/)).toBeInTheDocument()
     expect(screen.getByText(/Summarise this thread/)).toBeInTheDocument()
@@ -1079,7 +1035,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
         their: { kind: 'not_visible_holds', date: null }
       }
     })
-    render(<ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
+    render(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByText('No content. You streamed this response and did not retain it.')).toBeInTheDocument()
     expect(screen.getByText('Their content — not visible to you. The requester holds it.')).toBeInTheDocument()
   })
@@ -1092,7 +1048,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
         their: { kind: 'not_asked', date: null }
       }
     })
-    render(<ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
+    render(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByText('Content deleted 5 Sep · record still verifies')).toBeInTheDocument()
   })
 
@@ -1120,7 +1076,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
     for (const { contentToggleState, text } of cases) {
       const { unmount } = render(
         <ExchangeStreamRow
-          contentExpanded
+          detailsExpanded
           
           {...toggleProps()}
           rail={NO_RAIL}
@@ -1136,7 +1092,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
     const row = makeRow('closed', {
       contentToggleState: { your: { kind: 'populated', date: null }, their: { kind: 'not_asked', date: null } }
     })
-    render(<ExchangeStreamRow contentExpanded {...toggleProps()} rail={NO_RAIL} row={row} />)
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.queryByRole('button', { name: 'Ask them to state it' })).not.toBeInTheDocument()
   })
 
@@ -1149,7 +1105,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
       }
     })
     const { unmount } = render(
-      <ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={servedRow} />
+      <ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={servedRow} />
     )
     const yourVoice = screen.getByText(/No content\. You streamed/).textContent
     unmount()
@@ -1161,7 +1117,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
         their: { kind: 'recorded_absence', date: '4 Sep' }
       }
     })
-    render(<ExchangeStreamRow contentExpanded  {...toggleProps()} rail={NO_RAIL} row={askedRow} />)
+    render(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={askedRow} />)
     const theirVoice = screen.getByText(/They state they hold no payload/).textContent
 
     expect(yourVoice).not.toBe(theirVoice)
@@ -1328,31 +1284,21 @@ describe('ExchangeStreamRow — row time', () => {
   })
 })
 
-describe('ExchangeStreamRow — three steps on the face, the chips in "How we checked"', () => {
-  it('the face shows Sealed → In a checkpoint → Confirmed by them, a step not reached greyed', () => {
-    const { rerender } = render(
-      <ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />
-    )
-    const steps = () =>
-      Array.from(document.querySelectorAll('[data-row-steps] [data-step]')).map((el) => [
-        el.textContent?.replace('→', '').trim(),
-        el.getAttribute('data-reached')
-      ])
-    expect(steps()).toEqual([
-      ['Sealed', 'true'],
-      ['In a checkpoint', 'false'],
-      ['Confirmed by them', 'false']
+describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks"', () => {
+  it('the face answers the four trust questions in the pack’s order', () => {
+    const { container } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
+    expect(Array.from(container.querySelectorAll('[data-trust]')).map((el) => el.getAttribute('data-trust'))).toEqual([
+      'rewritten',
+      'same_story',
+      'as_offered',
+      'stands_behind'
     ])
-    expect(document.querySelector('[data-step="checkpoint"]')).toHaveClass('text-fg-faint')
     // The chips are not on the face.
     expect(screen.queryByLabelText('signed: jump to that check')).not.toBeInTheDocument()
-
-    rerender(<ExchangeStreamRow {...toggleProps()} checkpointCovered rail={NO_RAIL} row={makeRow('closed')} />)
-    expect(steps().map(([, reached]) => reached)).toEqual(['true', 'true', 'true'])
   })
 
-  it('renders the five chips in plain words inside "How we checked", never sig / inclusion / registered', () => {
-    render(<ExchangeStreamRow checksExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
+  it('renders the five chips in plain words inside "Checks", never sig / inclusion / registered', () => {
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
     for (const label of ['words match', 'signed', 'in a checkpoint', 'witnessed', 'their record']) {
       expect(screen.getByLabelText(`${label}: jump to that check`)).toBeInTheDocument()
     }
@@ -1362,37 +1308,37 @@ describe('ExchangeStreamRow — three steps on the face, the chips in "How we ch
 
   it('with the witness off, no "witnessed" chip and no witnessed step', () => {
     const { container } = render(
-      <ExchangeStreamRow checksExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} witnessOff />
+      <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} witnessOff />
     )
     expect(screen.queryByLabelText('witnessed: jump to that check')).not.toBeInTheDocument()
     expect(screen.getByLabelText('words match: jump to that check')).toBeInTheDocument()
-    expect(container.querySelector('[data-row-steps]')?.textContent).not.toMatch(/witness/i)
+    expect(container.querySelector('[data-trust-line]')?.textContent).not.toMatch(/witness/i)
   })
 
   it('Compare on a collapsed panel expands checks, then scrolls to the matching property once it mounts', async () => {
     const user = userEvent.setup()
-    const onToggleChecks = vi.fn()
+    const onToggleDetails = vi.fn()
     const row = makeRow('contradicted')
     const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
 
     const { rerender } = render(
       <ExchangeStreamRow
         {...toggleProps()}
-        onToggleChecks={onToggleChecks}
+        onToggleDetails={onToggleDetails}
         rail={NO_RAIL}
         row={row}
       />
     )
     await user.click(screen.getByRole('button', { name: 'Compare' }))
-    expect(onToggleChecks).toHaveBeenCalledWith(row)
+    expect(onToggleDetails).toHaveBeenCalledWith(row)
     expect(scrollSpy).not.toHaveBeenCalled()
 
-    // The parent (LedgerPage) honors the toggle -- checksExpanded flips true.
+    // The parent (LedgerPage) honors the toggle -- detailsExpanded flips true.
     rerender(
       <ExchangeStreamRow
-        checksExpanded
+        detailsExpanded
         {...toggleProps()}
-        onToggleChecks={onToggleChecks}
+        onToggleDetails={onToggleDetails}
         rail={NO_RAIL}
         row={row}
       />
@@ -1404,21 +1350,21 @@ describe('ExchangeStreamRow — three steps on the face, the chips in "How we ch
 
   it('a chip click while the panel is already expanded scrolls immediately, without re-toggling', async () => {
     const user = userEvent.setup()
-    const onToggleChecks = vi.fn()
+    const onToggleDetails = vi.fn()
     const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
 
     render(
       <ExchangeStreamRow
-        checksExpanded
+        detailsExpanded
         
         {...toggleProps()}
-        onToggleChecks={onToggleChecks}
+        onToggleDetails={onToggleDetails}
         rail={NO_RAIL}
         row={makeRow('open_not_asked')}
       />
     )
     await user.click(screen.getByLabelText('words match: jump to that check'))
-    expect(onToggleChecks).not.toHaveBeenCalled()
+    expect(onToggleDetails).not.toHaveBeenCalled()
     expect(scrollSpy).toHaveBeenCalled()
     scrollSpy.mockRestore()
   })
@@ -1503,7 +1449,7 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
 
   it('a short exchange key/record id renders unchanged in the expansion (never truncated for an already-short id)', () => {
     render(
-      <ExchangeStreamRow checksExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
+      <ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
     )
     const head = document.querySelector('[data-expansion-head="true"]') as HTMLElement
     expect(within(head).getByText('exch-closed')).toBeInTheDocument()
@@ -1517,7 +1463,7 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(
       <ExchangeStreamRow
-        checksExpanded
+        detailsExpanded
         
         {...toggleProps()}
         rail={NO_RAIL}
@@ -1767,8 +1713,7 @@ describe('ExchangeStreamRow — the two asks on the row face', () => {
     render(
       <ExchangeStreamRow
         localRecord={LOCAL_RECORD_WITH_DIGESTS}
-        onToggleChecks={vi.fn()}
-        onToggleContent={vi.fn()}
+        onToggleDetails={vi.fn()}
         rail={NO_RAIL}
         row={makeRow('open_not_held')}
       />
@@ -1782,12 +1727,12 @@ describe('ExchangeStreamRow — the two asks on the row face', () => {
 
   it('the checkpoint chip reads covered (◐) once a checkpoint covers the record, never the "not covered" dash', () => {
     const { rerender } = render(
-      <ExchangeStreamRow checksExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_held')} />
+      <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_held')} />
     )
     const chip = () => screen.getByLabelText('in a checkpoint: jump to that check')
     expect(chip()).toHaveTextContent('–')
     rerender(
-      <ExchangeStreamRow checksExpanded {...toggleProps()} checkpointCovered rail={NO_RAIL} row={makeRow('open_not_held')} />
+      <ExchangeStreamRow detailsExpanded {...toggleProps()} checkpointCovered rail={NO_RAIL} row={makeRow('open_not_held')} />
     )
     expect(chip()).toHaveTextContent('◐')
     expect(chip().closest('[data-census-chip]')).toHaveTextContent('A checkpoint on this node covers this record')
@@ -1803,16 +1748,16 @@ describe('ExchangeStreamRow — the record an ask returned feeds the state, the 
       at: '2026-09-28T23:00:00Z',
       evidence: { status: 'found', idMatch: true, signatureOk: true, peerRecord: theirs, fetch: vi.fn() }
     })
-    const onToggleChecks = vi.fn()
+    const onToggleDetails = vi.fn()
     const row = makeRow('open_not_held')
     const { rerender } = render(
-      <ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} onToggleChecks={onToggleChecks} rail={NO_RAIL} row={row} />
+      <ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} onToggleDetails={onToggleDetails} rail={NO_RAIL} row={row} />
     )
     expect(screen.getByText('Disagree')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Compare' }))
-    expect(onToggleChecks).toHaveBeenCalledWith(row)
+    expect(onToggleDetails).toHaveBeenCalledWith(row)
 
-    rerender(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} checksExpanded rail={NO_RAIL} row={row} />)
+    rerender(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} detailsExpanded rail={NO_RAIL} row={row} />)
     // Their record is the one the ask brought, compared field by field; the
     // panel's fetch still runs a real fetch, never the asked record's no-op.
     expect(screen.getAllByText('differs').length).toBeGreaterThan(0)
@@ -1881,14 +1826,14 @@ describe('ExchangeStreamRow — a row the pane shows with no other side, whose a
     })
     const row = makeRow('open_not_asked')
     expect(row.raw.theirs.state).toBe('absent')
-    const onToggleChecks = vi.fn()
+    const onToggleDetails = vi.fn()
     const { rerender } = render(
-      <ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} onToggleChecks={onToggleChecks} rail={NO_RAIL} row={row} />
+      <ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} onToggleDetails={onToggleDetails} rail={NO_RAIL} row={row} />
     )
     expect(screen.getByText('Disagree')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Compare' }))
-    expect(onToggleChecks).toHaveBeenCalledWith(row)
-    rerender(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} checksExpanded rail={NO_RAIL} row={row} />)
+    expect(onToggleDetails).toHaveBeenCalledWith(row)
+    rerender(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} detailsExpanded rail={NO_RAIL} row={row} />)
     // The panel holds their record although the pane recorded no other side.
     expect(screen.getAllByText('differs').length).toBeGreaterThan(0)
     expect(document.querySelector(`[data-digest="${'e'.repeat(64)}"]`)).not.toBeNull()
@@ -1915,7 +1860,7 @@ describe('ExchangeStreamRow — the checks panel names the record whose checks i
       peerRecord: fixtureHalfBody({ capsuleId: idA }),
       fetch: vi.fn()
     })
-    render(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} checksExpanded rail={NO_RAIL} row={row} />)
+    render(<ExchangeStreamRow {...toggleProps()} askOutcome={askOutcome} detailsExpanded rail={NO_RAIL} row={row} />)
     expect(screen.getByText('Disagree')).toBeInTheDocument()
     const panel = screen.getByLabelText(`Security checks for ${row.exchangeKey}`)
     expect(within(panel).getAllByText(idB).length).toBeGreaterThan(0)

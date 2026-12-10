@@ -263,13 +263,6 @@ export const SAVED_BECAUSE_YOU_ASKED = 'Saved on this node because you asked the
 export const CONFIRMED_NOT_KEPT =
   'Confirmed from the record you asked for, but this node couldn’t save it, so a reload won’t keep it.'
 
-/** The three steps under each row, in order. */
-export const ROW_STEP_LABELS = {
-  sealed: 'Sealed',
-  checkpoint: 'In a checkpoint',
-  confirmed: 'Confirmed by them'
-} as const
-
 /** A confirmed exchange whose own record fails its checks: said on the row,
  *  so a Confirmed badge never sits beside a failed check unexplained. */
 export const OWN_RECORD_FAILS_WARNING =

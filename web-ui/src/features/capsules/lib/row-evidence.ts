@@ -198,7 +198,10 @@ export function judgeRow(
   let shownAsk: AskOutcome | null = null
   if (contradicting || doorRefused) {
     shown = contradicting ?? null
-    state = contradicting ? { kind: 'contradicted', date: null } : (doorRefused as RightCellState)
+    const altered = contradicting?.verdict.kind === 'contradicted' && contradicting.verdict.why === 'altered'
+    state = contradicting
+      ? { kind: 'contradicted', date: null, ...(altered ? { altered: true as const } : {}) }
+      : (doorRefused as RightCellState)
   } else if (confirming) {
     shown = confirming
     state = { kind: 'closed', date: null }

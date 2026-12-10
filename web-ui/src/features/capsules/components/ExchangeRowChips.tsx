@@ -1,8 +1,8 @@
 // The entry row's chip strip (design
 // §3A) -- `content · sig · inclusion · registered · theirs`, each a link
-// into the `▸ checks` panel's matching property row. It sits at the top of
-// the "How we checked" panel; the row face shows three plain steps instead
-// (`row-verdict.ts` `rowSteps`). `role="link"` (not
+// into the checks panel's matching property row. It sits at the top of the
+// "Checks" part of "Technical details"; the row face shows the trust line
+// instead (`row-dealing.ts`). `role="link"` (not
 // `button`) deliberately: every existing row test counts the row's ACTION
 // buttons (`getAllByRole('button')`) as a load-bearing invariant
 // ("no whole-row click target... the two

@@ -6,7 +6,7 @@
 // -- sits behind the verdict's (i), not on the face.
 import { NOT_ON_MESH } from '@/features/capsules/lib/ask-for-record'
 import { rightCellText, type RightCellState } from '@/features/capsules/lib/exchange-row-state'
-import { ROW_STEP_LABELS, ROW_VERDICT, ROW_VERDICT_UNNAMED_PEER } from '@/features/capsules/lib/tooltip-copy'
+import { ROW_VERDICT, ROW_VERDICT_UNNAMED_PEER } from '@/features/capsules/lib/tooltip-copy'
 
 /** The verdict line. `peer` is how the page names the other node
  *  (`peer-names.ts`), `null` when no record names it. "They have no record"
@@ -40,18 +40,4 @@ export function rowVerdictText(state: RightCellState, peer: string | null, notOn
  *  nothing left to request. */
 export function isWaitingForTheirRecord(kind: RightCellState['kind']): boolean {
   return kind === 'open_asked' || kind === 'open_not_held' || kind === 'open_not_given' || kind === 'open_not_asked'
-}
-
-export type RowStep = { key: keyof typeof ROW_STEP_LABELS; label: string; reached: boolean }
-
-/** `Sealed → In a checkpoint → Confirmed by them`. Each step is reached on
- *  its own evidence, never inferred from the next: our record is held; a
- *  checkpoint covers it (checked here, or by the node's count); their record
- *  confirms it (the row's state). */
-export function rowSteps(input: { sealed: boolean; inCheckpoint: boolean; confirmed: boolean }): RowStep[] {
-  return [
-    { key: 'sealed', label: ROW_STEP_LABELS.sealed, reached: input.sealed },
-    { key: 'checkpoint', label: ROW_STEP_LABELS.checkpoint, reached: input.inCheckpoint },
-    { key: 'confirmed', label: ROW_STEP_LABELS.confirmed, reached: input.confirmed }
-  ]
 }

@@ -28,6 +28,9 @@ export type RightCellState = {
   /** The date carried by the underlying signed statement/ask, when the row
    *  data actually carries one -- never invented when it doesn't. */
   date: string | null
+  /** A contradicted row whose record of theirs doesn't produce the id it
+   *  claims: it failed, rather than recording something different. */
+  altered?: true
 }
 
 // Wire vocabulary from v3 §2's "evidence" column. The evidence-request
