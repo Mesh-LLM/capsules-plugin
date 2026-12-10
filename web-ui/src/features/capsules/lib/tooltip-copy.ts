@@ -174,11 +174,11 @@ export const ROW_STATE_TOOLTIPS = {
     'They say they have no record of this exchange. That is their statement; there is nothing of theirs to check.',
   open_asked: 'You asked for their record and no verified reply has arrived yet.',
   open_not_held:
-    `Their record hasn’t arrived, or what arrived couldn’t be confirmed as theirs from the node that served you. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; ${KEY_NEEDED}.`,
+    `Their record hasn’t arrived, or what arrived couldn’t be confirmed as theirs from the node that served you. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`,
   open_not_given:
-    `Their record hasn’t arrived, and nothing they sent names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; ${KEY_NEEDED}.`,
+    `Their record hasn’t arrived, and nothing they sent names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`,
   open_not_asked:
-    `Their record hasn’t arrived. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; ${KEY_NEEDED}.`
+    `Their record hasn’t arrived. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`
 } as const
 
 /** On a SERVED row (this node served them) the two states that name the
@@ -194,9 +194,9 @@ export const ROW_STATE_TOOLTIPS_SERVED = {
         `The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names ${same} as yours.`
     ),
   open_not_given:
-    `Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; ${KEY_NEEDED}.`,
+    `Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`,
   open_not_held:
-    `Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; ${KEY_NEEDED}.`
+    `Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`
 } as const
 
 /** The per-property cells a CLOSED row shows, each with its own (i). */

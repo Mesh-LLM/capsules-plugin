@@ -167,14 +167,26 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
 })
 
 describe('buildCheckGroups — the weights line on a confirmed row (#513)', () => {
-  const advertised = (weights?: Parameters<typeof buildCheckGroups>[0]['weights']) =>
-    buildCheckGroups({ row: { twin: null, properties: {} } as never, checks: [], commits: [], weights })
+  const advertised = (
+    weights?: Parameters<typeof buildCheckGroups>[0]['weights'],
+    weightsDigests?: Parameters<typeof buildCheckGroups>[0]['weightsDigests']
+  ) =>
+    buildCheckGroups({ row: { twin: null, properties: {} } as never, checks: [], commits: [], weights, weightsDigests })
       .find((group) => group.key === 'advertised_model')!
       .lines.find((line) => line.id === 'model_weights')
 
   it('says same only for compared weights, why not otherwise, and nothing on an unconfirmed row', () => {
-    expect(advertised('matched')).toMatchObject({ mark: 'here', yours: { text: 'named' }, theirs: { text: 'same' } })
-    expect(advertised('your_record')).toMatchObject({ mark: 'none', yours: { text: 'not named' }, theirs: { text: 'named' } })
+    const digest = 'd'.repeat(64)
+    expect(advertised('matched', { yours: digest, theirs: digest })).toMatchObject({
+      mark: 'here',
+      yours: { kind: 'digest', value: digest },
+      theirs: { value: digest, compared: { text: 'same' } }
+    })
+    expect(advertised('your_record', { theirs: digest })).toMatchObject({
+      mark: 'none',
+      yours: { text: 'not named' },
+      theirs: { value: digest }
+    })
     expect(advertised(undefined)).toBeUndefined()
   })
 })

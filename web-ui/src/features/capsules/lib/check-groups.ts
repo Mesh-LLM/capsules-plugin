@@ -104,27 +104,24 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
   return { propertyKey: null, id, name, mark: theirs ? sideMark(theirs) : 'none', yours, theirs }
 }
 
-/** Who names weights, in each record's own column, and the comparison where
- *  "same" and "differs" are said: theirs. */
-const WEIGHTS_SIDES: Record<WeightsStanding, readonly [string, string]> = {
-  matched: ['named', 'same'],
-  their_record: ['named', 'not named'],
-  your_record: ['not named', 'named'],
-  neither: ['not named', 'not named'],
-  yours_differ: ['two different ones', 'not compared']
-}
+/** The weights digest each record names, where it names exactly one. */
+export type WeightsDigests = { yours?: string; theirs?: string }
 
-function weightsLine(weights: WeightsStanding): CheckLine {
-  const [yours, theirs] = WEIGHTS_SIDES[weights]
+/** Each record's own digest in its column, and the comparison where "same" and
+ *  "differs" are said: theirs. */
+function weightsLine(weights: WeightsStanding, digests: WeightsDigests): CheckLine {
+  const side = (value: string | undefined): LineSide =>
+    value ? { kind: 'digest', value } : { kind: 'text', text: 'not named', mark: 'none' }
   const mark: CheckMark = weights === 'matched' ? 'here' : 'none'
-  return {
-    propertyKey: null,
-    id: 'model_weights',
-    name: 'Same model weights',
-    mark,
-    yours: { kind: 'text', text: yours, mark: 'none' },
-    theirs: { kind: 'text', text: theirs, mark }
-  }
+  const yours: LineSide =
+    weights === 'yours_differ' ? { kind: 'text', text: 'two different ones', mark: 'none' } : side(digests.yours)
+  const theirs: LineSide =
+    weights === 'yours_differ'
+      ? { kind: 'text', text: 'not compared', mark: 'none' }
+      : weights === 'matched' && digests.yours
+        ? { kind: 'digest', value: digests.yours, compared: { text: 'same', mark } }
+        : side(digests.theirs)
+  return { propertyKey: null, id: 'model_weights', name: 'Same model weights', mark, yours, theirs }
 }
 
 function teeSide(text: string | undefined): LineSide | null {
@@ -203,8 +200,9 @@ export function buildCheckGroups(input: {
   commits: readonly CommitsToRow[]
   /** A confirmed row's weights standing; absent on any other row. */
   weights?: WeightsStanding
+  weightsDigests?: WeightsDigests
 }): CheckGroup[] {
-  const { row, otherRow, counterparty, otherCounterparty, checks, commits, weights } = input
+  const { row, otherRow, counterparty, otherCounterparty, checks, commits, weights, weightsDigests = {} } = input
   const present = (lines: (CheckLine | null)[]): CheckLine[] => lines.filter((l): l is CheckLine => l !== null)
 
   const coverage = checks.find((r) => r.key === 'capture_coverage')
@@ -284,7 +282,7 @@ export function buildCheckGroups(input: {
       question: 'Was it the model they advertised?',
       lines: [
         comparedLine(commits, 'model identity', 'model_identity', 'Same model identity'),
-        ...(weights ? [weightsLine(weights)] : []),
+        ...(weights ? [weightsLine(weights, weightsDigests)] : []),
         servedLine,
         refereeLine(row, otherRow, [counterparty], [otherCounterparty]),
         teeLine
