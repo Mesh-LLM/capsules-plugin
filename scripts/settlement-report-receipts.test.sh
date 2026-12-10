@@ -13,7 +13,9 @@
 #     JSON list, each as `capsules deal-receipts` printed it, keyed by the
 #     exchange capsule id, the held one with no bundle;
 #   - with it and no deal line, report.sh is given no file;
-#   - a failing `capsules deal-receipts` fails the run and leaves no page.
+#   - a failing `capsules deal-receipts` fails the run and leaves no page;
+#   - a second run with the same --report-dir over a chain that ends in padding
+#     records succeeds and publishes nothing again (#471).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -39,7 +41,7 @@ case "$1 $2" in
   "profile list") echo '{"profiles":["settlement"]}' ;;
   "store init") echo '{}' ;;
   "book report") echo '{"page":"match"}' ;;
-  "publish --profile") echo "{\"sequence\": $((++n))}" ;;
+  "publish --profile") echo "$*" >>"$(dirname "$0")/../publish.calls"; echo "{\"sequence\": $((++n))}" ;;
   *) echo "capsulectl stand-in: unexpected $*" >&2; exit 1 ;;
 esac
 EOF
@@ -71,7 +73,12 @@ EOF
 chmod +x "$work/bin/capsulectl" "$work/bin/capsules" "$work/skills/scripts/report.sh"
 
 run() {
-  rm -rf "$work/report" "$work/report.argv" "$work/report.receipts" "$work/capsules.calls"
+  rm -rf "$work/report"
+  run_again "$@"
+}
+# A run in the reporting folder the last one left.
+run_again() {
+  rm -f "$work/report.argv" "$work/report.receipts" "$work/capsules.calls" "$work/publish.calls"
   "$here/settlement-report.sh" "$@" --report-dir "$work/report" --capsulectl "$work/bin/capsulectl" \
     --skills "$work/skills" --capsules "$work/bin/capsules" --data-dir "$work/data" \
     --wording "$work/pack.json" --wording-digest "$digest" \
@@ -120,4 +127,13 @@ touch "$work/deal-receipts.fail"
 if run --with-receipts; then fail "a failing deal-receipts was accepted"; fi
 grep -q "deal-receipts failed" "$work/run.log" || fail "the refusal does not say why"
 [ ! -e "$work/report/settlement.html" ] || fail "a failed run left a page"
+rm "$work/deal-receipts.fail"
+
+# 5. A second run in the same folder, the chain ending in padding records, which
+# carry a capsule_id and no timestamp.
+printf '{"capsule_id":"%064d","record_type":"padding"}\n' 4 5 >>"$work/chain.jsonl"
+run || { cat "$work/run.log"; fail "the first run over a chain ending in padding did not seal a page"; }
+[ "$(wc -l <"$work/publish.calls" | tr -d ' ')" = 3 ] || fail "the first run did not publish the three capsules"
+run_again || { cat "$work/run.log"; fail "a second run over a chain ending in padding was refused"; }
+[ ! -e "$work/publish.calls" ] || fail "a second run with nothing new published a record again"
 echo "settlement-report-receipts.test: ok"
