@@ -73,21 +73,30 @@ fn load(dir: &Path) -> Derivations {
     // A file left unread could declare a served document narrower, so a
     // directory that is not read whole, or holds more than the limit, serves
     // none.
-    let listed = match std::fs::read_dir(dir) {
-        Ok(entries) => entries
-            .map(|e| e.map(|e| e.path()))
-            .collect::<std::io::Result<Vec<_>>>(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Derivations::new(),
-        Err(e) => Err(e),
+    let unlisted = |error: std::io::Error| {
+        tracing::warn!(dir = %dir.display(), %error, "the terms packs could not be listed; none is served");
+        Derivations::new()
     };
-    let mut paths = match listed {
-        Ok(paths) => paths,
-        Err(error) => {
-            tracing::warn!(dir = %dir.display(), %error, "the terms packs could not be listed; none is served");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Derivations::new(),
+        Err(e) => return unlisted(e),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => return unlisted(e),
+        };
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        if paths.len() == MAX_PACK_FILES {
+            tracing::warn!(dir = %dir.display(), max = MAX_PACK_FILES, "too many terms pack files; none is served");
             return Derivations::new();
         }
-    };
-    paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
+        paths.push(path);
+    }
     paths.sort();
     if paths.len() > MAX_PACK_FILES {
         tracing::warn!(dir = %dir.display(), max = MAX_PACK_FILES, "too many terms pack files; none is served");
