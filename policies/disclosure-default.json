@@ -4,7 +4,7 @@
   "share_exchange_corroboration": "on",
   "share_history_segments": "counterparties",
   "share_record_at_completion": "counterparty",
-  "share_standard_history": "off",
+  "share_standard_history": "on",
   "stranger_safe": [
     "checkpoints",
     "history_card/1",

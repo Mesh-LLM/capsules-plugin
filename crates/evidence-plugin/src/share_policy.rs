@@ -148,13 +148,33 @@ pub(crate) fn history_segments_for(raw: Option<&str>) -> &'static str {
 /// This process's own env var for `share_standard_history`.
 pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 
+/// The setup notice for a node that has not set `share_standard_history`:
+/// the same words in the startup log and on the Evidence page.
+pub const STANDARD_HISTORY_NOTICE: &str = "Standard History is shared by default: any node that \
+    asks is answered with this node's Service History (exchanges served per model and week, counts \
+    under 5 withheld), the referee verdicts counted about this node and verdict_held/1, not only a \
+    node it has exchanged with. No record body is sent. To answer only counterparties, set \
+    share_standard_history to \"off\" (or CAPSULES_SHARE_STANDARD_HISTORY=off) and restart \
+    mesh-llm. Checkpoints and the history card go to anyone either way.";
+
+/// [`STANDARD_HISTORY_NOTICE`] while the switch is unset.
+pub(crate) fn standard_history_notice_for(raw: Option<&str>) -> Option<&'static str> {
+    normalized(raw).is_none().then_some(STANDARD_HISTORY_NOTICE)
+}
+
+/// [`standard_history_notice_for`] this process's value.
+pub(crate) fn standard_history_notice() -> Option<&'static str> {
+    standard_history_notice_for(var_or_unreadable(ENV_STANDARD_HISTORY).as_deref())
+}
+
 /// Whether the rest of Standard Service History (not checkpoints or
 /// `history_card/1`, which go to anyone) goes to a requester that is not
-/// this node's counterparty: only when the operator turned it on. Off by
-/// default; a counterparty is answered either way. This process's value is
+/// this node's counterparty: on by default (unset or empty), off when the
+/// operator turned it off or set a value this plugin does not know. A
+/// counterparty is answered either way. This process's value is
 /// `commitment::Policy::current`'s.
 pub(crate) fn shares_standard_history_for(raw: Option<&str>) -> bool {
-    switched_on(raw)
+    normalized(raw).is_none() || switched_on(raw)
 }
 
 /// This process's own env var for `advertise_evidence_requests`: off unless
@@ -358,8 +378,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .order(0),
         )
         .setting(
-            config_setting(STANDARD_HISTORY_KEY, config_enum(["off", "on"]))
-                .default_value(&"off")
+            config_setting(STANDARD_HISTORY_KEY, config_enum(["on", "off"]))
+                .default_value(&"on")
                 .description(
                     "Answer a node you've never dealt with when it asks what you serve. No \
                      records are included. Checkpoints and the history card go to anyone who \
@@ -598,6 +618,19 @@ mod tests {
     }
 
     #[test]
+    fn the_setup_notice_shows_only_while_standard_history_is_unset() {
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                super::standard_history_notice_for(unset),
+                Some(super::STANDARD_HISTORY_NOTICE)
+            );
+        }
+        for set in ["on", "off", "perhaps", "unreadable"] {
+            assert_eq!(super::standard_history_notice_for(Some(set)), None, "{set}");
+        }
+    }
+
+    #[test]
     fn declares_all_four_switches_under_the_plugin_id() {
         let schema = as_config_schema(share_policy_config_schema("capsules"));
         assert_eq!(schema.plugin_name, "capsules");
@@ -816,7 +849,7 @@ mod tests {
                 Some("\"counterparties\""),
                 v(&["counterparties", "prospective", "peers", "off"]),
             ),
-            (STANDARD_HISTORY_KEY, Some("\"off\""), v(&["off", "on"])),
+            (STANDARD_HISTORY_KEY, Some("\"on\""), v(&["on", "off"])),
             (
                 EXCHANGE_CORROBORATION_KEY,
                 Some("\"on\""),
@@ -1033,7 +1066,7 @@ mod tests {
         );
         assert_eq!(
             by_key(STANDARD_HISTORY_KEY).default_json.as_deref(),
-            Some("\"off\"")
+            Some("\"on\"")
         );
         assert_eq!(
             by_key(EXCHANGE_CORROBORATION_KEY).default_json.as_deref(),

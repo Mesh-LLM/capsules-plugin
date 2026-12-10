@@ -362,6 +362,9 @@ fn settings_from_config(raw: &str) -> Result<std::collections::BTreeMap<String, 
                     }
                     urls.join(",")
                 }
+                // A sharing switch is one word: an array is set but not
+                // readable, so off, never joined into a value.
+                toml::Value::Array(_) if key.starts_with("share_") => "unreadable".to_string(),
                 toml::Value::Array(items) => items
                     .iter()
                     .filter_map(|item| item.as_str())
@@ -369,6 +372,9 @@ fn settings_from_config(raw: &str) -> Result<std::collections::BTreeMap<String, 
                     .filter(|item| !item.is_empty())
                     .collect::<Vec<_>>()
                     .join(","),
+                // A sharing switch written as something else is set, not
+                // unset: it is read as off, never as a default that is on.
+                _ if key.starts_with("share_") => "unreadable".to_string(),
                 _ => continue,
             };
             out.insert(key.clone(), text);
@@ -522,6 +528,32 @@ mod tests {
 
     fn var_os(name: &str, env: &std::collections::HashMap<String, String>) -> Option<OsString> {
         var_os_in(name, |n| env.get(n).map(OsString::from))
+    }
+
+    /// `share_standard_history` and the other switches that default to on
+    /// must not read a value that is not a scalar as unset.
+    #[test]
+    fn a_sharing_switch_written_as_an_array_is_read_as_off() {
+        for value in ["[]", "[\"on\"]"] {
+            let raw = format!(
+                "[[plugin]]\nname = \"capsules\"\n[plugin.settings]\n\
+                 share_standard_history = {value}\n"
+            );
+            let values = settings_from_config(&raw).unwrap();
+            let read = values.get("share_standard_history").map(String::as_str);
+            assert_eq!(read, Some("unreadable"), "{value}");
+            assert!(!crate::share_policy::shares_standard_history_for(read));
+        }
+    }
+
+    #[test]
+    fn a_sharing_switch_written_as_a_table_is_read_as_off() {
+        let raw = "[[plugin]]\nname = \"capsules\"\n[plugin.settings]\n\
+                   share_standard_history = { value = \"off\" }\n";
+        let values = settings_from_config(raw).unwrap();
+        let read = values.get("share_standard_history").map(String::as_str);
+        assert_eq!(read, Some("unreadable"));
+        assert!(!crate::share_policy::shares_standard_history_for(read));
     }
 
     #[test]

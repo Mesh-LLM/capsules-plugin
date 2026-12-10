@@ -527,6 +527,9 @@ impl Maintenance {
                 "closing_record_id": p.closing_record_id,
             })),
             "sharing": sharing_status(),
+            // The setup notice while `share_standard_history` is unset, in
+            // the words the startup log used.
+            "standard_history_notice": crate::share_policy::standard_history_notice(),
             // Whether the requests this node sends are signed: only once its
             // host took its key (`requester_auth::AskerKey`).
             "requests_signed": asker.is_announced(),
@@ -779,7 +782,13 @@ fn sharing_status() -> Value {
             switch("CAPSULES_SHARE_HISTORY_SEGMENTS", Some("counterparties")),
             crate::share_policy::history_segments() == "off",
         ),
-        "standard_history": switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("off")),
+        "standard_history": record_at_completion_status(
+            switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("on")),
+            !crate::share_policy::shares_standard_history_for(
+                crate::share_policy::var_or_unreadable(crate::share_policy::ENV_STANDARD_HISTORY)
+                    .as_deref(),
+            ),
+        ),
         "advertise_evidence_requests": switch(crate::share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, Some("off")),
         "adjudications": record_at_completion_status(
             switch(crate::share_policy::ENV_ADJUDICATIONS, Some("deliver_to_subjects")),

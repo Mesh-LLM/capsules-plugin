@@ -115,6 +115,11 @@ pub fn keep_current(dir: std::path::PathBuf) {
         }
     };
     check();
+    // Written to stderr directly: the log filter shows only errors when
+    // `RUST_LOG` is unset, and this is not one.
+    if let Some(notice) = crate::share_policy::standard_history_notice() {
+        eprintln!("{notice}");
+    }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CHECK_EVERY);
         tick.tick().await;

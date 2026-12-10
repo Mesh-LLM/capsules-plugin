@@ -53,8 +53,8 @@ never sent to a peer.
    weights a peer.
 2. **Counts, not sums.** Where counts are reported, they are counts; nothing
    is totalled or averaged into a standing.
-3. **Relationship, never proximity.** Every default keys on whether this node
-   has actually exchanged with the other node.
+3. **Relationship, never proximity.** A counterparty is a node this one has
+   actually exchanged with, never one that is merely nearby.
 
 ## What is sent, to whom, by default
 
@@ -64,7 +64,7 @@ never sent to a peer.
 | A verdict a referee signed, delivered to the nodes it judges (cannot be recalled) | those nodes | **on** | `share_adjudications` |
 | Whether this node holds its half of one exchange, asked by the exchange's nonce (ids and digests only, never the other side) | the asking node | **on** | `share_exchange_corroboration` |
 | One of this node's records, when a peer asks for it by id | the peer that record names as the other side | answer, never a push | `share_history_segments` |
-| Service History (`service_history/3`: exchanges served per model and week, counts under 5 withheld) and the verdicts this node holds (`service_history/4`, `verdict_held/1`) | a counterparty always; others only when on | **off** for others | `share_standard_history` |
+| Service History (`service_history/3`: exchanges served per model and week, counts under 5 withheld) and the verdicts this node holds (`service_history/4`, `verdict_held/1`) | any node that asks; only a counterparty when off | **on** | `share_standard_history` |
 | Asking a referee when twins of a client-marked pair answered differently — sends the twins' request and both answers to the referee | one eligible peer | **off** | `adjudicate_differing_twins` |
 | Stopping routing to a peer after N contradictions | a request to your own host | **off** | `stop_routing_after_contradictions` (needs `allow_peer_blocks = true` for this plugin in mesh-llm's config) |
 | Signed checkpoints of the log | the witness services you name | **off**: no witness is contacted until you name one | `witness` |
@@ -93,7 +93,7 @@ start: restart the node after changing them. Defaults below are from the reviewe
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `share_history_segments` | enum | `"counterparties"` | Who may read your records and correlations: past counterparties, any peer (`"peers"`), or nobody (`"off"`). `"prospective"` is deprecated and read as `"counterparties"`. A refusal says nothing about the peer asking. |
-| `share_standard_history` | enum | `"off"` | Answer a node you've never dealt with when it asks what you serve (`service_history/3`, `/4`, `verdict_held/1`). Checkpoints and the history card go to anyone who asks regardless. |
+| `share_standard_history` | enum | `"on"` | Answer a node you've never dealt with when it asks what you serve (`service_history/3`, `/4`, `verdict_held/1`); `"off"` answers only counterparties. Checkpoints and the history card go to anyone who asks regardless. |
 | `share_exchange_corroboration` | enum | `"on"` | Tell a stranger whether you hold your half of one exchange, by its nonce. Ids and digests only. |
 | `share_record_at_completion` | enum | `"counterparty"` | Push your sealed record of each exchange to the counterparty. Symmetric: `"off"` means you don't receive theirs either. Asks are checked and held either way. |
 | `share_adjudications` | enum | `"deliver_to_subjects"` | Deliver referee verdicts to the nodes they judge, who can ack or dispute on their own side. A delivered verdict cannot be recalled. |

@@ -9,7 +9,7 @@ here is a score, and nothing here ranks anyone.
 ```
 share_record_at_completion:  counterparty | off                    # default: counterparty
 share_history_segments:      counterparties | peers | off          # default: counterparties
-share_standard_history:      on | off                              # default: off
+share_standard_history:      on | off                              # default: on
 share_exchange_corroboration: on | off                             # default: on
 advertise_evidence_requests: on | off                              # default: off
 share_adjudications:         deliver_to_subjects | off             # default: deliver_to_subjects
@@ -257,7 +257,8 @@ expected answers are in the plugin's evidence-request parity run
 
 ## Standard History (`share_standard_history`)
 
-Off by default. Standard History is what an evidence request can get that
+On by default (Mesh-LLM/capsules-plugin#73): any node that asks is answered. `off`, or a value this
+plugin does not know, answers only counterparties. Standard History is what an evidence request can get that
 carries no record bodies: the checkpoint list (or a range of it), `history_card/1`,
 `history_card/2` and `service_history/3` (and any other derivation but `exchange_corroboration/1`,
 below).
@@ -290,7 +291,7 @@ nodes sending the same request in the same second get the same bytes back;
 two refusals differ only in the digest of the request each refuses (which
 covers every member each carries), the time, and the signature over them.
 
-With it on (`on`), every node that asks is answered, as before 0.1.5. It
+With it on (the default), every node that asks is answered. It
 never releases a record: record bodies stay under `share_history_segments`.
 
 **A counterparty is the node a signed request proves it is**, as above.
@@ -469,7 +470,7 @@ With the defaults, the policy's `policy` member is exactly
   "share_exchange_corroboration": "on",
   "share_history_segments": "counterparties",
   "share_record_at_completion": "counterparty",
-  "share_standard_history": "off",
+  "share_standard_history": "on",
   "stranger_safe": ["checkpoints", "history_card/1", "history_card/2", "checkpoint_range"]
 }
 ```
