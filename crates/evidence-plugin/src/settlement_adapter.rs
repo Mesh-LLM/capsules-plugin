@@ -43,7 +43,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::producer::capsule::{SETTLEMENT_BLOCK_POINTER, SETTLEMENT_CHANNEL};
+use crate::producer::capsule::{ExchangePrice, SETTLEMENT_BLOCK_POINTER, SETTLEMENT_CHANNEL};
 use crate::producer::jcs;
 
 /// The MCP operation name.
@@ -634,6 +634,74 @@ pub struct SettlementCheckArgs {
     #[serde(default)]
     pub counterparty_bundle: Option<Value>,
 }
+
+/// What this node's own settlement records for `exchange_id` say it was
+/// quoted and paid, read through the ledger's correlation index.
+pub fn exchange_price(
+    ledger_dir: &std::path::Path,
+    node_key_id: &str,
+    exchange_id: &str,
+) -> std::io::Result<ExchangePrice> {
+    let records = crate::evidence_log::with_index(ledger_dir, node_key_id, |index| {
+        let view = index.view()?;
+        Ok::<_, std::io::Error>(
+            index
+                .correlated(exchange_id)
+                .iter()
+                .filter_map(|&leaf| view.record_at(leaf))
+                .filter_map(|record| serde_json::from_slice::<Value>(&record.body).ok())
+                .collect::<Vec<_>>(),
+        )
+    })??;
+    Ok(price_from_records(&records, exchange_id))
+}
+
+/// [`exchange_price`] over `records`. A payment is counted once per
+/// `payment_hash` (per segment when it names none). Two observations of one
+/// payment that disagree, or a total above what a record can hold (2^53-1),
+/// leave `paid` off rather than state a wrong one.
+fn price_from_records(records: &[Value], exchange_id: &str) -> ExchangePrice {
+    let quoted = records.iter().find_map(|record| {
+        let block = record.pointer(SETTLEMENT_BLOCK_POINTER)?;
+        let is = |key: &str, want: &str| block.get(key).and_then(Value::as_str) == Some(want);
+        if !(is("exchange_id", exchange_id)
+            && is("phase", "terms_accepted")
+            && is("observed_by", "payer"))
+        {
+            return None;
+        }
+        let mut quoted = Map::new();
+        for key in ["input_msat_per_million", "output_msat_per_million"] {
+            quoted.insert(key.into(), block.get(key)?.clone());
+        }
+        if let Some(percent) = block.get("cache_discount_percent") {
+            quoted.insert("cache_discount_percent".into(), percent.clone());
+        }
+        Some(Value::Object(quoted))
+    });
+    let mut payments = BTreeMap::new();
+    let mut disagree = false;
+    for observation in records
+        .iter()
+        .filter_map(Observation::from_lifecycle_record)
+        .filter(|o| o.exchange_id == exchange_id && o.kind == Kind::Settlement && o.terminal)
+    {
+        let key = match observation.payment_hash {
+            Some(hash) => (Some(hash), None),
+            None => (None, observation.segment),
+        };
+        let amount = observation.amount_msat;
+        disagree |= *payments.entry(key).or_insert(amount) != amount;
+    }
+    let paid_msat = payments
+        .values()
+        .try_fold(0u64, |sum, amount| sum.checked_add(*amount))
+        .filter(|total| !disagree && !payments.is_empty() && *total <= MAX_RECORD_INTEGER);
+    ExchangePrice { quoted, paid_msat }
+}
+
+/// The largest integer a record's canonical form holds.
+const MAX_RECORD_INTEGER: u64 = (1 << 53) - 1;
 
 /// `settlement_check`: [`report`] over this node's book. Only settlement
 /// records are kept in memory.

@@ -336,6 +336,21 @@ pub struct FailedExchange {
     /// Set only on the one summary record a provider seals per peer per
     /// window for the failures it did not seal one by one.
     pub unsealed: Option<UnsealedFailures>,
+    /// What this node's payment evidence for the exchange said when the
+    /// record was sealed (`settlement_adapter::exchange_price`).
+    pub price: ExchangePrice,
+}
+
+/// The price of a failed exchange as far as this node's own settlement
+/// records show it. A quote is never a payment, so the two are separate and
+/// each is absent without evidence. A settlement that arrives after the
+/// record is sealed stays in its own settlement record only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExchangePrice {
+    /// The accepted terms' rates, from the payer's `terms_accepted`.
+    pub quoted: Option<Value>,
+    /// The terminal settlements this node observed, summed (msat).
+    pub paid_msat: Option<u64>,
 }
 
 /// The failures a provider did not seal for one peer in one window (past the
@@ -366,6 +381,12 @@ impl MeshPocV1 {
             block["outcome"] = json!("failed");
             if let Some(class) = &failure.class {
                 block["failure_class"] = json!(class);
+            }
+            if let Some(quoted) = &failure.price.quoted {
+                block["quoted"] = quoted.clone();
+            }
+            if let Some(amount_msat) = failure.price.paid_msat {
+                block["paid"] = json!({"amount_msat": amount_msat});
             }
             if let Some(unsealed) = &failure.unsealed {
                 block["unsealed_failures"] = json!({

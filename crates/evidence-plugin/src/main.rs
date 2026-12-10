@@ -511,6 +511,7 @@ fn seal_unsealed_failures(
         twin_bracket_id: None,
         response_text_digest: None,
         failure: Some(FailedExchange {
+            price: Default::default(),
             class: None,
             unsealed: Some(UnsealedFailures {
                 count: summary.unsealed,
@@ -569,6 +570,20 @@ fn seal_observed_split_exchange(
     seal_observed(capsules, checkpoints, envelope, Some(plan))
 }
 
+/// [`settlement_adapter::exchange_price`] for this node's ledger. A read
+/// failure leaves the price off the record; it never holds the record back.
+fn failed_price(capsules: &CapsuleState, exchange_id: &str) -> producer::capsule::ExchangePrice {
+    settlement_adapter::exchange_price(
+        capsules.ledger_dir(),
+        &commitment::key_id(capsules.signing_key()),
+        exchange_id,
+    )
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "the price of a failed exchange could not be read");
+        Default::default()
+    })
+}
+
 /// The half is sealed with its own checkpoint when the cadence is on
 /// (`checkpoint_cadence::seal_half`).
 fn seal_observed(
@@ -612,6 +627,11 @@ fn seal_observed(
         twin_bracket_id: envelope.twin_bracket_id.as_deref(),
         response_text_digest: envelope.response_text_digest.as_deref(),
         failure: failed.then(|| FailedExchange {
+            price: envelope
+                .exchange_id
+                .as_deref()
+                .map(|id| failed_price(capsules, id))
+                .unwrap_or_default(),
             class: envelope
                 .failure_class
                 .and_then(lifecycle_channel::failure_class_wire_value)
@@ -3483,6 +3503,177 @@ mod failed_exchange_tests {
 
     fn poc(record: &Value) -> &Value {
         &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    /// Seal one of this node's own payment events for `exchange_id`, with
+    /// `extra` members on it, as the lifecycle channel does.
+    fn pay(
+        node: &Node,
+        exchange_id: &str,
+        phase: settlement_channel::Phase,
+        segment: Option<u32>,
+        hash: Option<&str>,
+        amount_msat: u64,
+        extra: Value,
+    ) {
+        let mut event =
+            settlement_channel::host_shaped_event(exchange_id, phase, segment, hash, amount_msat);
+        for (key, value) in extra.as_object().unwrap() {
+            event[key] = value.clone();
+        }
+        event["event_ref"] = json!("");
+        event["event_ref"] = json!(producer::jcs::json_digest(&event).unwrap());
+        let event = settlement_channel::parse_and_check(event.to_string().as_bytes()).unwrap();
+        node.capsules
+            .emit_settlement_record(&event.observation())
+            .unwrap()
+            .unwrap();
+    }
+
+    fn accept_terms(node: &Node, exchange_id: &str, extra: Value) {
+        let mut rates = json!({
+            "model": "qwen",
+            "input_msat_per_million": 1_000_000,
+            "output_msat_per_million": 2_000_000,
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            rates[key] = value.clone();
+        }
+        let phase = settlement_channel::Phase::TermsAccepted;
+        pay(node, exchange_id, phase, None, None, 20_000, rates);
+    }
+
+    fn settle(node: &Node, exchange_id: &str, hash: &str, amount_msat: u64, extra: Value) {
+        let phase = settlement_channel::Phase::InputSettlementObserved;
+        let hash = hash.repeat(32);
+        pay(
+            node,
+            exchange_id,
+            phase,
+            Some(0),
+            Some(&hash),
+            amount_msat,
+            extra,
+        );
+    }
+
+    const ID: &str = "ex-remote_mesh-timeout";
+
+    async fn price_of(node: &Node) -> (Value, Value) {
+        node.observe(&failed_event("remote_mesh", None, "timeout"))
+            .await;
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| poc(r)["outcome"] == "failed")
+            .unwrap();
+        (poc(&record)["quoted"].clone(), poc(&record)["paid"].clone())
+    }
+
+    /// What was quoted and what was paid are separate members, each only
+    /// from evidence this node holds when it seals.
+    #[tokio::test]
+    async fn a_failed_record_states_the_quote_and_the_payment_apart() {
+        let rates =
+            json!({"input_msat_per_million": 1_000_000, "output_msat_per_million": 2_000_000});
+        let node = Node::new();
+        assert_eq!(price_of(&node).await, (Value::Null, Value::Null));
+
+        let node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        assert_eq!(price_of(&node).await, (rates.clone(), Value::Null));
+
+        // A partial payment: the deposit only. The same payment seen twice
+        // counts once.
+        let node = Node::new();
+        accept_terms(&node, ID, json!({"cache_discount_percent": 50}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "ab", 1000, json!({"fee_msat": 1}));
+        let (quoted, paid) = price_of(&node).await;
+        assert_eq!(quoted["cache_discount_percent"], 50);
+        assert_eq!(paid, json!({"amount_msat": 1000}));
+
+        // Another exchange's payments are not this one's.
+        let node = Node::new();
+        accept_terms(&node, "other", json!({}));
+        settle(&node, "other", "ab", 1000, json!({}));
+        assert_eq!(price_of(&node).await, (Value::Null, Value::Null));
+    }
+
+    #[tokio::test]
+    async fn two_payments_add_and_a_disagreement_states_no_total() {
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "cd", 500, json!({}));
+        assert_eq!(price_of(&node).await.1, json!({"amount_msat": 1500}));
+
+        let node = Node::new();
+        settle(&node, ID, "ab", 1000, json!({}));
+        settle(&node, ID, "ab", 999, json!({}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+
+        let node = Node::new();
+        settle(&node, ID, "ab", (1 << 53) - 1, json!({}));
+        settle(&node, ID, "cd", 1, json!({}));
+        assert_eq!(price_of(&node).await.1, Value::Null);
+    }
+
+    /// A settlement after the seal is not added, a restart keeps the earlier
+    /// ones, and a served record never carries a price.
+    #[tokio::test]
+    async fn the_price_is_what_was_held_at_the_seal() {
+        let node = Node::new();
+        node.observe(&failed_event("remote_mesh", None, "timeout"))
+            .await;
+        settle(&node, ID, "ab", 1000, json!({}));
+        let record = node.sealed().remove(0);
+        assert!(poc(&record).get("paid").is_none());
+
+        let mut node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        node.capsules = Arc::new(CapsuleState::open(node.dir.path(), "failed-test").unwrap());
+        let (quoted, paid) = price_of(&node).await;
+        assert!(quoted.is_object());
+        assert_eq!(paid, json!({"amount_msat": 1000}));
+
+        let node = Node::new();
+        accept_terms(&node, ID, json!({}));
+        settle(&node, ID, "ab", 1000, json!({}));
+        let mut served = failed_event("remote_mesh", Some(200), "timeout");
+        served.as_object_mut().unwrap().remove("failure_class");
+        node.observe_any(&served).await.unwrap();
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| {
+                r["model_attestation"]["compute_attestation"]
+                    .get("x-mesh-poc-v1")
+                    .is_some()
+            })
+            .unwrap();
+        assert!(poc(&record).get("quoted").is_none() && poc(&record).get("paid").is_none());
+    }
+
+    /// The provider is never the payer: its own accepted terms quote nothing.
+    #[tokio::test]
+    async fn a_provider_half_carries_no_quote() {
+        let node = Node::new();
+        let id = "ex-raw_proxy-payment_required";
+        accept_terms(
+            &node,
+            id,
+            json!({"role": "provider", "source": "provider_asserted"}),
+        );
+        let mut event = failed_event("raw_proxy", Some(402), "payment_required");
+        event["requested_by_node_id"] = json!(ASKER);
+        node.observe(&event).await;
+        let record = node
+            .sealed()
+            .into_iter()
+            .find(|r| poc(r)["outcome"] == "failed")
+            .unwrap();
+        assert!(poc(&record).get("quoted").is_none());
     }
 
     /// A 402, a 5xx, a timeout and a dropped stream each leave exactly one

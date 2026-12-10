@@ -452,6 +452,7 @@ mod tests {
                 twin_bracket_id: None,
                 response_text_digest: None,
                 failure: Some(FailedExchange {
+                    price: Default::default(),
                     class: Some("upstream_error".into()),
                     unsealed: unsealed.then(|| UnsealedFailures {
                         count: 3,
