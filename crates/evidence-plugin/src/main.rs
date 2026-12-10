@@ -355,6 +355,9 @@ async fn observe_exchange_event(
     .await
     {
         Ok((envelope, sealed)) => {
+            if let Some(record) = &sealed {
+                audit_sealed_exchange(capsules, &envelope, record).await;
+            }
             let to_push = sealed.map(|capsule_json| (envelope.clone(), capsule_json));
             lifecycle_events.record(envelope);
             to_push
@@ -399,22 +402,85 @@ async fn observe_failed_exchange(
                 failures.now(),
             );
         }
-        if admit == failure_window::Admit::Seal {
-            seal_observed_host_exchange(
-                &capsules_for_seal,
-                checkpoints_for_seal.as_ref(),
-                &envelope,
-            );
-        }
-        envelope
+        let record = (admit == failure_window::Admit::Seal)
+            .then(|| {
+                seal_observed_host_exchange(
+                    &capsules_for_seal,
+                    checkpoints_for_seal.as_ref(),
+                    &envelope,
+                )
+            })
+            .flatten();
+        (envelope, record)
     })
     .await;
     match sealed {
-        Ok(envelope) => lifecycle_events.record(envelope),
+        Ok((envelope, record)) => {
+            if let Some(record) = &record {
+                audit_sealed_exchange(capsules, &envelope, record).await;
+            }
+            lifecycle_events.record(envelope);
+        }
         Err(join_error) => {
             tracing::warn!(%join_error, "failed-exchange seal task did not complete");
         }
     }
+}
+
+/// Seal one receipt audit verdict record (`exchange_ctx::AuditTrail`).
+fn seal_verdict(
+    capsules: &CapsuleState,
+    record: exchange_ctx::VerdictRecord<'_>,
+) -> Option<String> {
+    match capsules.emit_receipt_audit(
+        record.member,
+        record.exchange_capsule_id,
+        record.prior_capsule_id,
+    ) {
+        Ok(emitted) => Some(emitted.capsule_id),
+        Err(error) => {
+            tracing::warn!(%error, "could not record a receipt audit verdict");
+            None
+        }
+    }
+}
+
+/// Tell the audit trail the record of an exchange this node asked a peer for is
+/// sealed, and wait out the bound for a verdict that has not come.
+async fn audit_sealed_exchange(
+    capsules: &Arc<CapsuleState>,
+    envelope: &OpenAiExchangeEnvelope,
+    capsule_json: &Value,
+) {
+    if envelope.dispatch_path != lifecycle_channel::DispatchPath::RemoteMesh {
+        return;
+    }
+    let (Some(exchange_id), Some(capsule_id)) = (
+        envelope.exchange_id.clone(),
+        capsule_json["capsule_id"].as_str().map(str::to_string),
+    ) else {
+        return;
+    };
+    let sealing = capsules.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        exchange_ctx::audits().on_sealed(&exchange_id, &capsule_id, &|record| {
+            seal_verdict(&sealing, record)
+        })
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(attempt_id) = pending else {
+        return;
+    };
+    let sealing = capsules.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(exchange_ctx::VERDICT_BOUND).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            exchange_ctx::audits().expire(&attempt_id, &|record| seal_verdict(&sealing, record));
+        })
+        .await;
+    });
 }
 
 /// Seal `summary`; when that fails, hold it for a bounded number of retries
@@ -2688,9 +2754,14 @@ fn with_admission_hook(
                 // Seal on `spawn_blocking`, like every other seal path: the
                 // emit holds the std ledger mutex across two `sync_all()`s.
                 let headers = exchange_ctx::book().on_event(&event, exchange_ctx::header_enabled());
-                let mut decision = tokio::task::spawn_blocking(move || admission.answer(&event))
-                    .await
-                    .unwrap_or_else(|_| admission::seal_failed());
+                let audit_capsules = capsules.clone();
+                let mut decision = tokio::task::spawn_blocking(move || {
+                    exchange_ctx::audits()
+                        .on_event(&event, &|record| seal_verdict(&audit_capsules, record));
+                    admission.answer(&event)
+                })
+                .await
+                .unwrap_or_else(|_| admission::seal_failed());
                 // The exchange id for the client rides on an Allow or an
                 // Abstain, never on a refusal.
                 if decision.decision
@@ -3670,6 +3741,63 @@ mod failed_exchange_tests {
 
     fn poc(record: &Value) -> &Value {
         &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    /// capsules-plugin#455: the host's verdict on an exchange this node asked
+    /// for is a record of its own citing the exchange record, in either
+    /// arrival order, and no pane reads it as an exchange.
+    #[tokio::test]
+    async fn a_receipt_audit_verdict_is_recorded_beside_the_exchange_record() {
+        let peer = "ab".repeat(32);
+        for (name, status, verdict_first) in [
+            ("late", Some(200), false),
+            ("early", Some(200), true),
+            ("failed-exchange", None, true),
+        ] {
+            let node = Node::new();
+            let mut envelope = failed_event("remote_mesh", status, name);
+            if status.is_some() {
+                envelope["failure_class"] = Value::Null;
+            }
+            let exchange = envelope["exchange_id"].as_str().unwrap().to_string();
+            let attempt = format!("attempt-{name}");
+            let selected = json!({"phase": "backend_selected", "exchange_id": exchange,
+                "target_peer_id": peer, "receipt_audit": "pending",
+                "receipt_audit_attempt_id": attempt});
+            let finished = json!({"phase": "exchange_finished", "exchange_id": exchange,
+                "target_peer_id": peer, "receipt_audit": "passed",
+                "receipt_audit_attempt_id": attempt});
+            let capsules = node.capsules.clone();
+            let hear = |event: &Value| {
+                exchange_ctx::audits().on_event(event, &|record| seal_verdict(&capsules, record));
+            };
+            hear(&selected);
+            if verdict_first {
+                hear(&finished);
+            }
+            node.observe_any(&envelope).await;
+            if !verdict_first {
+                let before = node.sealed();
+                hear(&finished);
+                assert_eq!(node.sealed()[..before.len()], before[..], "{name}");
+            }
+            let records = node.sealed();
+            let (verdicts, exchanges): (Vec<&Value>, Vec<&Value>) = records
+                .iter()
+                .partition(|r| producer::capsule::is_receipt_audit(r));
+            assert_eq!((exchanges.len(), verdicts.len()), (1, 1), "{name}");
+            assert_eq!(
+                verdicts[0]["references"][0]["digest"], exchanges[0]["capsule_id"],
+                "{name}"
+            );
+            assert_eq!(poc(verdicts[0])["receipt_audit"]["status"], "passed");
+            assert_eq!(evidence_panes::label_role(verdicts[0]), "receipt_audit");
+            let pane = evidence_panes::build_pane_json("pane-a", node.capsules.ledger_dir(), None)
+                .unwrap()
+                .to_string();
+            let verdict_id = verdicts[0]["capsule_id"].as_str().unwrap();
+            assert!(!pane.contains(verdict_id), "{name}: {pane}");
+        }
     }
 
     /// Seal one of this node's own payment events for `exchange_id`, with
