@@ -93,8 +93,9 @@ Once, on Linux:
 - The neutrality check (`.github/workflows/neutrality.yml`): the repository
   carries none of a reserved vocabulary, supplied as a repository secret. On a
   pull request, a failing run says only that it failed, with no term, file or
-  line; a maintainer sees the details from the push run on `main` or a manual
-  run. The scanner's own tests (`node --test scripts/*.test.mjs`) run on every
+  line. Push and manual runs print details only for the ref they scan, so for a
+  pull request a maintainer who holds the term list runs `main`'s scanner on a
+  checkout of its head with `NEUTRALITY_REVEAL=true`. The scanner's own tests (`node --test scripts/*.test.mjs`) run on every
   pull request in `ci.yml`. The check runs on `workflow_run` of the `dco`
   workflow so that fork pull requests get the secret; that is safe only because
   the workflow never runs, builds or installs anything from the pull request (it

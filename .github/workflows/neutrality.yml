@@ -29,12 +29,16 @@
 # A run for a pull request prints one constant verdict: no term, file, line or
 # count. Printing the term would let a stranger read the list back one term at
 # a time from the public log, and file:line would do the same through line
-# numbers (one candidate per line). A maintainer sees the details from the
-# push run on main or a manual run.
+# numbers (one candidate per line). Push and manual runs print the details, of
+# the ref they scan.
 #
 # THE RESULT is the commit status `neutrality` on the pull request's head. It
 # is `success` only when the scan of exactly that commit passed. A head with no
 # successful `neutrality` status has not been checked.
+#
+# WHICH COMMIT: each run scans the head its branch has when the run starts, not
+# the head the event named. A late or re-run `dco` event can then cancel a
+# newer run without losing that run's check.
 name: neutrality
 
 on:
@@ -49,45 +53,15 @@ permissions:
   contents: read
 
 jobs:
-  # A late or re-run `dco` event for an old head must not enter the scan job's
-  # concurrency group, where it would cancel the newer head's scan.
-  current:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      scan: ${{ steps.head.outputs.scan }}
-    steps:
-      - name: Is this still the head of its branch?
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          scan=true
-          if [ "$EVENT_NAME" = workflow_run ]; then
-            # A lookup that fails scans anyway: skipping is only for a head
-            # that is known to have moved.
-            if now=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha) && [ "$now" != "$HEAD_SHA" ]; then
-              echo "The branch has moved on; the newer head has its own run."
-              scan=false
-            fi
-          fi
-          echo "scan=$scan" >> "$GITHUB_OUTPUT"
-
   neutrality:
-    needs: current
-    if: needs.current.outputs.scan == 'true'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       statuses: write
-    # A new head of the same branch cancels the scan of the old one. Push and
-    # manual runs get a group of their own and are never cancelled.
+    # A new run for the same branch cancels the one before it. Push and manual
+    # runs get a group of their own and are never cancelled.
     concurrency:
       group: >-
         neutrality-${{ github.event_name == 'workflow_run'
@@ -95,15 +69,26 @@ jobs:
         || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'workflow_run' }}
     env:
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - name: Mark the head as being checked
+      - name: Find the head to check and mark it pending
+        id: head
         if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+          sha=$EVENT_SHA
+          # A branch name may hold `#` or `%`, which a URL would cut or decode.
+          path=$(jq -rn --arg b "$HEAD_BRANCH" '$b | split("/") | map(@uri) | join("/")')
+          if now=$(gh api "repos/$HEAD_REPO/git/ref/heads/$path" --jq '.ref + " " + .object.sha') &&
+            [ "${now% *}" = "refs/heads/$HEAD_BRANCH" ]; then
+            sha=${now##* }
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" \
             -f state=pending -f context=neutrality -f target_url="$RUN_URL" >/dev/null
 
       - name: Checkout the default branch (trusted; provides the scanner)
@@ -116,7 +101,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ github.event.workflow_run.head_repository.full_name }}
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ steps.head.outputs.sha }}
           path: pr
           persist-credentials: false
           # checkout refuses a fork's code under workflow_run unless told
@@ -136,11 +121,11 @@ jobs:
         id: scan
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
-          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
           NEUTRALITY_REVEAL: ${{ github.event_name != 'workflow_run' }}
         run: |
           root=.
-          if [ "$EVENT_NAME" = workflow_run ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
             # The scan root must be the named commit: scanning the trusted
             # tree instead would pass whatever the pull request holds.
             # One test per line: `set -e` ignores a failure left of `&&`.
@@ -154,7 +139,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'workflow_run' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
           OUTCOME: ${{ steps.scan.outcome }}
         run: |
           state='failure'

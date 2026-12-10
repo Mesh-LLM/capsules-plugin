@@ -105,7 +105,7 @@ export function lineHits(line, { pattern, allow }) {
  * Whether `file` (a path relative to `root`, as git lists it) is a regular
  * file reached without following a symlink: neither it nor any directory
  * on the way is a symlink, and its real path lies inside the real root.
- * Under pull_request_target the checked-out tree is a stranger's; a symlink
+ * On a pull request run the checked-out tree is a stranger's; a symlink
  * to a file outside it (a credentials file, /proc/self/environ) must never
  * be opened. A symlink is skipped, not scanned.
  */

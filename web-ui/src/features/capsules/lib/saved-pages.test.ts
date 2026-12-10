@@ -37,10 +37,11 @@ const NODE = {
 }
 
 // The witness check is async and redraws the page when it finishes; under load that takes longer than any fixed sleep.
+const WAIT = 20_000
 const shows = (doc: Document, text: string) =>
-  vi.waitFor(() => expect(doc.querySelector('main')!.textContent).toContain(text), { timeout: 20_000, interval: 50 })
-/** The tests that wait on that check, so a loaded machine is not cut off at vitest's 5 s. */
-const WITNESS_TIMEOUT = 30_000
+  vi.waitFor(() => expect(doc.querySelector('main')!.textContent).toContain(text), { timeout: WAIT, interval: 50 })
+/** For the tests that wait on that check: room for two waits and the page, not vitest's 5 s. */
+const WITNESS_TIMEOUT = 3 * WAIT
 
 describe('the History page, opened offline', () => {
   it('verifies the embedded answer itself, draws it through the shared view, and hands back the JSON byte for byte', async () => {
@@ -86,7 +87,6 @@ describe('the History page, opened offline', () => {
     expect(doc.querySelector('main')!.textContent).toContain('Checked: A witness time-stamped these records')
     // The chip and every checkpoint's badge follow the same verdict as the list.
     const main = doc.querySelector('main')!.textContent!
-    expect(main).toContain('Time-stamped: all 19')
     expect(main).not.toContain('Time stamps not checked here')
     const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
     expect(stamps).toHaveLength(19)
@@ -97,7 +97,6 @@ describe('the History page, opened offline', () => {
     // A key that does not verify the receipt fails it, and nothing was fetched.
     apply(list('302a300506032b6570032100' + '11'.repeat(32)))
     await shows(doc, "Didn't verify: A witness time-stamped these records")
-    expect(doc.querySelector('main')!.textContent).toContain("Didn't verify: A witness time-stamped these records")
     // The list, the chip and the badges all say it didn't verify, and the checkpoints are still drawn.
     expect(doc.querySelector('main')!.textContent).toContain("Time stamps didn't verify")
     expect(doc.querySelector('main')!.textContent).not.toContain('No checkpoints yet')
@@ -123,7 +122,6 @@ describe('the History page, opened offline', () => {
     ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
     await shows(doc, 'Time-stamped: 18 of 19')
     const main = doc.querySelector('main')!.textContent!
-    expect(main).toContain('Time-stamped: 18 of 19')
     // The one checkpoint the chip is missing is the one the list names, with that row's own cut time.
     const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
     expect(stamps).toHaveLength(19)
@@ -153,7 +151,6 @@ describe('the History page, opened offline', () => {
     ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
     await shows(doc, 'Time-stamped: 18 of 19')
     const main = doc.querySelector('main')!.textContent!
-    expect(main).toContain('Time-stamped: 18 of 19')
     expect(main).not.toContain('Checked: A witness time-stamped these records')
     const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
     const unstamped = stamps.flatMap((e, i) => (e.getAttribute('data-state') === 'passed' ? [] : [i + 1]))
