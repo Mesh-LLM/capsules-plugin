@@ -164,7 +164,7 @@ export const ROW_STATE_TOOLTIPS_SERVED = {
   open_not_given:
     'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
   open_not_held:
-    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
+    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
 } as const
 
 /** The per-property cells a CLOSED row shows, each with its own (i). */
