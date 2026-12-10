@@ -1953,6 +1953,22 @@ describe('ExchangeStreamRow — an ask that found no key for the other node (#50
     await user.hover(screen.getByRole('button', { name: /this row as a whole/ }))
     expect(document.body.textContent).toContain(NO_KEY_WAITING)
   })
+
+  it('keeps the storage warning in the row (i) when your own copy fails its checks', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExchangeStreamRow
+        {...toggleProps()}
+        askOutcome={settleRowAsk(null, { kind: 'no_reply', at: '2026-09-28T23:00:00Z', detail: NO_KEY_DETAIL })}
+        localRecord={{ ...LOCAL_RECORD_WITH_DIGESTS, capsule_id: 'f'.repeat(64) }}
+        rail={NO_RAIL}
+        row={makeRow('open_not_given')}
+      />
+    )
+    expect(await screen.findByText(OWN_RECORD_FAILS_WARNING)).toBeInTheDocument()
+    await user.hover(screen.getByRole('button', { name: /this row as a whole/ }))
+    expect(document.body.textContent).toContain('check this node’s storage')
+  })
 })
 
 describe('ExchangeStreamRow — a digest-keyed deal id (#508)', () => {
