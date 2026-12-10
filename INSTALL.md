@@ -7,6 +7,15 @@ each exchange, and whether this node's log still verifies. It installs and
 runs on an unmodified mesh-llm release (0.77 or newer). No other runtime is
 needed.
 
+## Standard History is now shared by default
+
+**With no setting, any node that asks is now answered this node's Service History** (exchanges served
+per model and week, a count under 5 withheld), the referee verdicts counted about it and
+`verdict_held/1`, not only a node it has exchanged with. No record body is sent. Set
+`share_standard_history = "off"` (or `CAPSULES_SHARE_STANDARD_HISTORY=off`) to answer only
+counterparties, as before. While the switch is unset, the plugin says this once at each start, in
+the startup log.
+
 ## What's new in 0.1.10
 
 **Upgrading from 0.1.9 needs nothing installed on the other node.** A twin pair's referee call
@@ -259,7 +268,8 @@ exchange, to the other side of that exchange**, and, when a referee has judged a
 pair, that verdict to the nodes it judges; it also accepts that peer's record
 the same way. It sends nothing else while idle or serving, and answers a peer
 that asks it for one of its records, or whether it holds its half of one
-exchange. Everything else that reaches a peer is off until you turn it on. Set `share_record_at_completion = "off"` to send
+exchange. It also answers any peer that asks for its Standard History (the Service History and referee
+verdict counts, never a record). Everything else that reaches a peer is off until you turn it on. Set `share_record_at_completion = "off"` to send
 and accept no pushed record. The public checkpoint list shows when this node's
 exchanges ended; the record itself goes only to the counterparty:
 
@@ -271,9 +281,9 @@ exchanges ended; the record itself goes only to the counterparty:
 | Asking a referee when two twins of a client-marked pair answered differently. **This sends the twins' request (the prompt's `messages`) and both twins' answers to the referee peer**, which answers the request with its own inference | one eligible peer | **off** | `adjudicate_differing_twins = "on"` |
 | Stopping routing to a peer after N contradictions | (a request to your own host) | **off** | set `stop_routing_after_contradictions`, and `allow_peer_blocks = true` for this plugin in mesh-llm's config |
 | One of this node's records, when a peer asks for it by id | the peer that record names as the other side | on: an answer, never a push | `share_history_segments = "off"` |
-| This node's Service History (`service_history/3`: exchanges served per model and week, a count under 5 withheld), when a node asks; only under a key minted by a release that serves `service_history/3`, so a node upgraded with its old key serves none ([SERVICE-HISTORY.md](docs/SERVICE-HISTORY.md)) | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` |
-| The verdicts referees delivered to this node about its exchanges (`service_history/4`: per week and model hash, how many `corroborated`, `contradicted`, `inconclusive` and `not_comparable`; a count under 5 withheld; counted from this node's own log, never from a list it curates), when a node asks | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` (the same switch as `service_history/3`; `/4` is listed in the commitment beside it) |
-| Whether this node holds a given referee verdict (`verdict_held/1`, asked by the verdict's id: the record's digest and an inclusion proof, or a signed "not held", which says only that the node holds no record counting that verdict about itself; never the ruling or who asked), when a node asks | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` |
+| This node's Service History (`service_history/3`: exchanges served per model and week, a count under 5 withheld), when a node asks; only under a key minted by a release that serves `service_history/3`, so a node upgraded with its old key serves none ([SERVICE-HISTORY.md](docs/SERVICE-HISTORY.md)) | a counterparty always; any other node while on | **on** for any node | `share_standard_history = "off"` |
+| The verdicts referees delivered to this node about its exchanges (`service_history/4`: per week and model hash, how many `corroborated`, `contradicted`, `inconclusive` and `not_comparable`; a count under 5 withheld; counted from this node's own log, never from a list it curates), when a node asks | a counterparty always; any other node while on | **on** for any node | `share_standard_history = "off"` (the same switch as `service_history/3`; `/4` is listed in the commitment beside it) |
+| Whether this node holds a given referee verdict (`verdict_held/1`, asked by the verdict's id: the record's digest and an inclusion proof, or a signed "not held", which says only that the node holds no record counting that verdict about itself; never the ruling or who asked), when a node asks | a counterparty always; any other node while on | **on** for any node | `share_standard_history = "off"` |
 | A signed checkpoint of the log | the witness services you name (checkpoint hashes, sizes and times; Action State's witness is a suggestion in the field, not a default) | **off**: no witness is contacted until you name one | name a witness under **Witnesses** |
 
 The value this node is acting on is written to `sharing-effective.json` in
