@@ -70,7 +70,7 @@ describe('rowCombinationText -- what the badge and the chips say together', () =
 
   it('a row the pane shows with no other side, whose own record names one, says whom to ask', () => {
     expect(rowCombinationText(input({ state: 'open_not_asked', askPeer: 'ab12cd34' }))).toBe(
-      'Their record hasn’t arrived. You can ask ab12cd34 for it.'
+      'Their record hasn’t arrived. You can ask ab12cd34 for it; a reply can be checked only if this node has their key.'
     )
   })
 

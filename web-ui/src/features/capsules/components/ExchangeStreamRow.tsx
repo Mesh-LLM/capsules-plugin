@@ -620,7 +620,7 @@ export function ExchangeStreamRow({
   }
 
   return (
-    <div className="flex flex-col" id={exchangeRowDomId(row.exchangeKey)}>
+    <div className="flex scroll-mt-8 flex-col" id={exchangeRowDomId(row.exchangeKey)}>
       {rail.isSegmentStart && row.sessionId ? (
         <p className="pl-3 pt-2 type-caption font-mono text-fg-faint">session {row.sessionId}</p>
       ) : null}
@@ -628,7 +628,7 @@ export function ExchangeStreamRow({
         aria-current={highlighted ? 'true' : undefined}
         aria-label={`${dealingSay('noun.deal')} ${row.exchangeKey}`}
         className={cn(
-          'flex scroll-mt-8 flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
+          'flex flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
           rail.hasRail ? 'border-accent/50' : 'border-transparent',
           focused && 'ring-1 ring-inset ring-accent/70',
           highlighted && 'bg-[color-mix(in_oklab,var(--color-accent)_10%,transparent)]'

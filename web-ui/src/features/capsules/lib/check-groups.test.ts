@@ -173,8 +173,8 @@ describe('buildCheckGroups — the weights line on a confirmed row (#513)', () =
       .lines.find((line) => line.id === 'model_weights')
 
   it('says same only for compared weights, why not otherwise, and nothing on an unconfirmed row', () => {
-    expect(advertised('matched')).toMatchObject({ mark: 'here', yours: { text: 'same' } })
-    expect(advertised('neither')).toMatchObject({ mark: 'none', yours: { text: 'not compared: neither record names them' } })
+    expect(advertised('matched')).toMatchObject({ mark: 'here', yours: { text: 'named' }, theirs: { text: 'same' } })
+    expect(advertised('your_record')).toMatchObject({ mark: 'none', yours: { text: 'not named' }, theirs: { text: 'named' } })
     expect(advertised(undefined)).toBeUndefined()
   })
 })

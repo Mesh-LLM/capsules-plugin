@@ -1955,7 +1955,7 @@ describe('ExchangeStreamRow — an ask that found no key for the other node (#50
     // Said once: the badge and strip carry no second copy behind a hover.
     expect(screen.queryByRole('button', { name: /this row as a whole|reply not checked state/ })).not.toBeInTheDocument()
     await user.hover(screen.getByRole('button', { name: /this verdict/ }))
-    expect(document.body.textContent).toMatch(/Asked .*(UTC|CST|CDT)\./)
+    expect(document.body.textContent).toContain(`Asked ${formatExchangeTimestamp('2026-09-28T23:00:00Z')}.`)
     expect(document.body.textContent?.split(NO_KEY_DETAIL)).toHaveLength(2)
     expect(document.body.textContent).not.toContain('ask for it on this row')
   })

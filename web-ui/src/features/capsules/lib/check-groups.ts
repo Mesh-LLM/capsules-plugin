@@ -10,7 +10,7 @@
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { ChecksRow, ChecksSideCell, CommitsToRow } from '@/features/capsules/lib/security-checks-view'
 import { TEE_COPY } from '@/features/capsules/lib/security-checks-view'
-import { WEIGHTS_NOT_COMPARED, type WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
+import type { WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
 import { askedVerdict, pairRulingMarks, rowNodeIds } from '@/features/capsules/lib/twin-bracket'
 
 /** Where a result came from: redone in this browser, taken from the node,
@@ -104,12 +104,27 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
   return { propertyKey: null, id, name, mark: theirs ? sideMark(theirs) : 'none', yours, theirs }
 }
 
+/** Who names weights, in each record's own column, and the comparison where
+ *  "same" and "differs" are said: theirs. */
+const WEIGHTS_SIDES: Record<WeightsStanding, readonly [string, string]> = {
+  matched: ['named', 'same'],
+  their_record: ['named', 'not named'],
+  your_record: ['not named', 'named'],
+  neither: ['not named', 'not named'],
+  yours_differ: ['two different ones', 'not compared']
+}
+
 function weightsLine(weights: WeightsStanding): CheckLine {
-  const yours: LineSide =
-    weights === 'matched'
-      ? { kind: 'text', text: 'same', mark: 'here' }
-      : { kind: 'text', text: `not compared: ${WEIGHTS_NOT_COMPARED[weights]}`, mark: 'none' }
-  return { propertyKey: null, id: 'model_weights', name: 'Same model weights', mark: sideMark(yours), yours, theirs: null }
+  const [yours, theirs] = WEIGHTS_SIDES[weights]
+  const mark: CheckMark = weights === 'matched' ? 'here' : 'none'
+  return {
+    propertyKey: null,
+    id: 'model_weights',
+    name: 'Same model weights',
+    mark,
+    yours: { kind: 'text', text: yours, mark: 'none' },
+    theirs: { kind: 'text', text: theirs, mark }
+  }
 }
 
 function teeSide(text: string | undefined): LineSide | null {

@@ -119,8 +119,8 @@ describe('buildAttackCards', () => {
     }
     const [, leftOut] = buildAttackCards({ records: 2, covered: 2, witness: 'off', rows: [confirmed(true), confirmed(false)] })
     expect(leftOut.rows.slice(1, 3).map((r) => [r.label, r.value])).toEqual([
-      ['Same request and answer', '2/2'],
-      ['Model weights compared and same', '1/2']
+      ['Confirmed exchanges', '2/2'],
+      ['Confirmed with model weights compared', '1/2']
     ])
   })
 

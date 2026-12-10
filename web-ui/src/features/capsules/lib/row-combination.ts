@@ -4,7 +4,7 @@
 // the gate's state, the chip results, whose record is held and the row's age.
 import type { EntryRowChipMark } from '@/features/capsules/lib/entry-row-chips'
 import type { RightCellStateKind } from '@/features/capsules/lib/exchange-row-state'
-import { confirmedWords, type WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
+import { KEY_NEEDED, confirmedWords, type WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
 
 export type RowCombinationInput = {
   state: RightCellStateKind
@@ -78,14 +78,14 @@ export function rowCombinationText(input: RowCombinationInput): string {
         ? 'Their signed record says another server or another model handled your request, so your node refused it. Use Compare to see the difference.'
         : `Your record checks out, and their signed record disagrees with it, or doesn’t match its own id. Use Compare to see where.${witnessed}`
     case 'open_not_held':
-      return 'Your record is sealed and checks out; their record hasn’t arrived. It comes on its own only if their node sends records (on by default, unless its operator turned it off), so ask for it on this row.'
+      return `Your record is sealed and checks out; their record hasn’t arrived. It comes on its own only if their node sends records (on by default, unless its operator turned it off), so ask for it on this row; ${KEY_NEEDED}.`
     case 'open_not_given':
       // On a SERVED row never "sent": only what arrived is known (60d4b649).
       return input.roleTag === 'SERVED'
-        ? 'Your record is sealed and checks out; their record hasn’t arrived, and nothing that arrived names it by its id. Ask for it on this row.'
-        : 'Your record is sealed and checks out; their record hasn’t arrived, and nothing they sent names it by its id. Ask for it on this row.'
+        ? `Your record is sealed and checks out; their record hasn’t arrived, and nothing that arrived names it by its id. Ask for it on this row; ${KEY_NEEDED}.`
+        : `Your record is sealed and checks out; their record hasn’t arrived, and nothing they sent names it by its id. Ask for it on this row; ${KEY_NEEDED}.`
     case 'open_not_asked':
-      if (input.askPeer) return `Their record hasn’t arrived. You can ask ${input.askPeer} for it.`
+      if (input.askPeer) return `Their record hasn’t arrived. You can ask ${input.askPeer} for it; ${KEY_NEEDED}.`
       if (input.roleTag !== 'SERVED') return 'Your record doesn’t name who answered, so there is no one to ask.'
       return input.servedForPay
         ? 'You served this for pay to another node; which node paid isn’t recorded, so there is no one to ask.'
