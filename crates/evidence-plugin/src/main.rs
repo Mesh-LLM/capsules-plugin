@@ -953,6 +953,10 @@ async fn deal_on_exchange<F>(
     let Some(model) =
         agreement_model(stated, true, async { true }, status_model(peer.clone())).await
     else {
+        tracing::info!(
+            %peer,
+            "no deal for this exchange: neither its event nor the host status names one model"
+        );
         return;
     };
     let capsules = capsules.clone();
@@ -3474,8 +3478,10 @@ mod payer_deal_tests {
 
     const PEER: &str = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22";
 
-    /// Whether any deal record was sealed.
-    async fn deal_sealed(status_model: Option<&'static str>) -> bool {
+    /// Whether any deal record was sealed, and the model the deal holds, for
+    /// a peer the host status lists as serving `serving`.
+    async fn deal_sealed(serving: &[&str]) -> (bool, Option<String>) {
+        let status = json!({"peers": [{"id": &PEER[..10], "serving_models": serving}]});
         let dir = tempfile::tempdir().unwrap();
         let capsules = Arc::new(CapsuleState::open(dir.path(), "deal-test").unwrap());
         let envelope: OpenAiExchangeEnvelope = serde_json::from_value(json!({
@@ -3495,23 +3501,56 @@ mod payer_deal_tests {
             "effect": {"request_digest": "d".repeat(64)},
         });
         deal_on_exchange(&capsules, &envelope, &capsule, |peer| async move {
-            assert_eq!(peer, PEER);
-            status_model.map(String::from)
+            host_status::peer_model(&status, &peer)
         })
         .await;
-        evidence_panes::read_capsule_records(capsules.ledger_dir())
+        let sealed = evidence_panes::read_capsule_records(capsules.ledger_dir())
             .iter()
-            .any(|r| r.get("deal_id").is_some())
+            .any(|r| r.get("deal_id").is_some());
+        let saved: serde_json::Value = std::fs::read(capsules.ledger_dir().join("deals.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let model = saved["ex-deal"]["model"].as_str().map(String::from);
+        (sealed, model)
     }
 
+    /// A local GGUF names no `canonical_ref`; the status lists it by its
+    /// weights' hash, which here holds a long run of digits.
     #[tokio::test]
     async fn the_deal_takes_the_one_model_the_status_names() {
-        assert!(deal_sealed(Some("model-x")).await);
+        let gguf = format!("local-gguf/sha256-{}", "7".repeat(64));
+        assert_eq!(deal_sealed(&[&gguf]).await, (true, Some(gguf.clone())));
     }
 
+    /// With no single model the deal is skipped, and the log says so.
     #[tokio::test]
     async fn no_model_from_the_status_leaves_the_deal_unsealed() {
-        assert!(!deal_sealed(None).await);
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || LogWriter(writer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        for serving in [&[][..], &["one", "other"][..]] {
+            log.lock().unwrap().clear();
+            assert_eq!(deal_sealed(serving).await, (false, None));
+            let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            assert!(logged.contains("no deal for this exchange"), "{logged}");
+        }
+    }
+
+    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 }
 
