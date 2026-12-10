@@ -285,8 +285,9 @@ struct Job {
     member: Value,
     exchange_capsule_id: String,
     prior_capsule_id: Option<String>,
-    /// The attempt to write the capsule id back to, for a timeout.
-    times_out: Option<String>,
+    /// `(exchange_id, attempt_id)` to write the capsule id back to, for a
+    /// timeout.
+    times_out: Option<(String, String)>,
 }
 
 /// Seals a verdict record and returns its capsule id; it logs its own failure.
@@ -377,10 +378,10 @@ impl AuditTrail {
         let of_attempt = || attempt.and_then(|id| audits.iter().position(|a| a.attempt_id == id));
         let of_exchange =
             || dispatch.and_then(|id| audits.iter().position(|a| a.exchange_id == id));
-        // The served dispatch names the exchange; a failed one names none, and
-        // then only the attempt does.
+        // The served dispatch names the exchange, and then only that exchange
+        // may take the verdict; a failed one names none, so the attempt does.
         let found = match served {
-            Some(_) => of_exchange().or_else(of_attempt),
+            Some(_) => of_exchange(),
             None => of_attempt().or_else(of_exchange),
         };
         let (index, matched) = match found {
@@ -457,14 +458,14 @@ impl AuditTrail {
         let jobs: Vec<Job> = {
             let mut held = self.lock();
             let audits = &mut held.audits;
-            let due: Vec<String> = audits
+            let due: Vec<(String, String)> = audits
                 .iter()
                 .filter(|a| a.deadline.is_some_and(|d| now >= d))
-                .map(|a| a.attempt_id.clone())
+                .map(|a| (a.exchange_id.clone(), a.attempt_id.clone()))
                 .collect();
             due.iter()
-                .filter_map(|id| {
-                    let index = audits.iter().position(|a| &a.attempt_id == id)?;
+                .filter_map(|key| {
+                    let index = position(audits, key)?;
                     next_job(audits, index)
                 })
                 .collect()
@@ -480,12 +481,12 @@ impl AuditTrail {
                 exchange_capsule_id: &job.exchange_capsule_id,
                 prior_capsule_id: job.prior_capsule_id.as_deref(),
             });
-            let Some(attempt) = job.times_out else {
+            let Some(key) = job.times_out else {
                 continue;
             };
             let mut held = self.lock();
             let audits = &mut held.audits;
-            let Some(index) = audits.iter().position(|a| a.attempt_id == attempt) else {
+            let Some(index) = position(audits, &key) else {
                 continue;
             };
             match written {
@@ -498,6 +499,15 @@ impl AuditTrail {
             }
         }
     }
+}
+
+fn position(
+    audits: &VecDeque<Audit>,
+    (exchange_id, attempt_id): &(String, String),
+) -> Option<usize> {
+    audits
+        .iter()
+        .position(|a| &a.exchange_id == exchange_id && &a.attempt_id == attempt_id)
 }
 
 /// What the attempt at `index` owes the ledger now: the `unverified` record of
@@ -514,7 +524,7 @@ fn next_job(audits: &mut VecDeque<Audit>, index: usize) -> Option<Job> {
             member: audit.member(&Verdict::unverified()),
             exchange_capsule_id: record,
             prior_capsule_id: None,
-            times_out: Some(audit.attempt_id.clone()),
+            times_out: Some((audit.exchange_id.clone(), audit.attempt_id.clone())),
         });
     }
     if audit.expiry == Expiry::Writing {
@@ -1117,11 +1127,17 @@ mod tests {
     }
 
     #[test]
-    fn a_verdict_naming_another_served_exchange_is_unverified() {
-        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+    fn a_verdict_naming_another_served_exchange_leaves_this_one_unverified() {
+        let (trail, sealed) = (
+            AuditTrail::with_bound(Duration::from_millis(50)),
+            Sealed::default(),
+        );
         trail.on_event(&pending("ex", "at"), &keeping(&sealed));
         trail.on_sealed("ex", "capsule", &keeping(&sealed));
         trail.on_event(&verdict("other", "at", "passed"), &keeping(&sealed));
+        assert!(sealed.borrow().is_empty());
+        std::thread::sleep(Duration::from_millis(60));
+        trail.sweep(&keeping(&sealed));
         assert_eq!(statuses(&sealed), ["unverified"]);
     }
 
@@ -1175,6 +1191,29 @@ mod tests {
             trail.on_event(&pending(ex, at), &keeping(&sealed));
             trail.on_sealed(ex, &format!("capsule-{ex}"), &keeping(&sealed));
         }
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("a", "at-a", "passed"), &keeping(&sealed));
+        let got: Vec<(String, String)> = sealed
+            .borrow()
+            .iter()
+            .map(|(m, c, _)| (c.clone(), m["status"].as_str().unwrap().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("capsule-b".into(), "unverified".into()),
+                ("capsule-a".into(), "passed".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crossed_verdict_for_an_exchange_not_pending_leaves_the_other_alone() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("a", "at-a"), &keeping(&sealed));
+        trail.on_sealed("a", "capsule-a", &keeping(&sealed));
+        trail.on_sealed("b", "capsule-b", &keeping(&sealed));
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
         trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
         trail.on_event(&verdict("a", "at-a", "passed"), &keeping(&sealed));
         let got: Vec<(String, String)> = sealed
