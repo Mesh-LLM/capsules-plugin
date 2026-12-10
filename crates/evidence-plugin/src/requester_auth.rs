@@ -36,7 +36,7 @@
 //! bound key, and after a restart it holds no nonce whose deadline is at or
 //! before it ([`ReplayCache::persisted`]). The spec ruling is
 //! `svc-ev-m1-request-signing-ruling` with its u289 addendum, as amended by
-//! em-spec u290 and u338 (one tag per channel).
+//! em-spec u290 and u338 (one tag per channel and signing form).
 //!
 //! **The asker** ([`sign_outgoing`]) signs only once its host took its key
 //! ([`AskerKey::set_announced`]): a key no host announced is bound to no
