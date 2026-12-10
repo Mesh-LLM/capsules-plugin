@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   NO_PAID_DEAL_WHY,
   historyPage,
@@ -36,6 +36,12 @@ const NODE = {
   } as const
 }
 
+// The witness check is async and redraws the page when it finishes; under load that takes longer than any fixed sleep.
+const shows = (doc: Document, text: string) =>
+  vi.waitFor(() => expect(doc.querySelector('main')!.textContent).toContain(text), { timeout: 20_000, interval: 50 })
+/** The tests that wait on that check, so a loaded machine is not cut off at vitest's 5 s. */
+const WITNESS_TIMEOUT = 30_000
+
 describe('the History page, opened offline', () => {
   it('verifies the embedded answer itself, draws it through the shared view, and hands back the JSON byte for byte', async () => {
     const { html } = historyPage(served, SAVED, NODE)
@@ -66,15 +72,15 @@ describe('the History page, opened offline', () => {
     expect(text).toContain('A checkpoint taken shortly before this page was saved may show as not checked yet')
     const doc = dom.window.document
     const list = (key: string) => JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
-    const apply = async (value: string) => {
+    const apply = (value: string) => {
       ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = value
       ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-      await new Promise((r) => setTimeout(r, 300))
     }
-    await apply('not a list')
+    apply('not a list')
     expect(doc.getElementById('witness-note')!.textContent).toContain('not a witness list')
     const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
-    await apply(list(key))
+    apply(list(key))
+    await shows(doc, 'Time-stamped: all 19')
     expect(doc.getElementById('witness-note')!.textContent).toContain('1 witness you named')
     expect(doc.querySelector('main')!.textContent).not.toContain('Not checked here: A witness time-stamped these records')
     expect(doc.querySelector('main')!.textContent).toContain('Checked: A witness time-stamped these records')
@@ -89,7 +95,8 @@ describe('the History page, opened offline', () => {
       expect(stamp.textContent).toContain('my witness')
     }
     // A key that does not verify the receipt fails it, and nothing was fetched.
-    await apply(list('302a300506032b6570032100' + '11'.repeat(32)))
+    apply(list('302a300506032b6570032100' + '11'.repeat(32)))
+    await shows(doc, "Didn't verify: A witness time-stamped these records")
     expect(doc.querySelector('main')!.textContent).toContain("Didn't verify: A witness time-stamped these records")
     // The list, the chip and the badges all say it didn't verify, and the checkpoints are still drawn.
     expect(doc.querySelector('main')!.textContent).toContain("Time stamps didn't verify")
@@ -99,7 +106,7 @@ describe('the History page, opened offline', () => {
     expect(doc.querySelector('main')!.textContent).not.toContain('did not check how these records were locked')
     expect(doc.querySelectorAll('.cvh-stamp[data-state="failed"]').length).toBeGreaterThan(0)
     expect(requested).toEqual([])
-  })
+  }, WITNESS_TIMEOUT)
 
   it('names the checkpoint the witness has not registered, in the list and not only in the chip', async () => {
     const reply = JSON.parse(
@@ -114,7 +121,7 @@ describe('the History page, opened offline', () => {
     const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
     ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
     ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-    await new Promise((r) => setTimeout(r, 300))
+    await shows(doc, 'Time-stamped: 18 of 19')
     const main = doc.querySelector('main')!.textContent!
     expect(main).toContain('Time-stamped: 18 of 19')
     // The one checkpoint the chip is missing is the one the list names, with that row's own cut time.
@@ -128,7 +135,7 @@ describe('the History page, opened offline', () => {
     expect(main).toContain(
       `Not checked here: A witness time-stamped these records. Checkpoint 19 (cut ${cut}) is not registered with the witness yet.`
     )
-  })
+  }, WITNESS_TIMEOUT)
 
   it('names a middle checkpoint the witness has not registered, and does not say Checked (#359)', async () => {
     const reply = JSON.parse(
@@ -144,7 +151,7 @@ describe('the History page, opened offline', () => {
     const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
     ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
     ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-    await new Promise((r) => setTimeout(r, 300))
+    await shows(doc, 'Time-stamped: 18 of 19')
     const main = doc.querySelector('main')!.textContent!
     expect(main).toContain('Time-stamped: 18 of 19')
     expect(main).not.toContain('Checked: A witness time-stamped these records')
@@ -161,7 +168,7 @@ describe('the History page, opened offline', () => {
     expect(main).toContain(
       `Not checked here: A witness time-stamped these records. Checkpoint ${n} (cut ${cut}) is not registered with the witness yet.`
     )
-  })
+  }, WITNESS_TIMEOUT)
 
   it('shows what this node shares, from the settings the node reported', async () => {
     const { text } = await open(historyPage(served, SAVED, NODE).html)
