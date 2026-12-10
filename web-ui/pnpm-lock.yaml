@@ -9,11 +9,11 @@ importers:
   .:
     dependencies:
       '@action-state-group/agent-action-capsule':
-        specifier: 0.16.0
-        version: 0.16.0(@action-state-group/cll@0.4.0(@types/node@26.4.1))
+        specifier: 0.17.1
+        version: 0.17.1(@action-state-group/cll@0.4.0(@types/node@26.4.1))
       '@action-state-group/capsule-viewer':
-        specifier: 0.28.0
-        version: 0.28.0(@types/node@26.4.1)
+        specifier: 0.31.0
+        version: 0.31.0(@types/node@26.4.1)
       '@action-state-group/cll':
         specifier: 0.4.0
         version: 0.4.0(@types/node@26.4.1)
@@ -120,8 +120,8 @@ importers:
 
 packages:
 
-  '@action-state-group/agent-action-capsule@0.16.0':
-    resolution: {integrity: sha512-XCWm6iLAsk3eoHplxuUzKzpQ17s18zmE5tENTI7Ufsqb+KEjWbYgfRUf/yUgjIHC8l2EjuVFQpUvAhgYrQwxAg==}
+  '@action-state-group/agent-action-capsule@0.17.1':
+    resolution: {integrity: sha512-qPc3/TF9D7BiLkf12BI/Tj+0f6c46i8Zq/MsIJ1a+kPJwQvArF8jZq/hGO01Ynk7mTrQ40ZZIUw3OUnwD6470A==}
     engines: {node: '>=20'}
     peerDependencies:
       '@action-state-group/cll': 0.4.0
@@ -129,8 +129,8 @@ packages:
       '@action-state-group/cll':
         optional: true
 
-  '@action-state-group/capsule-viewer@0.28.0':
-    resolution: {integrity: sha512-SKEBiD5xmRyEHhuCDTrb30eCYH928USP9Hxz5pwKBHPyfk/c8g36GQtRaOQMahITmGjMd0M5IW1yHR6k2Lhhtw==}
+  '@action-state-group/capsule-viewer@0.31.0':
+    resolution: {integrity: sha512-Bl5wrvr3ynZVTgLDcoA7PiRBkyf4lPhHJEu+ryJ+AuIcNq/wG6hOjgvv0dMAQEtNyCl2QncM5h5dfFHV1zeR4g==}
     engines: {node: '>=20'}
 
   '@action-state-group/cll@0.4.0':
@@ -147,6 +147,10 @@ packages:
   '@asamuzakjp/dom-selector@8.3.2':
     resolution: {integrity: sha512-93Z1N+BQNXysodoicpOIyNh2drHfz/CTf9nnT0FEx72GJcIiwgydD7tGAr78j41LsYn3hlRn+LdGPuBLn1Bl8Q==}
     engines: {node: ^22.13.0 || >=24.0.0}
+
+  '@babel/code-frame@7.29.17':
+    resolution: {integrity: sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==}
+    engines: {node: '>=6.9.0'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -168,6 +172,10 @@ packages:
     resolution: {integrity: sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-validator-identifier@7.29.17':
+    resolution: {integrity: sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-validator-identifier@7.29.7':
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
@@ -176,6 +184,10 @@ packages:
     resolution: {integrity: sha512-E8lTAYNB1KW+FH+VGJuZM1ioAx2E6oVlvQFRrf5P8ZZmsiJXYAD9vTFV7yyEURNzgh1dFqMZuO6tUwcARbqFCA==}
     engines: {node: '>=6.0.0'}
     hasBin: true
+
+  '@babel/runtime@7.29.17':
+    resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
+    engines: {node: '>=6.9.0'}
 
   '@babel/runtime@7.29.7':
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
@@ -1874,13 +1886,13 @@ packages:
 
 snapshots:
 
-  '@action-state-group/agent-action-capsule@0.16.0(@action-state-group/cll@0.4.0(@types/node@26.4.1))':
+  '@action-state-group/agent-action-capsule@0.17.1(@action-state-group/cll@0.4.0(@types/node@26.4.1))':
     optionalDependencies:
       '@action-state-group/cll': 0.4.0(@types/node@26.4.1)
 
-  '@action-state-group/capsule-viewer@0.28.0(@types/node@26.4.1)':
+  '@action-state-group/capsule-viewer@0.31.0(@types/node@26.4.1)':
     dependencies:
-      '@action-state-group/agent-action-capsule': 0.16.0(@action-state-group/cll@0.4.0(@types/node@26.4.1))
+      '@action-state-group/agent-action-capsule': 0.17.1(@action-state-group/cll@0.4.0(@types/node@26.4.1))
       '@action-state-group/cll': 0.4.0(@types/node@26.4.1)
     transitivePeerDependencies:
       - '@types/node'
@@ -1913,6 +1925,12 @@ snapshots:
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.2
 
+  '@babel/code-frame@7.29.17':
+    dependencies:
+      '@babel/helper-validator-identifier': 7.29.17
+      js-tokens: 4.0.0
+      picocolors: 1.1.1
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -1938,11 +1956,15 @@ snapshots:
 
   '@babel/helper-string-parser@7.29.7': {}
 
+  '@babel/helper-validator-identifier@7.29.17': {}
+
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/parser@7.29.8':
     dependencies:
       '@babel/types': 7.29.8
+
+  '@babel/runtime@7.29.17': {}
 
   '@babel/runtime@7.29.7': {}
 
@@ -2603,8 +2625,8 @@ snapshots:
 
   '@testing-library/dom@10.4.1':
     dependencies:
-      '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.7
+      '@babel/code-frame': 7.29.17
+      '@babel/runtime': 7.29.17
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
