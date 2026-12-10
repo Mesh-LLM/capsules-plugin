@@ -1164,7 +1164,7 @@ fn start_leg_catch_up(
         }
         let due = plan.due.len();
         let run = leg_catch_up::Run::new(plan.due, leg_catch_up::MAX_PER_RUN);
-        let (attempted, covered) = leg_catch_up::drive(run, |leg| {
+        let push = |leg: leg_catch_up::Due| {
             let mut context = context.owned();
             let (capsules, checkpoints) = (capsules.clone(), checkpoints.clone());
             let self_id = self_id.clone();
@@ -1191,10 +1191,7 @@ fn start_leg_catch_up(
                 )
                 .await;
                 match leg_catch_up::outcome_of(&leg.capsule, &pushed) {
-                    Some(outcome) => {
-                        record_leg_outcome(&capsules, &leg.capsule, &leg.peer, outcome).await;
-                        leg_catch_up::Sent::Ended(outcome)
-                    }
+                    Some(outcome) => leg_catch_up::Sent::Ended(outcome),
                     None => {
                         if let Err(error) = &pushed {
                             tracing::warn!(%error, peer = %leg.peer, "terms leg catch-up push did not reach the peer; its legs wait for the next run");
@@ -1203,6 +1200,10 @@ fn start_leg_catch_up(
                     }
                 }
             }
+        };
+        let (attempted, covered) = leg_catch_up::drive(run, push, |leg, outcome| {
+            let capsules = capsules.clone();
+            async move { record_leg_outcome(&capsules, &leg.capsule, &leg.peer, outcome).await }
         })
         .await;
         if due > 0 {

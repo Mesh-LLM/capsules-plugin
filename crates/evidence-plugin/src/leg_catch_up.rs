@@ -225,17 +225,21 @@ pub enum Sent {
 /// Push `run`'s legs one at a time, each as a job in its peer's push order
 /// ([`queue_push`]). `push` runs inside that job, so the checkpoint it takes
 /// is not overtaken by a newer one from a live push to the same peer, which
-/// the receiver would refuse as `checkpoint_stale`. Returns how many legs
-/// were sent and how many of those were covered.
-pub async fn drive<F, Fut>(mut run: Run, push: F) -> (usize, usize)
+/// the receiver would refuse as `checkpoint_stale`. `record` keeps a push
+/// that ended, off the queue, so no later push waits on the disk, and before
+/// the next leg. Returns how many legs were sent and how many of those were
+/// covered.
+pub async fn drive<F, Fut, R, Recorded>(mut run: Run, push: F, record: R) -> (usize, usize)
 where
     F: Fn(Due) -> Fut,
     Fut: Future<Output = Sent> + Send + 'static,
+    R: Fn(Due, Outcome) -> Recorded,
+    Recorded: Future<Output = ()>,
 {
     let (mut attempted, mut covered) = (0, 0);
     while let Some(leg) = run.next() {
         let peer = leg.peer.clone();
-        let job = push(leg);
+        let job = push(leg.clone());
         let (done, ended) = oneshot::channel();
         queue_push(&peer, async move {
             let _ = done.send(job.await);
@@ -251,6 +255,7 @@ where
             Sent::Ended(outcome) => {
                 attempted += 1;
                 covered += usize::from(outcome == Outcome::Covered);
+                record(leg, outcome).await;
             }
         }
     }
@@ -641,7 +646,7 @@ mod tests {
                 (self.handle.clone(), self.provider.clone(), self.sender);
             let held = release.clone();
             let run = tokio::spawn(async move {
-                let counts = drive(Run::new(due, MAX_PER_RUN), |leg| {
+                let push = |leg: Due| {
                     let (handle, provider) = (handle.clone(), provider.clone());
                     let (release, replies) = (held.clone(), replies.clone());
                     let taken = taken_tx.clone();
@@ -657,8 +662,8 @@ mod tests {
                             _ => Sent::Failed,
                         }
                     }
-                })
-                .await;
+                };
+                let counts = drive(Run::new(due, MAX_PER_RUN), push, |_, _| async {}).await;
                 let replies = replies.lock().unwrap().clone();
                 (counts, replies)
             });
