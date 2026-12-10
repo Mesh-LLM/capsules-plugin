@@ -95,8 +95,9 @@
 //!
 //! **Standard History** is every other answer that carries no record bodies:
 //! `service_history/3` and any other derivation but `exchange_corroboration/1`,
-//! which has a setting of its own. It shows what this node serves, so with
-//! `share_standard_history` off (the default) it goes only to a requester
+//! which has a setting of its own. It shows what this node serves.
+//! `share_standard_history` is on by default, so any asker is answered; with
+//! it off it goes only to a requester
 //! that has proven it is a node some record of this one names as the other
 //! side of an exchange. Every other requester (unsigned, a signature that
 //! fails, or a proven node no record names) asking for Standard History gets
@@ -2342,17 +2343,35 @@ pub(crate) mod tests {
         assert!(v["witnessed"].as_u64().unwrap() > 0);
     }
 
-    /// Asked of a node with the default settings: both switches unset,
-    /// resolved by the plugin's own readers but not from this process's env
-    /// or config file, so an operator's settings cannot change the result.
-    /// Records to counterparties, Standard History not shared.
-    fn ask_by_default(dir: &Path, bytes: &[u8]) -> Outcome {
+    /// Asked of a node that turned Standard History off, with records to
+    /// counterparties (the default): resolved by the plugin's own readers but
+    /// not from this process's env or config file, so an operator's settings
+    /// cannot change the result.
+    fn ask_unshared(dir: &Path, bytes: &[u8]) -> Outcome {
         ask_with(
             dir,
             bytes,
             crate::share_policy::history_segments_for(None),
-            crate::share_policy::shares_standard_history_for(None),
+            crate::share_policy::shares_standard_history_for(Some("off")),
         )
+    }
+
+    /// With no setting, a stranger's signed Service History request is not
+    /// refused for who is asking.
+    #[test]
+    fn with_no_setting_a_stranger_is_answered_service_history() {
+        let dir = node(&corpus_ledger());
+        let request = standard_history_requests().remove(2);
+        let outcome = ask_with(
+            dir.path(),
+            &signed_by("node-z", &request),
+            crate::share_policy::history_segments_for(None),
+            crate::share_policy::shares_standard_history_for(None),
+        );
+        assert!(
+            matches!(outcome, Outcome::Answered { .. }),
+            "{request}: {outcome:?}"
+        );
     }
 
     /// The three requests that carry no record: the two stranger-safe ones,
@@ -2385,7 +2404,7 @@ pub(crate) mod tests {
             "derivation": "history_card/2",
         });
         let bytes = serde_json::to_vec(&request).unwrap();
-        let Outcome::Answered { wire, .. } = ask_by_default(dir.path(), &bytes) else {
+        let Outcome::Answered { wire, .. } = ask_unshared(dir.path(), &bytes) else {
             panic!("a stranger is answered history_card/2");
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2441,7 +2460,7 @@ pub(crate) mod tests {
             "derivation": "history_card/2",
         });
         let bytes = serde_json::to_vec(&request).unwrap();
-        let Outcome::Answered { wire, .. } = ask_by_default(dir.path(), &bytes) else {
+        let Outcome::Answered { wire, .. } = ask_unshared(dir.path(), &bytes) else {
             panic!("a stranger is answered history_card/2");
         };
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2473,7 +2492,7 @@ pub(crate) mod tests {
         crate::evidence_request_parity::long_ledger_dir(dir.path(), &key(), 40);
         for form in [base::CARD_FORM, base::OLDER_CARD_FORM] {
             let sent = serde_json::to_vec(&base::card_request_as(form)).unwrap();
-            let Outcome::Answered { wire, .. } = ask_by_default(dir.path(), &sent) else {
+            let Outcome::Answered { wire, .. } = ask_unshared(dir.path(), &sent) else {
                 panic!("a stranger is answered {form}");
             };
             let read = base::read_card(&sent, &wire, Some(&key_id_of(&key())), &Default::default());
@@ -2494,7 +2513,7 @@ pub(crate) mod tests {
         let coverage = standard_history_requests()[0]["coverage"].clone();
         let ask = |request: Value| {
             let bytes = serde_json::to_vec(&request).unwrap();
-            refused(&ask_by_default(dir.path(), &bytes))
+            refused(&ask_unshared(dir.path(), &bytes))
         };
         assert_eq!(
             ask(json!({"subject": {"checkpoint_range": [0, 2]}, "coverage": coverage})),
@@ -2578,7 +2597,7 @@ pub(crate) mod tests {
             ];
             for bytes in &asks {
                 for ledger in [dir.path(), empty.path()] {
-                    let outcome = ask_by_default(ledger, bytes);
+                    let outcome = ask_unshared(ledger, bytes);
                     assert_eq!(
                         outcome.wire_bytes(),
                         Some(refusal_of(bytes, Reason::PolicyDeclined)),
@@ -2600,7 +2619,7 @@ pub(crate) mod tests {
         let held = node_a_record(&ledger);
         for request in withheld_requests() {
             assert_eq!(
-                refused(&ask_by_default(dir.path(), &signed_by("node-z", &request))),
+                refused(&ask_unshared(dir.path(), &signed_by("node-z", &request))),
                 Some(Reason::PolicyDeclined),
                 "{request}"
             );
@@ -2613,7 +2632,7 @@ pub(crate) mod tests {
         ] {
             let request = json!({"subject": subject, "coverage": pin});
             assert_eq!(
-                refused(&ask_by_default(dir.path(), &signed_by("node-z", &request))),
+                refused(&ask_unshared(dir.path(), &signed_by("node-z", &request))),
                 Some(Reason::NotAuthorized),
                 "{subject}"
             );
@@ -2627,8 +2646,7 @@ pub(crate) mod tests {
     fn two_askers_refusals_differ_only_by_their_own_request() {
         let dir = node(&corpus_ledger());
         for request in withheld_requests() {
-            let refusal = |node: &str| match ask_by_default(dir.path(), &signed_by(node, &request))
-            {
+            let refusal = |node: &str| match ask_unshared(dir.path(), &signed_by(node, &request)) {
                 Outcome::Refused { wire, .. } => wire,
                 other => panic!("{other:?}"),
             };
@@ -2650,7 +2668,7 @@ pub(crate) mod tests {
         let dir = node(&corpus_ledger());
         for request in standard_history_requests() {
             let bytes = signed_by("node-a", &request);
-            let outcome = ask_by_default(dir.path(), &bytes);
+            let outcome = ask_unshared(dir.path(), &bytes);
             let Outcome::Answered { wire, .. } = &outcome else {
                 panic!("{request}: {outcome:?}");
             };
@@ -2759,7 +2777,7 @@ pub(crate) mod tests {
                 wire["artifact"].clone()
             };
             let counterparty = signed_by("node-a", &request);
-            let expected = artifact_of(&counterparty, ask_by_default(dir.path(), &counterparty));
+            let expected = artifact_of(&counterparty, ask_unshared(dir.path(), &counterparty));
             for bytes in [
                 serde_json::to_vec(&request).unwrap(),
                 serde_json::to_vec(&claims_a).unwrap(),
@@ -2767,7 +2785,7 @@ pub(crate) mod tests {
                 signed_with(&stranger, &request),
             ] {
                 assert_eq!(
-                    artifact_of(&bytes, ask_by_default(dir.path(), &bytes)),
+                    artifact_of(&bytes, ask_unshared(dir.path(), &bytes)),
                     expected,
                     "{request}"
                 );
@@ -2798,7 +2816,7 @@ pub(crate) mod tests {
         };
         let before = snapshot();
         for request in stranger_safe_requests() {
-            let outcome = ask_by_default(dir.path(), &signed_by("node-z", &request));
+            let outcome = ask_unshared(dir.path(), &signed_by("node-z", &request));
             assert!(matches!(outcome, Outcome::Answered { .. }), "{outcome:?}");
         }
         assert_eq!(snapshot(), before);
@@ -3201,11 +3219,11 @@ pub(crate) mod tests {
                 "coverage": {"expected_pin": corpus_checkpoints(&ledger, &key())[1].anchor()},
             });
             assert_eq!(
-                refused(&ask_by_default(dir.path(), &signed_by("node-b", &request))),
+                refused(&ask_unshared(dir.path(), &signed_by("node-b", &request))),
                 Some(Reason::NotAuthorized),
                 "node-b, {count} records"
             );
-            let party = ask_by_default(dir.path(), &signed_by("node-a", &request));
+            let party = ask_unshared(dir.path(), &signed_by("node-a", &request));
             if count == over {
                 assert_eq!(refused(&party), Some(Reason::CapacityExceeded));
             } else {
@@ -3252,7 +3270,7 @@ pub(crate) mod tests {
         let ledger = corpus_ledger();
         let dir = node(&ledger);
         let bytes = signed_by("node-a", &node_a_record(&ledger));
-        let Outcome::Answered { wire, .. } = ask_by_default(dir.path(), &bytes) else {
+        let Outcome::Answered { wire, .. } = ask_unshared(dir.path(), &bytes) else {
             panic!("answered");
         };
         let verified = verify_response(&bytes, &wire, &key().verifying_key(), &Default::default());
@@ -3269,7 +3287,7 @@ pub(crate) mod tests {
         let dir = node(&ledger);
         let bytes = signed_by("node-a", &node_a_record(&ledger));
         assert!(matches!(
-            ask_by_default(dir.path(), &bytes),
+            ask_unshared(dir.path(), &bytes),
             Outcome::Answered { .. }
         ));
         let none = std::collections::BTreeMap::new();
@@ -3295,7 +3313,9 @@ pub(crate) mod tests {
                 signing_key: &key,
                 now: NOW,
                 history_segments: crate::share_policy::history_segments_for(None),
-                share_standard_history: crate::share_policy::shares_standard_history_for(None),
+                share_standard_history: crate::share_policy::shares_standard_history_for(Some(
+                    "off",
+                )),
                 share_exchange_corroboration: false,
                 keys: Keys {
                     announced,
@@ -3486,7 +3506,9 @@ pub(crate) mod tests {
                     signing_key: state.signing_key(),
                     now: NOW,
                     history_segments: crate::share_policy::history_segments_for(None),
-                    share_standard_history: crate::share_policy::shares_standard_history_for(None),
+                    share_standard_history: crate::share_policy::shares_standard_history_for(Some(
+                        "off",
+                    )),
                     share_exchange_corroboration: false,
                     keys: Keys {
                         announced: &announced,
@@ -3568,14 +3590,14 @@ pub(crate) mod tests {
             changed[member] = value;
             let bytes = serde_json::to_vec(&changed).unwrap();
             assert_eq!(
-                refused(&ask_by_default(dir.path(), &bytes)),
+                refused(&ask_unshared(dir.path(), &bytes)),
                 Some(reason),
                 "{member}"
             );
         }
         let bytes = serde_json::to_vec(&signed).unwrap();
         assert!(matches!(
-            ask_by_default(dir.path(), &bytes),
+            ask_unshared(dir.path(), &bytes),
             Outcome::Answered { .. }
         ));
     }
@@ -3608,17 +3630,17 @@ pub(crate) mod tests {
         let mut request = node_a_record(&ledger);
         request["deadline"] = json!("2026-09-28T23:59:59Z");
         assert_eq!(
-            refused(&ask_by_default(dir.path(), &signed_by("node-a", &request))),
+            refused(&ask_unshared(dir.path(), &signed_by("node-a", &request))),
             Some(Reason::DeadlineUnmet)
         );
         request["deadline"] = json!("2026-09-29T00:05:01Z");
         assert_eq!(
-            refused(&ask_by_default(dir.path(), &signed_by("node-a", &request))),
+            refused(&ask_unshared(dir.path(), &signed_by("node-a", &request))),
             Some(Reason::NotAuthorized)
         );
         request["deadline"] = json!("2026-09-29T00:05:00Z");
         assert!(matches!(
-            ask_by_default(dir.path(), &signed_by("node-a", &request)),
+            ask_unshared(dir.path(), &signed_by("node-a", &request)),
             Outcome::Answered { .. }
         ));
     }
@@ -3667,7 +3689,7 @@ pub(crate) mod tests {
             let unbound = signed_with(&stranger, &request);
             let reads = evidence_log::index_reads();
             assert_eq!(
-                refused(&ask_by_default(dir.path(), &unbound)),
+                refused(&ask_unshared(dir.path(), &unbound)),
                 Some(Reason::PolicyDeclined),
                 "Standard History not shared: {request}"
             );
@@ -3679,7 +3701,7 @@ pub(crate) mod tests {
         }
         let reads = evidence_log::index_reads();
         assert_eq!(
-            refused(&ask_by_default(dir.path(), &unbound)),
+            refused(&ask_unshared(dir.path(), &unbound)),
             Some(Reason::NotAuthorized),
             "a record under counterparties"
         );
@@ -3901,7 +3923,7 @@ pub(crate) mod tests {
             }
         }
         assert!(matches!(
-            ask_by_default(dir.path(), &signed_by("node-a", &record)),
+            ask_unshared(dir.path(), &signed_by("node-a", &record)),
             Outcome::Answered { .. }
         ));
     }
@@ -3937,7 +3959,7 @@ pub(crate) mod tests {
             );
         }
         assert!(matches!(
-            ask_by_default(dir.path(), &signed_by("node-a", &record)),
+            ask_unshared(dir.path(), &signed_by("node-a", &record)),
             Outcome::Answered { .. }
         ));
         // A node that does not know its own id yet is no signed request's
@@ -4165,7 +4187,7 @@ pub(crate) mod tests {
         let key_id = short["requester_auth"]["key_id"].as_str().unwrap()[1..].to_string();
         short["requester_auth"]["key_id"] = json!(key_id);
         assert_eq!(
-            refused(&ask_by_default(
+            refused(&ask_unshared(
                 dir.path(),
                 &serde_json::to_vec(&short).unwrap()
             )),
@@ -4173,7 +4195,7 @@ pub(crate) mod tests {
         );
         signed.as_object_mut().unwrap().remove("nonce");
         assert_eq!(
-            refused(&ask_by_default(
+            refused(&ask_unshared(
                 dir.path(),
                 &serde_json::to_vec(&signed).unwrap()
             )),
@@ -4198,7 +4220,7 @@ pub(crate) mod tests {
         });
         let bytes = serde_json::to_vec(&request).unwrap();
         assert_eq!(
-            refused(&ask_by_default(dir.path(), &bytes)),
+            refused(&ask_unshared(dir.path(), &bytes)),
             Some(Reason::NotAuthorized)
         );
     }
@@ -4220,7 +4242,7 @@ pub(crate) mod tests {
             let bytes = serde_json::to_vec(&request).unwrap();
             for ledger_dir in [dir.path(), nowhere.as_path()] {
                 let reads = evidence_log::index_reads();
-                let outcome = ask_by_default(ledger_dir, &bytes);
+                let outcome = ask_unshared(ledger_dir, &bytes);
                 assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
                 assert_eq!(
                     outcome.wire_bytes(),
@@ -4250,7 +4272,7 @@ pub(crate) mod tests {
 
         for bytes in [&own_key_claims_a, &a_key_y_sig] {
             let reads = evidence_log::index_reads();
-            let outcome = ask_by_default(dir.path(), bytes);
+            let outcome = ask_unshared(dir.path(), bytes);
             assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
             let Outcome::Refused { wire, reason, .. } = &outcome else {
                 panic!("{outcome:?}");
@@ -4263,7 +4285,7 @@ pub(crate) mod tests {
             );
         }
         assert!(matches!(
-            ask_by_default(dir.path(), &signed_by("node-a", &request)),
+            ask_unshared(dir.path(), &signed_by("node-a", &request)),
             Outcome::Answered { .. }
         ));
     }
@@ -4291,7 +4313,7 @@ pub(crate) mod tests {
         for subject in subjects {
             let request = json!({"subject": subject, "coverage": pin});
             let bytes = signed_by("node-z", &request);
-            let outcome = ask_by_default(dir.path(), &bytes);
+            let outcome = ask_unshared(dir.path(), &bytes);
             assert_eq!(
                 outcome.wire_bytes(),
                 Some(refusal_of(&bytes, Reason::NotAuthorized)),
@@ -4794,7 +4816,9 @@ pub(crate) mod tests {
                 signing_key: &key,
                 now: NOW,
                 history_segments: crate::share_policy::history_segments_for(None),
-                share_standard_history: crate::share_policy::shares_standard_history_for(None),
+                share_standard_history: crate::share_policy::shares_standard_history_for(Some(
+                    "off",
+                )),
                 share_exchange_corroboration: false,
                 keys: Keys {
                     announced: &announced,

@@ -107,7 +107,7 @@ fn every_switch_changes_the_policy_and_its_digest() {
     for (env, value) in [
         (share_policy::ENV_RECORD_AT_COMPLETION, "off"),
         (share_policy::ENV_HISTORY_SEGMENTS, "off"),
-        (share_policy::ENV_STANDARD_HISTORY, "on"),
+        (share_policy::ENV_STANDARD_HISTORY, "off"),
         (share_policy::ENV_EXCHANGE_CORROBORATION, "off"),
         (share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, "on"),
         (share_policy::ENV_ADJUDICATIONS, "off"),

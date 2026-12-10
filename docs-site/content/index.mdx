@@ -38,13 +38,14 @@ through mesh-llm's plugin web UI. The oldest host it supports is the
   witness-signed checkpoints.
 - **Service history.** A node can answer with its Service History: how many
   exchanges it served per model, per week, with counts under 5 withheld. A
-  counterparty can always ask; anyone else only once you turn it on
+  counterparty can always ask; so can anyone else, until you turn it off
   (`share_standard_history`).
 - **Sharing under your control.** By default the plugin sends a peer only two
   things on its own: your sealed record of a completed exchange, to the other
   side of that exchange, and a referee's verdict to the nodes it judges.
-  Everything else — Service History to strangers, advertising, settlement
-  receipts, asking a referee — is off until you turn it on
+  It also answers some asks, your Service History among them, to any node
+  until you turn that off. Advertising, settlement receipts and asking a
+  referee are off until you turn them on
   ([Sharing policy and settings](/configuration/)).
 - **It runs on an unmodified host.** The plugin installs with
   `mesh-llm plugins install`, starts with the node, and needs no host
