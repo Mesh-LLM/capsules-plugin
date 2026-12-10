@@ -87,8 +87,10 @@ pub fn loaded_description() -> Value {
     described["host_sends_prices"] = json!(host_prices);
     if !host_prices {
         described["warning"] = json!(format!(
-            "this mesh-llm does not list {PRICING_CAPABILITY}: the price rule is inactive, \
-             and under an operator profile every mesh peer gets NO"
+            "this mesh-llm does not list {PRICING_CAPABILITY}: the price rule is inactive. \
+             A rate cap in {PROFILE_SETTING} is a second ceiling beside pay-lightning's and \
+             checks nothing here, and with that file set every mesh peer gets NO (the console \
+             admission lists alone do not do this). Set the rate ceiling in pay-lightning"
         ));
     }
     described

@@ -514,6 +514,12 @@ To leave, turn the switch off.
 `join` and `doctor` seal nothing and contact nobody; `join` writes only a binding or a pending one.
 <!-- /join-quickstart -->
 
+The signed commitment promises how soon this node answers an evidence request:
+`answers_within`, `PT1M` by default. A peer whose client will not ask through a window that short
+needs a longer one: start mesh-llm with `CAPSULES_ANSWERS_WITHIN=PT2M`. It takes an ISO 8601
+duration in whole minutes and seconds from `PT1M` to `PT5M` (`PT2M`, `PT1M30S`); any other value
+promises `PT1M`.
+
 ## Admit or refuse peers
 
 When this node routes a request to a mesh peer, it can first decide GO or NO for that peer from
@@ -541,26 +547,31 @@ that points to mesh-llm's peer blocks. A later release refuses to start while an
 set, so move them off and unset them.
 
 A peer your lists admit then meets the price rule, decided by capsule-engine's `asg/inference`
-terms pack. It compares the input and output rates the
-peer advertised for the model, in msat per million tokens, with your caps. Set them in a
-profile file:
+terms pack, which compares the input and output rates the peer advertised for the model, in msat
+per million tokens, with a cap. No mesh-llm release sends this plugin those rates yet.
 
-- `CAPSULES_ADMISSION_PROFILE`: the path of a `policy-profile/v0` JSON file. For example:
+**Set your rate ceiling in pay-lightning**, the one place for it: its `policy` command takes
+`max_input_msat_per_million` and `max_output_msat_per_million`
+([ln-payments-plugin README](https://github.com/Mesh-LLM/ln-payments-plugin#buy-inference)).
+This plugin's price rule does not read that ceiling. A `rate_cap` in a profile file here is a
+second ceiling: on a host that sends no rates it checks nothing, and the file gives every mesh
+peer NO.
 
-  ```json
-  {"format":"policy-profile/v0","packs":[{"pack":"asg/inference","parameters":{
-    "rate_cap":{"max_input_msat_per_million":2000000,"max_output_msat_per_million":8000000}}}]}
-  ```
+A profile file is optional, and on current mesh-llm, which sends no rates, **any file set, with a
+`rate_cap` or without, gives every mesh peer NO**. To admit or refuse peers, use the console lists
+above instead.
 
-  It may also set the pack's `counterparty_list`. With a file set, the plugin folds the console's
+- `CAPSULES_ADMISSION_PROFILE`: the path of a `policy-profile/v0` JSON file.
+
+  The file may set the pack's `counterparty_list`. With a file set, the plugin folds the console's
   peers-to-admit list and default into the file's profile, as the pack's `counterparty_list`
   (fingerprints, never node ids), and a sealed decision cites that combined profile's digest, by a salted commitment as for any file.
   If your file sets its own `counterparty_list` while the console default is no (or the deprecated
   `CAPSULES_ADMISSION_DENY` names peers), the plugin
   cannot merge two lists: the profile is refused (every peer gets NO, and the log says why)
   until you remove one of them and restart mesh-llm. A rate over a cap, a rate the peer did not
-  state, or a peer that list refuses gets NO, naming the rule. A free route (no price) is GO.
-  With no file set, the shipped caps apply: 500,000 and 1,500,000 msat per million, far above
+  state, or a peer that list refuses gets NO, naming the rule. On a host that sends rates, a request that names a model and carries no price is a free route, checked at a zero rate.
+  With no file set, the shipped caps apply: 100,000,000 input and 250,000,000 output msat per million, far above
   any real price, so they only stop an outlier. A file that does not read gives every peer NO
   until you fix it and restart mesh-llm. Your file is yours: an upgrade never rewrites it.
 

@@ -80,7 +80,65 @@ pub const PREDICATE_CLASSES: [&str; 1] = ["performed:counterparty_half"];
 
 /// An automatic responder answers within the responder's own bounds (10 s
 /// per step, plus the mesh stream's); a node silent for longer is absent.
+/// The default, and the shortest window [`ENV_ANSWERS_WITHIN`] may set. The
+/// longest is the Nostr mailbox's lookback
+/// ([`crate::nostr_mailbox::LOOKBACK`]): an older ask is not read.
 pub const ANSWERS_WITHIN: &str = "PT1M";
+
+/// This process's own env var for the window the commitment promises: an ISO
+/// 8601 duration from [`ANSWERS_WITHIN`] to five minutes, for a peer whose
+/// client will not ask through a short one (Mesh-LLM/capsules-plugin#384).
+pub const ENV_ANSWERS_WITHIN: &str = "CAPSULES_ANSWERS_WITHIN";
+
+/// The window `raw` sets: [`ANSWERS_WITHIN`] when unset or empty, and an
+/// `Err` naming why a value is not usable.
+pub(crate) fn answers_within_for(raw: Option<&str>) -> Result<String, String> {
+    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(ANSWERS_WITHIN.to_string());
+    };
+    let upper = value.to_ascii_uppercase();
+    let longest = crate::nostr_mailbox::LOOKBACK.unsigned_abs();
+    match duration_seconds(&upper) {
+        Some(seconds) if (60..=longest).contains(&seconds) => Ok(upper),
+        _ => Err(format!(
+            "{ENV_ANSWERS_WITHIN} is {value:?}, which is not an ISO 8601 duration from \
+             {ANSWERS_WITHIN} to PT5M (PTnM, PTnS); {ANSWERS_WITHIN} is promised"
+        )),
+    }
+}
+
+/// The window this node's commitment promises.
+pub(crate) fn answers_within() -> String {
+    answers_within_for(share_policy::var_or_unreadable(ENV_ANSWERS_WITHIN).as_deref())
+        .unwrap_or_else(|_| ANSWERS_WITHIN.to_string())
+}
+
+/// The length of a duration [`is_duration`] accepts, `None` for any other
+/// text or one too long to count.
+fn duration_seconds(s: &str) -> Option<u64> {
+    if !is_duration(s) {
+        return None;
+    }
+    let (mut total, mut number) = (0u64, 0u64);
+    for c in s.chars() {
+        let unit = match c {
+            '0'..='9' => {
+                number = number
+                    .checked_mul(10)?
+                    .checked_add(u64::from(c as u8 - b'0'))?;
+                continue;
+            }
+            'D' => 86_400,
+            'H' => 3_600,
+            'M' => 60,
+            'S' => 1,
+            _ => continue,
+        };
+        total = total.checked_add(number.checked_mul(unit)?)?;
+        number = 0;
+    }
+    Some(total)
+}
 
 /// The derivations this node answers, each as an ask names it:
 /// `checkpoints` (the subject, which needs none), the registered tokens, and
@@ -831,6 +889,7 @@ pub fn build(
     policy: &Policy,
     binding: Option<&str>,
     route: Option<&crate::nostr_announce::Route>,
+    answers_within: &str,
 ) -> Result<Signed, Unbuilt> {
     let key = responder.signing_key;
     let key_id = key_id(key);
@@ -877,7 +936,7 @@ pub fn build(
         },
         "checkpoint": {"sha256": sha(&statement), "bytes": b64(&statement)},
         "human_gated": false,
-        "answers_within": ANSWERS_WITHIN,
+        "answers_within": answers_within,
         "history_cards": [{
             "stream": stream,
             "community": COMMUNITY,

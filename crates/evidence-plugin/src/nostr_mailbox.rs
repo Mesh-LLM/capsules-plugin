@@ -20,7 +20,7 @@
 //!
 //! Answered ids are kept in [`ANSWERED_FILE`] so a restart does not answer a
 //! request event again (NMB §6). Only requests newer than [`LOOKBACK`] are
-//! read: the commitment promises an answer within a minute.
+//! read: the commitment promises an answer within at most that long.
 //!
 //! Events are not encrypted (NMB §8): whoever reads the relay sees the request
 //! and the answer. Use a relay that authenticates its readers.
@@ -51,9 +51,9 @@ pub const MEDIA: &str = "application/json";
 /// The mailbox is read this often.
 pub const POLL: Duration = Duration::from_secs(5);
 
-/// A request event older than this many seconds is not read: the
-/// commitment's `answers_within` is a minute, and its asker's window has
-/// closed.
+/// A request event older than this many seconds is not read: its asker's
+/// window has closed. The commitment's `answers_within` is a minute unless the
+/// operator set a longer one, and never longer than this.
 pub const LOOKBACK: i64 = 300;
 
 /// The most request events read from one relay in one page.
