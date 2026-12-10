@@ -1367,3 +1367,48 @@ fn a_set_window_is_signed_into_the_commitment_and_verifies() {
     assert_eq!(signed.commitment["answers_within"], "PT2M");
     assert!(verify(&signed).is_empty(), "{:?}", verify(&signed));
 }
+
+/// The wiring: the commitment this node publishes promises the window its
+/// environment sets, and a changed window is not served from the old build.
+/// The variable is set only on a child process, never in this one (`set_var`
+/// races the other tests' reads).
+#[test]
+fn the_published_commitment_follows_the_answers_within_setting() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "commitment::tests::answers_within_child",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .env(ENV_ANSWERS_WITHIN, "PT2M")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{out}");
+    assert!(
+        out.contains("1 passed"),
+        "the child test did not run: {out}"
+    );
+}
+
+#[test]
+#[ignore = "run by the_published_commitment_follows_the_answers_within_setting"]
+fn answers_within_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    crate::evidence_request_parity::long_ledger_dir(
+        capsules.ledger_dir(),
+        capsules.signing_key(),
+        50,
+    );
+    let promised = || {
+        crate::commitment_bridge::own(&capsules, Some(NODE))
+            .unwrap()
+            .commitment["answers_within"]
+            .clone()
+    };
+    assert_eq!(promised(), "PT2M");
+    std::env::set_var(ENV_ANSWERS_WITHIN, "PT3M");
+    assert_eq!(promised(), "PT3M");
+}
