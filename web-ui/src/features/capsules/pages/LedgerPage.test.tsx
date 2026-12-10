@@ -1807,7 +1807,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     expect(await screen.findByRole('group', { name: 'Deal exch-0' })).toBeInTheDocument()
   }, 20_000)
 
-  it('the YOUR RECORD / THEIR RECORD column header is a single sticky header, never repeated per row', async () => {
+  it('the rows read top to bottom: no column header, and one page scroll', async () => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
     vi.mocked(fetchPaneCList).mockResolvedValue(b3PaneCPayload(makeManyPaneCRows(5)))
 
@@ -1816,12 +1816,10 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
     await screen.findByRole('group', { name: 'Deal exch-0' })
-    expect(screen.getAllByText('YOUR RECORD')).toHaveLength(1)
-    expect(screen.getAllByText('THEIR RECORD, AS GIVEN TO YOU')).toHaveLength(1)
-    // Look finding 5: one page scroll -- the list is never its own scroll box,
-    // and no ancestor clips with `overflow-hidden` (which would break sticky).
+    expect(screen.queryByText('YOUR RECORD')).not.toBeInTheDocument()
+    expect(screen.queryByText('THEIR RECORD, AS GIVEN TO YOU')).not.toBeInTheDocument()
+    // Look finding 5: one page scroll -- the list is never its own scroll box.
     const list = screen.getByTestId('exchange-list')
-    expect(screen.getByText('YOUR RECORD').parentElement?.className).toMatch(/\bsticky\b/)
     for (let el: HTMLElement | null = list; el; el = el.parentElement) {
       expect(el.className).not.toMatch(/overflow-(y-)?(auto|scroll|hidden)|max-h-/)
     }

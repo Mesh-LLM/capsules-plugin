@@ -1041,16 +1041,9 @@ function ExchangesSection({
             </div>
           ) : null}
 
-          {/* Look finding 5: ONE page scroll, no nested scroll box. The
-             enclosing Card clips with `overflow-clip` (not `overflow-hidden`),
-             which keeps its rounded corners without becoming a scroll
-             container, so this header pins against the page scroll itself. */}
+          {/* One page scroll, no nested scroll box. No column header: a row
+             reads top to bottom, in the deal's layer order. */}
           <div className="rounded border border-border-soft" data-testid="exchange-list">
-            <div className="sticky top-0 z-10 grid grid-cols-2 gap-0 border-b border-border-soft bg-panel px-3 py-1.5">
-              <p className="type-caption font-mono text-fg-faint">YOUR RECORD</p>
-              <p className="type-caption font-mono text-fg-faint">THEIR RECORD, AS GIVEN TO YOU</p>
-            </div>
-
             <div aria-label="Exchange records" className="flex flex-col divide-y divide-border-soft" role="list">
               {continuity.continuesFromPreviousPage ? (
                 <p className="pl-3 pt-2 type-caption font-mono text-fg-faint">…session continues</p>

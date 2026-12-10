@@ -773,15 +773,26 @@ describe('ExchangeStreamRow — one "Technical details" disclosure, no modal', (
   })
 
   it('is collapsed by default, and open it holds content, payment steps and checks in that order', () => {
-    const { container, rerender } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
+    const base = makeRow('closed')
+    const book = { observed_by: 'provider', who_paid: 'requester', state: 'settled', terms_digests: [], entries: [] }
+    const paid = { ...base, raw: { ...base.raw, provider_settlement: book as never } }
+    const { container, rerender } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={paid} />)
     const toggle = () => screen.getByRole('button', { name: /^Technical details/ })
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
     expect(container.querySelector('[data-technical-part]')).toBeNull()
 
-    rerender(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
+    rerender(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={paid} />)
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
     const parts = Array.from(container.querySelectorAll('[data-technical-part]'))
     expect(parts.map((part) => part.querySelector('h3')!.textContent)).toEqual(['Content', 'Payment steps', 'Checks'])
+  })
+
+  it('a deal with no payment has no "Payment steps" heading over nothing', () => {
+    const { container } = render(
+      <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
+    )
+    const parts = Array.from(container.querySelectorAll('[data-technical-part]'))
+    expect(parts.map((part) => part.querySelector('h3')!.textContent)).toEqual(['Content', 'Checks'])
   })
 
   it('lays the row out as verdict, facts, trust, technical', () => {

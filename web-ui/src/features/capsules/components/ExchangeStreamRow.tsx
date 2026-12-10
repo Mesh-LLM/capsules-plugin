@@ -1,9 +1,7 @@
 // One row of the two-sided Ledger stream.
 // v3 §2's anatomy: a role marker (`●` asked / `◐` served -- no rail, L-O), a
 // left session rail when this row and the previous one share a session
-// (L-N), and the two-sided record itself -- `YOUR RECORD │ THEIR RECORD, AS
-// GIVEN TO YOU`. The column labels themselves now live in the sticky header
-// above the stream (v3 §2a), not repeated per row.
+// (L-N), and the two-sided record itself.
 // The row follows capsule-viewer's `dealing` order (#423): the verdict with
 // its amount, the facts, one trust line and what it leaves out, then one
 // "Technical details" disclosure. There is no modal and no whole-row click
@@ -16,6 +14,7 @@ import { cn } from '@/lib/cn'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { SeeInLogsLink } from '@/features/capsules/components/ExchangeIdCell'
 import { AgreementStrip } from '@/features/capsules/components/AgreementStrip'
+import { agreementView } from '@/features/capsules/lib/agreement-view'
 import { ExchangeRowChips } from '@/features/capsules/components/ExchangeRowChips'
 import { ReceiptPanel } from '@/features/capsules/components/ReceiptPanel'
 import { SecurityChecksView } from '@/features/capsules/components/SecurityChecksView'
@@ -506,6 +505,12 @@ export function ExchangeStreamRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollToCheck closes over this render's row/state; re-running on detailsExpanded alone is the intended trigger
   }, [detailsExpanded])
 
+  // A deal with no payment and no agreement has no payment steps, and no
+  // heading over nothing.
+  const hasPaymentSteps =
+    Boolean(row.raw.settlement || row.raw.provider_settlement) ||
+    agreementView(row.raw.agreement, false, servedForPay) !== null
+
   // The three parts of "Technical details"; the pack gives their order.
   const technical = {
     content: (
@@ -537,7 +542,7 @@ export function ExchangeStreamRow({
             </div>
           </div>
     ),
-    payment_steps: (
+    payment_steps: !hasPaymentSteps ? null : (
       <>
         <SettlementStrip settlement={row.raw.settlement} />
         <ProviderSettlementStrip requester={row.raw.counterparty} settlement={row.raw.provider_settlement} />
@@ -822,7 +827,7 @@ export function ExchangeStreamRow({
           </button>
         </div>
         {detailsExpanded
-          ? DEALING_WORDING.technical.map((part) => (
+          ? DEALING_WORDING.technical.filter((part) => technical[part] !== null).map((part) => (
               <section className="flex flex-col gap-1.5" data-technical-part={part} key={part}>
                 <h3 className="text-xs font-medium text-fg-dim">{dealingSay(`technical.${part}`)}</h3>
                 {technical[part]}
