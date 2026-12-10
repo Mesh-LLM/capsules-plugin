@@ -447,10 +447,11 @@ function yoursDetailFor(key: string, state: string, text: string | undefined, ac
 }
 
 const NOT_CHECKED_HERE = 'not checked here'
+const CHECKED_IN_BROWSER = 'checked in your browser'
 
 function theirsDetailFor(key: string, theirsRecompute: PeerRecomputeState | undefined): string {
   if (RECOMPUTED_PROPERTIES.has(key)) {
-    if (theirsActuallyRecomputed(theirsRecompute)) return 'checked in your browser'
+    if (theirsActuallyRecomputed(theirsRecompute)) return CHECKED_IN_BROWSER
     if (theirsRecompute?.status === 'fetching') return 'fetching…'
     if (theirsRecompute?.status === 'not_found') return 'they have no such record'
     if (theirsRecompute?.status === 'error') return `fetch failed: ${theirsRecompute.errorMessage ?? 'unknown error'}`
@@ -718,7 +719,7 @@ export function buildChecksRows(
 /** p2 item 2: the THEIRS sentence that repeats down the column ("their log,
  *  no proof given" on seven rows), said once as a column note. `null` when no
  *  sentence repeats, or when "not checked here" would head a column that also
- *  holds a line saying otherwise. */
+ *  holds a line checked here. */
 export function sharedTheirsDetail(rows: readonly ChecksRow[]): string | null {
   const counts = new Map<string, number>()
   for (const r of rows) {
@@ -732,6 +733,6 @@ export function sharedTheirsDetail(rows: readonly ChecksRow[]): string | null {
       bestCount = count
     }
   }
-  if (best === NOT_CHECKED_HERE && counts.size > 1) return null
+  if (best === NOT_CHECKED_HERE && counts.has(CHECKED_IN_BROWSER)) return null
   return best
 }

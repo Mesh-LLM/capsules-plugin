@@ -972,8 +972,8 @@ describe('sharedTheirsDetail', () => {
     )
   })
 
-  it('never heads it "not checked here" while a line under it says otherwise', () => {
+  it('never heads it "not checked here" over a line checked here', () => {
     expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'checked in your browser'))).toBeNull()
-    expect(sharedTheirsDetail(rows('not checked here', 'not checked here'))).toBe('not checked here')
+    expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'their record not received'))).toBe('not checked here')
   })
 })
