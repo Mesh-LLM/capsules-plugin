@@ -948,7 +948,13 @@ impl evidencebook::store::RecordSource for LogView<'_> {
     /// deal's record carries its own record header; any other capsule states
     /// two of the header's members itself.
     fn header_of(&self, record: &evidencebook::store::Record) -> Option<Map<String, Value>> {
-        let capsule: Value = serde_json::from_slice(&record.body).ok()?;
+        // A row's values come from the very record its proof is for: a line
+        // that no longer hashes to its id has none. Decoded as the producer
+        // decodes, so a value is shown as it was sealed.
+        if record_digest(&record.body)? != record.digest {
+            return None;
+        }
+        let capsule = crate::producer::jcs::decode_record(&record.body).ok()?;
         let mut header = match capsule.get("evidence_record_header") {
             Some(Value::Object(header)) => header.clone(),
             _ => {

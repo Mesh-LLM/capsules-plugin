@@ -277,9 +277,10 @@ fn signed_envelope(
         b.issued_at,
     )
     .map_err(|e| match e {
-        AnswerError::RecordNotFound | AnswerError::NoRecords | AnswerError::RecordDigest => {
-            Reason::NoSuchSubject
-        }
+        AnswerError::RecordNotFound
+        | AnswerError::NoRecords
+        | AnswerError::RecordDigest
+        | AnswerError::RecordHeader => Reason::NoSuchSubject,
         AnswerError::AnchorNotFound | AnswerError::CitingNotAnchored => {
             Reason::CoverageUnsatisfiable
         }

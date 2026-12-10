@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::Path;
 
+use base64::Engine as _;
 use cll::mmr::leaf_count;
 use evidence_request::registry::{Reason, SubjectForm};
 use evidence_request::request::{Derivation, Request, Subject};
@@ -37,6 +38,8 @@ const MAX_PACK_BYTES: u64 = 64 * 1024;
 
 /// The most pack files a node serves.
 const MAX_PACK_FILES: usize = 64;
+/// evidencebook's `MaxReplyDepth`: the deepest artifact a requester reads.
+const MAX_ARTIFACT_DEPTH: usize = 32;
 
 /// The members a pack file may hold, as `capsulectl` reads it.
 const MEMBERS: [&str; 5] = ["document", "recipients", "forms", "fields", "proofs"];
@@ -323,7 +326,7 @@ pub(super) fn answer(
     if records.len() as u64 > MAX_ANSWER_RECORDS {
         return Err(Reason::CapacityExceeded);
     }
-    evidence_artifact::build(
+    let wire = evidence_artifact::build(
         &Build {
             request: req,
             request_bytes,
@@ -338,7 +341,46 @@ pub(super) fn answer(
             }),
         },
         view,
-    )
+    )?;
+    // A requester records an artifact nested deeper than it reads as failed,
+    // so one is refused rather than signed and sent.
+    let artifact = wire["artifact"]
+        .as_str()
+        .and_then(|a| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(a)
+                .ok()
+        })
+        .ok_or(Reason::CapacityExceeded)?;
+    if nested_over(&artifact, MAX_ARTIFACT_DEPTH) {
+        return Err(Reason::CapacityExceeded);
+    }
+    Ok(wire)
+}
+
+/// Whether JSON text nests arrays and objects deeper than `max`, the
+/// outermost at depth 1.
+fn nested_over(json: &[u8], max: usize) -> bool {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for &byte in json {
+        if in_string {
+            in_string = escaped || byte != b'"';
+            escaped = !escaped && byte == b'\\';
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max {
+                    return true;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]

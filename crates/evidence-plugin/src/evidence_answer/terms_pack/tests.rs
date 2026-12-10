@@ -283,6 +283,80 @@ fn a_pack_declaring_statement_reads_the_whole_record() {
     assert_eq!(rows[0]["statement"], ledger[2]);
 }
 
+/// A row is shown from the record its proof is for: a line whose content no
+/// longer hashes to its id is not projected.
+#[test]
+fn a_line_that_no_longer_hashes_to_its_id_is_not_projected() {
+    let mut ledger = ledger();
+    ledger[0]["timestamp"] = json!("2030-01-01T00:00:00Z");
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({})).to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 0)}), 1, &digest_of(1)),
+    );
+    assert_eq!(
+        refused(&ask(dir.path(), &bytes, "peers")),
+        Some(Reason::NoSuchSubject)
+    );
+}
+
+/// A value is shown as it was sealed, also one a plain JSON decoder would read
+/// as a number.
+#[test]
+fn a_declared_value_is_shown_as_it_was_sealed() {
+    let odd = r#"{"$serde_json::private::Number":"1"}"#;
+    let value = crate::producer::jcs::decode_record(odd.as_bytes()).unwrap();
+    assert!(value.is_object());
+    let mut ledger = ledger();
+    ledger[4] = sealed(json!({"action_type": "fyi", "detail": value}));
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"fields": ["statement.detail"]})).to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 4)}), 1, &digest_of(1)),
+    );
+    let artifact = envelope(&ask(dir.path(), &bytes, "peers")).artifact;
+    // Read the bytes: a plain decoder in the test would turn it into 1 too.
+    assert!(String::from_utf8(artifact)
+        .unwrap()
+        .contains(&format!(r#""detail":{odd}"#)));
+}
+
+/// 32 levels is what a requester reads: the artifact, its records, a row and
+/// 29 below it.
+#[test]
+fn an_answer_nested_past_what_a_requester_reads_is_refused() {
+    let nested = |levels: usize| (1..levels).fold(json!({}), |inner, _| json!({"a": inner}));
+    for (levels, refusal) in [(28, None), (29, Some(Reason::CapacityExceeded))] {
+        let mut ledger = ledger();
+        ledger[4] = sealed(json!({"action_type": "fyi", "detail": nested(levels)}));
+        let dir = node(&ledger);
+        write_pack(
+            dir.path(),
+            "terms.json",
+            &pack_file(1, json!({"fields": ["statement"]})).to_string(),
+        );
+        let bytes = signed(
+            "node-a",
+            &request(&ledger, json!({"record": id(&ledger, 4)}), 1, &digest_of(1)),
+        );
+        assert_eq!(
+            refused(&ask(dir.path(), &bytes, "peers")),
+            refusal,
+            "{levels}"
+        );
+    }
+}
+
 /// A hyphen is outside the field-path grammar, so `x-mesh-poc-v1` is read only
 /// through a path above it: a pack that names it is not served.
 #[test]
