@@ -1309,6 +1309,28 @@ describe('ExchangeStreamRow — row time', () => {
 })
 
 describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks"', () => {
+  it('the face shows Sealed → In a checkpoint → Confirmed by them, a step not reached greyed', () => {
+    const { rerender } = render(
+      <ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />
+    )
+    const steps = () =>
+      Array.from(document.querySelectorAll('[data-row-steps] [data-step]')).map((el) => [
+        el.textContent?.replace('→', '').trim(),
+        el.getAttribute('data-reached')
+      ])
+    expect(steps()).toEqual([
+      ['Sealed', 'true'],
+      ['In a checkpoint', 'false'],
+      ['Confirmed by them', 'false']
+    ])
+    expect(document.querySelector('[data-step="checkpoint"]')).toHaveClass('text-fg-faint')
+    // The chips are not on the face.
+    expect(screen.queryByLabelText('signed: jump to that check')).not.toBeInTheDocument()
+
+    rerender(<ExchangeStreamRow {...toggleProps()} checkpointCovered rail={NO_RAIL} row={makeRow('closed')} />)
+    expect(steps().map(([, reached]) => reached)).toEqual(['true', 'true', 'true'])
+  })
+
   it('the face answers the four trust questions in the pack’s order', () => {
     const { container } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
     expect(Array.from(container.querySelectorAll('[data-trust]')).map((el) => el.getAttribute('data-trust'))).toEqual([

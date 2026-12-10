@@ -73,7 +73,7 @@ import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
 import { rowCombinationText } from '@/features/capsules/lib/row-combination'
 import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer } from '@/features/capsules/lib/peer-names'
-import { isWaitingForTheirRecord, rowVerdictText } from '@/features/capsules/lib/row-verdict'
+import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
 import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
 import {
   CONFIRMED_NOT_KEPT,
@@ -154,6 +154,31 @@ function AskButton({ control, onAsk, census }: { control: RowAskControl; onAsk: 
     <HoverChip census={census} label={control.disabledReason}>
       <span className="inline-flex">{button}</span>
     </HoverChip>
+  )
+}
+
+/** `Sealed → In a checkpoint → Confirmed by them`: the row's progress in
+ *  three plain steps, a step not reached greyed. The per-check chips live in
+ *  "How we checked". */
+function RowSteps({ steps }: { steps: readonly RowStep[] }) {
+  return (
+    <ol aria-label="steps" className="flex flex-wrap items-center gap-1.5 text-xs" data-row-steps="true">
+      {steps.map((step, index) => (
+        <li
+          className={cn('inline-flex items-center gap-1.5', step.reached ? 'text-foreground' : 'text-fg-faint')}
+          data-reached={step.reached ? 'true' : 'false'}
+          data-step={step.key}
+          key={step.key}
+        >
+          {index > 0 ? (
+            <span aria-hidden="true" className="text-fg-faint">
+              →
+            </span>
+          ) : null}
+          <span>{step.label}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -405,6 +430,11 @@ export function ExchangeStreamRow({
     },
     refusedAtTheDoor: row.raw.theirs.evidence_outcome === 'claims_refused',
     askPeer: askPeer ? otherSideName : null
+  })
+  const steps = rowSteps({
+    sealed: row.raw.mine.state !== 'absent',
+    inCheckpoint: ['✓', '◐'].includes(entryRowChipMark(checksRows, 'inclusion', checkpointCovered)),
+    confirmed: state.kind === 'closed'
   })
   // UX §3 "Left: the event in words" -- role, peer, model, tokens, duration,
   // all read from this row's own record (the fetched `localRecord`, else the
@@ -763,6 +793,9 @@ export function ExchangeStreamRow({
               />
             </div>
           <ReceiptPanel row={row.raw} />
+        </div>
+        <div className="px-3">
+          <RowSteps steps={steps} />
         </div>
         <div className="flex flex-col gap-1 px-3 text-xs" data-layer="trust">
           <p className="flex flex-wrap items-center gap-x-1.5" data-trust-line="true">
