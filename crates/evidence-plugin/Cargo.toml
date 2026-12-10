@@ -207,7 +207,7 @@ capsule-engine = { git = "https://github.com/action-state-group/capsule-engine",
 # The lock holds three lines of this crate: 0.11.0 (capsule-emit 0.0.13,
 # capsule-emit-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
 # this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.15.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.16.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-emit.
 ureq = { version = "3.6", features = ["json"] }
