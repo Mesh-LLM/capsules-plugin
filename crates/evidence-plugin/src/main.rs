@@ -4086,7 +4086,16 @@ mod failed_exchange_tests {
     /// when the window closes it seals one summary with the count.
     #[tokio::test]
     async fn past_the_cap_a_provider_seals_one_summary_for_the_window() {
-        let node = Node::new();
+        use std::sync::atomic::AtomicI64;
+        // A fixed clock: on the system's, a run crossing the top of the hour
+        // splits these events over two windows (#495).
+        let clock = Arc::new(AtomicI64::new(10_000));
+        let mut node = Node::new();
+        node.splits.failures = Arc::new(failure_window::FailureWindow::with_clock(
+            failure_window::MAX_SEALED_PER_PEER,
+            failure_window::WINDOW_SECS,
+            clock,
+        ));
         let cap = failure_window::MAX_SEALED_PER_PEER as usize;
         for i in 0..cap + 3 {
             let mut event = failed_event("raw_proxy", Some(402), "payment_required");
@@ -4097,7 +4106,7 @@ mod failed_exchange_tests {
         assert_eq!(node.sealed().len(), cap, "the cap, no more");
 
         // The window closes: the tick's call hands back the summary.
-        let later = chrono::Utc::now().timestamp() + i64::from(failure_window::WINDOW_SECS);
+        let later = node.splits.failures.now() + i64::from(failure_window::WINDOW_SECS);
         let due = node.splits.failures.due_summaries(later);
         assert_eq!(due.len(), 1);
         let capsules = node.capsules.clone();

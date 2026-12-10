@@ -471,7 +471,11 @@ impl LedgerIndex {
 
     fn index_line(&mut self, offset: u64, line: &[u8]) -> Result<(), String> {
         let body = trim_newline(line);
-        let record: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+        // Records are decoded as the producer and verifier decode them
+        // (`record_at` and `entry_of` too): plain `serde_json` would read an
+        // object holding its private number token as a number.
+        let record: Value =
+            crate::producer::jcs::decode_record(body).map_err(|e| format!("not JSON: {e}"))?;
         let capsule_id = record
             .get("capsule_id")
             .and_then(Value::as_str)
@@ -857,7 +861,7 @@ impl LogView<'_> {
         let start = usize::try_from(leaf.offset).ok()?;
         let end = start.checked_add(usize::try_from(leaf.len).ok()?)?;
         let body = self.text.as_ref()?.get(start..end)?.to_vec();
-        let parsed: Value = serde_json::from_slice(&body).ok()?;
+        let parsed = crate::producer::jcs::decode_record(&body).ok()?;
         (parsed.get("capsule_id").and_then(Value::as_str) == Some(leaf.capsule_id.as_str())).then(
             || Record {
                 leaf_index,
@@ -988,7 +992,7 @@ impl evidencebook::store::RecordSource for LogView<'_> {
     /// line against the one indexed; `None` for octets that are no JSON
     /// object stating one.
     fn entry_of(&self, body: &[u8]) -> Option<String> {
-        let parsed: Value = serde_json::from_slice(body).ok()?;
+        let parsed = crate::producer::jcs::decode_record(body).ok()?;
         parsed
             .get("capsule_id")
             .and_then(Value::as_str)
@@ -1178,6 +1182,7 @@ mod tests {
         corpus_checkpoints, corpus_ledger, write_jsonl, NODE_KEY_SEED,
     };
     use ed25519_dalek::SigningKey;
+    use evidencebook::store::RecordSource as _;
     use serde_json::json;
 
     fn key_id() -> String {
@@ -1377,6 +1382,57 @@ mod tests {
             index.correlated(&req).is_empty(),
             "one digest alone is no binding"
         );
+    }
+
+    /// A line is read as the producer and verifier read it: an object holding
+    /// one of `serde_json`'s private markers stays an object, so the line and
+    /// those after it are indexed (Mesh-LLM/capsules-plugin#515).
+    #[test]
+    fn a_private_marker_member_does_not_stop_the_index() {
+        let (number, raw, plain) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+        let lines = [
+            format!(r#"{{"capsule_id":"{number}","x":{{"$serde_json::private::Number":"x"}}}}"#),
+            format!(r#"{{"capsule_id":"{raw}","x":{{"$serde_json::private::RawValue":"x"}}}}"#),
+            format!(r#"{{"capsule_id":"{plain}"}}"#),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CAPSULES_FILE),
+            format!("{}\n", lines.join("\n")),
+        )
+        .unwrap();
+        let mut index = LedgerIndex::new(dir.path(), &key_id());
+        index.refresh().unwrap();
+        let view = index.view().unwrap();
+        for (at, id) in [number, raw, plain].iter().enumerate() {
+            let record = view.record_at(at as u64).expect("read back");
+            assert_eq!(record.digest, *id);
+            assert_eq!(view.entry_of(&record.body).as_deref(), Some(id.as_str()));
+        }
+    }
+
+    /// The index takes the producer's nesting limit: 128 levels, not 129.
+    #[test]
+    fn a_line_nests_as_deep_as_the_producer_decodes() {
+        let line = |id: &str, depth: usize| {
+            // The record itself is the first level.
+            let (open, close) = ("[".repeat(depth - 1), "]".repeat(depth - 1));
+            format!(r#"{{"capsule_id":"{id}","x":{open}{close}}}"#)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CAPSULES_FILE),
+            format!(
+                "{}\n{}\n",
+                line(&"1".repeat(64), 128),
+                line(&"2".repeat(64), 129)
+            ),
+        )
+        .unwrap();
+        let mut index = LedgerIndex::new(dir.path(), &key_id());
+        index.refresh().unwrap();
+        assert_eq!(index.leaves.len(), 1);
+        assert!(index.view().unwrap().record_at(0).is_some());
     }
 
     #[test]
