@@ -945,3 +945,18 @@ describe('buildCommitsToRows — the TDX quote (u229)', () => {
     expect(TEE_COPY.platform).toBe('Platform status, revocation and measurements not checked here')
   })
 })
+
+describe('buildChecksRows — a fetched record with no announced key (#414)', () => {
+  it('never says this browser checked a signature it did not', () => {
+    const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED, {
+      status: 'found',
+      idMatch: true,
+      signatureOk: null,
+      peerRecord: {},
+      fetch: () => {}
+    })
+    const signature = rows.find((row) => row.key === 'producer_signature')!.theirs!
+    expect(signature).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
+    expect(signature.detail).toBe('not checked: their node announced no signing key')
+  })
+})

@@ -685,14 +685,19 @@ export function buildChecksRows(
           recomputed: key === 'content_binding'
         }
       } else if (recomputable && theirsActuallyRecomputed(theirsRecompute)) {
-        const theirsRecomputedState = boolToWireState(
-          key === 'content_binding' ? (theirsRecompute?.idMatch ?? null) : (theirsRecompute?.signatureOk ?? null)
-        )
+        const result = key === 'content_binding' ? (theirsRecompute?.idMatch ?? null) : (theirsRecompute?.signatureOk ?? null)
+        const theirsRecomputedState = boolToWireState(result)
         theirs = {
           state: theirsRecomputedState,
           label: labelForState(theirsRecomputedState),
-          detail: theirsDetailFor(key, theirsRecompute),
-          recomputed: true
+          // A check with no result was not run, whatever else was fetched.
+          detail:
+            result !== null
+              ? theirsDetailFor(key, theirsRecompute)
+              : key === 'producer_signature'
+                ? 'not checked: their node announced no signing key'
+                : 'not checked',
+          recomputed: result !== null
         }
       } else {
         theirs = {

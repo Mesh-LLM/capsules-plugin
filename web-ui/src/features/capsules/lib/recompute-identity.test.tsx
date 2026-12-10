@@ -75,6 +75,13 @@ describe('a fetched record is judged under the peer’s announced key (#414)', (
     expect(result.signatureOk).toBe(false)
   })
 
+  it('fails a record that names, and signs, an id other than the one asked for', async () => {
+    const record = await theirRecord(PEER)
+    const renamed = signedBy({ ...record, capsule_id: 'b'.repeat(64) }, PEER)
+    const result = await fetched(renamed, String(record.capsule_id))
+    expect(result).toMatchObject({ idMatch: true, signatureOk: false })
+  })
+
   it('leaves the signature unchecked when no key is announced', async () => {
     vi.mocked(announcedKeyFor).mockResolvedValue(null)
     const record = await theirRecord(PEER)

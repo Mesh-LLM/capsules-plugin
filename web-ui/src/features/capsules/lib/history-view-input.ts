@@ -63,7 +63,12 @@ const witnessName = (name: string): string =>
 /** The chain's witness slot and the sharing settings, with a name marked "own"
  *  in both or in neither: the view refuses a page that marks one spelling of a
  *  witness and not another, and a mark we are not sure of is not made. */
-function withOwnMarks(witness: ReturnType<typeof slotOf>, sharing: HistorySharing) {
+function withOwnMarks(witness: ReturnType<typeof slotOf>, all: HistorySharing) {
+  // The view refuses a whole page over one witness name past 300 characters:
+  // the list is left out rather than the history.
+  const listed = (all.witnesses ?? []).every((name) => name.length <= 300)
+  const { witnesses: _all, own_witnesses: _own_all, ...bare } = all
+  const sharing: HistorySharing = listed ? all : bare
   const marked = new Set(sharing.own_witnesses ?? [])
   const names = (sharing.witnesses ?? []).map(witnessName)
   const unmarked = new Set(names.filter((_, i) => !marked.has(i)))

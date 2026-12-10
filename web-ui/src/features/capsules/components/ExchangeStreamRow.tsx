@@ -416,6 +416,14 @@ export function ExchangeStreamRow({
   // latency; the other side's sealed record does. Ours first, theirs
   // labelled as theirs -- never a count presented as our own.
   const theirRecord = (row.raw.theirs.record as CapsuleRecord | undefined) ?? null
+  const trust = rowTrust({
+    checks: checksRows,
+    checkpointCovered,
+    state,
+    ownRecord,
+    // The record of theirs the row was judged on, else the one the pane sent.
+    theirRecord: (judged.evidence?.peerRecord as CapsuleRecord | null | undefined) ?? theirRecord
+  })
   const theirProvenance = theirRecord ? servingProvenance(theirRecord) : null
   const modelRef = provenance?.model ?? theirProvenance?.model ?? null
   const modelIdentity = rowModelName(provenance, theirProvenance)
@@ -428,13 +436,6 @@ export function ExchangeStreamRow({
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)
   const tone = rowStateTone(state.kind)
-  const trust = rowTrust({
-    checks: checksRows,
-    checkpointCovered,
-    state,
-    ownRecord,
-    theirRecord
-  })
   const amount = rowAmountText({
     settlement: row.raw.settlement,
     providerSettlement: row.raw.provider_settlement,

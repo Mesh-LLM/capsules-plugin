@@ -53,7 +53,11 @@ export async function recomputeFromFetchedRecord(
   announcedKeyId: string | null
 ): Promise<RecomputedIdentity> {
   const idMatch = await recomputeIdMatch(record, claimedCapsuleId)
-  return { idMatch, signatureOk: announcedKeyId ? producerSignatureVerifies(record, announcedKeyId) : null }
+  if (!announcedKeyId) return { idMatch, signatureOk: null }
+  // The signature covers the record's own `capsule_id`: it must be the id asked
+  // for, or a signature over another id would count beside a match for this one.
+  const namesAskedId = claimedCapsuleId === null || record.capsule_id === claimedCapsuleId
+  return { idMatch, signatureOk: namesAskedId && producerSignatureVerifies(record, announcedKeyId) }
 }
 
 async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): Promise<RecomputedIdentity> {

@@ -849,6 +849,30 @@ describe('ExchangeStreamRow — one "Technical details" disclosure, no modal', (
   })
 })
 
+describe('ExchangeStreamRow — the trust line reads the record the row was judged on', () => {
+  it('holds the offer in a fetched record against what it says was served', () => {
+    const row = makeRow('closed')
+    const theirs = fixtureHalfBody({ capsuleId: 'a'.repeat(64) })
+    const poc = (theirs.model_attestation as Record<string, Record<string, Record<string, unknown>>>).compute_attestation[
+      'x-mesh-poc-v1'
+    ]
+    poc.advertisement = { model_id: 'model-a' }
+    poc.serving_provenance = { ...(poc.serving_provenance as object), model_id: 'model-a' }
+    vi.mocked(usePeerLedgerRecompute).mockReturnValue({
+      ...NOT_FETCHED,
+      status: 'found',
+      idMatch: true,
+      signatureOk: true,
+      peerRecord: theirs
+    })
+    const { container } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
+    expect(container.querySelector('[data-trust="as_offered"]')).toHaveAttribute(
+      'data-trust-answer',
+      'trust.as_offered.met.one'
+    )
+  })
+})
+
 describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
   it('renders at a stable, addressable DOM id derived from the exchange key', () => {
     const row = makeRow('closed')

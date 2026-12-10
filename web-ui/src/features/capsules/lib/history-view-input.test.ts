@@ -130,6 +130,16 @@ describe('historyViewInput', () => {
     })
   })
 
+  it('leaves out a witness list the view would refuse the whole page over', () => {
+    const input = historyViewInput(answered({ checkpoints: [cp(stamped)] }), {
+      ...context,
+      sharing: { ...context.sharing, witnesses: [`https://${'w'.repeat(300)}.example`], own_witnesses: [0] }
+    })
+    expect(input.sharing).not.toHaveProperty('witnesses')
+    expect(input.sharing).not.toHaveProperty('own_witnesses')
+    expect(() => historyViewHtml(input)).not.toThrow()
+  })
+
   it('keeps node-supplied text inside what the view accepts', () => {
     for (const reason of ['', 'x'.repeat(300)]) {
       const refusal: HistoryVerdict = { kind: 'refused', verified: false, checks: [{ id: 'refusal', status: 'not_run', detail: '' }], checkpoints: [], reason }
