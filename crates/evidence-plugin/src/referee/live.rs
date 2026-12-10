@@ -819,9 +819,8 @@ mod tests {
             handle_asked_adjudicate_request, Asked, REASON_NOT_AUTHORIZED, REASON_REQUEST_MALFORMED,
         };
         use crate::requester_auth::{Keys, ReplayCache};
-        // A pair with no logprobs: the requester's signature covers no
-        // non-integer number (`requester_auth::signing_input`), so a request
-        // carrying a referee's logprobs goes unsigned.
+        // A pair with no logprobs, so the request is signed in the plain form;
+        // the floats form is checked below.
         let (dir, case) = requester_with("corpus/service.json", "contradicts_b");
         let live = assemble(dir.path(), "bracket-1").unwrap();
         let sent: Value =
@@ -901,6 +900,42 @@ mod tests {
             json!("inconclusive"),
             "unsigned, the held verdict"
         );
+        // A request with a non-integer number is signed in the floats
+        // member: the referee verifies who asks, once.
+        let floats = {
+            let mut request = request.clone();
+            request["x_margin"] = json!(0.25);
+            crate::requester_auth::sign(
+                Channel::RefereeAdjudicate,
+                &mut request,
+                &asker,
+                at,
+                &own_node,
+            );
+            request
+        };
+        assert!(floats.get("requester_auth").is_none());
+        assert!(
+            crate::requester_auth::proves_principal(
+                Channel::RefereeAdjudicate,
+                floats.as_object().unwrap(),
+                evidence_request::time::parse_utc(NOW).unwrap(),
+                asked.keys,
+                asked.own_node,
+            )
+            .is_some(),
+            "the asker is a bound node"
+        );
+        let mut changed_floats = floats.clone();
+        changed_floats["x_margin"] = json!(0.5);
+        assert_eq!(ask(&changed_floats)["reason"], json!(REASON_NOT_AUTHORIZED));
+        assert_eq!(ask(&floats)["verdict"], json!("inconclusive"));
+        assert_eq!(
+            ask(&floats)["reason"],
+            json!(REASON_NOT_AUTHORIZED),
+            "replayed"
+        );
+
         let unbound = {
             let mut request = request.clone();
             let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);

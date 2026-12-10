@@ -17,7 +17,16 @@
 //! announces through its host (`peer_keys::own`). The domain tag keeps a
 //! request signature from ever verifying as a record or anything else that
 //! key signs, and each [`Channel`] has its own, so a request signed for one
-//! never verifies as a request on another. Every other member is covered. A signed request carries an
+//! never verifies as a request on another. Every other member is covered.
+//!
+//! A referee's `adjudicate` request may carry non-integer numbers
+//! (`logprobs`, `timings`), which that JCS does not encode. Such a request,
+//! and only such a one, is signed in [`FLOATS_MEMBER`] instead, under that
+//! form's own tag ([`FLOATS_TAG`]): the tag, a zero byte and the JCS of
+//! [`typed`] (the map). A referee that predates it sees no [`MEMBER`] and reads the request
+//! as unsigned.
+//!
+//! A signed request carries an
 //! `audience`, the node it is addressed to, so a node it was sent to cannot
 //! forward it to another; and a `nonce` and a `deadline`, so a responder
 //! refuses it once that deadline has passed, and a second time before then
@@ -27,7 +36,7 @@
 //! bound key, and after a restart it holds no nonce whose deadline is at or
 //! before it ([`ReplayCache::persisted`]). The spec ruling is
 //! `svc-ev-m1-request-signing-ruling` with its u289 addendum, as amended by
-//! em-spec u290 and u338 (one tag per channel).
+//! em-spec u290 and u338 (one tag per channel and signing form).
 //!
 //! **The asker** ([`sign_outgoing`]) signs only once its host took its key
 //! ([`AskerKey::set_announced`]): a key no host announced is bound to no
@@ -57,6 +66,14 @@ use serde_json::{json, Map, Value};
 
 /// The request member the signature travels in.
 pub const MEMBER: &str = "requester_auth";
+
+/// The member the signature of a referee's `adjudicate` request travels in
+/// when the request has a non-integer number ([`float_signing_input`]).
+pub const FLOATS_MEMBER: &str = "requester_auth_floats";
+
+/// The domain tag of the floats form: its own, so its signed bytes are never
+/// a plain form's.
+pub const FLOATS_TAG: &str = "referee-adjudicate/1/requester-auth-floats";
 
 /// The request member naming the node a signed request is addressed to:
 /// its mesh node id, as the asker addressed the stream. Required whenever
@@ -147,20 +164,69 @@ pub const HORIZON_STEP_SECS: i64 = 30;
 pub fn signing_input(channel: Channel, map: &Map<String, Value>) -> Option<Vec<u8>> {
     let mut covered = map.clone();
     covered.remove(MEMBER);
-    let body = jcs::to_string(&Value::Object(covered)).ok()?;
-    let tag = channel.tag().as_bytes();
-    let mut input = Vec::with_capacity(tag.len() + 1 + body.len());
-    input.extend_from_slice(tag);
+    tagged(channel.tag(), &Value::Object(covered))
+}
+
+/// `tag`, a zero byte and the JCS of `body`. `None` when `body` has no JCS
+/// form.
+fn tagged(tag: &str, body: &Value) -> Option<Vec<u8>> {
+    let body = jcs::to_string(body).ok()?;
+    let mut input = tag.as_bytes().to_vec();
     input.push(0);
     input.extend_from_slice(body.as_bytes());
     Some(input)
 }
 
+/// `value` with every non-integer number written as `"f<its text>"` and
+/// every string value as `"s<text>"`: what JCS can encode, keeping each
+/// value's type and each number's precision. The text is `serde_json`'s
+/// reading of it, which writes an exponent as `e+N` or `e-N` (`2E0` is
+/// `2e+0`). Sets `float` when `value` holds such a number.
+fn typed(value: &Value, float: &mut bool) -> Value {
+    match value {
+        Value::Number(n) if n.is_f64() => {
+            *float = true;
+            Value::String(format!("f{n}"))
+        }
+        Value::String(s) => Value::String(format!("s{s}")),
+        Value::Array(items) => Value::Array(items.iter().map(|v| typed(v, float)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), typed(v, float)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The signing input of the floats form, for `map` without [`FLOATS_MEMBER`]:
+/// only a referee's `adjudicate` request with a non-integer number has one.
+pub fn float_signing_input(channel: Channel, map: &Map<String, Value>) -> Option<Vec<u8>> {
+    if channel != Channel::RefereeAdjudicate || map.contains_key(MEMBER) {
+        return None;
+    }
+    let mut covered = map.clone();
+    covered.remove(FLOATS_MEMBER);
+    let mut float = false;
+    let body = typed(&Value::Object(covered), &mut float);
+    float.then(|| tagged(FLOATS_TAG, &body)).flatten()
+}
+
+/// The member `map`, received on `channel`, is signed in.
+fn member_on(channel: Channel, map: &Map<String, Value>) -> &'static str {
+    if channel == Channel::RefereeAdjudicate && map.contains_key(FLOATS_MEMBER) {
+        FLOATS_MEMBER
+    } else {
+        MEMBER
+    }
+}
+
 /// Sign `request` for `channel` as `key`, addressed to the node `audience`:
 /// set [`AUDIENCE`], add a fresh `nonce` and a `deadline` [`ASKER_DEADLINE_SECS`]
-/// after `now` unless it carries them, then [`MEMBER`] over the rest. A
-/// request that already carries [`MEMBER`], is not a map, or has no JSON
-/// form to sign is left exactly as it is.
+/// after `now` unless it carries them, then [`MEMBER`] over the rest, or
+/// [`FLOATS_MEMBER`] where only [`float_signing_input`] can encode it. A
+/// request that is already signed, is not a map, or has no form to sign is
+/// left exactly as it is.
 pub fn sign(
     channel: Channel,
     request: &mut Value,
@@ -171,7 +237,7 @@ pub fn sign(
     let Some(given) = request.as_object() else {
         return;
     };
-    if given.contains_key(MEMBER) {
+    if given.contains_key(member_on(channel, given)) {
         return;
     }
     let mut map = given.clone();
@@ -182,7 +248,10 @@ pub fn sign(
         let deadline = now + chrono::Duration::seconds(ASKER_DEADLINE_SECS);
         json!(deadline.format("%Y-%m-%dT%H:%M:%SZ").to_string())
     });
-    let Some(input) = signing_input(channel, &map) else {
+    let signed = signing_input(channel, &map)
+        .map(|input| (MEMBER, input))
+        .or_else(|| float_signing_input(channel, &map).map(|input| (FLOATS_MEMBER, input)));
+    let Some((member, input)) = signed else {
         // `error!`: with `RUST_LOG` unset nothing below it is written.
         tracing::error!(
             channel = channel.tag(),
@@ -192,7 +261,7 @@ pub fn sign(
     };
     let sig = key.sign(&input);
     map.insert(
-        MEMBER.into(),
+        member.into(),
         json!({
             "key_id": hex::encode(key.verifying_key().to_bytes()),
             "sig": hex::encode(sig.to_bytes()),
@@ -256,9 +325,24 @@ fn is_lower_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The [`Form`] of the parsed request map `map`.
+/// The [`Form`] of the parsed request map `map`, by [`MEMBER`].
 pub fn form(map: &Map<String, Value>) -> Form {
-    let Some(auth) = map.get(MEMBER) else {
+    form_of(MEMBER, map)
+}
+
+/// The [`Form`] of `map` as received on `channel`: a referee's `adjudicate`
+/// request may be signed in [`FLOATS_MEMBER`] instead of [`MEMBER`], never
+/// both.
+fn form_on(channel: Channel, map: &Map<String, Value>) -> Form {
+    let member = member_on(channel, map);
+    if member == FLOATS_MEMBER && map.contains_key(MEMBER) {
+        return Form::Malformed;
+    }
+    form_of(member, map)
+}
+
+fn form_of(member: &str, map: &Map<String, Value>) -> Form {
+    let Some(auth) = map.get(member) else {
         return Form::Unsigned;
     };
     let Some(auth) = auth.as_object() else {
@@ -817,7 +901,7 @@ pub fn principal(
     own_node: Option<&str>,
     needed: bool,
 ) -> Result<Option<Principal>, Refused> {
-    let (key_id, sig) = match form(map) {
+    let (key_id, sig) = match form_on(channel, map) {
         Form::Malformed => return Err(Refused::Malformed),
         Form::Unsigned if needed => return Err(Refused::NotAuthorized),
         Form::Unsigned => return Ok(None),
@@ -857,7 +941,7 @@ pub fn proves_principal(
     keys: Keys<'_>,
     own_node: Option<&str>,
 ) -> Option<String> {
-    let Form::Signed { key_id, sig } = form(map) else {
+    let Form::Signed { key_id, sig } = form_on(channel, map) else {
         return None;
     };
     let deadline = map
@@ -889,8 +973,9 @@ fn audience_matches(audience: Option<&str>, own_node: Option<&str>) -> bool {
     matches!((audience, own_node), (Some(a), Some(own)) if a == own)
 }
 
-/// Whether `sig` verifies over [`signing_input`] of `map` on `channel` under
-/// `key_id`,
+/// Whether `sig` verifies over the signing input of `map` on `channel`
+/// ([`signing_input`], or [`float_signing_input`] for [`FLOATS_MEMBER`])
+/// under `key_id`,
 /// except in the deliberately broken build CI uses to show the tests catch
 /// a responder that skips it.
 fn verifies(channel: Channel, map: &Map<String, Value>, key_id: &str, sig: &str) -> bool {
@@ -905,7 +990,12 @@ fn verifies(channel: Channel, map: &Map<String, Value>, key_id: &str, sig: &str)
         .ok()
         .and_then(|b| <[u8; 64]>::try_from(b).ok())
         .map(|b| Signature::from_bytes(&b));
-    match (key, sig, signing_input(channel, map)) {
+    let input = if member_on(channel, map) == FLOATS_MEMBER {
+        float_signing_input(channel, map)
+    } else {
+        signing_input(channel, map)
+    };
+    match (key, sig, input) {
         (Some(key), Some(sig), Some(input)) => key.verify_strict(&input, &sig).is_ok(),
         _ => false,
     }
@@ -1563,6 +1653,139 @@ mod tests {
         assert!(!audience_matches(Some("node-r "), Some("node-r")));
         assert!(!audience_matches(Some("node-r"), None));
         assert!(!audience_matches(None, Some("node-r")));
+    }
+
+    fn adjudicate_with(floats: &str) -> Map<String, Value> {
+        let mut request: Value = serde_json::from_str(floats).unwrap();
+        sign(
+            Channel::RefereeAdjudicate,
+            &mut request,
+            &key(1),
+            at("2026-10-13T00:00:00Z"),
+            "node-r",
+        );
+        request.as_object().unwrap().clone()
+    }
+
+    /// Whether `map`'s floats signature verifies, after a round trip over the
+    /// wire as the referee reads it.
+    fn floats_verify(map: &Map<String, Value>) -> bool {
+        let wire = serde_json::to_vec(map).unwrap();
+        let Ok(Value::Object(map)) = crate::strict_json::parse(&wire) else {
+            return false;
+        };
+        let Form::Signed { key_id, sig } = form_on(Channel::RefereeAdjudicate, &map) else {
+            return false;
+        };
+        verifies(Channel::RefereeAdjudicate, &map, &key_id, &sig)
+    }
+
+    #[test]
+    fn a_float_adjudicate_request_is_signed_in_its_own_member() {
+        let map = adjudicate_with(
+            r#"{"logprobs": [-0.25, 1e-7], "t": 1.0, "n": 3, "word": "0.5", "nonce": "n-1"}"#,
+        );
+        assert!(
+            !map.contains_key(MEMBER),
+            "a referee that knows only requester_auth reads it as unsigned"
+        );
+        assert_eq!(form(&map), Form::Unsigned);
+        assert!(floats_verify(&map));
+    }
+
+    #[test]
+    fn a_floats_signature_covers_each_value_type_and_precision() {
+        let signed = adjudicate_with(r#"{"a": 0.1, "b": 0.5, "c": "f0.5", "d": "x"}"#);
+        assert!(floats_verify(&signed));
+        for (member, other) in [
+            ("a", "0.1000000000000000000001"),
+            ("a", "0.10"),
+            ("b", "\"0.5\""),
+            ("b", "\"f0.5\""),
+            ("c", "0.5"),
+            ("d", "\"sx\""),
+        ] {
+            let mut changed = signed.clone();
+            changed.insert(member.into(), serde_json::from_str(other).unwrap());
+            assert!(!floats_verify(&changed), "{member} -> {other}");
+        }
+    }
+
+    /// The signed bytes of the floats form, for another implementation to
+    /// match: member order does not change them.
+    #[test]
+    fn the_floats_signing_input_is_fixed() {
+        let map: Map<String, Value> = serde_json::from_str(
+            r#"{"z": [1.5, -2, "1.5", 9.07e-06, null, true], "a": {"~/": -0.0, "k": "v"},
+                "requester_auth_floats": {}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(float_signing_input(Channel::RefereeAdjudicate, &map).unwrap())
+                .unwrap(),
+            "referee-adjudicate/1/requester-auth-floats\0\
+             {\"a\":{\"k\":\"sv\",\"~/\":\"f-0.0\"},\"z\":[\"f1.5\",-2,\"s1.5\",\"f9.07e-06\",null,true]}"
+        );
+    }
+
+    /// The number text signed is `serde_json`'s reading of the bytes sent.
+    #[test]
+    fn an_exponent_is_signed_in_one_spelling() {
+        let Ok(Value::Object(map)) = crate::strict_json::parse(br#"{"t": 2E0, "u": 1.0}"#) else {
+            panic!("parses");
+        };
+        assert_eq!(
+            String::from_utf8(float_signing_input(Channel::RefereeAdjudicate, &map).unwrap())
+                .unwrap(),
+            "referee-adjudicate/1/requester-auth-floats\0{\"t\":\"f2e+0\",\"u\":\"f1.0\"}"
+        );
+    }
+
+    #[test]
+    fn an_integer_only_request_is_signed_as_before() {
+        let map = adjudicate_with(r#"{"n": 3, "word": "x", "nonce": "n-1", "deadline": "d"}"#);
+        assert!(map.contains_key(MEMBER) && !map.contains_key(FLOATS_MEMBER));
+        assert_eq!(
+            String::from_utf8(signing_input(Channel::RefereeAdjudicate, &map).unwrap()).unwrap(),
+            "referee-adjudicate/1/requester-auth\0\
+             {\"audience\":\"node-r\",\"deadline\":\"d\",\"n\":3,\"nonce\":\"n-1\",\"word\":\"x\"}"
+        );
+        assert!(float_signing_input(Channel::RefereeAdjudicate, &map).is_none());
+        let mut renamed = map.clone();
+        let auth = renamed.remove(MEMBER).unwrap();
+        renamed.insert(FLOATS_MEMBER.into(), auth);
+        assert!(!floats_verify(&renamed), "no integer-only floats form");
+    }
+
+    #[test]
+    fn both_members_are_malformed() {
+        let mut map = adjudicate_with(r#"{"t": 0.5}"#);
+        map.insert(MEMBER.into(), map[FLOATS_MEMBER].clone());
+        assert_eq!(form_on(Channel::RefereeAdjudicate, &map), Form::Malformed);
+    }
+
+    #[test]
+    fn only_the_referee_channel_uses_the_floats_member() {
+        for channel in [Channel::EvidenceRequest, Channel::LedgerFetch] {
+            let mut float = json!({"t": 0.5});
+            sign(
+                channel,
+                &mut float,
+                &key(1),
+                at("2026-10-13T00:00:00Z"),
+                "node-r",
+            );
+            assert_eq!(float, json!({"t": 0.5}));
+            let mut plain = json!({"t": 1, "requester_auth_floats": "x"});
+            sign(
+                channel,
+                &mut plain,
+                &key(1),
+                at("2026-10-13T00:00:00Z"),
+                "node-r",
+            );
+            assert!(plain.get(MEMBER).is_some(), "signed as before");
+        }
     }
 
     #[test]

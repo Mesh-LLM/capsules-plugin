@@ -119,6 +119,29 @@ pub(crate) fn next_stream_id(prefix: &str) -> String {
 /// -- 1 MiB is generous headroom, not a constraint anyone legitimate hits.
 pub(crate) const MAX_SIDE_STREAM_BYTES: u64 = 1024 * 1024;
 
+/// `signed`, unless signing added a floats signature that takes it past
+/// [`MAX_SIDE_STREAM_BYTES`] where `unsigned` fits: the responder refuses an
+/// oversize request, so that one goes unsigned, as every float request did
+/// before it could be signed.
+fn deliverable(unsigned: serde_json::Value, signed: serde_json::Value) -> serde_json::Value {
+    let fits = |request: &serde_json::Value| {
+        serde_json::to_vec(request).is_ok_and(|bytes| bytes.len() as u64 <= MAX_SIDE_STREAM_BYTES)
+    };
+    let floats = crate::requester_auth::FLOATS_MEMBER;
+    if unsigned.get(floats).is_none()
+        && signed.get(floats).is_some()
+        && !fits(&signed)
+        && fits(&unsigned)
+    {
+        // `error!`: with `RUST_LOG` unset nothing below it is written.
+        tracing::error!(
+            "no signature sent: it would take the request past the side-stream cap, so it carries no requester_auth_floats"
+        );
+        return unsigned;
+    }
+    signed
+}
+
 /// The cap on a `commitment/1` reply, the one side-stream a legitimate
 /// answer can fill past [`MAX_SIDE_STREAM_BYTES`]: its staple is a whole
 /// `history_card/1` answer (at most [`MAX_SIDE_STREAM_BYTES`]) base64-encoded
@@ -601,7 +624,9 @@ async fn send_once(
     } else {
         crate::requester_auth::Channel::EvidenceRequest
     };
+    let unsigned = request.clone();
     crate::requester_auth::sign_outgoing(channel, &mut request, &peer_id);
+    let request = deliverable(unsigned, request);
     let wait = Duration::from_millis(requester_idle_timeout_ms());
     let asked = match asks {
         Some(capsules) if channel == crate::requester_auth::Channel::EvidenceRequest => {
@@ -1290,6 +1315,30 @@ pub(crate) fn record_requested_adjudication(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_floats_signature_never_takes_a_request_past_the_cap() {
+        let request = |pad: usize| serde_json::json!({"t": 0.5, "pad": "x".repeat(pad)});
+        let signed = |pad: usize| {
+            let mut signed = request(pad);
+            signed[crate::requester_auth::FLOATS_MEMBER] = serde_json::json!({"sig": "s"});
+            signed
+        };
+        let cap = MAX_SIDE_STREAM_BYTES as usize;
+        let overhead = serde_json::to_vec(&signed(0)).unwrap().len();
+        let at_cap = cap - overhead;
+        assert_eq!(deliverable(request(at_cap), signed(at_cap)), signed(at_cap));
+        assert_eq!(
+            deliverable(request(at_cap + 1), signed(at_cap + 1)),
+            request(at_cap + 1)
+        );
+        // A member the caller supplied is not this signing's: a request
+        // signed in `requester_auth` keeps its signature.
+        let theirs = signed(at_cap);
+        let mut plain = theirs.clone();
+        plain[crate::requester_auth::MEMBER] = serde_json::json!({"sig": "s"});
+        assert_eq!(deliverable(theirs, plain.clone()), plain);
+    }
 
     /// Only the records whose leaf indices were proven are taken from an
     /// answer, each decoded from its hex line; an answer with no artifact, or

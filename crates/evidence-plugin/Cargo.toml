@@ -109,7 +109,10 @@ tokio = { version = "1", features = ["full"] }
 parking_lot = "0.12"
 axum = "0.7"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `arbitrary_precision`: a number keeps the text it arrived with, which is what
+# `requester_auth`'s floats form signs. Declared here so the signed bytes do not
+# depend on another crate's feature list.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 schemars = "1"
 anyhow = "1"
 thiserror = "1"
