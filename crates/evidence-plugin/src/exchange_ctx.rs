@@ -29,6 +29,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -162,6 +163,397 @@ impl<V> Bounded<V> {
     fn remove(&mut self, key: &str) {
         if self.map.remove(key).is_some() {
             self.order.retain(|held| held != key);
+        }
+    }
+}
+
+/// How often attempts whose bound has passed are recorded `unverified`.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// How long after an exchange record is sealed its verdict is waited for. The
+/// host itself reports `unverified` after a little over 11 minutes.
+pub const VERDICT_BOUND: Duration = Duration::from_secs(12 * 60);
+
+/// The statuses the host reports; any other string is `unverified`.
+const AUDIT_STATUSES: [&str; 5] = ["passed", "failed", "not_drawn", "not_audited", "unverified"];
+const UNVERIFIED: &str = "unverified";
+
+/// What `exchange_finished` said, already checked against the attempt.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Verdict {
+    status: &'static str,
+    receipt_digest: Option<String>,
+    receipt_version: Option<Value>,
+    receipt_evidence_digest: Option<String>,
+}
+
+impl Verdict {
+    fn unverified() -> Self {
+        Self {
+            status: UNVERIFIED,
+            ..Self::default()
+        }
+    }
+
+    fn of(event: &Value) -> Self {
+        let status = text(event, "receipt_audit")
+            .and_then(|said| AUDIT_STATUSES.into_iter().find(|known| *known == said))
+            .unwrap_or(UNVERIFIED);
+        Self {
+            status,
+            receipt_digest: text(event, "receipt_digest").map(str::to_string),
+            receipt_version: event.get("receipt_version").filter(|v| v.is_u64()).cloned(),
+            receipt_evidence_digest: text(event, "receipt_evidence_digest").map(str::to_string),
+        }
+    }
+}
+
+/// One attempt the host said it can audit, or one it reported a verdict for.
+#[derive(Debug)]
+struct Audit {
+    exchange_id: String,
+    attempt_id: String,
+    peer: String,
+    /// The sealed exchange record's capsule id.
+    record: Option<String>,
+    verdict: Option<Verdict>,
+    /// When the wait for the verdict ends, set at the seal.
+    deadline: Option<Instant>,
+    /// The verdict came after the bound, so it follows the `unverified` record.
+    late: bool,
+    expiry: Expiry,
+}
+
+/// The `unverified` record the bound's end owes.
+#[derive(Debug, Default, PartialEq)]
+enum Expiry {
+    #[default]
+    NotDue,
+    /// Being appended, outside the lock.
+    Writing,
+    /// Appended, with this capsule id.
+    Written(String),
+}
+
+impl Audit {
+    fn new(exchange_id: &str, attempt_id: &str, peer: &str) -> Self {
+        Self {
+            exchange_id: exchange_id.to_string(),
+            attempt_id: attempt_id.to_string(),
+            peer: peer.to_string(),
+            record: None,
+            verdict: None,
+            deadline: None,
+            late: false,
+            expiry: Expiry::NotDue,
+        }
+    }
+
+    /// `x-mesh-poc-v1.receipt_audit`. `basis` states what the verdict rests
+    /// on: a receipt the host named, or the auditing host's word alone.
+    fn member(&self, verdict: &Verdict) -> Value {
+        let mut member = serde_json::json!({
+            "status": verdict.status,
+            "attempt_id": self.attempt_id,
+            "target_peer_id": self.peer,
+            "basis": if verdict.receipt_digest.is_some() { "receipt" } else { "host_reported" },
+        });
+        let object = member.as_object_mut().expect("built as an object");
+        if let Some(digest) = &verdict.receipt_digest {
+            object.insert("receipt_digest".into(), digest.clone().into());
+        }
+        if let Some(version) = &verdict.receipt_version {
+            object.insert("receipt_version".into(), version.clone());
+        }
+        if let Some(digest) = &verdict.receipt_evidence_digest {
+            object.insert("receipt_evidence_digest".into(), digest.clone().into());
+        }
+        member
+    }
+}
+
+/// A verdict record to seal.
+pub struct VerdictRecord<'a> {
+    pub member: Value,
+    pub exchange_capsule_id: &'a str,
+    pub prior_capsule_id: Option<&'a str>,
+}
+
+/// A record the trail decided on under its lock, appended outside it, so a
+/// slow ledger never holds up an admission decision.
+struct Job {
+    member: Value,
+    exchange_capsule_id: String,
+    prior_capsule_id: Option<String>,
+    /// `(exchange_id, attempt_id)` to write the capsule id back to, for a
+    /// timeout.
+    times_out: Option<(String, String)>,
+}
+
+/// Seals a verdict record and returns its capsule id; it logs its own failure.
+pub type SealVerdict<'a> = dyn Fn(VerdictRecord<'_>) -> Option<String> + 'a;
+
+/// The pending receipt audits (capsules-plugin#455): what pairs the host's
+/// verdict with the exchange record this node sealed, in whichever order the
+/// two arrive. Every decision is taken under one lock, and an attempt's
+/// timeout record is appended before a verdict that follows it. Held in memory: a restart loses what is
+/// pending, and each loss that can be seen is logged.
+pub struct AuditTrail {
+    held: Mutex<Held>,
+    bound: Duration,
+}
+
+#[derive(Default)]
+struct Held {
+    audits: VecDeque<Audit>,
+    /// `(exchange_id, capsule_id)` of exchange records sealed with no audit
+    /// pending, for a verdict whose `backend_selected` was never seen.
+    sealed: VecDeque<(String, String)>,
+}
+
+impl Default for AuditTrail {
+    fn default() -> Self {
+        Self::with_bound(VERDICT_BOUND)
+    }
+}
+
+/// The one trail of this process.
+pub fn audits() -> &'static AuditTrail {
+    static TRAIL: std::sync::OnceLock<AuditTrail> = std::sync::OnceLock::new();
+    TRAIL.get_or_init(AuditTrail::default)
+}
+
+impl AuditTrail {
+    fn with_bound(bound: Duration) -> Self {
+        Self {
+            held: Mutex::default(),
+            bound,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Take a lifecycle event in.
+    pub fn on_event(&self, event: &Value, seal: &SealVerdict<'_>) {
+        match text(event, "phase") {
+            Some("backend_selected") => self.selected(event),
+            Some("exchange_finished") => {
+                let jobs = self.finished(event);
+                self.run(jobs, seal);
+            }
+            _ => {}
+        }
+    }
+
+    fn selected(&self, event: &Value) {
+        let Some(exchange_id) = text(event, "exchange_id") else {
+            return;
+        };
+        let mut held = self.lock();
+        // A retry of the dispatch replaces the attempt that was not served.
+        held.audits
+            .retain(|a| a.exchange_id != exchange_id || a.record.is_some());
+        if text(event, "receipt_audit") != Some("pending") {
+            return;
+        }
+        let (Some(attempt_id), Some(peer)) = (
+            text(event, "receipt_audit_attempt_id"),
+            text(event, "target_peer_id"),
+        ) else {
+            return;
+        };
+        push(&mut held.audits, Audit::new(exchange_id, attempt_id, peer));
+    }
+
+    fn finished(&self, event: &Value) -> Vec<Job> {
+        let attempt = text(event, "receipt_audit_attempt_id");
+        let audited = attempt.is_some() || event.get("receipt_audit").is_some();
+        let served = text(event, "served_exchange_id");
+        let dispatch = served.or_else(|| text(event, "exchange_id"));
+        let peer = text(event, "target_peer_id");
+        let mut held = self.lock();
+        let Held { audits, sealed } = &mut *held;
+        let of_attempt = || attempt.and_then(|id| audits.iter().position(|a| a.attempt_id == id));
+        let of_exchange =
+            || dispatch.and_then(|id| audits.iter().position(|a| a.exchange_id == id));
+        // The served dispatch names the exchange, and then only that exchange
+        // may take the verdict; a failed one names none, so the attempt does.
+        let found = match served {
+            Some(_) => of_exchange(),
+            None => of_attempt().or_else(of_exchange),
+        };
+        let (index, matched) = match found {
+            Some(i) => (
+                i,
+                attempt == Some(audits[i].attempt_id.as_str())
+                    && peer == Some(audits[i].peer.as_str())
+                    && served.is_none_or(|id| id == audits[i].exchange_id),
+            ),
+            None => {
+                let (true, Some(dispatch), Some(attempt), Some(peer)) =
+                    (audited, dispatch, attempt, peer)
+                else {
+                    return Vec::new();
+                };
+                tracing::warn!(
+                    exchange_id = %dispatch,
+                    "a receipt audit verdict for an attempt never seen pending; unverified"
+                );
+                let mut audit = Audit::new(dispatch, attempt, peer);
+                // Used once: a redelivered event finds nothing to cite.
+                audit.record = sealed
+                    .iter()
+                    .position(|(id, _)| id == dispatch)
+                    .and_then(|at| sealed.remove(at))
+                    .map(|(_, record)| record);
+                push(audits, audit);
+                (audits.len() - 1, false)
+            }
+        };
+        let audit = &mut audits[index];
+        if audit.verdict.is_some() {
+            return Vec::new();
+        }
+        audit.late = audit.deadline.is_some_and(|d| Instant::now() >= d);
+        audit.verdict = Some(if matched {
+            Verdict::of(event)
+        } else {
+            Verdict::unverified()
+        });
+        next_job(audits, index).into_iter().collect()
+    }
+
+    /// The exchange record of `exchange_id` is sealed.
+    pub fn on_sealed(&self, exchange_id: &str, capsule_id: &str, seal: &SealVerdict<'_>) {
+        let job = {
+            let mut held = self.lock();
+            let Held { audits, sealed } = &mut *held;
+            match audits
+                .iter()
+                .position(|a| a.exchange_id == exchange_id && a.record.is_none())
+            {
+                Some(index) => {
+                    audits[index].record = Some(capsule_id.to_string());
+                    audits[index].deadline = Some(Instant::now() + self.bound);
+                    next_job(audits, index)
+                }
+                None => {
+                    sealed.push_back((exchange_id.to_string(), capsule_id.to_string()));
+                    while sealed.len() > MAX_HELD {
+                        sealed.pop_front();
+                    }
+                    None
+                }
+            }
+        };
+        self.run(job.into_iter().collect(), seal);
+    }
+
+    /// Record `unverified` for every attempt whose bound has passed, and keep
+    /// it so that a later verdict is recorded after it.
+    pub fn sweep(&self, seal: &SealVerdict<'_>) {
+        let now = Instant::now();
+        let jobs: Vec<Job> = {
+            let mut held = self.lock();
+            let audits = &mut held.audits;
+            let due: Vec<(String, String)> = audits
+                .iter()
+                .filter(|a| a.deadline.is_some_and(|d| now >= d))
+                .map(|a| (a.exchange_id.clone(), a.attempt_id.clone()))
+                .collect();
+            due.iter()
+                .filter_map(|key| {
+                    let index = position(audits, key)?;
+                    next_job(audits, index)
+                })
+                .collect()
+        };
+        self.run(jobs, seal);
+    }
+
+    fn run(&self, jobs: Vec<Job>, seal: &SealVerdict<'_>) {
+        let mut jobs = VecDeque::from(jobs);
+        while let Some(job) = jobs.pop_front() {
+            let written = seal(VerdictRecord {
+                member: job.member,
+                exchange_capsule_id: &job.exchange_capsule_id,
+                prior_capsule_id: job.prior_capsule_id.as_deref(),
+            });
+            let Some(key) = job.times_out else {
+                continue;
+            };
+            let mut held = self.lock();
+            let audits = &mut held.audits;
+            let Some(index) = position(audits, &key) else {
+                continue;
+            };
+            match written {
+                Some(id) => {
+                    audits[index].expiry = Expiry::Written(id);
+                    jobs.extend(next_job(audits, index));
+                }
+                // The next sweep tries again; a late verdict waits for it.
+                None => audits[index].expiry = Expiry::NotDue,
+            }
+        }
+    }
+}
+
+fn position(
+    audits: &VecDeque<Audit>,
+    (exchange_id, attempt_id): &(String, String),
+) -> Option<usize> {
+    audits
+        .iter()
+        .position(|a| &a.exchange_id == exchange_id && &a.attempt_id == attempt_id)
+}
+
+/// What the attempt at `index` owes the ledger now: the `unverified` record of
+/// a passed bound first, then its verdict, after which it is forgotten.
+fn next_job(audits: &mut VecDeque<Audit>, index: usize) -> Option<Job> {
+    let audit = &mut audits[index];
+    let record = audit.record.clone()?;
+    let owes_timeout = audit.expiry == Expiry::NotDue
+        && (audit.late
+            || (audit.verdict.is_none() && audit.deadline.is_some_and(|d| Instant::now() >= d)));
+    if owes_timeout {
+        audit.expiry = Expiry::Writing;
+        return Some(Job {
+            member: audit.member(&Verdict::unverified()),
+            exchange_capsule_id: record,
+            prior_capsule_id: None,
+            times_out: Some((audit.exchange_id.clone(), audit.attempt_id.clone())),
+        });
+    }
+    if audit.expiry == Expiry::Writing {
+        return None;
+    }
+    let member = audit.member(audit.verdict.as_ref()?);
+    let prior = match &audit.expiry {
+        Expiry::Written(id) => Some(id.clone()),
+        _ => None,
+    };
+    audits.remove(index);
+    Some(Job {
+        member,
+        exchange_capsule_id: record,
+        prior_capsule_id: prior,
+        times_out: None,
+    })
+}
+
+fn push(held: &mut VecDeque<Audit>, audit: Audit) {
+    held.push_back(audit);
+    while held.len() > MAX_HELD {
+        if let Some(lost) = held.pop_front() {
+            if !matches!(lost.expiry, Expiry::Written(_)) {
+                tracing::warn!(
+                    exchange_id = %lost.exchange_id,
+                    "too many pending receipt audits; this one's verdict will not be recorded"
+                );
+            }
         }
     }
 }
@@ -603,5 +995,290 @@ mod tests {
         assert_eq!(inner.by_observation.map.len(), MAX_HELD);
         assert_eq!(inner.attempts.map.len(), MAX_HELD);
         assert!(inner.by_exchange.get("ex-0").is_none());
+    }
+
+    type Sealed = std::cell::RefCell<Vec<(Value, String, Option<String>)>>;
+
+    /// A seal that keeps what it was given and names the records `v-1`, `v-2`…
+    fn keeping(sealed: &Sealed) -> impl Fn(VerdictRecord<'_>) -> Option<String> + '_ {
+        move |record| {
+            let mut sealed = sealed.borrow_mut();
+            sealed.push((
+                record.member,
+                record.exchange_capsule_id.to_string(),
+                record.prior_capsule_id.map(str::to_string),
+            ));
+            Some(format!("v-{}", sealed.len()))
+        }
+    }
+
+    fn pending(exchange: &str, attempt: &str) -> Value {
+        json!({"phase": "backend_selected", "exchange_id": exchange, "target_peer_id": PEER_A,
+               "receipt_audit": "pending", "receipt_audit_attempt_id": attempt})
+    }
+
+    fn verdict(exchange: &str, attempt: &str, status: &str) -> Value {
+        json!({"phase": "exchange_finished", "exchange_id": exchange,
+               "served_exchange_id": exchange, "target_peer_id": PEER_A,
+               "receipt_audit": status, "receipt_audit_attempt_id": attempt})
+    }
+
+    fn statuses(sealed: &Sealed) -> Vec<String> {
+        sealed
+            .borrow()
+            .iter()
+            .map(|(m, _, _)| m["status"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn each_status_is_recorded_and_an_unknown_one_is_unverified() {
+        for (said, recorded) in [
+            ("passed", "passed"),
+            ("failed", "failed"),
+            ("not_drawn", "not_drawn"),
+            ("not_audited", "not_audited"),
+            ("unverified", "unverified"),
+            ("quarantined", "unverified"),
+            ("pending", "unverified"),
+        ] {
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            trail.on_event(&verdict("ex", "at", said), &keeping(&sealed));
+            assert_eq!(statuses(&sealed), [recorded], "{said}");
+            let (member, cites, prior) = sealed.borrow()[0].clone();
+            assert_eq!(
+                member,
+                json!({"status": recorded, "attempt_id": "at", "target_peer_id": PEER_A,
+                       "basis": "host_reported"})
+            );
+            assert_eq!((cites.as_str(), prior), ("capsule", None));
+        }
+    }
+
+    #[test]
+    fn a_verdict_before_the_seal_waits_for_it_and_keeps_the_receipt_identity() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        let mut event = verdict("ex", "at", "failed");
+        event["receipt_digest"] = json!("d1");
+        event["receipt_version"] = json!(7);
+        event["receipt_evidence_digest"] = json!("d2");
+        trail.on_event(&event, &keeping(&sealed));
+        assert!(sealed.borrow().is_empty());
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        assert_eq!(
+            sealed.borrow()[0].0,
+            json!({"status": "failed", "attempt_id": "at", "target_peer_id": PEER_A,
+                   "basis": "receipt", "receipt_digest": "d1", "receipt_version": 7,
+                   "receipt_evidence_digest": "d2"})
+        );
+    }
+
+    #[test]
+    fn a_verdict_from_another_peer_or_attempt_is_unverified_without_its_digests() {
+        for (key, value) in [
+            ("target_peer_id", PEER_B),
+            ("receipt_audit_attempt_id", "other"),
+        ] {
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            let mut event = verdict("ex", "at", "passed");
+            event["receipt_digest"] = json!("d1");
+            event[key] = json!(value);
+            trail.on_event(&event, &keeping(&sealed));
+            assert_eq!(
+                sealed.borrow()[0].0,
+                json!({"status": "unverified", "attempt_id": "at", "target_peer_id": PEER_A,
+                       "basis": "host_reported"}),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_exchange_without_the_pending_verdict_is_unverified() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.on_event(
+            &json!({"phase": "exchange_finished", "exchange_id": "ex"}),
+            &keeping(&sealed),
+        );
+        assert_eq!(statuses(&sealed), ["unverified"]);
+    }
+
+    #[test]
+    fn a_verdict_never_seen_pending_is_unverified_in_either_order() {
+        for verdict_first in [true, false] {
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            if verdict_first {
+                trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+                trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            } else {
+                trail.on_sealed("ex", "capsule", &keeping(&sealed));
+                trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+            }
+            // Sealed first, the verdict-first entry has no record to wait on.
+            assert_eq!(statuses(&sealed), ["unverified"], "{verdict_first}");
+        }
+    }
+
+    #[test]
+    fn a_verdict_naming_another_served_exchange_leaves_this_one_unverified() {
+        let (trail, sealed) = (
+            AuditTrail::with_bound(Duration::from_millis(50)),
+            Sealed::default(),
+        );
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.on_event(&verdict("other", "at", "passed"), &keeping(&sealed));
+        assert!(sealed.borrow().is_empty());
+        std::thread::sleep(Duration::from_millis(60));
+        trail.sweep(&keeping(&sealed));
+        assert_eq!(statuses(&sealed), ["unverified"]);
+    }
+
+    #[test]
+    fn a_verdict_after_the_bound_follows_the_unverified_record() {
+        for swept in [true, false] {
+            let (trail, sealed) = (AuditTrail::with_bound(Duration::ZERO), Sealed::default());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            if swept {
+                trail.sweep(&keeping(&sealed));
+                trail.sweep(&keeping(&sealed));
+            }
+            trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+            trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+            trail.sweep(&keeping(&sealed));
+            let sealed = sealed.borrow();
+            // The late redelivery follows no pending entry and finds the
+            // exchange sealed with nothing held: nothing more is written.
+            assert_eq!(sealed.len(), 2, "{swept} {sealed:?}");
+            assert_eq!(sealed[0].0["status"], "unverified");
+            assert_eq!(sealed[0].2, None);
+            assert_eq!(sealed[1].0["status"], "passed");
+            assert_eq!(
+                (sealed[1].1.as_str(), sealed[1].2.as_deref()),
+                ("capsule", Some("v-1"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_timeout_write_is_retried_before_the_late_verdict() {
+        let (trail, sealed) = (
+            AuditTrail::with_bound(Duration::from_millis(50)),
+            Sealed::default(),
+        );
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        std::thread::sleep(Duration::from_millis(60));
+        trail.on_event(&verdict("ex", "at", "passed"), &|_| None);
+        assert!(sealed.borrow().is_empty());
+        trail.sweep(&keeping(&sealed));
+        assert_eq!(statuses(&sealed), ["unverified", "passed"]);
+        assert_eq!(sealed.borrow()[1].2.as_deref(), Some("v-1"));
+    }
+
+    #[test]
+    fn a_crossed_attempt_does_not_consume_the_other_exchange() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        for (ex, at) in [("a", "at-a"), ("b", "at-b")] {
+            trail.on_event(&pending(ex, at), &keeping(&sealed));
+            trail.on_sealed(ex, &format!("capsule-{ex}"), &keeping(&sealed));
+        }
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("a", "at-a", "passed"), &keeping(&sealed));
+        let got: Vec<(String, String)> = sealed
+            .borrow()
+            .iter()
+            .map(|(m, c, _)| (c.clone(), m["status"].as_str().unwrap().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("capsule-b".into(), "unverified".into()),
+                ("capsule-a".into(), "passed".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crossed_verdict_for_an_exchange_not_pending_leaves_the_other_alone() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("a", "at-a"), &keeping(&sealed));
+        trail.on_sealed("a", "capsule-a", &keeping(&sealed));
+        trail.on_sealed("b", "capsule-b", &keeping(&sealed));
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("a", "at-a", "passed"), &keeping(&sealed));
+        let got: Vec<(String, String)> = sealed
+            .borrow()
+            .iter()
+            .map(|(m, c, _)| (c.clone(), m["status"].as_str().unwrap().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("capsule-b".into(), "unverified".into()),
+                ("capsule-a".into(), "passed".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_redelivered_unmatched_verdict_is_recorded_once() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+        assert_eq!(statuses(&sealed), ["unverified"]);
+    }
+
+    #[test]
+    fn a_sweep_within_the_bound_records_nothing() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.sweep(&keeping(&sealed));
+        assert!(sealed.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_unaudited_exchange_records_nothing() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&selected("ex", "ob", 1, PEER_A), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.on_event(
+            &json!({"phase": "exchange_finished", "exchange_id": "ex"}),
+            &keeping(&sealed),
+        );
+        assert!(sealed.borrow().is_empty());
+    }
+
+    /// A retry to an attempt the host cannot audit drops the first attempt.
+    #[test]
+    fn an_unaudited_retry_replaces_the_pending_attempt() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_event(&selected("ex", "ob", 2, PEER_B), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        assert!(trail.lock().audits.is_empty());
+    }
+
+    #[test]
+    fn the_pending_audits_are_bounded() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        for i in 0..(MAX_HELD + 5) {
+            trail.on_event(
+                &pending(&format!("ex-{i}"), &format!("at-{i}")),
+                &keeping(&sealed),
+            );
+        }
+        assert_eq!(trail.lock().audits.len(), MAX_HELD);
     }
 }

@@ -2238,6 +2238,43 @@ impl CapsuleState {
         })
     }
 
+    /// Seal one receipt audit verdict (`crate::exchange_ctx::AuditTrail`) onto
+    /// the same single-writer chain, citing the exchange record it is about.
+    pub fn emit_receipt_audit(
+        &self,
+        member: Value,
+        exchange_capsule_id: &str,
+        prior_capsule_id: Option<&str>,
+    ) -> anyhow::Result<EmittedCapsule> {
+        let mut ledger = self.ledger();
+        let capsule = crate::producer::capsule::seal_receipt_audit_record(
+            member,
+            exchange_capsule_id,
+            prior_capsule_id,
+            ledger.chain_head(),
+            &self.keys.signing_key,
+        )?;
+        let capsule_id = capsule["capsule_id"]
+            .as_str()
+            .expect("seal_receipt_audit_record always sets capsule_id")
+            .to_string();
+        let payload = crate::producer::capsule::payload_bytes(&capsule);
+        let statement = build_signed_statement(
+            &SignedStatementInput {
+                payload: &payload,
+                issuer: &self.node_id,
+                subject: &capsule_id,
+                content_type: &CAPSULE_CONTENT_TYPE,
+            },
+            &self.keys.signing_key,
+        );
+        ledger.append(&capsule, &statement)?;
+        Ok(EmittedCapsule {
+            capsule_id,
+            capsule,
+        })
+    }
+
     /// Seal one admission decision (`crate::admission`) onto the same
     /// single-writer chain: a local record whose one block is the decision's
     /// facts, which name the peer only by commitment.

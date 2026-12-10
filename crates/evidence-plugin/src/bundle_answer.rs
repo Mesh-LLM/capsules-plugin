@@ -79,7 +79,7 @@ impl resolve::Responder for BundleView<'_, '_> {
 
 /// Whether leaf `leaf` is one of this node's exchange halves: a record with
 /// an `x-mesh-poc-v1` block that may leave the node. A citing record, a deal
-/// record or padding is not one.
+/// record, a receipt audit verdict or padding is not one.
 pub(crate) fn is_exchange_half(view: &LogView<'_>, leaf: u64) -> bool {
     let Some(entry) = view.index.leaves.get(leaf as usize) else {
         return false;
@@ -90,9 +90,10 @@ pub(crate) fn is_exchange_half(view: &LogView<'_>, leaf: u64) -> bool {
     view.record_at(leaf)
         .and_then(|record| serde_json::from_slice::<Value>(&record.body).ok())
         .is_some_and(|record| {
-            record
-                .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1")
-                .is_some_and(Value::is_object)
+            !crate::producer::capsule::is_receipt_audit(&record)
+                && record
+                    .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1")
+                    .is_some_and(Value::is_object)
         })
 }
 

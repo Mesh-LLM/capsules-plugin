@@ -621,6 +621,9 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
                 .and_then(|(cited_id, prov)| {
                     artifacts.get(cited_id).map(|body| (cited_id, prov, body))
                 });
+            // A peer's verdict record, if one is ever pushed, is not a half.
+            let cited =
+                cited.filter(|(_, _, body)| !crate::producer::capsule::is_receipt_audit(body));
             if let Some((cited_id, prov, body)) = cited {
                 received_provenance.insert(cited_id.to_string(), prov);
                 resolved_foreign
@@ -635,6 +638,8 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
                 their_log.entry(half).or_insert(position);
             }
             citing_records.push(record);
+        } else if crate::producer::capsule::is_receipt_audit(&record) {
+            // A verdict about an exchange, not one: no pane lists or counts it.
         } else if is_local_routing_choice(&record) {
             // Ours (Pane A), never an exchange half (Pane B/C).
             choice_records.push(record);
@@ -1090,6 +1095,9 @@ fn theirs_cell(record: &Value) -> Value {
 /// for `"plugin"` is `"served"` -- the plugin
 /// observes this machine acting as the serving provider, never a requestor elsewhere.
 pub(crate) fn label_role(record: &Value) -> &'static str {
+    if crate::producer::capsule::is_receipt_audit(record) {
+        return "receipt_audit";
+    }
     if is_failed(record) {
         return "failed";
     }

@@ -1232,6 +1232,74 @@ const SETTLEMENT_LEG_MODEL_ID: &str = "n/a-settlement-leg";
 // (`counterparty_inclusion`, AAC-05 `citation_purpose` registry).
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The record of one receipt audit verdict (capsules-plugin#455).
+// ---------------------------------------------------------------------------
+
+/// The exchange record a verdict is about. PROVISIONAL, flagged ahead of
+/// registry promotion like [`CITATION_PURPOSE_PRIOR_HISTORY`].
+pub const CITATION_PURPOSE_AUDITED_EXCHANGE: &str = "audited_exchange";
+/// The timed-out verdict record a late verdict follows. PROVISIONAL, as above.
+pub const CITATION_PURPOSE_PRIOR_VERDICT: &str = "prior_audit_verdict";
+
+/// Where a verdict record keeps its member, under `compute_attestation`.
+const RECEIPT_AUDIT_POINTER: &str =
+    "/model_attestation/compute_attestation/x-mesh-poc-v1/receipt_audit";
+
+/// Whether `record` is a receipt audit verdict. It is about an exchange and is
+/// never one: no reader counts or lists it as an exchange.
+pub fn is_receipt_audit(record: &Value) -> bool {
+    record.pointer(RECEIPT_AUDIT_POINTER).is_some()
+}
+
+/// The capsule id of the exchange record a verdict cites.
+pub fn audited_exchange(record: &Value) -> Option<&str> {
+    record
+        .get("references")?
+        .as_array()?
+        .iter()
+        .find(|r| {
+            r.get("citation_purpose").and_then(Value::as_str)
+                == Some(CITATION_PURPOSE_AUDITED_EXCHANGE)
+        })?
+        .get("digest")?
+        .as_str()
+}
+
+/// Seal one verdict record: `member` is `x-mesh-poc-v1.receipt_audit`, citing
+/// the exchange record and, for a verdict later than a timeout, the record
+/// that said `unverified`. Neither earlier record is touched.
+pub fn seal_receipt_audit_record(
+    member: Value,
+    exchange_capsule_id: &str,
+    prior_capsule_id: Option<&str>,
+    chain_head: Option<&str>,
+    signing_key: &ed25519_dalek::SigningKey,
+) -> Result<Value, SealError> {
+    let chain = chain_head.map(|parent| ChainLink {
+        parent_capsule_id: parent.to_string(),
+        relation: CHAIN_RELATION_FOLLOWS.to_string(),
+    });
+    let mut references = vec![capsule_reference(
+        exchange_capsule_id,
+        CITATION_PURPOSE_AUDITED_EXCHANGE,
+    )];
+    references.extend(
+        prior_capsule_id.map(|prior| capsule_reference(prior, CITATION_PURPOSE_PRIOR_VERDICT)),
+    );
+    let mut block = Map::new();
+    block.insert("receipt_audit".into(), member);
+    seal_local_citation(
+        format!("mesh-poc/receipt-audit/{}", fresh_store_nonce()),
+        "n/a-receipt-audit",
+        "x-mesh-poc-v1",
+        block,
+        Value::Array(references),
+        chain,
+        signing_key,
+    )
+}
+
 /// `references[].type` for a cited inclusion proof. PROVISIONAL: no CPB
 /// Artifact Type is registered for a CLL inclusion proof yet; hard-coded
 /// ahead of registration, like `REFERENCE_TYPE_CAPSULE`.
