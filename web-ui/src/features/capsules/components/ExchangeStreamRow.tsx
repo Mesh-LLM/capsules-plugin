@@ -1,20 +1,20 @@
 // One row of the two-sided Ledger stream.
 // v3 §2's anatomy: a role marker (`●` asked / `◐` served -- no rail, L-O), a
 // left session rail when this row and the previous one share a session
-// (L-N), and the two-sided record itself -- `YOUR RECORD │ THEIR RECORD, AS
-// GIVEN TO YOU`. The column labels themselves now live in the sticky header
-// above the stream (v3 §2a), not repeated per row.
-// v3 §2/§3/§4 -- the row carries its own two
-// explicit toggles, `▸/▾ content` and `▸/▾ checks`, right below the summary
-// row. There is no modal and no whole-row click target: the two toggles are
-// the entire detail surface.
+// (L-N), and the two-sided record itself.
+// The row follows capsule-viewer's `dealing` order (#423): the verdict with
+// its amount, the facts, one trust line and what it leaves out, then one
+// "Technical details" disclosure. There is no modal and no whole-row click
+// target: that disclosure is the entire detail surface.
 import { useEffect, useRef, useState } from 'react'
+import { dealingSay, DEALING_WORDING } from '@action-state-group/capsule-viewer/dealing-wording'
 import { Button } from '@/components/ui/button'
 import { StatusBadge, type StatusBadgeTone } from '@/components/ui/StatusBadge'
 import { cn } from '@/lib/cn'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { SeeInLogsLink } from '@/features/capsules/components/ExchangeIdCell'
 import { AgreementStrip } from '@/features/capsules/components/AgreementStrip'
+import { agreementView } from '@/features/capsules/lib/agreement-view'
 import { ExchangeRowChips } from '@/features/capsules/components/ExchangeRowChips'
 import { ReceiptPanel } from '@/features/capsules/components/ReceiptPanel'
 import { SecurityChecksView } from '@/features/capsules/components/SecurityChecksView'
@@ -73,6 +73,7 @@ import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
 import { rowCombinationText } from '@/features/capsules/lib/row-combination'
 import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer } from '@/features/capsules/lib/peer-names'
 import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
+import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
 import {
   CONFIRMED_NOT_KEPT,
   FAILED_TOOLTIP,
@@ -98,14 +99,14 @@ const NO_OTHER_SIDE_TEXT = 'Local — no other side'
 /** The badge on a served exchange with no other side anywhere. */
 const NO_OTHER_SIDE_LABEL = 'No other side'
 const FAILED_LABEL = 'Failed'
-const FAILED_FACE_TEXT = 'The exchange failed'
+const FAILED_FACE_TEXT = `The ${dealingSay('noun.deal.lower')} failed`
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
 
 function roleText(roleTag: string): string {
   // `You served`/`You asked` are stated in words on every row -- never
   // inferred from position or colour alone (v3 §2).
-  if (roleTag === 'FAILED') return 'Exchange failed'
+  if (roleTag === 'FAILED') return `${dealingSay('noun.deal')} failed`
   return roleTag === 'SERVED' ? 'You served' : 'You asked'
 }
 
@@ -227,15 +228,8 @@ export type ExchangeStreamRowProps = {
    *  expanded and highlighted") -- persists until a different row is
    *  focused via deep link, independent of keyboard focus. */
   highlighted?: boolean
-  /** `c` keyboard toggle -- reveals this row's Checks column value inline.
-   *  Real per-row Checks toggle ② (v3 §4) is a later batch; this is the
-   *  honest minimum today's data already supports (`checksText`, the same
-   *  field the CSV export already uses). */
-  checksExpanded?: boolean
-  /** `o` keyboard toggle -- reveals this row's content cells inline
-   *  (v3 §3): one populated side, one
-   *  empty side, flipping with `Your role` (L-F). */
-  contentExpanded?: boolean
+  /** Whether "Technical details" is open (content, payment steps, checks). */
+  detailsExpanded?: boolean
   /** This row's own local capsule record --
    *  needed to recompute `content_binding`/`producer_signature` in-browser
    *  for the security view. `null` when the record hasn't been fetched
@@ -254,10 +248,8 @@ export type ExchangeStreamRowProps = {
   /** p2 item 3: this node's owner link (`ownerLinked`, the same derivation
    *  Integrity's step 2 reads); `null` = not known. */
   ownerLinked?: boolean | null
-  /** Toggle ① -- flips `contentExpanded` for this row (the `▸/▾ content` control). */
-  onToggleContent: (row: ExchangeLedgerRow) => void
-  /** Toggle ② -- flips `checksExpanded` for this row (the `▸/▾ checks` control). */
-  onToggleChecks: (row: ExchangeLedgerRow) => void
+  /** Opens or closes this row's "Technical details". */
+  onToggleDetails: (row: ExchangeLedgerRow) => void
   /** What "Ask for their record" produced for this row, if it asked:
    *  the latest reply and the latest verified one (`settleRowAsk`). */
   askOutcome?: RowAsk | null
@@ -287,16 +279,14 @@ export function ExchangeStreamRow({
   rail,
   focused = false,
   highlighted = false,
-  checksExpanded = false,
-  contentExpanded = false,
+  detailsExpanded = false,
   localRecord = null,
   ownRecordMissing = false,
   nodePubKeyPem = null,
   checkpointCovered = null,
   witnessCoverage = null,
   ownerLinked = null,
-  onToggleContent,
-  onToggleChecks,
+  onToggleDetails,
   askOutcome = null,
   onAskForRecord,
   historyOutcome = null,
@@ -455,6 +445,14 @@ export function ExchangeStreamRow({
   // latency; the other side's sealed record does. Ours first, theirs
   // labelled as theirs -- never a count presented as our own.
   const theirRecord = (row.raw.theirs.record as CapsuleRecord | undefined) ?? null
+  const trust = rowTrust({
+    checks: checksRows,
+    checkpointCovered,
+    state,
+    ownRecord,
+    // The record of theirs the row was judged on, else the one the pane sent.
+    theirRecord: (judged.evidence?.peerRecord as CapsuleRecord | null | undefined) ?? theirRecord
+  })
   const theirProvenance = theirRecord ? servingProvenance(theirRecord) : null
   const modelRef = provenance?.model ?? theirProvenance?.model ?? null
   const modelIdentity = rowModelName(provenance, theirProvenance)
@@ -467,6 +465,11 @@ export function ExchangeStreamRow({
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)
   const tone = rowStateTone(state.kind)
+  const amount = rowAmountText({
+    settlement: row.raw.settlement,
+    providerSettlement: row.raw.provider_settlement,
+    counterparty: row.raw.counterparty
+  })
 
   // Chip-strip -> checks-panel jump (§3A "each chip a link into the expansion's matching check"). A chip
   // click on an already-collapsed panel must expand it first and wait for
@@ -486,21 +489,123 @@ export function ExchangeStreamRow({
   }
 
   function handleChipActivate(propertyKey: string) {
-    if (checksExpanded) {
+    if (detailsExpanded) {
       scrollToCheck(propertyKey)
       return
     }
     pendingScrollKeyRef.current = propertyKey
-    onToggleChecks(row)
+    onToggleDetails(row)
   }
 
   useEffect(() => {
-    if (!checksExpanded || !pendingScrollKeyRef.current) return
+    if (!detailsExpanded || !pendingScrollKeyRef.current) return
     const propertyKey = pendingScrollKeyRef.current
     pendingScrollKeyRef.current = null
     scrollToCheck(propertyKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollToCheck closes over this render's row/state; re-running on checksExpanded alone is the intended trigger
-  }, [checksExpanded])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollToCheck closes over this render's row/state; re-running on detailsExpanded alone is the intended trigger
+  }, [detailsExpanded])
+
+  // A deal with no payment and no agreement has no payment steps, and no
+  // heading over nothing.
+  const hasPaymentSteps =
+    Boolean(row.raw.settlement || row.raw.provider_settlement) ||
+    agreementView(row.raw.agreement, false, servedForPay) !== null
+
+  // The three parts of "Technical details"; the pack gives their order.
+  const technical = {
+    content: (
+          <div className="grid grid-cols-2 gap-0 rounded border border-border-soft" data-content-toggle="expanded">
+            <div
+              className="flex flex-col gap-1 border-r border-border-soft px-3 py-2"
+              data-your-content-state={row.contentToggleState.your.kind}
+            >
+              {row.contentToggleState.your.kind === 'populated' ? (
+                <>
+                  <p className="text-xs text-foreground">
+                    <span className="text-fg-faint">You asked</span> · {row.raw.mine.text ?? '—'}
+                  </p>
+                  {row.raw.mine.reply_text ? (
+                    <p className="text-xs text-foreground">
+                      <span className="text-fg-faint">They streamed back</span> · {row.raw.mine.reply_text}
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <p className="text-xs text-foreground">{yourContentFixedText(row.contentToggleState.your)}</p>
+              )}
+            </div>
+            <div
+              className="flex flex-col gap-1.5 px-3 py-2"
+              data-their-content-state={row.contentToggleState.their.kind}
+            >
+              <p className="text-xs text-fg-dim">{theirContentText(row.contentToggleState.their)}</p>
+            </div>
+          </div>
+    ),
+    payment_steps: !hasPaymentSteps ? null : (
+      <>
+        <SettlementStrip settlement={row.raw.settlement} />
+        <ProviderSettlementStrip requester={row.raw.counterparty} settlement={row.raw.provider_settlement} />
+        <AgreementStrip
+          agreement={row.raw.agreement}
+          paid={Boolean(row.raw.settlement || row.raw.provider_settlement)}
+          servedForPay={servedForPay}
+        />
+        <SettlementEntries settlement={row.raw.settlement} />
+        <SettlementEntries perspective="provider" settlement={row.raw.provider_settlement} />
+      </>
+    ),
+    checks: (
+      <>
+        {/* The per-check chips: each a link to its check below. */}
+          <ExchangeRowChips
+            checkpointCovered={checkpointCovered}
+            checks={checksRows}
+            onChipActivate={handleChipActivate}
+            witnessCoverage={witnessCoverage}
+            served={row.roleTag === 'SERVED'}
+            witnessOff={witnessOff}
+          />
+          {/* UX §3: the engineer's facts lead the expansion -- the CLOSED
+              per-property cells (each restating a fact the gate established),
+              then the full ids that used to sit on the row face. */}
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs" data-expansion-head="true">
+            {state.kind === 'closed'
+              ? closedPropertyCellItems(row.raw).map((cell) => (
+                  <span
+                    className="inline-flex items-center gap-1 rounded border border-border-soft px-1.5 py-0.5 text-[11px] text-fg-dim"
+                    data-closed-property-cell={cell.key}
+                    key={cell.key}
+                  >
+                    {cell.label}
+                    <InfoHover census={`closed_cell:${cell.key}`} describes={cell.label} label={cell.tooltip} />
+                  </span>
+                ))
+              : null}
+            <CopyableId label={dealingSay('noun.deal.lower')} value={row.exchangeKey} />
+            <SeeInLogsLink exchangeKey={row.exchangeKey} />
+            <span className="text-fg-faint">·</span>
+            {(row.raw.mine.capsule_id ?? row.raw.mine.text) ? (
+              <CopyableId label="record" value={(row.raw.mine.capsule_id ?? row.raw.mine.text) as string} />
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                <span className="text-fg-faint">record</span>
+                <span>—</span>
+              </span>
+            )}
+          </div>
+          <SecurityChecksView
+            checksRows={checksRows}
+            highlightedPropertyKey={highlightedCheckKey}
+            identity={identity}
+            localRecord={localRecord}
+            otherRow={otherRow}
+            row={row}
+            theirsRecompute={theirsRecompute}
+          />
+      </>
+    )
+  }
 
   return (
     <div className="flex flex-col" id={exchangeRowDomId(row.exchangeKey)}>
@@ -509,7 +614,7 @@ export function ExchangeStreamRow({
       ) : null}
       <div
         aria-current={highlighted ? 'true' : undefined}
-        aria-label={`Exchange ${row.exchangeKey}`}
+        aria-label={`${dealingSay('noun.deal')} ${row.exchangeKey}`}
         className={cn(
           'flex flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
           rail.hasRail ? 'border-accent/50' : 'border-transparent',
@@ -522,8 +627,96 @@ export function ExchangeStreamRow({
         data-role-tag={row.roleTag}
         role="group"
       >
-        <div className="grid grid-cols-2 gap-0 rounded border border-border-soft">
-          <div className="flex flex-col gap-1 border-r border-border-soft px-3 py-2">
+        <div className="flex flex-col gap-1.5 rounded border border-border-soft px-3 py-2" data-layer="verdict">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1">
+                <p className="font-mono text-[11px] text-fg-faint" data-bracket-strip="true">
+                  {strip}
+                </p>
+                <InfoHover census="row:combination" describes="this row as a whole" label={combination} side="left" />
+              </span>
+              <span className="inline-flex items-center gap-1" data-row-tone={tone}>
+                {/* L-A/L-B: only CONTRADICTED gets the alarm dot; the tone
+                   (§3A "one colour per state") still varies with CLOSED/
+                   refused/absent, never just alarm-vs-muted. */}
+                <StatusBadge dot={alarm} size="caption" tone={localOnly || failed ? 'muted' : tone}>
+                  {failed
+                    ? FAILED_LABEL
+                    : localOnly
+                      ? NO_OTHER_SIDE_LABEL
+                      : rowStatusLabel(state, row.raw.theirs.in_their_log)}
+                </StatusBadge>
+                {/* Terse state on the face; the fuller story behind the (i). */}
+                <InfoHover
+                  census={failed ? 'row_state:failed' : localOnly ? 'row_state:local' : `row_state:${state.kind}`}
+                  describes={
+                    failed
+                      ? `the ${FAILED_LABEL} state`
+                      : localOnly
+                        ? `the ${NO_OTHER_SIDE_LABEL} state`
+                        : `the ${rightCellStatusLabel(state)} state`
+                  }
+                  label={
+                    failed
+                      ? FAILED_TOOLTIP
+                      : localOnly
+                      ? LOCAL_ONLY_TOOLTIP
+                      : servedForPay && gatedByCounterparty
+                        ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+                        : rightCellDetail(state, row.roleTag)
+                  }
+                  side="left"
+                />
+              </span>
+            </div>
+            <p className="inline-flex flex-wrap items-center gap-1 text-xs text-foreground" data-right-cell-text="true">
+              <span data-row-verdict-text="true">{faceText}</span>
+              {amount ? (
+                <span className="tabular-nums" data-row-amount="true">
+                  · {amount}
+                </span>
+              ) : null}
+              {verdictDetail ? (
+                <span
+                  className="inline-flex"
+                  data-ask-reply-verified={askNote ? (askNote.verified ? 'true' : 'false') : undefined}
+                  data-ask-reply-witness={askNote?.witness}
+                  data-ask-retry={retryNote ? 'true' : undefined}
+                  data-verdict-detail="true"
+                >
+                  <InfoHover census="row:verdict_detail" describes="this verdict" label={verdictDetail} side="left" />
+                </span>
+              ) : null}
+            </p>
+            {ownRecordFails ? (
+              <p className="text-xs text-bad" data-own-record-fails="true" role="note">
+                {OWN_RECORD_FAILS_WARNING}
+              </p>
+            ) : null}
+            {historyLine ? (
+              <p
+                className={cn('text-xs', historyLine.verified ? 'text-foreground' : 'text-fg-dim')}
+                data-history-reply-verified={historyLine.verified ? 'true' : 'false'}
+                data-history-witness={historyLine.witness}
+                role="note"
+              >
+                {historyLine.text}
+                {historyLine.checkedLine ? (
+                  <span className="text-fg-faint" data-history-checked="true">
+                    {' '}
+                    · {historyLine.checkedLine}
+                  </span>
+                ) : null}
+                {historyLine.detail ? (
+                  <>
+                    {' '}
+                    <InfoHover census="row:history_detail" describes="their history" label={historyLine.detail} side="left" />
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+        </div>
+        <div className="flex flex-col gap-1 px-3" data-layer="facts">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-dim">
               {row.raw.referee_call ? (
                 <span
@@ -570,90 +763,7 @@ export function ExchangeStreamRow({
               ) : null}
             </p>
             <RowVerdictLine row={row.raw} />
-          </div>
-          <div className="flex flex-col gap-1.5 px-3 py-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1">
-                <p className="font-mono text-[11px] text-fg-faint" data-bracket-strip="true">
-                  {strip}
-                </p>
-                <InfoHover census="row:combination" describes="this row as a whole" label={combination} side="left" />
-              </span>
-              <span className="inline-flex items-center gap-1" data-row-tone={tone}>
-                {/* L-A/L-B: only CONTRADICTED gets the alarm dot; the tone
-                   (§3A "one colour per state") still varies with CLOSED/
-                   refused/absent, never just alarm-vs-muted. */}
-                <StatusBadge dot={alarm} size="caption" tone={localOnly || failed ? 'muted' : tone}>
-                  {failed
-                    ? FAILED_LABEL
-                    : localOnly
-                      ? NO_OTHER_SIDE_LABEL
-                      : rowStatusLabel(state, row.raw.theirs.in_their_log)}
-                </StatusBadge>
-                {/* Terse state on the face; the fuller story behind the (i). */}
-                <InfoHover
-                  census={failed ? 'row_state:failed' : localOnly ? 'row_state:local' : `row_state:${state.kind}`}
-                  describes={
-                    failed
-                      ? `the ${FAILED_LABEL} state`
-                      : localOnly
-                        ? `the ${NO_OTHER_SIDE_LABEL} state`
-                        : `the ${rightCellStatusLabel(state)} state`
-                  }
-                  label={
-                    failed
-                      ? FAILED_TOOLTIP
-                      : localOnly
-                      ? LOCAL_ONLY_TOOLTIP
-                      : servedForPay && gatedByCounterparty
-                        ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
-                        : rightCellDetail(state, row.roleTag)
-                  }
-                  side="left"
-                />
-              </span>
-            </div>
-            <p className="inline-flex flex-wrap items-center gap-1 text-xs text-foreground" data-right-cell-text="true">
-              <span data-row-verdict-text="true">{faceText}</span>
-              {verdictDetail ? (
-                <span
-                  className="inline-flex"
-                  data-ask-reply-verified={askNote ? (askNote.verified ? 'true' : 'false') : undefined}
-                  data-ask-reply-witness={askNote?.witness}
-                  data-ask-retry={retryNote ? 'true' : undefined}
-                  data-verdict-detail="true"
-                >
-                  <InfoHover census="row:verdict_detail" describes="this verdict" label={verdictDetail} side="left" />
-                </span>
-              ) : null}
-            </p>
-            {ownRecordFails ? (
-              <p className="text-xs text-bad" data-own-record-fails="true" role="note">
-                {OWN_RECORD_FAILS_WARNING}
-              </p>
-            ) : null}
-            {historyLine ? (
-              <p
-                className={cn('text-xs', historyLine.verified ? 'text-foreground' : 'text-fg-dim')}
-                data-history-reply-verified={historyLine.verified ? 'true' : 'false'}
-                data-history-witness={historyLine.witness}
-                role="note"
-              >
-                {historyLine.text}
-                {historyLine.checkedLine ? (
-                  <span className="text-fg-faint" data-history-checked="true">
-                    {' '}
-                    · {historyLine.checkedLine}
-                  </span>
-                ) : null}
-                {historyLine.detail ? (
-                  <>
-                    {' '}
-                    <InfoHover census="row:history_detail" describes="their history" label={historyLine.detail} side="left" />
-                  </>
-                ) : null}
-              </p>
-            ) : null}
+          {row.raw.split ? <StageStrip split={row.raw.split} /> : null}
             <div className="flex flex-wrap items-center gap-1.5" data-row-asks="true">
               {action ? (
                 // Compare opens this row's checks at "their record", where
@@ -687,127 +797,43 @@ export function ExchangeStreamRow({
                 }}
               />
             </div>
-          </div>
+          <ReceiptPanel row={row.raw} />
         </div>
-        <RowSteps steps={steps} />
-        {row.raw.split ? <StageStrip split={row.raw.split} /> : null}
-        {/* Payments sit beside the inference state, never inside it: CLOSED
-           is about the two records of the exchange; settlement is this
-           node's own payment records for it. */}
-        <SettlementStrip settlement={row.raw.settlement} />
-        <ProviderSettlementStrip requester={row.raw.counterparty} settlement={row.raw.provider_settlement} />
-        <AgreementStrip
-          agreement={row.raw.agreement}
-          paid={Boolean(row.raw.settlement || row.raw.provider_settlement)}
-          servedForPay={servedForPay}
-        />
-        <ReceiptPanel row={row.raw} />
-        {/* v3 §2's row footer: two independent
-           disclosure toggles, never a modal. Always present, regardless of
-           the right-cell state. */}
-        <div className="flex items-center gap-3 text-xs text-fg-dim">
-          <button
-            aria-expanded={contentExpanded}
-            className="ui-control-ghost font-mono"
-            onClick={() => onToggleContent(row)}
-            type="button"
-          >
-            {contentExpanded ? 'What was said ▾' : 'What was said ▸'}
-          </button>
-          <button
-            aria-expanded={checksExpanded}
-            className="ui-control-ghost font-mono"
-            onClick={() => onToggleChecks(row)}
-            type="button"
-          >
-            {checksExpanded ? 'How we checked ▾' : 'How we checked ▸'}
-          </button>
+        <div className="px-3">
+          <RowSteps steps={steps} />
         </div>
-        {contentExpanded ? (
-          <div className="grid grid-cols-2 gap-0 rounded border border-border-soft" data-content-toggle="expanded">
-            <div
-              className="flex flex-col gap-1 border-r border-border-soft px-3 py-2"
-              data-your-content-state={row.contentToggleState.your.kind}
-            >
-              {row.contentToggleState.your.kind === 'populated' ? (
-                <>
-                  <p className="text-xs text-foreground">
-                    <span className="text-fg-faint">You asked</span> · {row.raw.mine.text ?? '—'}
-                  </p>
-                  {row.raw.mine.reply_text ? (
-                    <p className="text-xs text-foreground">
-                      <span className="text-fg-faint">They streamed back</span> · {row.raw.mine.reply_text}
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <p className="text-xs text-foreground">{yourContentFixedText(row.contentToggleState.your)}</p>
-              )}
-            </div>
-            <div
-              className="flex flex-col gap-1.5 px-3 py-2"
-              data-their-content-state={row.contentToggleState.their.kind}
-            >
-              <p className="text-xs text-fg-dim">{theirContentText(row.contentToggleState.their)}</p>
-            </div>
-          </div>
-        ) : null}
-        {checksExpanded ? (
-          // The per-check chips: each a link to its check below.
-          <ExchangeRowChips
-            checkpointCovered={checkpointCovered}
-            checks={checksRows}
-            onChipActivate={handleChipActivate}
-            witnessCoverage={witnessCoverage}
-            served={row.roleTag === 'SERVED'}
-            witnessOff={witnessOff}
-          />
-        ) : null}
-        {checksExpanded ? (
-          // UX §3: the engineer's facts lead the expansion -- the CLOSED
-          // per-property cells (each restating a fact the gate established),
-          // then the full ids that used to sit on the row face.
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs" data-expansion-head="true">
-            {state.kind === 'closed'
-              ? closedPropertyCellItems(row.raw).map((cell) => (
-                  <span
-                    className="inline-flex items-center gap-1 rounded border border-border-soft px-1.5 py-0.5 text-[11px] text-fg-dim"
-                    data-closed-property-cell={cell.key}
-                    key={cell.key}
-                  >
-                    {cell.label}
-                    <InfoHover census={`closed_cell:${cell.key}`} describes={cell.label} label={cell.tooltip} />
-                  </span>
-                ))
-              : null}
-            <CopyableId label="exchange" value={row.exchangeKey} />
-            <SeeInLogsLink exchangeKey={row.exchangeKey} />
-            <span className="text-fg-faint">·</span>
-            {(row.raw.mine.capsule_id ?? row.raw.mine.text) ? (
-              <CopyableId label="record" value={(row.raw.mine.capsule_id ?? row.raw.mine.text) as string} />
-            ) : (
-              <span className="inline-flex items-center gap-1">
-                <span className="text-fg-faint">record</span>
-                <span>—</span>
+        <div className="flex flex-col gap-1 px-3 text-xs" data-layer="trust">
+          <p className="flex flex-wrap items-center gap-x-1.5" data-trust-line="true">
+            {trust.map((answer, index) => (
+              <span data-trust={answer.question} data-trust-answer={answer.key} key={answer.question}>
+                {index > 0 ? <span className="text-fg-faint">· </span> : null}
+                {answer.text}
               </span>
-            )}
-          </div>
-        ) : null}
-        {checksExpanded ? <SettlementEntries settlement={row.raw.settlement} /> : null}
-        {checksExpanded ? (
-          <SettlementEntries perspective="provider" settlement={row.raw.provider_settlement} />
-        ) : null}
-        {checksExpanded ? (
-          <SecurityChecksView
-            checksRows={checksRows}
-            highlightedPropertyKey={highlightedCheckKey}
-            identity={identity}
-            localRecord={localRecord}
-            otherRow={otherRow}
-            row={row}
-            theirsRecompute={theirsRecompute}
-          />
-        ) : null}
+            ))}
+          </p>
+          <p className="text-fg-dim" data-does-not-show="true">
+            <span className="text-fg-faint">{dealingSay('layer.caveats')}: </span>
+            {ROW_DOES_NOT_SHOW}
+          </p>
+        </div>
+        <div className="flex items-center text-xs text-fg-dim" data-layer="technical">
+          <button
+            aria-expanded={detailsExpanded}
+            className="ui-control-ghost font-mono"
+            onClick={() => onToggleDetails(row)}
+            type="button"
+          >
+            {dealingSay('layer.technical')} {detailsExpanded ? '▾' : '▸'}
+          </button>
+        </div>
+        {detailsExpanded
+          ? DEALING_WORDING.technical.filter((part) => technical[part] !== null).map((part) => (
+              <section className="flex flex-col gap-1.5" data-technical-part={part} key={part}>
+                <h3 className="text-xs font-medium text-fg-dim">{dealingSay(`technical.${part}`)}</h3>
+                {technical[part]}
+              </section>
+            ))
+          : null}
       </div>
     </div>
   )

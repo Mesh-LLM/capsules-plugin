@@ -525,6 +525,9 @@ describe('rightCellText — the load-bearing distinction', () => {
   it('renders the exact copy from v3 §2 for each state', () => {
     expect(rightCellText(stateOf('closed'))).toBe('✓ They recorded the same request and answer')
     expect(rightCellText(stateOf('contradicted'))).toBe('✗ Their record disagrees with yours')
+    expect(rightCellText({ ...stateOf('contradicted'), altered: true })).toBe(
+      '✗ Their copy isn’t the record they sealed: it doesn’t match its own id'
+    )
     expect(rightCellText(stateOf('open_refused', '4 Sep'))).toBe('They declined, and signed the refusal — 4 Sep')
     expect(rightCellText(stateOf('open_absent', '4 Sep'))).toBe('They say they have no record of this — 4 Sep')
     expect(rightCellText(stateOf('open_asked', '3 Sep'))).toBe('Asked 3 Sep. No verified reply yet.')
@@ -563,6 +566,8 @@ describe('rightCellDetail — Item 4: the fuller story behind each state, moved 
     expect(rightCellDetail(stateOf('closed'), 'SERVED')).not.toMatch(/\bsent\b/)
     expect(rightCellDetail(stateOf('closed'), 'SERVED')).not.toContain('served you')
     expect(rightCellDetail(stateOf('open_not_held'), 'SERVED')).toContain('doesn’t name you as the node that served it')
+    // A record naming this node but not under the announced key lands here too.
+    expect(rightCellDetail(stateOf('open_not_held'), 'SERVED')).toContain('isn’t signed with a key the node you served announced')
     expect(rightCellDetail(stateOf('closed'), 'ASKED')).toContain('from the node that served you')
     expect(rightCellDetail(stateOf('contradicted'), 'SERVED')).toBe(rightCellDetail(stateOf('contradicted')))
   })

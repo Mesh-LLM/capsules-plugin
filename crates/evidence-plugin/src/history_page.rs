@@ -24,6 +24,7 @@
 //! answer (an unreadable ledger or clock) answers a route error instead,
 //! never a page of nothing.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
@@ -32,6 +33,7 @@ use serde_json::{json, Value};
 use crate::capsule_emit::CapsuleState;
 use crate::evidence_answer::{self, Outcome};
 use crate::evidence_routes::NoArgs;
+use crate::share_policy::DEFAULT_WITNESS_KEY;
 
 /// The form of answer the page carries when the node shares only its card.
 pub const FORM_HISTORY_CARD: &str = "history_card/2";
@@ -124,21 +126,50 @@ fn outcome_json(
     let reply = bytes
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| "the answer could not be written".to_string())?;
+    // The node's live settings, for the page's "What this node shares" block.
+    // Read when the page is saved; the page is a snapshot.
+    let mut sharing = json!({
+        "standard_history": policy.share_standard_history,
+        "history_segments": policy.history_segments,
+        "record_at_completion": policy.record_at_completion_value(),
+        "adjudications": policy.adjudications_value(),
+        "exchange_corroboration": policy.share_exchange_corroboration,
+    });
+    let witnesses = crate::checkpoint_cadence::active_witness_urls().0;
+    if !witnesses.is_empty() {
+        let own = own_witnesses(
+            &witnesses,
+            &crate::checkpoint_cadence::active_witness_keys(),
+        );
+        if !own.is_empty() {
+            sharing["own_witnesses"] = json!(own);
+        }
+        sharing["witnesses"] = json!(witnesses);
+    }
     Ok(json!({
         "form": form,
         "outcome": label,
         "reply": reply,
         "node_key_id": crate::commitment::key_id(responder.signing_key),
-        // The node's live settings, for the page's "What this node shares"
-        // block. Read when the page is saved; the page is a snapshot.
-        "sharing": {
-            "standard_history": policy.share_standard_history,
-            "history_segments": policy.history_segments,
-            "record_at_completion": policy.record_at_completion_value(),
-            "adjudications": policy.adjudications_value(),
-            "exchange_corroboration": policy.share_exchange_corroboration,
-        },
+        "sharing": sharing,
+        // The directory's own witness (Action State's), by key: the page marks
+        // a time stamp as its own only when the receipt verifies under it.
+        "own_witness_key": DEFAULT_WITNESS_KEY,
     }))
+}
+
+/// The places in `witnesses` whose key in force is Action State's own: decided
+/// by the key, never by the URL.
+fn own_witnesses(witnesses: &[String], keys: &BTreeMap<String, String>) -> Vec<usize> {
+    witnesses
+        .iter()
+        .enumerate()
+        .filter(|(_, url)| {
+            evidence_answer::configured_witness_key(keys, url)
+                .is_some_and(|key| hex::encode(key.as_bytes()) == DEFAULT_WITNESS_KEY)
+        })
+        .map(|(place, _)| place)
+        .collect()
 }
 
 /// `builder` with the `history-page` route declared.
@@ -175,6 +206,29 @@ pub fn with_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_witness_is_ours_by_its_key_never_by_its_url() {
+        use crate::share_policy::DEFAULT_WITNESS_URL;
+        let witnesses = [
+            "https://mirror.example".to_string(),
+            DEFAULT_WITNESS_URL.to_string(),
+            "https://other.example".to_string(),
+        ];
+        let theirs = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+                .verifying_key()
+                .as_bytes(),
+        );
+        // The hosted URL under another key is not ours; another URL under our
+        // key is.
+        let keys = BTreeMap::from([
+            (witnesses[0].clone(), DEFAULT_WITNESS_KEY.to_string()),
+            (witnesses[1].clone(), theirs),
+        ]);
+        assert_eq!(own_witnesses(&witnesses, &keys), vec![0]);
+        assert!(own_witnesses(&witnesses, &BTreeMap::new()).is_empty());
+    }
 
     #[test]
     fn the_form_is_the_one_doctor_probes() {

@@ -360,8 +360,8 @@ export function SecurityChecksView({
       role="region"
     >
       {/* The headline: the count over its total, the legend said once, and
-         the two columns' names. The row's own `▾ How we checked` toggle is
-         this panel's only title. */}
+         the two columns' names. The row's "Checks" heading, inside "Technical
+         details", is this panel's only title. */}
       <div className="flex flex-col gap-1.5">
         <BlockHeading>checks</BlockHeading>
         <p className="text-xs text-foreground" data-checks-headline="true">

@@ -164,7 +164,7 @@ export const ROW_STATE_TOOLTIPS_SERVED = {
   open_not_given:
     'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
   open_not_held:
-    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
+    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
 } as const
 
 /** The per-property cells a CLOSED row shows, each with its own (i). */
@@ -262,13 +262,6 @@ export const SAVED_BECAUSE_YOU_ASKED = 'Saved on this node because you asked the
  *  in place of `SAVED_BECAUSE_YOU_ASKED`. */
 export const CONFIRMED_NOT_KEPT =
   'Confirmed from the record you asked for, but this node couldn’t save it, so a reload won’t keep it.'
-
-/** The three steps under each row, in order. */
-export const ROW_STEP_LABELS = {
-  sealed: 'Sealed',
-  checkpoint: 'In a checkpoint',
-  confirmed: 'Confirmed by them'
-} as const
 
 /** A confirmed exchange whose own record fails its checks: said on the row,
  *  so a Confirmed badge never sits beside a failed check unexplained. */

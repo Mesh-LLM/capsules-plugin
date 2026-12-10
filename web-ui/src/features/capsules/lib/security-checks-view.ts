@@ -446,15 +446,18 @@ function yoursDetailFor(key: string, state: string, text: string | undefined, ac
   return 'from the record'
 }
 
+const NOT_CHECKED_HERE = 'not checked here'
+const CHECKED_IN_BROWSER = 'checked in your browser'
+
 function theirsDetailFor(key: string, theirsRecompute: PeerRecomputeState | undefined): string {
   if (RECOMPUTED_PROPERTIES.has(key)) {
-    if (theirsActuallyRecomputed(theirsRecompute)) return 'checked in your browser'
+    if (theirsActuallyRecomputed(theirsRecompute)) return CHECKED_IN_BROWSER
     if (theirsRecompute?.status === 'fetching') return 'fetching…'
     if (theirsRecompute?.status === 'not_found') return 'they have no such record'
     if (theirsRecompute?.status === 'error') return `fetch failed: ${theirsRecompute.errorMessage ?? 'unknown error'}`
     return 'their record not received'
   }
-  return 'not checked here'
+  return NOT_CHECKED_HERE
 }
 
 /** Look finding 2: whether a checkpoint covers THIS record, from the same
@@ -685,14 +688,19 @@ export function buildChecksRows(
           recomputed: key === 'content_binding'
         }
       } else if (recomputable && theirsActuallyRecomputed(theirsRecompute)) {
-        const theirsRecomputedState = boolToWireState(
-          key === 'content_binding' ? (theirsRecompute?.idMatch ?? null) : (theirsRecompute?.signatureOk ?? null)
-        )
+        const result = key === 'content_binding' ? (theirsRecompute?.idMatch ?? null) : (theirsRecompute?.signatureOk ?? null)
+        const theirsRecomputedState = boolToWireState(result)
         theirs = {
           state: theirsRecomputedState,
           label: labelForState(theirsRecomputedState),
-          detail: theirsDetailFor(key, theirsRecompute),
-          recomputed: true
+          // A check with no result was not run, whatever else was fetched.
+          detail:
+            result !== null
+              ? theirsDetailFor(key, theirsRecompute)
+              : key === 'producer_signature'
+                ? 'not checked: no announced signing key is available'
+                : 'not checked',
+          recomputed: result !== null
         }
       } else {
         theirs = {
@@ -710,7 +718,8 @@ export function buildChecksRows(
 
 /** p2 item 2: the THEIRS sentence that repeats down the column ("their log,
  *  no proof given" on seven rows), said once as a column note. `null` when no
- *  sentence repeats. */
+ *  sentence repeats, or when "not checked here" would head a column that also
+ *  holds a line checked here. */
 export function sharedTheirsDetail(rows: readonly ChecksRow[]): string | null {
   const counts = new Map<string, number>()
   for (const r of rows) {
@@ -724,5 +733,6 @@ export function sharedTheirsDetail(rows: readonly ChecksRow[]): string | null {
       bestCount = count
     }
   }
+  if (best === NOT_CHECKED_HERE && counts.has(CHECKED_IN_BROWSER)) return null
   return best
 }

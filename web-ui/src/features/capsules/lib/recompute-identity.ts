@@ -11,7 +11,9 @@ import { useEffect, useState } from 'react'
 import { fetchSignedStatement } from '@/features/capsules/api/client'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
-import { decodeSignedStatementB64, fetchPeerLedgerCapsule } from '@/features/capsules/api/peerLedgerFetchClient'
+import { announcedKeyFor } from '@/features/capsules/api/evidenceRequestClient'
+import { fetchPeerLedgerCapsule } from '@/features/capsules/api/peerLedgerFetchClient'
+import { producerSignatureVerifies } from '@/features/capsules/lib/producer-signature'
 import { isDigestShaped, recomputeCapsuleId } from '@/features/capsules/lib/canonical'
 import { ed25519PublicKeyFromSpkiPem, verifyCoseSign1 } from '@/features/capsules/lib/cose'
 
@@ -24,7 +26,7 @@ export type RecomputedIdentity = {
 const PENDING: RecomputedIdentity = { idMatch: null, signatureOk: null }
 
 /** Shared by `recompute()` (which fetches `mine`'s statement from the LOCAL
- *  ledger route) and `recomputeFromFetchedBytes` (peer bytes the mesh
+ *  ledger route) and `recomputeFromFetchedRecord` (peer bytes the mesh
  *  already delivered) -- one rule for "does capsule_id match", not two. */
 export async function recomputeIdMatch(
   record: Record<string, unknown>,
@@ -39,26 +41,23 @@ export async function recomputeIdMatch(
 }
 
 /**
- * Recomputes `capsule_id` + verifies the COSE_Sign1 signature for bytes
- * fetched from elsewhere than the LOCAL ledger route -- the peer-fetch case
- * (`fetchPeerLedgerCapsule`). Additive: `mine`'s own call sites are
- * untouched and keep using `recompute()`/`useRecomputedIdentity` below,
- * which still always fetches from the local route.
+ * Judges a record fetched from a peer (`fetchPeerLedgerCapsule`): its
+ * `capsule_id` recomputed here, and its producer signature over that id
+ * checked under the key this node was told the peer signs with -- never under
+ * a key the reply supplies (Mesh-LLM/capsules-plugin#414). With no announced
+ * key the signature is not checked.
  */
-export async function recomputeFromFetchedBytes(
+export async function recomputeFromFetchedRecord(
   record: Record<string, unknown>,
   claimedCapsuleId: string | null,
-  nodePubKeyPem: string,
-  statementBytes: Uint8Array
+  announcedKeyId: string | null
 ): Promise<RecomputedIdentity> {
   const idMatch = await recomputeIdMatch(record, claimedCapsuleId)
-  try {
-    const publicKey = ed25519PublicKeyFromSpkiPem(nodePubKeyPem)
-    const verified = verifyCoseSign1(statementBytes, publicKey)
-    return { idMatch, signatureOk: verified.verified }
-  } catch {
-    return { idMatch, signatureOk: null }
-  }
+  if (!announcedKeyId) return { idMatch, signatureOk: null }
+  // The signature covers the record's own `capsule_id`: it must be the id asked
+  // for, or a signature over another id would count beside a match for this one.
+  const namesAskedId = claimedCapsuleId === null || record.capsule_id === claimedCapsuleId
+  return { idMatch, signatureOk: namesAskedId && producerSignatureVerifies(record, announcedKeyId) }
 }
 
 async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): Promise<RecomputedIdentity> {
@@ -202,12 +201,10 @@ export function usePeerLedgerRecompute(row: PaneCRow): PeerRecomputeState {
         })
         return
       }
-      const statementBytes = decodeSignedStatementB64(outcome.signedStatementB64)
-      const identity = await recomputeFromFetchedBytes(
+      const identity = await recomputeFromFetchedRecord(
         outcome.capsule,
         joinKey.capsuleId,
-        outcome.nodePubKeyPem,
-        statementBytes
+        await announcedKeyFor(joinKey.peerId)
       )
       setResolved({
         key,

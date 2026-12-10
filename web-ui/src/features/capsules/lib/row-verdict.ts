@@ -4,9 +4,10 @@
 // Disagree (its own wording) for one that differs or doesn't produce its own
 // id. Everything longer -- how their reply was checked, what an ask returned
 // -- sits behind the verdict's (i), not on the face.
+import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import { NOT_ON_MESH } from '@/features/capsules/lib/ask-for-record'
 import { rightCellText, type RightCellState } from '@/features/capsules/lib/exchange-row-state'
-import { ROW_STEP_LABELS, ROW_VERDICT, ROW_VERDICT_UNNAMED_PEER } from '@/features/capsules/lib/tooltip-copy'
+import { ROW_VERDICT, ROW_VERDICT_UNNAMED_PEER } from '@/features/capsules/lib/tooltip-copy'
 
 /** The verdict line. `peer` is how the page names the other node
  *  (`peer-names.ts`), `null` when no record names it. "They have no record"
@@ -42,7 +43,7 @@ export function isWaitingForTheirRecord(kind: RightCellState['kind']): boolean {
   return kind === 'open_asked' || kind === 'open_not_held' || kind === 'open_not_given' || kind === 'open_not_asked'
 }
 
-export type RowStep = { key: keyof typeof ROW_STEP_LABELS; label: string; reached: boolean }
+export type RowStep = { key: 'sealed' | 'checkpoint' | 'confirmed'; label: string; reached: boolean }
 
 /** `Sealed → In a checkpoint → Confirmed by them`. Each step is reached on
  *  its own evidence, never inferred from the next: our record is held; a
@@ -50,8 +51,8 @@ export type RowStep = { key: keyof typeof ROW_STEP_LABELS; label: string; reache
  *  confirms it (the row's state). */
 export function rowSteps(input: { sealed: boolean; inCheckpoint: boolean; confirmed: boolean }): RowStep[] {
   return [
-    { key: 'sealed', label: ROW_STEP_LABELS.sealed, reached: input.sealed },
-    { key: 'checkpoint', label: ROW_STEP_LABELS.checkpoint, reached: input.inCheckpoint },
-    { key: 'confirmed', label: ROW_STEP_LABELS.confirmed, reached: input.confirmed }
+    { key: 'sealed', label: dealingSay('word.sealed'), reached: input.sealed },
+    { key: 'checkpoint', label: dealingSay('word.in_checkpoint'), reached: input.inCheckpoint },
+    { key: 'confirmed', label: dealingSay('trust.same_story.met'), reached: input.confirmed }
   ]
 }

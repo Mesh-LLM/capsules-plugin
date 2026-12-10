@@ -50,133 +50,94 @@ describe('the History page, opened offline', () => {
 
     const { dom, requested, text } = await open(html)
     expect(dom.window.document.querySelector('.cv-history')).not.toBeNull()
-    expect(text).toContain('every checkpoint signature checks')
-    expect(text).toContain('Checked: Every checkpoint is signed by the key that answered')
+    expect(text).toContain('Locked as it happened.')
+    expect(text).toContain('✓ passed: Every checkpoint is signed by the key that answered')
+    // The checkpoint log is one trust row, never a list of rows (#448).
+    expect(text).toContain("entries in this node's log, last sealed")
+    expect(dom.window.document.querySelectorAll('.cvh-row')).toHaveLength(0)
     // This page checks no witness receipt, no reply signature, no node key.
-    expect(text).toContain('Not checked here: A witness time-stamped these records')
-    expect(text).toContain("Not checked here: The signing key is the node's published key")
+    expect(text).toContain('○ A witness time-stamped these records')
+    expect(text).toContain("○ The signing key is the node's published key")
     expect(text).not.toContain('Failed')
     expect(requested).toEqual([])
 
     expect((await savedBytes(dom)).equals(Buffer.from(served, 'utf8'))).toBe(true)
   })
 
+  const WITNESS_KEY = 'd54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
+  const witnessed = () =>
+    readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_2_witnessed.json'), 'utf8')
+  const apply = (doc: Document, value: string) => {
+    ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = value
+    ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
+  }
+  const witnessList = (key = WITNESS_KEY) =>
+    JSON.stringify({ witnesses: [{ name: 'my witness', keys: [`302a300506032b6570032100${key}`] }] })
+
   it('checks the witness receipts only under witnesses the reader pastes', async () => {
-    const witnessed = readFileSync(
-      path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_2_witnessed.json'),
-      'utf8'
-    )
-    const { dom, requested, text } = await open(historyPage(witnessed, SAVED, NODE).html)
-    // No list: the receipts are not checked, and the page says so in the list, the chip and every badge.
-    expect(text).toContain('Not checked here: A witness time-stamped these records')
-    expect(text).toContain('Time stamps not checked here')
+    const { dom, requested, text } = await open(historyPage(witnessed(), SAVED, NODE).html)
+    // No list: the receipts are not checked, and the log's row names no witness.
+    expect(text).toContain('○ A witness time-stamped these records')
     expect(text).toContain('A checkpoint taken shortly before this page was saved may show as not checked yet')
     const doc = dom.window.document
-    const list = (key: string) => JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
-    const apply = (value: string) => {
-      ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = value
-      ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-    }
-    apply('not a list')
+    expect(doc.getElementById('result')!.textContent).not.toContain('my witness')
+    apply(doc, 'not a list')
     expect(doc.getElementById('witness-note')!.textContent).toContain('not a witness list')
-    const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
-    apply(list(key))
-    await shows(doc, 'Time-stamped: all 19')
+    apply(doc, witnessList())
+    await shows(doc, '✓ passed: A witness time-stamped these records')
     expect(doc.getElementById('witness-note')!.textContent).toContain('1 witness you named')
-    expect(doc.querySelector('main')!.textContent).not.toContain('Not checked here: A witness time-stamped these records')
-    expect(doc.querySelector('main')!.textContent).toContain('Checked: A witness time-stamped these records')
-    // The chip and every checkpoint's badge follow the same verdict as the list.
-    const main = doc.querySelector('main')!.textContent!
-    expect(main).not.toContain('Time stamps not checked here')
-    const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
-    expect(stamps).toHaveLength(19)
-    for (const stamp of stamps) {
-      expect(stamp.getAttribute('data-state')).toBe('passed')
-      expect(stamp.textContent).toContain('my witness')
-    }
+    await shows(doc, 'my witness')
+    // No directory key was given: the witness is only the name the reader gave it.
+    expect(doc.querySelector('main')!.textContent).not.toContain('your directory')
     // A key that does not verify the receipt fails it, and nothing was fetched.
-    apply(list('302a300506032b6570032100' + '11'.repeat(32)))
-    await shows(doc, "Didn't verify: A witness time-stamped these records")
-    // The list, the chip and the badges all say it didn't verify, and the checkpoints are still drawn.
-    expect(doc.querySelector('main')!.textContent).toContain("Time stamps didn't verify")
-    expect(doc.querySelector('main')!.textContent).not.toContain('No checkpoints yet')
-    // The other checks still read as they did: the lock was checked, whatever the witness said.
-    expect(doc.querySelector('main')!.textContent).toContain('Locked as it happened.')
-    expect(doc.querySelector('main')!.textContent).not.toContain('did not check how these records were locked')
-    expect(doc.querySelectorAll('.cvh-stamp[data-state="failed"]').length).toBeGreaterThan(0)
+    apply(doc, witnessList('11'.repeat(32)))
+    await shows(doc, '✗ failed: A witness time-stamped these records')
+    // The other checks still read as they did.
+    expect(doc.querySelector('main')!.textContent).toContain('✓ passed: Every checkpoint is signed by the key that answered')
     expect(requested).toEqual([])
   }, WITNESS_TIMEOUT)
 
-  it('names the checkpoint the witness has not registered, in the list and not only in the chip', async () => {
-    const reply = JSON.parse(
-      readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_2_witnessed.json'), 'utf8')
-    ) as { anchor: { digest: string }; witness_receipts: { checkpoint: string }[] }
-    // A page saved right after a checkpoint: the answer holds no receipt yet for the last (anchor) checkpoint.
-    const before = reply.witness_receipts.length
-    reply.witness_receipts = reply.witness_receipts.filter((r) => r.checkpoint !== reply.anchor.digest)
-    expect(reply.witness_receipts).toHaveLength(before - 1)
-    const { dom } = await open(historyPage(`${JSON.stringify(reply)}\n`, SAVED, NODE).html)
-    const doc = dom.window.document
-    const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
-    ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
-    ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-    await shows(doc, 'Time-stamped: 18 of 19')
-    const main = doc.querySelector('main')!.textContent!
-    // The one checkpoint the chip is missing is the one the list names, with that row's own cut time.
-    const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
-    expect(stamps).toHaveLength(19)
-    const unstamped = stamps.flatMap((e, i) => (e.getAttribute('data-state') === 'passed' ? [] : [i + 1]))
-    expect(unstamped).toEqual([19])
-    const rows = Array.from(doc.querySelectorAll('.cvh-row'))
-    expect(rows).toHaveLength(19)
-    const cut = rows[18]!.querySelector('.cvh-row-title')!.textContent!.replace(/^Cut /, '')
-    expect(main).toContain(
-      `Not checked here: A witness time-stamped these records. Checkpoint 19 (cut ${cut}) is not registered with the witness yet.`
-    )
-  }, WITNESS_TIMEOUT)
+  it('marks the directory’s own witness by its key, and keeps the mark when the page is opened again (#443)', async () => {
+    const { html } = historyPage(witnessed(), SAVED, { ...NODE, ownWitnessKey: WITNESS_KEY })
+    for (let opened = 0; opened < 2; opened++) {
+      const doc = (await open(html)).dom.window.document
+      apply(doc, witnessList())
+      await shows(doc, 'your directory’s witness'.replace('’', "'"))
+    }
+    // Another key under the same name is not marked.
+    const other = historyPage(witnessed(), SAVED, { ...NODE, ownWitnessKey: '22'.repeat(32) })
+    const doc = (await open(other.html)).dom.window.document
+    apply(doc, witnessList())
+    await shows(doc, '✓ passed: A witness time-stamped these records')
+    expect(doc.querySelector('main')!.textContent).not.toContain('your directory')
+  }, WITNESS_TIMEOUT * 2)
 
-  it('names a middle checkpoint the witness has not registered, and does not say Checked (#359)', async () => {
-    const reply = JSON.parse(
-      readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_2_witnessed.json'), 'utf8')
-    ) as { witness_receipts: { checkpoint: string; witness: Record<string, unknown> }[] }
-    // The 10th receipt is for a middle checkpoint (the fixture holds 19, one per checkpoint, in checkpoint order).
-    // Pick the dropped checkpoint by digest, as one that is neither the anchor (the last) nor the first.
-    const anchor = (reply as unknown as { anchor: { digest: string } }).anchor.digest
-    const dropped = reply.witness_receipts.filter((r) => r.checkpoint !== anchor)[9]!.checkpoint
-    reply.witness_receipts = reply.witness_receipts.filter((r) => r.checkpoint !== dropped)
-    const { dom } = await open(historyPage(`${JSON.stringify(reply)}\n`, SAVED, NODE).html)
-    const doc = dom.window.document
-    const key = '302a300506032b6570032100d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da'
-    ;(doc.getElementById('witness-list') as HTMLTextAreaElement).value = JSON.stringify({ witnesses: [{ name: 'my witness', keys: [key] }] })
-    ;(doc.getElementById('witness-apply') as HTMLButtonElement).click()
-    await shows(doc, 'Time-stamped: 18 of 19')
-    const main = doc.querySelector('main')!.textContent!
-    expect(main).not.toContain('Checked: A witness time-stamped these records')
-    const stamps = Array.from(doc.querySelectorAll('.cvh-stamp')).filter((e) => e.textContent!.startsWith('TIME-STAMPED'))
-    const unstamped = stamps.flatMap((e, i) => (e.getAttribute('data-state') === 'passed' ? [] : [i + 1]))
-    expect(unstamped).toHaveLength(1)
-    const rows = Array.from(doc.querySelectorAll('.cvh-row'))
-    const n = unstamped[0]!
-    // A middle one: not the first and not the last, so this is not #358's last-open case again.
-    expect(n).toBeGreaterThan(1)
-    expect(n).toBeLessThan(stamps.length)
-    expect(stamps[stamps.length - 1]!.getAttribute('data-state')).toBe('passed')
-    const cut = rows[n - 1]!.querySelector('.cvh-row-title')!.textContent!.replace(/^Cut /, '')
-    expect(main).toContain(
-      `Not checked here: A witness time-stamped these records. Checkpoint ${n} (cut ${cut}) is not registered with the witness yet.`
-    )
+  it('does not say the records are time-stamped throughout when an earlier or the last checkpoint is open (#359)', async () => {
+    const reply = JSON.parse(witnessed()) as { anchor: { digest: string }; witness_receipts: { checkpoint: string }[] }
+    const middle = reply.witness_receipts.filter((r) => r.checkpoint !== reply.anchor.digest)[9]!.checkpoint
+    for (const dropped of [reply.anchor.digest, middle]) {
+      const cut = { ...reply, witness_receipts: reply.witness_receipts.filter((r) => r.checkpoint !== dropped) }
+      const doc = (await open(historyPage(`${JSON.stringify(cut)}\n`, SAVED, NODE).html)).dom.window.document
+      apply(doc, witnessList())
+      await shows(doc, 'witness you named')
+      await vi.waitFor(() => expect(doc.querySelector('main')!.textContent).toContain('○ A witness time-stamped these records'), {
+        timeout: WAIT,
+        interval: 50
+      })
+      expect(doc.querySelector('main')!.textContent).not.toContain('✓ passed: A witness time-stamped these records')
+    }
   }, WITNESS_TIMEOUT)
 
   it('shows what this node shares, from the settings the node reported', async () => {
     const { text } = await open(historyPage(served, SAVED, NODE).html)
     expect(text).toContain('What this node shares')
-    expect(text).toContain('With anyone: the Service History.')
+    expect(text).toContain('With anyone: the Service History, how many exchanges it served in each closed week.')
     // The viewer 0.24 says what the node's settings leave unstated (these settings omit the witnesses and the referee setting).
     expect(text).toContain("This node's settings don't say")
     expect(text).toContain("Only with the other side of an exchange, when they ask: that exchange's record.")
     const off = { ...NODE, sharing: { ...NODE.sharing, standard_history: false, history_segments: 'off' as const } }
     const { text: offText } = await open(historyPage(served, SAVED, off).html)
-    expect(offText).toContain('The Service History: only the other side of an exchange gets it (off for anyone else on this node).')
+    expect(offText).toContain('(how many exchanges it served in each closed week): only the other side of an exchange gets it')
     expect(offText).toContain("The other side of an exchange can't ask for its record (off on this node).")
   })
 
@@ -192,7 +153,7 @@ describe('the History page, opened offline', () => {
     expect(tampered).not.toBe(served)
     const { text, dom } = await open(historyPage(tampered, SAVED, NODE).html)
     expect(text).toContain('This history didn\'t verify, so this page shows none of it.')
-    expect(text).toContain("Didn't verify: The answer's file is the bytes its digest names")
+    expect(text).toContain("✗ failed: The answer's file is the bytes its digest names")
     expect(dom.window.document.querySelectorAll('.cvh-row').length).toBe(0)
   })
 
@@ -333,7 +294,7 @@ describe('the receipt page, opened offline', () => {
       "This is this node's own record of its half of the exchange."
     )
     expect(drawn?.textContent).toContain('1,990 msat')
-    expect(drawn?.textContent).toContain('2026-10-30T19:50:00 UTC')
+    expect(drawn?.textContent).toContain('Oct 30, 2026, 19:50 UTC')
     expect(doc.querySelector('#result .receipt h1, #result .receipt h2')).toBeNull()
     // A page for anyone: no owner's words.
     for (const owner of ['PRIVATE', 'Do not forward', 'your receipt']) expect(text).not.toContain(owner)

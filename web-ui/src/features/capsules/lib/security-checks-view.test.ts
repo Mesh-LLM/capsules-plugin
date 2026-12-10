@@ -17,6 +17,8 @@ import {
   TEE_COPY,
   buildHeaderRows,
   buildIdentityRow,
+  sharedTheirsDetail,
+  type ChecksRow,
   theirsFetchable
 } from '@/features/capsules/lib/security-checks-view'
 
@@ -943,5 +945,35 @@ describe('buildCommitsToRows — the TDX quote (u229)', () => {
     expect(words).not.toMatch(/attest|verif/)
     expect(TEE_COPY.bound).toContain('signed by a TDX quoting enclave')
     expect(TEE_COPY.platform).toBe('Platform status, revocation and measurements not checked here')
+  })
+})
+
+describe('buildChecksRows — a fetched record with no announced key (#414)', () => {
+  it('never says this browser checked a signature it did not', () => {
+    const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED, {
+      status: 'found',
+      idMatch: true,
+      signatureOk: null,
+      peerRecord: {},
+      fetch: () => {}
+    })
+    const signature = rows.find((row) => row.key === 'producer_signature')!.theirs!
+    expect(signature).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
+    expect(signature.detail).toBe('not checked: no announced signing key is available')
+  })
+})
+
+describe('sharedTheirsDetail', () => {
+  const rows = (...details: string[]) => details.map((detail) => ({ theirs: { detail } })) as unknown as ChecksRow[]
+
+  it('heads the column with a repeated sentence', () => {
+    expect(sharedTheirsDetail(rows('their log, no proof given', 'their log, no proof given', 'checked in your browser'))).toBe(
+      'their log, no proof given'
+    )
+  })
+
+  it('never heads it "not checked here" over a line checked here', () => {
+    expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'checked in your browser'))).toBeNull()
+    expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'their record not received'))).toBe('not checked here')
   })
 })

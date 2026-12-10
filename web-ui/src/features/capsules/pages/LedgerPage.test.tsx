@@ -869,8 +869,8 @@ describe('LedgerPageContent — Part 3: Exchanges two-sided stream + row inspect
     // bytes held or fetched), one OPEN (never asked, per L-C -- an absent
     // theirs record with no evidence_outcome carried can only honestly
     // resolve to "not asked").
-    expect(await screen.findByRole('group', { name: 'Exchange exch-clean-00' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange exch-alarm-07' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal exch-clean-00' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal exch-alarm-07' })).toBeInTheDocument()
     expect(screen.getAllByText('Waiting for theirs').length).toBeGreaterThan(0)
     expect(screen.queryByText('Confirmed')).not.toBeInTheDocument()
     // Neither row carries a counterparty (the
@@ -888,8 +888,8 @@ describe('LedgerPageContent — Part 3: Exchanges two-sided stream + row inspect
 
     // `▸ checks` expands the full nine-property detail inline, under the
     // row -- never a dialog.
-    const alarmRow = screen.getByLabelText('Exchange exch-alarm-07')
-    await user.click(within(alarmRow).getByRole('button', { name: 'How we checked ▸' }))
+    const alarmRow = screen.getByLabelText('Deal exch-alarm-07')
+    await user.click(within(alarmRow).getByRole('button', { name: 'Technical details ▸' }))
     const checksRegion = await screen.findByRole('region', { name: /Security checks for exch-alarm-07/ })
     expect(checksRegion).toHaveTextContent('Contents match the record’s id')
     expect(checksRegion).toHaveTextContent('Signed with the node’s key')
@@ -1014,8 +1014,8 @@ describe('LedgerPageContent — Part 3: Exchanges two-sided stream + row inspect
 
     // Nothing on this row ever opens a dialog -- not the ask action, not
     // the `▸ checks` toggle either.
-    const knownRow = screen.getByLabelText('Exchange exch-known-peer')
-    await user.click(within(knownRow).getByRole('button', { name: 'How we checked ▸' }))
+    const knownRow = screen.getByLabelText('Deal exch-known-peer')
+    await user.click(within(knownRow).getByRole('button', { name: 'Technical details ▸' }))
     expect(await screen.findByRole('region', { name: /Security checks for exch-known-peer/ })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -1063,7 +1063,7 @@ describe('LedgerPageContent — Part 3: Exchanges two-sided stream + row inspect
     expect(within(reports).getAllByRole('button')).toHaveLength(2)
 
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-1' })
+    await screen.findByRole('group', { name: 'Deal exch-1' })
     const exportButton = screen.getByRole('button', { name: /export view \(csv\)/i })
     expect(reports).not.toContainElement(exportButton)
     expect(new Set([exportButton, historyButton, settlementButton]).size).toBe(3)
@@ -1205,7 +1205,7 @@ describe('LedgerPageContent — Part 3: Exchanges two-sided stream + row inspect
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-day2-a' })
+    await screen.findByRole('group', { name: 'Deal exch-day2-a' })
 
     // One header for the newer day (1 exchange, unconfirmed) and one for
     // the older day (2 exchanges, unconfirmed) -- never a header per row.
@@ -1785,9 +1785,9 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
     // Page 1: newest 50 (exch-0..exch-49), never exch-50.
-    expect(await screen.findByRole('group', { name: 'Exchange exch-0' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange exch-49' })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Exchange exch-50' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal exch-0' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal exch-49' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-50' })).not.toBeInTheDocument()
 
     // L-K — the full-range count states its own span, never a bare number.
     expect(screen.getByText(/Showing 50 of 120 exchanges/)).toBeInTheDocument()
@@ -1799,15 +1799,15 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     expect(newerButton).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Older exchanges' }))
-    expect(await screen.findByRole('group', { name: 'Exchange exch-50' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange exch-99' })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Exchange exch-0' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal exch-50' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal exch-99' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-0' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Newer exchanges' }))
-    expect(await screen.findByRole('group', { name: 'Exchange exch-0' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal exch-0' })).toBeInTheDocument()
   }, 20_000)
 
-  it('the YOUR RECORD / THEIR RECORD column header is a single sticky header, never repeated per row', async () => {
+  it('the rows read top to bottom: no column header, and one page scroll', async () => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
     vi.mocked(fetchPaneCList).mockResolvedValue(b3PaneCPayload(makeManyPaneCRows(5)))
 
@@ -1815,13 +1815,11 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
-    expect(screen.getAllByText('YOUR RECORD')).toHaveLength(1)
-    expect(screen.getAllByText('THEIR RECORD, AS GIVEN TO YOU')).toHaveLength(1)
-    // Look finding 5: one page scroll -- the list is never its own scroll box,
-    // and no ancestor clips with `overflow-hidden` (which would break sticky).
+    await screen.findByRole('group', { name: 'Deal exch-0' })
+    expect(screen.queryByText('YOUR RECORD')).not.toBeInTheDocument()
+    expect(screen.queryByText('THEIR RECORD, AS GIVEN TO YOU')).not.toBeInTheDocument()
+    // Look finding 5: one page scroll -- the list is never its own scroll box.
     const list = screen.getByTestId('exchange-list')
-    expect(screen.getByText('YOUR RECORD').parentElement?.className).toMatch(/\bsticky\b/)
     for (let el: HTMLElement | null = list; el; el = el.parentElement) {
       expect(el.className).not.toMatch(/overflow-(y-)?(auto|scroll|hidden)|max-h-/)
     }
@@ -1834,10 +1832,10 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     render(<LedgerPageContent focusExchangeKey="exch-75" />, { wrapper: makeWrapper() })
 
     // Auto-selects the Exchanges tab -- no manual click needed.
-    const row = await screen.findByLabelText('Exchange exch-75')
+    const row = await screen.findByLabelText('Deal exch-75')
     expect(row).toHaveTextContent('mine-75')
     // Page 2 (exch-50..exch-99), never page 1's exch-0.
-    expect(screen.queryByRole('group', { name: 'Exchange exch-0' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-0' })).not.toBeInTheDocument()
 
     expect(row).toHaveAttribute('aria-current', 'true')
     expect(row).toHaveAttribute('data-highlighted', 'true')
@@ -1867,7 +1865,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
+    await screen.findByRole('group', { name: 'Deal exch-0' })
 
     expect(screen.queryByRole('button', { name: 'Next contradiction ▸' })).not.toBeInTheDocument()
   })
@@ -1879,7 +1877,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
+    await screen.findByRole('group', { name: 'Deal exch-0' })
 
     expect(screen.queryByRole('button', { name: 'Next contradiction ▸' })).not.toBeInTheDocument()
   })
@@ -1898,8 +1896,8 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
-    expect(await screen.findByRole('group', { name: 'Exchange exch-49' })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Exchange exch-50' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal exch-49' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-50' })).not.toBeInTheDocument()
   })
 
   it('keyboard map: j/k moves the row cursor, o toggles content inline, c reveals Checks inline, / focuses search', async () => {
@@ -1909,9 +1907,9 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
+    await screen.findByRole('group', { name: 'Deal exch-0' })
 
-    const rowAt = (exchangeKey: string) => screen.getByLabelText(`Exchange ${exchangeKey}`)
+    const rowAt = (exchangeKey: string) => screen.getByLabelText(`Deal ${exchangeKey}`)
     expect(rowAt('exch-0')).toHaveAttribute('data-focused', 'true')
 
     await user.keyboard('j')
@@ -1944,7 +1942,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
+    await screen.findByRole('group', { name: 'Deal exch-0' })
 
     await user.keyboard('c')
     expect(await screen.findByRole('region', { name: /Security checks for exch-0/ })).toBeInTheDocument()
@@ -1968,7 +1966,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
-    await screen.findByRole('group', { name: 'Exchange exch-0' })
+    await screen.findByRole('group', { name: 'Deal exch-0' })
 
     await user.click(screen.getByLabelText('Search exchanges'))
     // "exch" matches every exchange_key here (they all start with "exch-"),
@@ -1976,7 +1974,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     // 'c' it contains never toggles Checks while typing.
     await user.keyboard('exch')
 
-    expect(screen.getByLabelText('Exchange exch-0')).toHaveAttribute('data-focused', 'true')
+    expect(screen.getByLabelText('Deal exch-0')).toHaveAttribute('data-focused', 'true')
     expect(screen.queryByRole('region', { name: /Security checks/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -2033,8 +2031,8 @@ describe('LedgerPageContent — real twin bracket + Twins-only filter', () => {
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
     expect(await screen.findByTestId('twin-bracket-twin-abc')).toHaveTextContent('Same request, two machines · twin-abc')
-    expect(screen.getByRole('group', { name: 'Exchange twin-exch-0' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange twin-exch-1' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal twin-exch-0' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal twin-exch-1' })).toBeInTheDocument()
     expect(
       screen.getByText('A client marked these two requests as one pair.')
     ).toBeInTheDocument()
@@ -2052,7 +2050,7 @@ describe('LedgerPageContent — real twin bracket + Twins-only filter', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
-    expect(await screen.findByRole('group', { name: 'Exchange twin-exch-0' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal twin-exch-0' })).toBeInTheDocument()
     expect(screen.queryByText(/Side-by-side check/)).not.toBeInTheDocument()
   })
 
@@ -2065,8 +2063,8 @@ describe('LedgerPageContent — real twin bracket + Twins-only filter', () => {
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
     // Before filtering: both the bracket and the plain rows are visible.
-    expect(await screen.findByRole('group', { name: 'Exchange twin-exch-0' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange exch-0' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal twin-exch-0' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal exch-0' })).toBeInTheDocument()
 
     await user.click(screen.getByLabelText('Filter exchanges'))
     const stateSection = (await screen.findByText('State')).closest('section')
@@ -2074,10 +2072,10 @@ describe('LedgerPageContent — real twin bracket + Twins-only filter', () => {
     await user.click(within(stateSection).getByRole('button', { name: 'None' }))
     await user.click(within(stateSection).getByLabelText(/Sent to two machines,/))
 
-    expect(await screen.findByRole('group', { name: 'Exchange twin-exch-0' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Exchange twin-exch-1' })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Exchange exch-0' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Exchange exch-1' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Deal twin-exch-0' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Deal twin-exch-1' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-0' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Deal exch-1' })).not.toBeInTheDocument()
   })
 })
 
@@ -2115,10 +2113,10 @@ describe('LedgerPageContent — a served exchange with no other side', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /exchanges/i }))
 
-    const local = await screen.findByRole('group', { name: 'Exchange local-exch' })
+    const local = await screen.findByRole('group', { name: 'Deal local-exch' })
     expect(within(local).getByText('No other side')).toBeInTheDocument()
     expect(within(local).queryByText('Waiting for theirs')).not.toBeInTheDocument()
-    const remote = screen.getByRole('group', { name: 'Exchange remote-exch' })
+    const remote = screen.getByRole('group', { name: 'Deal remote-exch' })
     expect(within(remote).getByText('Waiting for theirs')).toBeInTheDocument()
 
     await user.click(screen.getByLabelText('Filter exchanges'))
@@ -2439,8 +2437,8 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
     )
     await openExchanges()
     expect(await screen.findAllByText(/^✓ Their history checks out · 2 checkpoints/)).toHaveLength(1)
-    const newer = screen.getByLabelText('Exchange exch-newer')
-    const older = screen.getByLabelText('Exchange exch-older')
+    const newer = screen.getByLabelText('Deal exch-newer')
+    const older = screen.getByLabelText('Deal exch-older')
     expect(within(newer).getByText(/^✓ Their history checks out/)).toBeInTheDocument()
     expect(within(older).queryByText(/^✓ Their history checks out/)).not.toBeInTheDocument()
   })
