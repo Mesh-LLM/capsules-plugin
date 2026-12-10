@@ -36,13 +36,13 @@
         "value_schema": {
           "kind": "enum",
           "enum_values": [
-            "off",
-            "on"
+            "on",
+            "off"
           ],
           "allow_additional_properties": false
         },
         "required": false,
-        "default_json": "\"off\"",
+        "default_json": "\"on\"",
         "apply_mode": "static_on_load",
         "restart_scope": "none",
         "visibility": "user",

@@ -101,7 +101,7 @@ fn every_switch_changes_the_policy_and_its_digest() {
         (share_policy::ENV_RECORD_AT_COMPLETION, "off"),
         (share_policy::ENV_HISTORY_SEGMENTS, "peers"),
         (share_policy::ENV_HISTORY_SEGMENTS, "off"),
-        (share_policy::ENV_STANDARD_HISTORY, "on"),
+        (share_policy::ENV_STANDARD_HISTORY, "off"),
         (share_policy::ENV_EXCHANGE_CORROBORATION, "off"),
         (share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, "on"),
         (share_policy::ENV_ADJUDICATIONS, "off"),
@@ -597,7 +597,7 @@ fn each_tampering_is_refused() {
             Signed {
                 commitment: signed.commitment.clone(),
                 policy: Policy::from_settings(|e| {
-                    (e == share_policy::ENV_STANDARD_HISTORY).then(|| "on".to_string())
+                    (e == share_policy::ENV_STANDARD_HISTORY).then(|| "off".to_string())
                 })
                 .signed_bytes(&key()),
             },

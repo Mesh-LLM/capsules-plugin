@@ -918,10 +918,21 @@ fn standard_history_cases(latest: &Value, first: &Value, record: &str) -> Vec<Va
         ),
         by(
             "service_history_to_a_non_counterparty",
-            "service_history/3 is not shared with a node this one never exchanged with",
+            "share_standard_history off: service_history/3 is not shared with a node this one never exchanged with",
             "counterparties",
             service_history(Some("node-z")),
         ),
+        {
+            // The one case about the shipped default (no setting at all).
+            let mut c = by(
+                "service_history_to_a_non_counterparty_by_default",
+                "share_standard_history unset is on: a node this one never exchanged with is answered service_history/3",
+                "counterparties",
+                service_history(Some("node-z")),
+            );
+            c["share_standard_history"] = json!("default");
+            c
+        },
         by(
             "service_history_to_a_counterparty",
             "a counterparty is answered service_history/3",
@@ -1154,7 +1165,8 @@ fn run() -> (BTreeMap<String, Value>, Vec<String>) {
         // Each case's settings as the operator would write them. A case that
         // names no value for a switch models the operator having set it off,
         // not the plugin's default (corroboration defaults to on). Standard
-        // History is not shared unless the case says so. A fresh replay cache per case: each case is one
+        // History is not shared unless the case says so ("default" is the shipped
+        // default, no setting). A fresh replay cache per case: each case is one
         // request.
         let replay = crate::requester_auth::ReplayCache::default();
         let responder = Responder {
@@ -1164,7 +1176,10 @@ fn run() -> (BTreeMap<String, Value>, Vec<String>) {
             history_segments: crate::share_policy::history_segments_for(
                 case["history_segments"].as_str(),
             ),
-            share_standard_history: case["share_standard_history"] == json!("on"),
+            share_standard_history: match case["share_standard_history"].as_str() {
+                Some("default") => crate::share_policy::shares_standard_history_for(None),
+                raw => crate::share_policy::shares_standard_history_for(Some(raw.unwrap_or("off"))),
+            },
             share_exchange_corroboration: case["share_exchange_corroboration"] == json!("on"),
             keys: crate::requester_auth::Keys {
                 announced: &announced,
@@ -1780,6 +1795,10 @@ const EXPECTED: &[(&str, &str)] = &[
     (
         "service_history_to_a_non_counterparty",
         r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"7808d43d8cf3775d0d679359fd0771ff3090bc1d23aecc650170af8a0c5bca2d","principal_node_id":"node-z","replay":"checked","requester_id":"node-z","subject_kind":"full_history"},"reply":{"refused":"policy_declined"}}"#,
+    ),
+    (
+        "service_history_to_a_non_counterparty_by_default",
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"7808d43d8cf3775d0d679359fd0771ff3090bc1d23aecc650170af8a0c5bca2d","principal_node_id":"node-z","replay":"checked","requester_id":"node-z","subject_kind":"full_history"},"reply":{"answered":"full_history","verification":{"anchor":"checkpoints[0]","checkpoints":1,"lines":["Every count is this node's own statement (self_reported). Checkpoint continuity, witness receipts and signatures never show what was computed.","Coverage: every record of this node's stream up to the anchor (stream_interval, all_records); completeness is not established, since the counts were not checked against records.","Periods of 7 days; a count under 5 is withheld.","2026-09-21T00:00:00Z to 2026-09-28T00:00:00Z: exchanges served, model model-x (as the provider states it): withheld (under 5) (self_reported)","2026-09-21T00:00:00Z to 2026-09-28T00:00:00Z: exchanges served, model model-y (as the provider states it): withheld (under 5) (self_reported)","2026-09-21T00:00:00Z to 2026-09-28T00:00:00Z: exchanges served, model unknown (as the provider states it): withheld (under 5) (self_reported)","2026-09-21T00:00:00Z to 2026-09-28T00:00:00Z: exchanges served, all models: 7 (self_reported)","1 checkpoints of this node's own log","witness receipts: no witness named","Not checked: anchor_inclusion, coverage_declaration_population, coverage_declaration_commitment, and period_fixed (one History held).","Limits: the history card shows each checkpoint's exact log size, which the periods do not cover."],"records":[],"state":"artifact"}}}"#,
     ),
     (
         "service_history_to_a_counterparty",

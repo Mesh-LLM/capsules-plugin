@@ -150,11 +150,12 @@ pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 
 /// Whether the rest of Standard Service History (not checkpoints or
 /// `history_card/1`, which go to anyone) goes to a requester that is not
-/// this node's counterparty: only when the operator turned it on. Off by
-/// default; a counterparty is answered either way. This process's value is
+/// this node's counterparty: on by default (unset or empty), off when the
+/// operator turned it off or set a value this plugin does not know. A
+/// counterparty is answered either way. This process's value is
 /// `commitment::Policy::current`'s.
 pub(crate) fn shares_standard_history_for(raw: Option<&str>) -> bool {
-    switched_on(raw)
+    normalized(raw).is_none() || switched_on(raw)
 }
 
 /// This process's own env var for `advertise_evidence_requests`: off unless
@@ -358,8 +359,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .order(0),
         )
         .setting(
-            config_setting(STANDARD_HISTORY_KEY, config_enum(["off", "on"]))
-                .default_value(&"off")
+            config_setting(STANDARD_HISTORY_KEY, config_enum(["on", "off"]))
+                .default_value(&"on")
                 .description(
                     "Answer a node you've never dealt with when it asks what you serve. No \
                      records are included. Checkpoints and the history card go to anyone who \
@@ -816,7 +817,7 @@ mod tests {
                 Some("\"counterparties\""),
                 v(&["counterparties", "prospective", "peers", "off"]),
             ),
-            (STANDARD_HISTORY_KEY, Some("\"off\""), v(&["off", "on"])),
+            (STANDARD_HISTORY_KEY, Some("\"on\""), v(&["on", "off"])),
             (
                 EXCHANGE_CORROBORATION_KEY,
                 Some("\"on\""),
@@ -1033,7 +1034,7 @@ mod tests {
         );
         assert_eq!(
             by_key(STANDARD_HISTORY_KEY).default_json.as_deref(),
-            Some("\"off\"")
+            Some("\"on\"")
         );
         assert_eq!(
             by_key(EXCHANGE_CORROBORATION_KEY).default_json.as_deref(),

@@ -172,12 +172,12 @@ fn with_no_commitment_served_the_probe_checks_under_the_nodes_own_key() {
 fn a_served_commitment_under_another_policy_is_not_the_policy_in_commitment() {
     let dir = corpus();
     let served = serve(dir.path(), &defaults(), Some(NODE));
-    let wider = Policy {
-        share_standard_history: true,
+    let narrower = Policy {
+        share_standard_history: false,
         ..defaults()
     };
-    let found = with(dir.path(), &wider, |r| {
-        findings(r, &wider, &served, &Witnesses::default(), None, false).unwrap()
+    let found = with(dir.path(), &narrower, |r| {
+        findings(r, &narrower, &served, &Witnesses::default(), None, false).unwrap()
     });
     let f = state(&found, POLICY_IN_COMMITMENT);
     assert_eq!(f.state, STATE_MISSING);
@@ -264,15 +264,15 @@ fn a_book_past_the_answer_cap_names_the_issue_that_owns_it() {
 fn an_answer_under_another_policy_than_advertised_is_a_mismatch() {
     let dir = corpus();
     // The commitment advertises the defaults; the node now answers with
-    // standard history shared.
+    // standard history not shared.
     let advertised = with(dir.path(), &defaults(), |r| {
         commitment::build(r, NODE, &defaults(), None, None, commitment::ANSWERS_WITHIN).unwrap()
     });
-    let wider = Policy {
-        share_standard_history: true,
+    let narrower = Policy {
+        share_standard_history: false,
         ..defaults()
     };
-    with(dir.path(), &wider, |r| {
+    with(dir.path(), &narrower, |r| {
         let book = read_book(r).unwrap();
         for (check, request) in probe_requests() {
             let f = probe_one(check, "the probe", &request, r, &book, Some(&advertised));
