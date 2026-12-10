@@ -7,7 +7,9 @@
 # named features is refused. A row in no shard would be a mutant CI never
 # runs; a row in two would run twice.
 # And a mutant is judged by libtest's failure summary (scripts/failed-tests.sh),
-# so a child process's stderr cannot split what is matched.
+# so a child process's stderr cannot split what is matched. Every mutant
+# feature only gates code: the scripts pass it to the compiler, not to cargo,
+# which would not turn on the features or dependencies it listed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -32,6 +34,13 @@ check_script() {
     fail "$script accepted --shard with a named feature"
   fi
 }
+
+for table in "$root/gates/mutants.json" "$root/vectors/parity/referee/mutants.json"; do
+  while read -r feature; do
+    grep -qxF -- "$feature = []" "$root/crates/evidence-plugin/Cargo.toml" \
+      || fail "$table: $feature is not declared as '$feature = []' in Cargo.toml"
+  done < <(python3 -c 'import json,sys; [print(m["feature"]) for m in json.load(open(sys.argv[1]))["mutants"]]' "$table")
+done
 
 check_script mutants.sh "$root/gates/mutants.json"
 check_script referee-mutants.sh "$root/vectors/parity/referee/mutants.json"
@@ -59,6 +68,8 @@ fake=$(mktemp -d)
 trap 'rm -rf "$fake"' EXIT
 cat > "$fake/cargo" <<'EOF'
 #!/usr/bin/env bash
+# The mutant build: report the stand-in test binary, which is this script.
+case " $* " in *" rustc "*) printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$0"; exit 0 ;; esac
 case " $* " in *" --no-run "*) exit 0 ;; esac
 printf 'test %s ... ' "$FAKE_NAME"
 printf '%s\n' "$FAKE_STDERR" >&2

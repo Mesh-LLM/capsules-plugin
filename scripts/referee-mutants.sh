@@ -2,6 +2,7 @@
 # Every referee implementation mutant must fail the referee parity run, and
 # fail it on every case vectors/parity/referee/mutants.json lists for it.
 # Each mutant is built first, so a compile error never passes as "caught".
+# The feature goes to this crate's compiler only, as in scripts/mutants.sh.
 #
 #   scripts/referee-mutants.sh [--shard K/N] [--list] [feature ...]
 #
@@ -62,8 +63,10 @@ run_output=$(mktemp)
 trap 'rm -f "$run_output"' EXIT
 status=0
 for feature in "${features[@]}"; do
-  cargo test --locked --bin capsules --features "$feature" --no-run -q
-  if out=$(cargo test --locked --bin capsules --features "$feature" -- referee::parity::the_referee_answers_the_corpus_as_expected 2>&1); then
+  binary=$(cargo rustc --locked --bin capsules --profile test -q --message-format=json-render-diagnostics \
+    -- --cfg "feature=\"$feature\"" </dev/null \
+    | jq -r 'select(.reason == "compiler-artifact") | .executable // empty')
+  if out=$("$binary" referee::parity::the_referee_answers_the_corpus_as_expected 2>&1); then
     echo "::error::the referee parity run passed a build with $feature"
     status=1
     continue
