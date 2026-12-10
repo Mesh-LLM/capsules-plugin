@@ -378,7 +378,9 @@ describe('tooltip census -- the copy itself', () => {
       ...Object.values(COPY.HERO_TOOLTIPS),
       ...Object.values(COPY.PEER_COLUMN_TOOLTIPS),
       ...Object.values(COPY.PEER_ATTENTION).flatMap((entry) => [entry.tooltip(1), entry.tooltip(2)]),
-      ...Object.values(COPY.ROW_STATE_TOOLTIPS),
+      ...Object.values(COPY.ROW_STATE_TOOLTIPS).map((text) => (typeof text === 'function' ? text('matched') : text)),
+      COPY.theirsConfirmed(false, 'matched'),
+      COPY.theirsConfirmed(true, 'matched'),
       ...Object.values(COPY.CLOSED_CELL_TOOLTIPS),
       ...Object.values(COPY.ENTRY_CHIP_RESULT_TOOLTIPS).flatMap((byMark) => Object.values(byMark)),
       COPY.OWN_RECORD_FAILS_WARNING,
@@ -408,6 +410,15 @@ describe('tooltip census -- the copy itself', () => {
     }
     expect(face.flatMap((text) => checkWords(text, 'face'))).toEqual([])
     expect(dig.flatMap((text) => checkWords(text, 'dig'))).toEqual([])
+  })
+
+  it('a Confirmed sentence whose weights weren’t compared adds Sherlock2’s one note, with no banned word', () => {
+    for (const weights of ['their_record', 'your_record', 'neither', 'yours_differ'] as const) {
+      const [text, note] = COPY.confirmedWords(weights, (same) => `It names ${same} as yours.`).split(' Model weights ')
+      expect(text).toBe('It names the same request and answer as yours.')
+      expect(note).toMatch(/^not compared: .* (them|ones)\.$/)
+      expect(checkWords(`Model weights ${note}`, 'face')).toEqual([])
+    }
   })
 
   it('the Exchanges opening line (page text, ruled verbatim) carries no banned word', () => {

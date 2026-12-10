@@ -382,6 +382,11 @@ export function theirHalfCandidates(
 
 export const NO_KEY_DETAIL = 'this node has no key for them, so their reply can’t be checked'
 
+/** The waiting row's (i) once an ask found no key for the other node: asking
+ *  again can't bring a record this node can check. */
+export const NO_KEY_WAITING =
+  'No checked record from them yet: this node has no key for them, so their reply can’t be checked.'
+
 /** The ask's tool failed because the node isn't reachable: it left the mesh
  *  (`mesh_evidence_bridge.rs`: "could not reach peer", or the host's "not
  *  routable"). */

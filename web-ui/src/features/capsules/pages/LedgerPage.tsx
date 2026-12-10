@@ -42,7 +42,7 @@ import {
   rememberVerifiedHistory,
   type VerifiedHistory
 } from '@/features/capsules/lib/history-memory'
-import { usePeerNames } from '@/features/capsules/lib/peer-names'
+import { resolveRowPeer, usePeerNames } from '@/features/capsules/lib/peer-names'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import {
   PaneFetchError,
@@ -406,6 +406,20 @@ function rowPeerId(row: ExchangeLedgerRow, recordsById: Map<string, CapsuleRecor
     (row.raw.mine.record as CapsuleRecord | undefined) ??
     null
   return otherSideNodeId(ours)
+}
+
+/** The other side of a row, as the row itself names it (`resolveRowPeer`). */
+function rowOtherSide(
+  row: ExchangeLedgerRow,
+  recordsById: Map<string, CapsuleRecord>,
+  keyNodeIds: ReadonlyMap<string, string>
+): string | null {
+  return resolveRowPeer({
+    askPeer: rowPeerId(row, recordsById),
+    counterparty: row.counterparty,
+    receivedFrom: row.raw.theirs.received_from ?? null,
+    keyNodeId: row.counterparty ? (keyNodeIds.get(row.counterparty) ?? null) : null
+  })
 }
 
 /** The verified history this browser remembers for the row's other node,
@@ -979,7 +993,10 @@ function ExchangesSection({
              view vs. the portable evidence bundle (full records). */}
           <Button
             className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-            onClick={() => saveTextFile('mesh-exchanges-view.csv', exchangeRowsToCsv(visibleRows), 'text/csv')}
+            onClick={() => saveTextFile('mesh-exchanges-view.csv', exchangeRowsToCsv(visibleRows, (row) => {
+                const id = rowOtherSide(row, recordsById, keyNodeIds)
+                return id ? peerName(id) : null
+              }), 'text/csv')}
             size="sm"
             type="button"
             variant="outline"

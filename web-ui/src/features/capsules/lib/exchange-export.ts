@@ -3,32 +3,39 @@
 // helper. A row's evidence for an outside party is its receipt page
 // (`SaveReceiptPage.tsx`, Mesh-LLM/capsules-plugin#96), not a dump of the row.
 import type { PaneAJson } from '@/features/capsules/api/sidecarTypes'
-import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import { roleText, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 
-const CSV_COLUMNS = ['Time', 'Exchange ID', 'Counterparty', 'Your role', 'Confirmed', 'Checks'] as const
+const CSV_COLUMNS = ['Time', 'Exchange ID', 'Counterparty', 'Your role', 'Confirmed'] as const
 
+/** Quoted where CSV needs it, and never read as a formula: a counterparty's
+ *  name is what their node reports about itself, so a leading `=`, `+`, `-` or
+ *  `@` (full-width forms too) gets a `'` that keeps a spreadsheet from running it. */
 function csvCell(value: string): string {
-  if (!/[",\n]/.test(value)) return value
-  return `"${value.replace(/"/g, '""')}"`
+  const text = /^[=+\-@＝＋－＠\t\r]/.test(value) ? `'${value}` : value
+  if (!/[",\n\r]/.test(text)) return text
+  return `"${text.replace(/"/g, '""')}"`
 }
 
-export function exchangeRowsToCsv(rows: readonly ExchangeLedgerRow[]): string {
+export function exchangeRowsToCsv(
+  rows: readonly ExchangeLedgerRow[],
+  /** The other side as the row on screen names it (`null` when none is known). */
+  counterpartyName: (row: ExchangeLedgerRow) => string | null
+): string {
   const lines = [CSV_COLUMNS.join(',')]
   for (const row of rows) {
     lines.push(
       [
         row.timestamp ?? '',
         row.exchangeKey,
-        row.counterparty ?? '',
-        row.roleTag,
+        counterpartyName(row) ?? '',
+        roleText(row.roleTag),
         row.confirmed
           ? 'confirmed'
           : row.roleTag === 'FAILED'
             ? 'failed'
             : row.localOnly
               ? 'this node only'
-              : 'not yet confirmed',
-        row.checksText
+              : 'not yet confirmed'
       ]
         .map(csvCell)
         .join(',')

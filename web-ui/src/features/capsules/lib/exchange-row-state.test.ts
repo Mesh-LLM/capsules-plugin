@@ -7,6 +7,7 @@ import {
   ledgerStateFilterValue,
   rightCellAction,
   rightCellDetail,
+  weightsStanding,
   rightCellStatusLabel,
   rightCellText,
   recordVerdict,
@@ -557,7 +558,7 @@ describe('rightCellDetail — Item 4: the fuller story behind each state, moved 
     expect(text).toContain('their own signed record')
     expect(text).toContain('from the node that served you')
     expect(text).toContain('checks out on this machine')
-    expect(text).toContain('same request, answer and model weights')
+    expect(text).toContain('same request and answer as yours.')
   })
 
   it('#388/#412: on a SERVED row the CLOSED (i) says the node you served signed it with its announced key, never "sent"', () => {
@@ -821,5 +822,42 @@ describe('deriveRightCellState — a SERVED row: the record must be signed by th
         servedBinding(fixtureMineCell())
       ).kind
     ).toBe('closed')
+  })
+})
+
+describe('a Confirmed record’s model weights, in the words Sherlock2 ruled on #511', () => {
+  it.each([
+    ['matched', '✓ They recorded the same request, answer and model weights', 'the same request, answer and model weights as yours.'],
+    ['their_record', '✓ They recorded the same request and answer. Model weights not compared: their record doesn’t name them.', 'their record doesn’t name them.'],
+    ['your_record', '✓ They recorded the same request and answer. Model weights not compared: your record doesn’t name them.', 'your record doesn’t name them.'],
+    [
+      'yours_differ',
+      '✓ They recorded the same request and answer. Model weights not compared: your record names two different ones.',
+      'your record names two different ones.'
+    ],
+    ['neither', '✓ They recorded the same request and answer. Model weights not compared: neither record names them.', 'neither record names them.']
+  ] as const)('%s', (weights, face, detail) => {
+    const state = { kind: 'closed' as const, date: null, weights }
+    expect(rightCellText(state)).toBe(face)
+    expect(rightCellDetail(state)).toContain(detail)
+    expect(rightCellDetail(state, 'SERVED')).toContain(detail)
+  })
+
+  it('is read from which records name a weights file digest', () => {
+    const named = { model_attestation: { compute_attestation: { weights_digest: { digest: 'a'.repeat(64) } } } }
+    expect(weightsStanding(named as never, named)).toBe('matched')
+    expect(weightsStanding(named as never, {})).toBe('their_record')
+    expect(weightsStanding({} as never, named)).toBe('your_record')
+    expect(weightsStanding(null, null)).toBe('neither')
+    // Two disagreeing digests on one side are never a match.
+    const two = {
+      model_attestation: {
+        compute_attestation: {
+          weights_digest: { digest: 'a'.repeat(64) },
+          'x-mesh-poc-v1': { serving_provenance: { model: { weights_digest: 'b'.repeat(64) } } }
+        }
+      }
+    }
+    expect(weightsStanding(two as never, named)).toBe('yours_differ')
   })
 })

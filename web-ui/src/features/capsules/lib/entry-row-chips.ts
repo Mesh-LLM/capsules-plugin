@@ -16,7 +16,7 @@ export const ENTRY_ROW_CHIP_ORDER: readonly EntryRowChipKey[] = ['content', 'sig
 /** The words each chip shows on the row face: plain, never the property's
  *  engineer name (UX §7.6-2). Console copy. */
 export const ENTRY_ROW_CHIP_LABEL: Record<EntryRowChipKey, string> = {
-  content: 'words match',
+  content: 'contents match',
   sig: 'signed',
   inclusion: 'in a checkpoint',
   registered: 'witnessed',

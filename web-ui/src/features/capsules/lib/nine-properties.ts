@@ -10,7 +10,7 @@
 // The labels are on screen, so they are plain words (the row chips use the
 // same ones); the property keys stay the engineer's.
 export const NINE_PROPERTY_LABELS: Record<string, string> = {
-  content_binding: 'words match',
+  content_binding: 'contents match',
   producer_signature: 'signed',
   task_binding: 'tied to the request',
   local_inclusion: 'in a checkpoint',

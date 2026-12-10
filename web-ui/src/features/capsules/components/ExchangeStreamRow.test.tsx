@@ -6,7 +6,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ExchangeStreamRow } from '@/features/capsules/components/ExchangeStreamRow'
-import { settleRowAsk as settleRowAskWith, type AskOutcome, type RowAsk } from '@/features/capsules/lib/ask-for-record'
+import {
+  NO_KEY_DETAIL,
+  NO_KEY_WAITING,
+  settleRowAsk as settleRowAskWith,
+  type AskOutcome,
+  type RowAsk
+} from '@/features/capsules/lib/ask-for-record'
 import { exchangeRowDomId } from '@/features/capsules/lib/exchange-pages'
 import { peerName as peerNameWith } from '@/features/capsules/lib/peer-names'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
@@ -416,7 +422,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(
       `✓ You and ${FIXTURE_PROVIDER_NODE.slice(0, 10)} recorded the same exchange`
     )
-    expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent('✓ They recorded the same request and answer.')
+    expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent('✓ They recorded the same request and answer. Model weights not compared: neither record names them.')
     // Collapsed: no engineer cells on the face -- the two toggles, the
     // state (i), the whole-row (i), the verdict's (i) and the two asks only.
     expect(screen.queryByText('signature ✓')).not.toBeInTheDocument()
@@ -474,7 +480,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     const glyph = screen.getByRole('button', { name: 'About the Confirmed state' })
     const description = document.getElementById(glyph.getAttribute('aria-describedby') as string)
     expect(description).toHaveTextContent('They sent their own signed record of this exchange')
-    expect(description).toHaveTextContent('same request, answer and model weights as yours')
+    expect(description).toHaveTextContent('same request and answer as yours. Model weights not compared: neither record names them.')
   })
 
   it('Item 4: a Waiting for theirs state says their record has not arrived yet, behind its (i)', () => {
@@ -1356,7 +1362,7 @@ describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks
 
   it('renders the five chips in plain words inside "Checks", never sig / inclusion / registered', () => {
     render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
-    for (const label of ['words match', 'signed', 'in a checkpoint', 'witnessed', 'their record']) {
+    for (const label of ['contents match', 'signed', 'in a checkpoint', 'witnessed', 'their record']) {
       expect(screen.getByLabelText(`${label}: jump to that check`)).toBeInTheDocument()
     }
     expect(screen.getByLabelText('signed: jump to that check')).toHaveAttribute('role', 'link')
@@ -1368,7 +1374,7 @@ describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks
       <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} witnessOff />
     )
     expect(screen.queryByLabelText('witnessed: jump to that check')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('words match: jump to that check')).toBeInTheDocument()
+    expect(screen.getByLabelText('contents match: jump to that check')).toBeInTheDocument()
     expect(container.querySelector('[data-trust-line]')?.textContent).not.toMatch(/witness/i)
   })
 
@@ -1420,9 +1426,12 @@ describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks
         row={makeRow('open_not_asked')}
       />
     )
-    await user.click(screen.getByLabelText('words match: jump to that check'))
+    await user.click(screen.getByLabelText('contents match: jump to that check'))
     expect(onToggleDetails).not.toHaveBeenCalled()
     expect(scrollSpy).toHaveBeenCalled()
+    // Mid-panel, never at the bottom edge (#508).
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'center' })
+    expect(scrollSpy).not.toHaveBeenCalledWith({ block: 'nearest' })
     scrollSpy.mockRestore()
   })
 })
@@ -1923,5 +1932,54 @@ describe('ExchangeStreamRow — the checks panel names the record whose checks i
     expect(within(panel).getAllByText(idB).length).toBeGreaterThan(0)
     expect(within(panel).queryByText(idA)).not.toBeInTheDocument()
     expect(within(panel).getAllByText('differs').length).toBeGreaterThan(0)
+  })
+})
+
+describe('ExchangeStreamRow — an ask that found no key for the other node (#508)', () => {
+  it('says the reason once and stops inviting another ask', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExchangeStreamRow
+        {...toggleProps()}
+        askOutcome={settleRowAsk(null, { kind: 'no_reply', at: '2026-09-28T23:00:00Z', detail: NO_KEY_DETAIL })}
+        rail={NO_RAIL}
+        row={makeRow('open_not_given')}
+      />
+    )
+    const detail = document.querySelector('[data-verdict-detail]')
+    expect(detail).toHaveTextContent(NO_KEY_DETAIL)
+    // A reply did come back: the row never says it didn't.
+    expect(screen.getByRole('button', { name: 'About the Asked, reply not checked state' })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/asked, no reply/i)
+    expect(document.querySelector('[data-bracket-strip]')).toHaveTextContent('Theirs ○ asked, reply not checked')
+    expect(detail?.textContent?.match(/verified reply/gi)).toHaveLength(1)
+    expect(document.body.textContent).not.toContain('ask for it on this row')
+    await user.hover(screen.getByRole('button', { name: /this row as a whole/ }))
+    expect(document.body.textContent).toContain(NO_KEY_WAITING)
+  })
+
+  it('keeps the storage warning in the row (i) when your own copy fails its checks', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExchangeStreamRow
+        {...toggleProps()}
+        askOutcome={settleRowAsk(null, { kind: 'no_reply', at: '2026-09-28T23:00:00Z', detail: NO_KEY_DETAIL })}
+        localRecord={{ ...LOCAL_RECORD_WITH_DIGESTS, capsule_id: 'f'.repeat(64) }}
+        rail={NO_RAIL}
+        row={makeRow('open_not_given')}
+      />
+    )
+    expect(await screen.findByText(OWN_RECORD_FAILS_WARNING)).toBeInTheDocument()
+    await user.hover(screen.getByRole('button', { name: /this row as a whole/ }))
+    expect(document.body.textContent).toContain('check this node’s storage')
+  })
+})
+
+describe('ExchangeStreamRow — a digest-keyed deal id (#508)', () => {
+  it('shortens the digest, not the word “digest”', () => {
+    const key = `digest:${'a'.repeat(60)}cc97`
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed', { exchangeKey: key })} />)
+    expect(screen.getByText('aaaa…cc97')).toHaveAttribute('title', key)
+    expect(screen.queryByText(/dige…/)).not.toBeInTheDocument()
   })
 })

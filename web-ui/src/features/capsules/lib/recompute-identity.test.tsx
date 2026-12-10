@@ -58,7 +58,7 @@ describe('a fetched record is judged under the peer’s announced key (#414)', (
     const record = await theirRecord(PEER)
     const result = await fetched(record)
     expect(result).toMatchObject({ idMatch: true, signatureOk: true })
-    expect(recordVerdict(result, record, 'fetched', null)).toEqual({ kind: 'closed' })
+    expect(recordVerdict(result, record, 'fetched', null)).toEqual({ kind: 'closed', weights: 'neither' })
   })
 
   it('fails a record signed by another key, whatever key the reply supplies', async () => {

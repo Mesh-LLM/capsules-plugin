@@ -334,7 +334,7 @@ export function SecurityChecksView({
     if (!highlightedPropertyKey) return
     document
       .getElementById(checkRowDomId(row.exchangeKey, highlightedPropertyKey))
-      ?.scrollIntoView?.({ block: 'nearest' })
+      ?.scrollIntoView?.({ block: 'center' })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scroll once the target's group is open
   }, [highlightedPropertyKey, openKeys])
 

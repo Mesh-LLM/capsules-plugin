@@ -6,7 +6,7 @@ import type { RecomputedIdentity } from '@/features/capsules/lib/recompute-ident
 import { ExchangeRowChips } from '@/features/capsules/components/ExchangeRowChips'
 import { buildChecksRows, type ChecksRow } from '@/features/capsules/lib/security-checks-view'
 import { witnessCoverageLine, type WitnessCoverage } from '@/features/capsules/lib/integrity-view'
-import { ENTRY_CHIP_RESULT_TOOLTIPS, THEIRS_CONFIRMED_SERVED } from '@/features/capsules/lib/tooltip-copy'
+import { ENTRY_CHIP_RESULT_TOOLTIPS, theirsConfirmed } from '@/features/capsules/lib/tooltip-copy'
 
 const NOT_RECOMPUTED: RecomputedIdentity = { idMatch: null, signatureOk: null }
 
@@ -46,7 +46,7 @@ function renderChips(rows: ChecksRow[], witnessOff = false, witnessCoverage: Wit
 describe('ExchangeRowChips -- one tooltip per result, not one per chip', () => {
   it('a ✓, a ✗ and a – on the same chip each say what that result means', () => {
     renderChips(checks({ content_binding: 'PASS', producer_signature: 'FAIL' }))
-    expect(screen.getByLabelText('words match: jump to that check')).toHaveAccessibleDescription(
+    expect(screen.getByLabelText('contents match: jump to that check')).toHaveAccessibleDescription(
       ENTRY_CHIP_RESULT_TOOLTIPS.content['✓']
     )
     expect(screen.getByLabelText('signed: jump to that check')).toHaveAccessibleDescription(
@@ -83,14 +83,14 @@ describe('ExchangeRowChips -- one tooltip per result, not one per chip', () => {
 
   it('#388: on a SERVED row "their record ✓" says the record names you as its server', () => {
     renderChips(checks({ outcome_corroboration: 'PASS' }), false, null, true)
-    expect(screen.getByLabelText('their record: jump to that check')).toHaveAccessibleDescription(THEIRS_CONFIRMED_SERVED)
-    expect(THEIRS_CONFIRMED_SERVED).toContain('signed a record, with the key it announced, naming you as the node that served it')
+    expect(screen.getByLabelText('their record: jump to that check')).toHaveAccessibleDescription(theirsConfirmed(true))
+    expect(theirsConfirmed(true)).toContain('signed a record, with the key it announced, naming you as the node that served it')
   })
 
   it('with the witness off, no "witnessed" chip: it could only ever read –', () => {
     renderChips(checks({ content_binding: 'PASS' }), true)
     expect(screen.queryByLabelText('witnessed: jump to that check')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('words match: jump to that check')).toBeInTheDocument()
+    expect(screen.getByLabelText('contents match: jump to that check')).toBeInTheDocument()
     expect(screen.getByLabelText('their record: jump to that check')).toBeInTheDocument()
   })
 })
