@@ -533,18 +533,17 @@ async fn include_sent_without_verification_is_refused_before_anything_happens() 
     harness.shutdown_process().await;
 }
 
-/// A signing node cannot sign an `adjudicate` request with non-integer
-/// numbers (#160): it goes unsigned, `sent` is what the peer read, and the
-/// log says why at the default level (`RUST_LOG` unset).
+/// A signing node signs an `adjudicate` request with non-integer numbers in
+/// `requester_auth_floats` (#498), never `requester_auth`, and `sent` is what
+/// the peer read.
 #[tokio::test]
-async fn an_unsignable_adjudicate_request_is_reported() {
+async fn a_float_adjudicate_request_goes_out_signed() {
     let mut harness = Harness::spawn_announced(&[]).await;
-    const REPORT: &str = "no signature could be made";
 
-    // At the default level the plugin writes nothing when it starts signing,
-    // so ask until it has: an ask made before that is unsigned and silent.
+    // An ask made before the plugin starts signing is unsigned, so ask until
+    // it signs.
     for attempt in 0.. {
-        assert!(attempt < 100, "the unsignable request was never reported");
+        assert!(attempt < 100, "the float request was never signed");
         let (path, peer) =
             peer_answering(|_| async { br#"{"reason":"no_such_subject"}"#.to_vec() }).await;
         let reply = harness
@@ -563,10 +562,10 @@ async fn an_unsignable_adjudicate_request_is_reported() {
         assert_eq!(sent.get("requester_auth"), None, "{sent}");
         assert_eq!(decoded_sent(&reply), read);
         assert_eq!(reply["request_digest"], sha256_hex(&read).as_str());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        if harness.logged(REPORT) {
+        if sent.get("requester_auth_floats").is_some() {
             break;
         }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     harness.shutdown_process().await;
 }
