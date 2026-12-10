@@ -34,6 +34,12 @@ updates:
     target-branch: "main"
     schedule:
       interval: "weekly"
+    # No cooldown for our own packages, the only ones `allow` lets this entry
+    # update: a release is proposed at the next weekly check.
+    cooldown:
+      default-days: 3
+      exclude:
+        - "@action-state-group/*"
     commit-message:
       prefix: "chore(deps)"
     groups:
