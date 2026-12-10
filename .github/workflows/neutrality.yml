@@ -5,32 +5,42 @@
 # scripts/neutrality-scan.mjs is matching logic only. It fails closed: with the
 # secret unset, every run fails.
 #
-# WHY pull_request_target, AND WHY IT IS SAFE HERE — read before editing.
+# WHY workflow_run, AND WHY IT IS SAFE HERE — read before editing.
 # Secrets are withheld from `pull_request` runs from forks, which would fail
-# every fork PR for a reason unrelated to its content. `pull_request_target`
-# runs in the base repository's context and does receive the secret. That is
-# dangerous only when a workflow executes the pull request's code. This one
-# never does:
-#   1. The workflow file and the scanner always come from the BASE branch; a
+# every fork PR for a reason unrelated to its content. GitHub blocks
+# `pull_request_target` on public repositories unless an Actions policy allows
+# it, so this runs on `workflow_run` of the `dco` pull_request workflow
+# instead. It runs in the base repository's context and does receive the
+# secret. That is dangerous only when a workflow executes the pull request's
+# code. This one never does:
+#   1. The workflow file and the scanner always come from the default branch; a
 #      pull request cannot change them for its own run.
 #   2. The pull request's files are checked out into ./pr as inert data and are
 #      only read as text by the trusted scanner.
 #   3. Nothing from ./pr is run, built, installed or sourced.
 #   4. Both checkouts use persist-credentials: false.
-#   5. permissions: contents: read.
+#   5. permissions: contents: read, plus statuses: write to report the result.
+#   6. Values from the event reach shell steps through `env`, never through
+#      `${{ }}` inside a script.
 # IF YOU ADD A STEP THAT RUNS, BUILDS OR INSTALLS ANYTHING FROM ./pr, YOU HAVE
 # HANDED THE SECRET TO ANYONE WHO OPENS A PULL REQUEST. Put such a step in a
 # `pull_request` workflow instead.
 #
-# Unless the run is trusted (not a fork pull request), a failing scan prints one
-# constant verdict: no term, file, line or count. Printing the term would let a
-# stranger read the list back one term at a time from the public log, and
-# file:line would do the same through line numbers (one candidate per line).
-# A maintainer sees the details by re-running on a trusted event.
+# A run for a pull request prints one constant verdict: no term, file, line or
+# count. Printing the term would let a stranger read the list back one term at
+# a time from the public log, and file:line would do the same through line
+# numbers (one candidate per line). A maintainer sees the details from the
+# push run on main or a manual run.
+#
+# THE RESULT is the commit status `neutrality` on the pull request's head. It
+# is `success` only when the scan of exactly that commit passed. A head with no
+# successful `neutrality` status has not been checked.
 name: neutrality
 
 on:
-  pull_request_target:
+  workflow_run:
+    workflows: [dco]
+    types: [requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -39,27 +49,80 @@ permissions:
   contents: read
 
 jobs:
+  # A late or re-run `dco` event for an old head must not enter the scan job's
+  # concurrency group, where it would cancel the newer head's scan.
+  current:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scan: ${{ steps.head.outputs.scan }}
+    steps:
+      - name: Is this still the head of its branch?
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          scan=true
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            # A lookup that fails scans anyway: skipping is only for a head
+            # that is known to have moved.
+            if now=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha) && [ "$now" != "$HEAD_SHA" ]; then
+              echo "The branch has moved on; the newer head has its own run."
+              scan=false
+            fi
+          fi
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
+
   neutrality:
+    needs: current
+    if: needs.current.outputs.scan == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    # A new head of the same branch cancels the scan of the old one. Push and
+    # manual runs get a group of their own and are never cancelled.
+    concurrency:
+      group: >-
+        neutrality-${{ github.event_name == 'workflow_run'
+        && format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)
+        || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'workflow_run' }}
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: Checkout base (trusted; provides the scanner)
+      - name: Mark the head as being checked
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=pending -f context=neutrality -f target_url="$RUN_URL" >/dev/null
+
+      - name: Checkout the default branch (trusted; provides the scanner)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Checkout the pull request head into ./pr (inert data, never executed)
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'workflow_run'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.workflow_run.head_repository.full_name }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           path: pr
           persist-credentials: false
-          # checkout refuses a fork's code under pull_request_target unless
-          # told otherwise. The refusal protects workflows that go on to run
-          # that code; this one never does (rules 1-5 above). Remove this line
-          # in the same commit as anything that breaks those rules.
+          # checkout refuses a fork's code under workflow_run unless told
+          # otherwise. The refusal protects workflows that go on to run that
+          # code; this one never does (rules 1-6 above). Remove this line in
+          # the same commit as anything that breaks those rules.
           allow-unsafe-pr-checkout: true
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -70,8 +133,31 @@ jobs:
         run: node scripts/neutrality-scan.mjs --self-test
 
       - name: Reserved-vocabulary scan
+        id: scan
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
-          SCAN_ROOT: ${{ github.event_name == 'pull_request_target' && 'pr' || '.' }}
-          NEUTRALITY_REVEAL: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
-        run: node scripts/neutrality-scan.mjs "$SCAN_ROOT"
+          EVENT_NAME: ${{ github.event_name }}
+          NEUTRALITY_REVEAL: ${{ github.event_name != 'workflow_run' }}
+        run: |
+          root=.
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            # The scan root must be the named commit: scanning the trusted
+            # tree instead would pass whatever the pull request holds.
+            # One test per line: `set -e` ignores a failure left of `&&`.
+            [ -n "$HEAD_SHA" ]
+            [ "$(git -C pr rev-parse HEAD)" = "$HEAD_SHA" ]
+            root='pr'
+          fi
+          node scripts/neutrality-scan.mjs "$root"
+
+      - name: Report the result on the head
+        if: ${{ !cancelled() && github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          state='failure'
+          if [ "$OUTCOME" = success ]; then state='success'; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state="$state" -f context=neutrality -f target_url="$RUN_URL" >/dev/null
