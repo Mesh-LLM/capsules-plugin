@@ -27,7 +27,7 @@ The record's members, beside the ones every exchange record has:
 | `effect.status` | `failed` |
 | `x-mesh-poc-v1.role` | As for any exchange: `requested` on the requester's node, `served` on the provider's. |
 | `x-mesh-poc-v1.quoted` | The accepted rates, `input_msat_per_million` and `output_msat_per_million` (msat per million tokens), with `cache_discount_percent` when there is one. Only the payer's record, from its `terms_accepted` record. |
-| `x-mesh-poc-v1.paid` | `{"amount_msat": n}`, the sum of this exchange's terminal settlements this node holds. Absent when it holds none or they give no one total, so absent means unknown, never zero. |
+| `x-mesh-poc-v1.paid` | `{"amount_msat": n}`, the sum of this exchange's terminal settlements this node holds. Absent when it holds none or they give no one total, so absent means unknown, never zero. On either side's record it is the payer's settled `amount_msat` as this node observed it, not `credited_msat`. |
 
 It carries the model name, the role and the asking peer (`serving_provenance.requesting_party`, on
 the provider's record). It carries no request, response, tool-call, reasoning or response-text digest,
