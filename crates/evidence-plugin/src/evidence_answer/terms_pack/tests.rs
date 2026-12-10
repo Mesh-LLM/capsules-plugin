@@ -19,9 +19,16 @@ fn key() -> SigningKey {
 }
 
 /// The corpus with, near its start, a deal report that never leaves the node
-/// and cites `ex-1` as the served record beside it does.
+/// and cites `ex-1` as the served record beside it does, and after it a deal
+/// step with its own record header. The first record states both members a
+/// capsule's header has.
 fn ledger() -> Vec<Value> {
     let mut ledger = corpus_ledger();
+    let mut first = ledger[0].clone();
+    first.as_object_mut().unwrap().remove("capsule_id");
+    first["timestamp"] = json!("2026-09-24T10:00:00Z");
+    first["model_attestation"]["compute_attestation"]["epistemic_type"] = json!("producer_claim");
+    ledger[0] = sealed(first);
     ledger.insert(
         3,
         sealed(json!({
@@ -29,6 +36,14 @@ fn ledger() -> Vec<Value> {
             "action_type": "fyi",
             "timestamp": "2026-09-25T00:00:00Z",
             "model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {"exchange_id": "ex-1"}}},
+        })),
+    );
+    ledger.insert(
+        4,
+        sealed(json!({
+            "action_type": "fyi",
+            "timestamp": "2026-09-25T00:00:00Z",
+            "evidence_record_header": {"epistemic_type": "observed_event", "seq": 7},
         })),
     );
     ledger
@@ -204,8 +219,30 @@ fn a_granted_requester_is_answered_the_declared_fields_with_proofs() {
     );
     let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "counterparties"));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["digest"], json!(id(&ledger, 0)));
-    assert_only_declared(&rows);
+    assert_eq!(
+        rows,
+        [json!({
+            "digest": id(&ledger, 0),
+            "leaf_index": 0,
+            "epistemic_type": "producer_claim",
+            "event_time_claim": "2026-09-24T10:00:00Z",
+        })]
+    );
+}
+
+/// A deal step's row comes from its own record header, not from the capsule.
+#[test]
+fn a_deal_step_is_read_by_its_own_record_header() {
+    let (dir, ledger) = node_with_pack();
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 4)}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "peers"));
+    assert_eq!(
+        rows,
+        [json!({"digest": id(&ledger, 4), "leaf_index": 4, "epistemic_type": "observed_event"})]
+    );
 }
 
 #[test]
@@ -222,7 +259,7 @@ fn rows_are_in_ledger_order_each_proven_without_those_that_never_leave() {
         .iter()
         .map(|r| r["leaf_index"].as_u64().unwrap())
         .collect();
-    assert_eq!(leaves, [0, 1, 2, 4, 5, 6, 7, 8]);
+    assert_eq!(leaves, [0, 1, 2, 4, 5, 6, 7, 8]); // leaf 3 never leaves
     assert_only_declared(&rows);
     assert_eq!(
         refused(&ask(dir.path(), &bytes, "counterparties")),
@@ -278,17 +315,48 @@ fn a_record_that_never_leaves_reads_as_one_that_does_not_exist() {
     assert_eq!(rows[0]["leaf_index"], json!(2));
 }
 
+/// An asker no row could go to is refused the same whether or not the record
+/// exists.
+#[test]
+fn an_asker_with_no_records_here_learns_nothing_of_the_log() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(1, json!({"recipients": ["node-z"]})).to_string(),
+    );
+    for (digest, segments) in [
+        (id(&ledger, 0).to_string(), "counterparties"),
+        ("9".repeat(64), "counterparties"),
+        (id(&ledger, 0).to_string(), "off"),
+        ("9".repeat(64), "off"),
+    ] {
+        let bytes = signed(
+            "node-z",
+            &request(&ledger, json!({"record": digest}), 1, &digest_of(1)),
+        );
+        assert_eq!(
+            refused(&ask(dir.path(), &bytes, segments)),
+            Some(Reason::NotAuthorized)
+        );
+    }
+}
+
 #[test]
 fn only_a_signed_request_of_a_granted_node_is_answered() {
     let (dir, ledger) = node_with_pack();
     let request = request(&ledger, json!({"record": id(&ledger, 1)}), 1, &digest_of(1));
+    assert_eq!(
+        refused(&ask(dir.path(), &signed("node-b", &request), "peers")),
+        Some(Reason::NotAuthorized)
+    );
+    // Unsigned, the pack's digest reads like any other: no file is read.
     let unsigned = serde_json::to_vec(&request).unwrap();
-    for bytes in [unsigned, signed("node-b", &request)] {
-        assert_eq!(
-            refused(&ask(dir.path(), &bytes, "peers")),
-            Some(Reason::NotAuthorized)
-        );
-    }
+    assert_eq!(
+        refused(&ask(dir.path(), &unsigned, "peers")),
+        Some(Reason::DerivationUnsupported)
+    );
 }
 
 #[test]
@@ -352,6 +420,23 @@ fn a_pack_file_that_is_not_exact_is_not_served() {
         assert!(registry.get(&digest_of(1)).is_none(), "{text}");
         assert!(registry.get(&digest_of(2)).is_some(), "{text}");
     }
+}
+
+/// A file past the limit could declare a document narrower, so none is served.
+#[test]
+fn more_pack_files_than_the_limit_serve_none() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..MAX_PACK_FILES {
+        write_pack(
+            dir.path(),
+            &format!("{i:03}.json"),
+            &pack_file(1, json!({})).to_string(),
+        );
+    }
+    let packs = dir.path().join(PACK_DIR);
+    assert!(load(&packs).get(&digest_of(1)).is_some());
+    write_pack(dir.path(), "z.json", &pack_file(2, json!({})).to_string());
+    assert!(load(&packs).get(&digest_of(1)).is_none());
 }
 
 #[test]

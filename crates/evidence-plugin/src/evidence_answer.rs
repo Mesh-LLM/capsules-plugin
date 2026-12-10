@@ -370,10 +370,6 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     {
         return refuse(Reason::NotAuthorized, kind);
     }
-    // A Terms Pack the operator opted in is answered to its grant only, so it
-    // needs a requester whatever the sharing switches say.
-    let packs = terms_pack::registry_for(responder.ledger_dir, req.derivation.as_ref());
-    asker.pack = packs.is_some();
     // 5. Who asks: the requester's signature, before anything is looked up.
     let principal = match requester(&map, form, &req, now, responder, asker, v1.get()) {
         Ok(principal) => principal,
@@ -381,6 +377,13 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     };
     let principal_nodes = principal.as_ref().map_or(&[][..], |p| &p.node_ids[..]);
     let principal_key = principal.as_ref().map(|p| p.key_id.as_str());
+    // A Terms Pack is answered to its grant only, so the pack files are read
+    // for a proven requester alone: to anyone else a pack's digest is a
+    // derivation like any other.
+    let packs = principal
+        .as_ref()
+        .and_then(|_| terms_pack::registry_for(responder.ledger_dir, req.derivation.as_ref()));
+    asker.pack = packs.is_some();
 
     let key_id = hex::encode(responder.signing_key.verifying_key().to_bytes());
     let built = evidence_log::with_index(responder.ledger_dir, &key_id, |index| {
@@ -505,9 +508,8 @@ fn requester(
     asker: &mut Asker,
     v1: bool,
 ) -> Result<Option<Principal>, Reason> {
-    // A pack discloses its rows' fields, so it is refused as a record is.
-    let needed = asker.pack || needs_requester(req, responder);
-    let refused = if asker.pack || carries_records(req) {
+    let needed = needs_requester(req, responder);
+    let refused = if carries_records(req) {
         Reason::NotAuthorized
     } else {
         Reason::PolicyDeclined
@@ -1177,7 +1179,7 @@ pub fn answer_log_and_seal(
                     tracing::warn!(%why, "a disclosure record was not sealed; the answer is refused");
                     outcome = refused(Reason::CapacityExceeded, subject_kind);
                 }
-            } else if principal.is_none() && (asker.pack || carries_records(&req)) {
+            } else if principal.is_none() && carries_records(&req) {
                 outcome = refused(Reason::NotAuthorized, subject_kind);
             }
         }

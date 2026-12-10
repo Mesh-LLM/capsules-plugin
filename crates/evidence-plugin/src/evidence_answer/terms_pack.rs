@@ -22,7 +22,8 @@ use evidencebook::request::SubjectKind;
 use serde_json::{json, Map, Value};
 
 use super::{
-    may_serve_all_to, policy_gate_applies, serving_position, Responder, MAX_ANSWER_RECORDS,
+    holds_a_cited_key, is_counterparty, may_serve_all_to, policy_gate_applies, serving_position,
+    Responder, MAX_ANSWER_RECORDS,
 };
 use crate::evidence_artifact::{self, Build, PackAnswer};
 use crate::evidence_log::{LedgerIndex, LogView};
@@ -34,7 +35,7 @@ pub(crate) const PACK_DIR: &str = "terms-packs";
 /// The largest pack file read.
 const MAX_PACK_BYTES: u64 = 64 * 1024;
 
-/// The most pack files read, in file-name order.
+/// The most pack files a node serves.
 const MAX_PACK_FILES: usize = 64;
 
 /// The members a pack file may hold, as `capsulectl` reads it.
@@ -77,12 +78,18 @@ fn load(dir: &Path) -> Derivations {
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     paths.sort();
+    // A file left unread could declare a served document narrower, so past
+    // the limit none is served.
+    if paths.len() > MAX_PACK_FILES {
+        tracing::warn!(dir = %dir.display(), max = MAX_PACK_FILES, "too many terms pack files; none is served");
+        return Derivations::new();
+    }
     // The crate refuses a second, different declaration of a digest and keeps
     // the first, so the digests it refused are left out in a second pass.
     let mut seen = Derivations::new();
     let mut packs = Vec::new();
     let mut conflicting = BTreeSet::new();
-    for path in paths.into_iter().take(MAX_PACK_FILES) {
+    for path in paths {
         let outcome = read(&path).and_then(|definition| match seen.register(definition.clone()) {
             Ok(id) => {
                 packs.push((id, definition));
@@ -225,7 +232,7 @@ pub(super) fn answer(
     view: &LogView<'_>,
 ) -> Result<Value, Reason> {
     let index = view.index;
-    // Step 5 refused an unsigned or unbound request before the ledger was read.
+    // The registry is read only for a proven requester.
     let principal = principal.ok_or(Reason::NotAuthorized)?;
     let Some(Derivation::Digest(id)) = &req.derivation else {
         return Err(Reason::DerivationUnsupported);
@@ -233,6 +240,16 @@ pub(super) fn answer(
     let registered = registry.get(id).ok_or(Reason::DerivationUnsupported)?;
     let requester = granted(registered, principal);
     registry.check(req, Some(requester), false)?;
+    // Before anything is resolved, as for record bodies: an asker no row
+    // could go to learns nothing of what this log holds.
+    if policy_gate_applies()
+        && (responder.history_segments == "off"
+            || (responder.history_segments != "peers"
+                && !is_counterparty(index, &principal.node_ids)
+                && !holds_a_cited_key(index, Some(&principal.key_id))))
+    {
+        return Err(Reason::NotAuthorized);
+    }
     let anchor = match resolve::resolve(req, &PackView { view, registry }) {
         Resolution::Artifact(anchor) => anchor,
         Resolution::Refuse(reason) => return Err(reason),
@@ -240,40 +257,42 @@ pub(super) fn answer(
     let at = serving_position(view, &anchor)?;
     let covered =
         leaf_count(index.chain[at].record.mmr_size).map_err(|_| Reason::CoverageUnsatisfiable)?;
-    let selected: Vec<u64> = match &req.subject {
+    let selected: Box<dyn Iterator<Item = u64> + '_> = match &req.subject {
         Subject::Record(digest) => {
             match evidencebook::store::RecordSource::leaf_index_of(view, digest) {
                 Some(i) if i >= covered && leaves(index, i) => {
                     return Err(Reason::CoverageUnsatisfiable)
                 }
-                found => found.into_iter().collect(),
+                found => Box::new(found.into_iter()),
             }
         }
-        Subject::Correlation(id) => index.correlated(id).to_vec(),
-        Subject::Exchange(half) => index.citing(half).to_vec(),
-        Subject::Range(a, b) => (*a..=*b).take_while(|i| *i < covered).collect(),
-        Subject::FullHistory => (0..covered).collect(),
-        Subject::Checkpoints | Subject::CheckpointRange(..) => Vec::new(),
+        Subject::Correlation(id) => Box::new(index.correlated(id).iter().copied()),
+        Subject::Exchange(half) => Box::new(index.citing(half).iter().copied()),
+        Subject::Range(a, b) => Box::new((*a..=*b).take_while(move |i| *i < covered)),
+        Subject::FullHistory => Box::new(0..covered),
+        Subject::Checkpoints | Subject::CheckpointRange(..) => Box::new(std::iter::empty()),
     };
-    let records: Vec<u64> = selected
-        .into_iter()
-        .filter(|&i| i < covered && leaves(index, i))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    // Every row is gated, and no more than one past the limit is held. The
+    // candidates ascend, so a row listed twice is listed twice in a row.
+    let mut records: Vec<u64> = Vec::new();
+    for i in selected.filter(|&i| i < covered && leaves(index, i)) {
+        if policy_gate_applies()
+            && !may_serve_all_to(
+                index,
+                &[i],
+                &principal.node_ids,
+                Some(&principal.key_id),
+                responder.history_segments,
+            )
+        {
+            return Err(Reason::NotAuthorized);
+        }
+        if records.len() as u64 <= MAX_ANSWER_RECORDS && records.last() != Some(&i) {
+            records.push(i);
+        }
+    }
     if records.is_empty() {
         return Err(Reason::NoSuchSubject);
-    }
-    if policy_gate_applies()
-        && !may_serve_all_to(
-            index,
-            &records,
-            &principal.node_ids,
-            Some(&principal.key_id),
-            responder.history_segments,
-        )
-    {
-        return Err(Reason::NotAuthorized);
     }
     if records.len() as u64 > MAX_ANSWER_RECORDS {
         return Err(Reason::CapacityExceeded);

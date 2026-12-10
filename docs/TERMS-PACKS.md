@@ -9,8 +9,9 @@ node signs no verdict. This is the same request and answer as
 
 ## Opting a pack in
 
-A node serves no pack until you add one. Put one file per pack in
-`terms-packs/` beside the node's `capsules.jsonl`:
+A node serves no pack until you add one. Put one file per pack, at most 64, in
+`<data dir>/ledger/terms-packs/`. Starting a new history moves `ledger/` aside,
+packs included, so add them again after one.
 
 ```json
 {
@@ -30,7 +31,8 @@ header members or dotted paths into one.
 This node is stricter than the format allows in two ways: `recipients` must
 name at least one node, and `proofs` may not be `false`. A file that does not
 read exactly, or two files that declare one `document` differently, leave that
-digest unserved and are logged when a request reads them.
+digest unserved, and more than 64 files leave every digest unserved. Both are
+logged when a request reads them.
 
 ## What an answer holds
 
@@ -54,7 +56,10 @@ record, `epistemic_type` and `event_time_claim`.
 - Records that never leave the node are not selected.
 - Each answer is sealed as a disclosure before it is sent.
 
-A digest no file opts in is refused `derivation_unsupported`, as before. A
-signed request from a node the pack does not name is refused `not_authorized`;
+A digest no file opts in is refused `derivation_unsupported`, as before, and so
+is any pack's digest in an unsigned request on a node that shares Standard
+History. A signed request from a node the pack does not name is refused
+`not_authorized`, as is one from a node none of whose records it could be
+given;
 a subject form the pack does not declare is `no_such_subject`; more than 256
 rows is `capacity_exceeded`.
