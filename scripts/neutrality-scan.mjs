@@ -229,7 +229,7 @@ export function report(offenders, reveal) {
   if (!reveal) {
     return [
       'neutrality: content check failed. Details are withheld on untrusted runs; ' +
-        'a maintainer can re-run this check on a trusted event (a push to main or a manual run) to see them.',
+        'CONTRIBUTING.md says how a maintainer sees them.',
     ]
   }
   return [
