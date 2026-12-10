@@ -219,8 +219,20 @@ struct Audit {
     verdict: Option<Verdict>,
     /// When the wait for the verdict ends, set at the seal.
     deadline: Option<Instant>,
-    /// The record that said `unverified` because the bound expired.
-    timed_out: Option<String>,
+    /// The verdict came after the bound, so it follows the `unverified` record.
+    late: bool,
+    expiry: Expiry,
+}
+
+/// The `unverified` record the bound's end owes.
+#[derive(Debug, Default, PartialEq)]
+enum Expiry {
+    #[default]
+    NotDue,
+    /// Being appended, outside the lock.
+    Writing,
+    /// Appended, with this capsule id.
+    Written(String),
 }
 
 impl Audit {
@@ -232,7 +244,8 @@ impl Audit {
             record: None,
             verdict: None,
             deadline: None,
-            timed_out: None,
+            late: false,
+            expiry: Expiry::NotDue,
         }
     }
 
@@ -266,13 +279,23 @@ pub struct VerdictRecord<'a> {
     pub prior_capsule_id: Option<&'a str>,
 }
 
+/// A record the trail decided on under its lock, appended outside it, so a
+/// slow ledger never holds up an admission decision.
+struct Job {
+    member: Value,
+    exchange_capsule_id: String,
+    prior_capsule_id: Option<String>,
+    /// The attempt to write the capsule id back to, for a timeout.
+    times_out: Option<String>,
+}
+
 /// Seals a verdict record and returns its capsule id; it logs its own failure.
 pub type SealVerdict<'a> = dyn Fn(VerdictRecord<'_>) -> Option<String> + 'a;
 
 /// The pending receipt audits (capsules-plugin#455): what pairs the host's
 /// verdict with the exchange record this node sealed, in whichever order the
-/// two arrive. Every decision and its seal happen under one lock, so a verdict
-/// and a timeout never both write. Held in memory: a restart loses what is
+/// two arrive. Every decision is taken under one lock, and an attempt's
+/// timeout record is appended before a verdict that follows it. Held in memory: a restart loses what is
 /// pending, and each loss that can be seen is logged.
 pub struct AuditTrail {
     held: Mutex<Held>,
@@ -315,7 +338,10 @@ impl AuditTrail {
     pub fn on_event(&self, event: &Value, seal: &SealVerdict<'_>) {
         match text(event, "phase") {
             Some("backend_selected") => self.selected(event),
-            Some("exchange_finished") => self.finished(event, seal),
+            Some("exchange_finished") => {
+                let jobs = self.finished(event);
+                self.run(jobs, seal);
+            }
             _ => {}
         }
     }
@@ -340,7 +366,7 @@ impl AuditTrail {
         push(&mut held.audits, Audit::new(exchange_id, attempt_id, peer));
     }
 
-    fn finished(&self, event: &Value, seal: &SealVerdict<'_>) {
+    fn finished(&self, event: &Value) -> Vec<Job> {
         let attempt = text(event, "receipt_audit_attempt_id");
         let audited = attempt.is_some() || event.get("receipt_audit").is_some();
         let served = text(event, "served_exchange_id");
@@ -348,119 +374,171 @@ impl AuditTrail {
         let peer = text(event, "target_peer_id");
         let mut held = self.lock();
         let Held { audits, sealed } = &mut *held;
-        // By attempt first: a failed exchange may name no served dispatch.
-        let by_attempt = attempt.and_then(|id| audits.iter().position(|a| a.attempt_id == id));
-        let by_exchange =
+        let of_attempt = || attempt.and_then(|id| audits.iter().position(|a| a.attempt_id == id));
+        let of_exchange =
             || dispatch.and_then(|id| audits.iter().position(|a| a.exchange_id == id));
-        let (index, matched) = match by_attempt {
+        // The served dispatch names the exchange; a failed one names none, and
+        // then only the attempt does.
+        let found = match served {
+            Some(_) => of_exchange().or_else(of_attempt),
+            None => of_attempt().or_else(of_exchange),
+        };
+        let (index, matched) = match found {
             Some(i) => (
                 i,
-                peer == Some(audits[i].peer.as_str())
+                attempt == Some(audits[i].attempt_id.as_str())
+                    && peer == Some(audits[i].peer.as_str())
                     && served.is_none_or(|id| id == audits[i].exchange_id),
             ),
-            None => match by_exchange() {
-                // Another attempt's verdict, or none where one was pending.
-                Some(i) => (i, false),
-                None => {
-                    let (true, Some(dispatch), Some(attempt), Some(peer)) =
-                        (audited, dispatch, attempt, peer)
-                    else {
-                        return;
-                    };
-                    tracing::warn!(
-                        exchange_id = %dispatch,
-                        "a receipt audit verdict for an attempt never seen pending; unverified"
-                    );
-                    let mut audit = Audit::new(dispatch, attempt, peer);
-                    audit.record = sealed
-                        .iter()
-                        .find(|(id, _)| id == dispatch)
-                        .map(|(_, record)| record.clone());
-                    push(audits, audit);
-                    (audits.len() - 1, false)
-                }
-            },
+            None => {
+                let (true, Some(dispatch), Some(attempt), Some(peer)) =
+                    (audited, dispatch, attempt, peer)
+                else {
+                    return Vec::new();
+                };
+                tracing::warn!(
+                    exchange_id = %dispatch,
+                    "a receipt audit verdict for an attempt never seen pending; unverified"
+                );
+                let mut audit = Audit::new(dispatch, attempt, peer);
+                // Used once: a redelivered event finds nothing to cite.
+                audit.record = sealed
+                    .iter()
+                    .position(|(id, _)| id == dispatch)
+                    .and_then(|at| sealed.remove(at))
+                    .map(|(_, record)| record);
+                push(audits, audit);
+                (audits.len() - 1, false)
+            }
         };
-        if audits[index].verdict.is_some() {
-            return;
+        let audit = &mut audits[index];
+        if audit.verdict.is_some() {
+            return Vec::new();
         }
-        // The bound ends before a verdict that comes after it.
-        time_out(&mut audits[index], seal);
-        audits[index].verdict = Some(if matched {
+        audit.late = audit.deadline.is_some_and(|d| Instant::now() >= d);
+        audit.verdict = Some(if matched {
             Verdict::of(event)
         } else {
             Verdict::unverified()
         });
-        seal_if_paired(audits, index, seal);
+        next_job(audits, index).into_iter().collect()
     }
 
     /// The exchange record of `exchange_id` is sealed.
     pub fn on_sealed(&self, exchange_id: &str, capsule_id: &str, seal: &SealVerdict<'_>) {
-        let mut held = self.lock();
-        let Held { audits, sealed } = &mut *held;
-        let Some(index) = audits
-            .iter()
-            .position(|a| a.exchange_id == exchange_id && a.record.is_none())
-        else {
-            sealed.push_back((exchange_id.to_string(), capsule_id.to_string()));
-            while sealed.len() > MAX_HELD {
-                sealed.pop_front();
+        let job = {
+            let mut held = self.lock();
+            let Held { audits, sealed } = &mut *held;
+            match audits
+                .iter()
+                .position(|a| a.exchange_id == exchange_id && a.record.is_none())
+            {
+                Some(index) => {
+                    audits[index].record = Some(capsule_id.to_string());
+                    audits[index].deadline = Some(Instant::now() + self.bound);
+                    next_job(audits, index)
+                }
+                None => {
+                    sealed.push_back((exchange_id.to_string(), capsule_id.to_string()));
+                    while sealed.len() > MAX_HELD {
+                        sealed.pop_front();
+                    }
+                    None
+                }
             }
-            return;
         };
-        audits[index].record = Some(capsule_id.to_string());
-        audits[index].deadline = Some(Instant::now() + self.bound);
-        seal_if_paired(audits, index, seal);
+        self.run(job.into_iter().collect(), seal);
     }
 
     /// Record `unverified` for every attempt whose bound has passed, and keep
     /// it so that a later verdict is recorded after it.
     pub fn sweep(&self, seal: &SealVerdict<'_>) {
-        for audit in &mut self.lock().audits {
-            time_out(audit, seal);
+        let now = Instant::now();
+        let jobs: Vec<Job> = {
+            let mut held = self.lock();
+            let audits = &mut held.audits;
+            let due: Vec<String> = audits
+                .iter()
+                .filter(|a| a.deadline.is_some_and(|d| now >= d))
+                .map(|a| a.attempt_id.clone())
+                .collect();
+            due.iter()
+                .filter_map(|id| {
+                    let index = audits.iter().position(|a| &a.attempt_id == id)?;
+                    next_job(audits, index)
+                })
+                .collect()
+        };
+        self.run(jobs, seal);
+    }
+
+    fn run(&self, jobs: Vec<Job>, seal: &SealVerdict<'_>) {
+        let mut jobs = VecDeque::from(jobs);
+        while let Some(job) = jobs.pop_front() {
+            let written = seal(VerdictRecord {
+                member: job.member,
+                exchange_capsule_id: &job.exchange_capsule_id,
+                prior_capsule_id: job.prior_capsule_id.as_deref(),
+            });
+            let Some(attempt) = job.times_out else {
+                continue;
+            };
+            let mut held = self.lock();
+            let audits = &mut held.audits;
+            let Some(index) = audits.iter().position(|a| a.attempt_id == attempt) else {
+                continue;
+            };
+            match written {
+                Some(id) => {
+                    audits[index].expiry = Expiry::Written(id);
+                    jobs.extend(next_job(audits, index));
+                }
+                // The next sweep tries again; a late verdict waits for it.
+                None => audits[index].expiry = Expiry::NotDue,
+            }
         }
     }
 }
 
-fn time_out(audit: &mut Audit, seal: &SealVerdict<'_>) {
-    let (Some(record), None, None, Some(deadline)) = (
-        &audit.record,
-        &audit.verdict,
-        &audit.timed_out,
-        audit.deadline,
-    ) else {
-        return;
-    };
-    if Instant::now() < deadline {
-        return;
+/// What the attempt at `index` owes the ledger now: the `unverified` record of
+/// a passed bound first, then its verdict, after which it is forgotten.
+fn next_job(audits: &mut VecDeque<Audit>, index: usize) -> Option<Job> {
+    let audit = &mut audits[index];
+    let record = audit.record.clone()?;
+    let owes_timeout = audit.expiry == Expiry::NotDue
+        && (audit.late
+            || (audit.verdict.is_none() && audit.deadline.is_some_and(|d| Instant::now() >= d)));
+    if owes_timeout {
+        audit.expiry = Expiry::Writing;
+        return Some(Job {
+            member: audit.member(&Verdict::unverified()),
+            exchange_capsule_id: record,
+            prior_capsule_id: None,
+            times_out: Some(audit.attempt_id.clone()),
+        });
     }
-    audit.timed_out = seal(VerdictRecord {
-        member: audit.member(&Verdict::unverified()),
-        exchange_capsule_id: record,
-        prior_capsule_id: None,
-    });
-}
-
-/// Seal and forget the attempt at `index` once it has both its exchange record
-/// and its verdict.
-fn seal_if_paired(held: &mut VecDeque<Audit>, index: usize, seal: &SealVerdict<'_>) {
-    let audit = &held[index];
-    let (Some(record), Some(verdict)) = (&audit.record, &audit.verdict) else {
-        return;
+    if audit.expiry == Expiry::Writing {
+        return None;
+    }
+    let member = audit.member(audit.verdict.as_ref()?);
+    let prior = match &audit.expiry {
+        Expiry::Written(id) => Some(id.clone()),
+        _ => None,
     };
-    seal(VerdictRecord {
-        member: audit.member(verdict),
+    audits.remove(index);
+    Some(Job {
+        member,
         exchange_capsule_id: record,
-        prior_capsule_id: audit.timed_out.as_deref(),
-    });
-    held.remove(index);
+        prior_capsule_id: prior,
+        times_out: None,
+    })
 }
 
 fn push(held: &mut VecDeque<Audit>, audit: Audit) {
     held.push_back(audit);
     while held.len() > MAX_HELD {
         if let Some(lost) = held.pop_front() {
-            if lost.timed_out.is_none() {
+            if !matches!(lost.expiry, Expiry::Written(_)) {
                 tracing::warn!(
                     exchange_id = %lost.exchange_id,
                     "too many pending receipt audits; this one's verdict will not be recorded"
@@ -1072,6 +1150,54 @@ mod tests {
                 ("capsule", Some("v-1"))
             );
         }
+    }
+
+    #[test]
+    fn a_failed_timeout_write_is_retried_before_the_late_verdict() {
+        let (trail, sealed) = (
+            AuditTrail::with_bound(Duration::from_millis(50)),
+            Sealed::default(),
+        );
+        trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        std::thread::sleep(Duration::from_millis(60));
+        trail.on_event(&verdict("ex", "at", "passed"), &|_| None);
+        assert!(sealed.borrow().is_empty());
+        trail.sweep(&keeping(&sealed));
+        assert_eq!(statuses(&sealed), ["unverified", "passed"]);
+        assert_eq!(sealed.borrow()[1].2.as_deref(), Some("v-1"));
+    }
+
+    #[test]
+    fn a_crossed_attempt_does_not_consume_the_other_exchange() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        for (ex, at) in [("a", "at-a"), ("b", "at-b")] {
+            trail.on_event(&pending(ex, at), &keeping(&sealed));
+            trail.on_sealed(ex, &format!("capsule-{ex}"), &keeping(&sealed));
+        }
+        trail.on_event(&verdict("b", "at-a", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("a", "at-a", "passed"), &keeping(&sealed));
+        let got: Vec<(String, String)> = sealed
+            .borrow()
+            .iter()
+            .map(|(m, c, _)| (c.clone(), m["status"].as_str().unwrap().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("capsule-b".into(), "unverified".into()),
+                ("capsule-a".into(), "passed".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_redelivered_unmatched_verdict_is_recorded_once() {
+        let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+        trail.on_sealed("ex", "capsule", &keeping(&sealed));
+        trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+        trail.on_event(&verdict("ex", "at", "passed"), &keeping(&sealed));
+        assert_eq!(statuses(&sealed), ["unverified"]);
     }
 
     #[test]
