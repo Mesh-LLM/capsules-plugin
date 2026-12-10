@@ -74,6 +74,11 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   const withCounterparty = states.filter((kind) => kind !== 'open_not_asked').length
   const closed = states.filter((kind) => kind === 'closed').length
   const differ = states.filter((kind) => kind === 'contradicted').length
+  // Confirmed rows whose weights were compared, not only the request and answer.
+  const weightsMatched = rows.filter((row) => {
+    const state = deriveRightCellState(row)
+    return state.kind === 'closed' && state.weights === 'matched'
+  }).length
   const received = states.filter((kind) => kind === 'closed' || kind === 'contradicted').length
 
   const pairs = askedVerdicts(rows)
@@ -121,9 +126,14 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         tone: received === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
       },
       {
-        label: 'Same request, answer, model',
+        label: 'Same request and answer',
         value: `${closed}/${withCounterparty}`,
         tone: closed === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
+      },
+      {
+        label: 'Model weights compared and same',
+        value: `${weightsMatched}/${closed}`,
+        tone: weightsMatched === closed && closed > 0 ? 'good' : 'muted'
       },
       { label: 'Their full history compared', value: 'not checked', tone: 'muted' }
     ],

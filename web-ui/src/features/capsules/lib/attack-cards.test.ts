@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { buildAttackCards } from '@/features/capsules/lib/attack-cards'
+import { fixtureHalfBody, fixtureMineCell, fixtureTheirsCell } from '@/features/capsules/lib/pushed-half-fixtures'
 import { HERO_BY_ROLE, HERO_DESCRIPTION, pageRole } from '@/features/capsules/lib/tooltip-copy'
 
 function row(overrides: Record<string, unknown> = {}): PaneCRow {
@@ -94,7 +95,33 @@ describe('buildAttackCards', () => {
     })
     const [, leftOut] = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [refused] })
     expect(leftOut).toMatchObject({ badge: '1 of 1 differ', tone: 'bad' })
-    expect(leftOut.rows.map((r) => r.value)).toEqual(['1/1', '0/1', 'not checked'])
+    expect(leftOut.rows.map((r) => r.value)).toEqual(['1/1', '0/1', '0/0', 'not checked'])
+  })
+
+  it('counts a confirmed row’s weights only when both records name them (#513)', () => {
+    const withWeights = (body: Record<string, unknown>) => ({
+      ...body,
+      model_attestation: {
+        compute_attestation: {
+          ...(body.model_attestation as { compute_attestation: Record<string, unknown> }).compute_attestation,
+          weights_digest: { digest: 'd'.repeat(64) }
+        }
+      }
+    })
+    const confirmed = (weighed: boolean) => {
+      const mine = fixtureMineCell()
+      const theirs = fixtureTheirsCell('agrees')
+      return row({
+        role_tag: 'ASKED',
+        mine: weighed ? { ...mine, record: withWeights(fixtureHalfBody({ capsuleId: 'mine-1' })) } : mine,
+        theirs: weighed ? { ...theirs, record: withWeights(theirs.record as Record<string, unknown>) } : theirs
+      })
+    }
+    const [, leftOut] = buildAttackCards({ records: 2, covered: 2, witness: 'off', rows: [confirmed(true), confirmed(false)] })
+    expect(leftOut.rows.slice(1, 3).map((r) => [r.label, r.value])).toEqual([
+      ['Same request and answer', '2/2'],
+      ['Model weights compared and same', '1/2']
+    ])
   })
 
   it('offers "Turn on a witness" only when the witness is off or unknown', () => {

@@ -165,3 +165,16 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     expect(text([null, 'peer-9'], [null, 'peer-2'])).toBe('wrong answer')
   })
 })
+
+describe('buildCheckGroups — the weights line on a confirmed row (#513)', () => {
+  const advertised = (weights?: Parameters<typeof buildCheckGroups>[0]['weights']) =>
+    buildCheckGroups({ row: { twin: null, properties: {} } as never, checks: [], commits: [], weights })
+      .find((group) => group.key === 'advertised_model')!
+      .lines.find((line) => line.id === 'model_weights')
+
+  it('says same only for compared weights, why not otherwise, and nothing on an unconfirmed row', () => {
+    expect(advertised('matched')).toMatchObject({ mark: 'here', yours: { text: 'same' } })
+    expect(advertised('neither')).toMatchObject({ mark: 'none', yours: { text: 'not compared: neither record names them' } })
+    expect(advertised(undefined)).toBeUndefined()
+  })
+})

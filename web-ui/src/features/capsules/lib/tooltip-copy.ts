@@ -138,7 +138,7 @@ export const PEER_ATTENTION = {
  *  (Sherlock2's wording on #511). */
 export type WeightsStanding = 'matched' | 'their_record' | 'your_record' | 'neither' | 'yours_differ'
 
-const WEIGHTS_NOT_COMPARED: Record<Exclude<WeightsStanding, 'matched'>, string> = {
+export const WEIGHTS_NOT_COMPARED: Record<Exclude<WeightsStanding, 'matched'>, string> = {
   their_record: 'their record doesn’t name them',
   your_record: 'your record doesn’t name them',
   neither: 'neither record names them',
@@ -171,11 +171,11 @@ export const ROW_STATE_TOOLTIPS = {
     'They say they have no record of this exchange. That is their statement; there is nothing of theirs to check.',
   open_asked: 'You asked for their record and no verified reply has arrived yet.',
   open_not_held:
-    'Their record hasn’t arrived, or what arrived couldn’t be confirmed as theirs from the node that served you. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
+    'Their record hasn’t arrived, or what arrived couldn’t be confirmed as theirs from the node that served you. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; a reply can be checked only if this node has their key.',
   open_not_given:
-    'Their record hasn’t arrived, and nothing they sent names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
+    'Their record hasn’t arrived, and nothing they sent names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; a reply can be checked only if this node has their key.',
   open_not_asked:
-    'Their record hasn’t arrived. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
+    'Their record hasn’t arrived. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; a reply can be checked only if this node has their key.'
 } as const
 
 /** On a SERVED row (this node served them) the two states that name the
@@ -191,9 +191,9 @@ export const ROW_STATE_TOOLTIPS_SERVED = {
         `The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names ${same} as yours.`
     ),
   open_not_given:
-    'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.',
+    'Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; a reply can be checked only if this node has their key.',
   open_not_held:
-    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row.'
+    'Their record hasn’t arrived, or what arrived doesn’t name you as the node that served it, or isn’t signed with a key the node you served announced. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row; a reply can be checked only if this node has their key.'
 } as const
 
 /** The per-property cells a CLOSED row shows, each with its own (i). */

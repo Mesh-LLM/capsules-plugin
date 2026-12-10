@@ -10,6 +10,7 @@
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { ChecksRow, ChecksSideCell, CommitsToRow } from '@/features/capsules/lib/security-checks-view'
 import { TEE_COPY } from '@/features/capsules/lib/security-checks-view'
+import { WEIGHTS_NOT_COMPARED, type WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
 import { askedVerdict, pairRulingMarks, rowNodeIds } from '@/features/capsules/lib/twin-bracket'
 
 /** Where a result came from: redone in this browser, taken from the node,
@@ -103,6 +104,14 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
   return { propertyKey: null, id, name, mark: theirs ? sideMark(theirs) : 'none', yours, theirs }
 }
 
+function weightsLine(weights: WeightsStanding): CheckLine {
+  const yours: LineSide =
+    weights === 'matched'
+      ? { kind: 'text', text: 'same', mark: 'here' }
+      : { kind: 'text', text: `not compared: ${WEIGHTS_NOT_COMPARED[weights]}`, mark: 'none' }
+  return { propertyKey: null, id: 'model_weights', name: 'Same model weights', mark: sideMark(yours), yours, theirs: null }
+}
+
 function teeSide(text: string | undefined): LineSide | null {
   if (text === undefined || text === '—') return null
   if (text === TEE_COPY.bound) return { kind: 'text', text: 'quote bound to this exchange', mark: 'node' }
@@ -177,8 +186,10 @@ export function buildCheckGroups(input: {
   otherCounterparty?: string | null
   checks: readonly ChecksRow[]
   commits: readonly CommitsToRow[]
+  /** A confirmed row's weights standing; absent on any other row. */
+  weights?: WeightsStanding
 }): CheckGroup[] {
-  const { row, otherRow, counterparty, otherCounterparty, checks, commits } = input
+  const { row, otherRow, counterparty, otherCounterparty, checks, commits, weights } = input
   const present = (lines: (CheckLine | null)[]): CheckLine[] => lines.filter((l): l is CheckLine => l !== null)
 
   const coverage = checks.find((r) => r.key === 'capture_coverage')
@@ -258,6 +269,7 @@ export function buildCheckGroups(input: {
       question: 'Was it the model they advertised?',
       lines: [
         comparedLine(commits, 'model identity', 'model_identity', 'Same model identity'),
+        ...(weights ? [weightsLine(weights)] : []),
         servedLine,
         refereeLine(row, otherRow, [counterparty], [otherCounterparty]),
         teeLine

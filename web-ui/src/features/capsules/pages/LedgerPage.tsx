@@ -1075,7 +1075,7 @@ function ExchangesSection({
                     <Fragment key={row.exchangeKey}>
                       {dayTally ? (
                         <div
-                          className="sticky top-8 z-[5] border-b border-border-soft bg-panel px-3 py-1 type-caption font-mono text-fg-dim"
+                          className="sticky top-0 z-[5] border-b border-border-soft bg-panel px-3 py-1 type-caption font-mono text-fg-dim"
                           data-day-header={dayKeyForRow(row)}
                         >
                           {dayTallyLine(dayTally)}
