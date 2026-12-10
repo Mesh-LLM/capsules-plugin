@@ -305,6 +305,37 @@ fn a_line_that_no_longer_hashes_to_its_id_is_not_projected() {
     );
 }
 
+/// The producer's envelope is outside the id a row's proof is for, so a pack
+/// is never shown it.
+#[test]
+fn the_producer_envelope_is_never_part_of_a_row() {
+    let mut ledger = ledger();
+    ledger[2]["signature"] = json!("rewritten");
+    ledger[2]["key_id"] = json!("rewritten");
+    let dir = node(&ledger);
+    write_pack(
+        dir.path(),
+        "terms.json",
+        &pack_file(
+            1,
+            json!({"fields": ["statement.signature", "statement.key_id", "statement.action_type"]}),
+        )
+        .to_string(),
+    );
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"record": id(&ledger, 2)}), 1, &digest_of(1)),
+    );
+    assert_eq!(
+        proven_rows(&bytes, &ask(dir.path(), &bytes, "peers")),
+        [json!({
+            "digest": id(&ledger, 2),
+            "leaf_index": 2,
+            "statement": {"action_type": ledger[2]["action_type"]},
+        })]
+    );
+}
+
 /// A value is shown as it was sealed, also one a plain JSON decoder would read
 /// as a number.
 #[test]
@@ -349,11 +380,11 @@ fn an_answer_nested_past_what_a_requester_reads_is_refused() {
             "node-a",
             &request(&ledger, json!({"record": id(&ledger, 4)}), 1, &digest_of(1)),
         );
-        assert_eq!(
-            refused(&ask(dir.path(), &bytes, "peers")),
-            refusal,
-            "{levels}"
-        );
+        let outcome = ask(dir.path(), &bytes, "peers");
+        match refusal {
+            None => assert_eq!(proven_rows(&bytes, &outcome).len(), 1, "{levels}"),
+            Some(_) => assert_eq!(refused(&outcome), refusal, "{levels}"),
+        }
     }
 }
 

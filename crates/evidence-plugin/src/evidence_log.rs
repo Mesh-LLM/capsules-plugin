@@ -954,7 +954,11 @@ impl evidencebook::store::RecordSource for LogView<'_> {
         if record_digest(&record.body)? != record.digest {
             return None;
         }
-        let capsule = crate::producer::jcs::decode_record(&record.body).ok()?;
+        let mut capsule = crate::producer::jcs::decode_record(&record.body).ok()?;
+        // The producer's envelope is no part of the id, so no proof covers it.
+        let signed = capsule.as_object_mut()?;
+        signed.remove("signature");
+        signed.remove("key_id");
         let mut header = match capsule.get("evidence_record_header") {
             Some(Value::Object(header)) => header.clone(),
             _ => {

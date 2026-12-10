@@ -30,7 +30,8 @@ the subjects the pack is served over (`record`, `exchange`, `correlation`,
 header members or dotted paths into one.
 
 Read `fields` before you add the file: it is everything a requester the pack
-names is shown of each record. `statement` is your node's signed record, so
+names is shown of each record. `statement` is your node's signed record
+(without its `signature` and `key_id`, which no proof covers), so
 `statement.timestamp` shows that one member of it and `statement` alone shows
 the whole record. A path name is letters, digits and `_`, so a member with a
 hyphen, such as `x-mesh-poc-v1`, cannot be named: a pack reads it only by
