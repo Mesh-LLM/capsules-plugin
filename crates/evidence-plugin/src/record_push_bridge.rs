@@ -1075,20 +1075,34 @@ async fn push_bundle(
 
 type QueuedPush = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
+/// The pushes waiting per peer, behind the one its worker is on.
+static QUEUES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<QueuedPush>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn queues() -> std::sync::MutexGuard<
+    'static,
+    std::collections::HashMap<String, std::collections::VecDeque<QueuedPush>>,
+> {
+    QUEUES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// How many pushes wait behind the one `peer_id`'s worker is on.
+#[cfg(test)]
+pub(crate) fn queued_behind(peer_id: &str) -> usize {
+    queues()
+        .get(peer_id)
+        .map_or(0, std::collections::VecDeque::len)
+}
+
 /// Run `push` off the caller, after every push queued for `peer_id` before it.
 /// A push waits on its peer, and the caller is the host's one ordered channel
 /// handler. One peer's pushes stay in order, because a receiver refuses a
 /// bundle under a checkpoint older than one it holds; a slow peer delays only
 /// its own. A peer has a worker only while it has a push waiting.
 pub fn queue_push(peer_id: &str, push: impl std::future::Future<Output = ()> + Send + 'static) {
-    static QUEUES: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<QueuedPush>>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let queues = || {
-        QUEUES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
     let push: QueuedPush = Box::pin(push);
     let mut waiting = queues();
     if let Some(queue) = waiting.get_mut(peer_id) {

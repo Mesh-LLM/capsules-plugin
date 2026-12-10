@@ -32,14 +32,17 @@
 //! next run tries it again.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::future::Future;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
+use tokio::sync::oneshot;
 
 use crate::producer::capsule::SETTLEMENT_BLOCK_POINTER;
+use crate::record_push_bridge::queue_push;
 
 /// One line per own terms leg whose push ended: `{capsule_id, outcome, peer,
 /// at}`, `outcome` an [`Outcome`]'s wire value.
@@ -207,6 +210,58 @@ impl Run {
     }
 }
 
+/// How one catch-up push ended, as its job reports it to [`drive`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// No checkpoint covers the leg: nothing was sent.
+    Uncovered,
+    /// The sharing policy withheld it.
+    Withheld,
+    /// It did not arrive, or the receiver refused it.
+    Failed,
+    Ended(Outcome),
+}
+
+/// Push `run`'s legs one at a time, each as a job in its peer's push order
+/// ([`queue_push`]). `push` runs inside that job, so the checkpoint it takes
+/// is not overtaken by a newer one from a live push to the same peer, which
+/// the receiver would refuse as `checkpoint_stale`. `record` keeps a push
+/// that ended, off the queue, so no later push waits on the disk, and before
+/// the next leg. Returns how many legs were sent and how many of those were
+/// covered.
+pub async fn drive<F, Fut, R, Recorded>(mut run: Run, push: F, record: R) -> (usize, usize)
+where
+    F: Fn(Due) -> Fut,
+    Fut: Future<Output = Sent> + Send + 'static,
+    R: Fn(Due, Outcome) -> Recorded,
+    Recorded: Future<Output = ()>,
+{
+    let (mut attempted, mut covered) = (0, 0);
+    while let Some(leg) = run.next() {
+        let peer = leg.peer.clone();
+        let job = push(leg.clone());
+        let (done, ended) = oneshot::channel();
+        queue_push(&peer, async move {
+            let _ = done.send(job.await);
+        });
+        // No answer means the job panicked.
+        match ended.await.unwrap_or(Sent::Failed) {
+            Sent::Uncovered => {}
+            Sent::Withheld => run.unreached(&peer),
+            Sent::Failed => {
+                attempted += 1;
+                run.unreached(&peer);
+            }
+            Sent::Ended(outcome) => {
+                attempted += 1;
+                covered += usize::from(outcome == Outcome::Covered);
+                record(leg, outcome).await;
+            }
+        }
+    }
+    (attempted, covered)
+}
+
 /// How a push of `capsule` ended; `None` when it did not end for good: the
 /// push did not arrive, or the receiver refused it. A refusal is retried at
 /// the next start like a push that did not arrive, since most clear on the
@@ -296,9 +351,12 @@ mod tests {
     use super::*;
     use crate::capsule_emit::{CapsuleState, HostProvenance, ObservedHostExchange};
     use crate::lifecycle_channel::DispatchPath;
+    use crate::record_push_bridge::queued_behind;
     use crate::settlement_channel::Phase;
     use crate::settlement_legs::tests::{event, PROVIDER_PEER};
     use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::{mpsc, Semaphore};
 
     const HASH: &str = "8437d5a5e0c5aa3304c0e0d17288cd504593ca7e560e3691a30739f1725ee7c5";
 
@@ -308,12 +366,18 @@ mod tests {
     /// serving peer.
     fn payer(dir: &Path, exchange_id: &str, served_by: Option<&str>) -> CapsuleState {
         let payer = CapsuleState::open(dir, "payer-node").unwrap();
+        pay(&payer, exchange_id, HASH, served_by);
+        payer
+    }
+
+    /// One paid exchange sealed on `payer`'s chain, as [`payer`] describes.
+    fn pay(payer: &CapsuleState, exchange_id: &str, hash: &str, served_by: Option<&str>) {
         let invoice = event(
             "payer",
             exchange_id,
             Phase::InputInvoiceIssued,
             0,
-            HASH,
+            hash,
             1000,
             &[],
         );
@@ -322,7 +386,7 @@ mod tests {
             .unwrap();
         assert!(payer
             .settlement_legs()
-            .on_lifecycle(&payer, &invoice)
+            .on_lifecycle(payer, &invoice)
             .is_empty());
         if let Some(peer) = served_by {
             payer
@@ -348,7 +412,6 @@ mod tests {
                 })
                 .unwrap();
         }
-        payer
     }
 
     fn lines(dir: &Path, name: &str) -> Vec<Value> {
@@ -472,6 +535,191 @@ mod tests {
         let outcomes = lines(&ledger, OUTCOMES_FILE);
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0]["outcome"], "covered");
+    }
+
+    /// A catch-up push whose stream is slow, beside a live push to the same
+    /// provider that cuts two checkpoints and delivers only the second: the
+    /// live push waits its turn, so the provider is never past the catch-up's
+    /// checkpoint when it arrives, and both catch-up legs are covered. Sent
+    /// beside the queue, the first is refused `checkpoint_stale` and the run
+    /// skips the second (capsules-plugin#476).
+    #[tokio::test]
+    async fn a_slow_catch_up_push_is_not_overtaken_by_a_live_push() {
+        const PROVIDER: &str = "provider-peer-catch-up-slow";
+        let order = Order::new(PROVIDER, "payer-peer-catch-up-slow");
+        let (catch_up, mut taken, release) = order.catch_up();
+        taken.recv().await.unwrap();
+        let live = order.live(Arc::new(Semaphore::new(1)));
+        assert_eq!(queued_behind(PROVIDER), 1, "the live push did not wait");
+        release.add_permits(2);
+        let (counts, replies) = catch_up.await.unwrap();
+        assert_eq!(counts, (2, 2), "{replies:?}");
+        assert_eq!(live.await.unwrap()["status"], "received");
+    }
+
+    /// A catch-up push queued behind a live push takes no checkpoint until
+    /// its turn, so the one it sends covers what the live push delivered.
+    #[tokio::test]
+    async fn a_queued_catch_up_push_takes_its_checkpoint_in_its_turn() {
+        const PROVIDER: &str = "provider-peer-catch-up-turn";
+        let order = Order::new(PROVIDER, "payer-peer-catch-up-turn");
+        let go = Arc::new(Semaphore::new(0));
+        let live = order.live(go.clone());
+        let (catch_up, mut taken, release) = order.catch_up();
+        release.add_permits(2);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while queued_behind(PROVIDER) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the catch-up push was not queued behind the live push");
+        assert!(taken.try_recv().is_err(), "coverage taken out of turn");
+        go.add_permits(1);
+        let (counts, replies) = catch_up.await.unwrap();
+        assert_eq!(counts, (2, 2), "{replies:?}");
+        assert_eq!(live.await.unwrap()["status"], "received");
+    }
+
+    /// The control for the two tests above: the same live push sent beside
+    /// the queue overtakes the held catch-up, which is then refused, and the
+    /// run skips the peer's other leg.
+    #[tokio::test]
+    async fn an_overtaken_catch_up_push_is_stale_and_skips_the_peers_other_leg() {
+        let order = Order::new("provider-peer-catch-up-stale", "payer-peer-catch-up-stale");
+        let (catch_up, mut taken, release) = order.catch_up();
+        taken.recv().await.unwrap();
+        assert_eq!(order.live_push().await["status"], "received");
+        release.add_permits(2);
+        let (counts, replies) = catch_up.await.unwrap();
+        assert_eq!(counts, (1, 0), "{replies:?}");
+        assert_eq!(replies[0]["reason"], "checkpoint_stale", "{replies:?}");
+    }
+
+    /// A payer with two legs due to `peer`, and the provider that holds them.
+    struct Order {
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+        peer: &'static str,
+        sender: &'static str,
+        payer: Arc<CapsuleState>,
+        provider: Arc<CapsuleState>,
+        handle: crate::checkpoint_cadence::CheckpointHandle,
+    }
+
+    type CatchUp = tokio::task::JoinHandle<((usize, usize), Vec<Value>)>;
+
+    impl Order {
+        fn new(peer: &'static str, sender: &'static str) -> Self {
+            let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let payer = Arc::new(payer(a.path(), "ex-first", Some(peer)));
+            pay(&payer, "ex-second", &"2".repeat(64), Some(peer));
+            let provider = Arc::new(CapsuleState::open(b.path(), "provider-node").unwrap());
+            crate::peer_keys::announced::announce_for_test(
+                sender,
+                &crate::commitment::key_id(payer.signing_key()),
+            );
+            let (state, _) =
+                crate::chain_store::test_load(payer.ledger_dir(), "payer-log").unwrap();
+            let handle = crate::checkpoint_cadence::CheckpointHandle::new(
+                state,
+                payer.signing_key().clone(),
+            );
+            Self {
+                _dirs: (a, b),
+                peer,
+                sender,
+                payer,
+                provider,
+                handle,
+            }
+        }
+
+        /// [`drive`] over the due legs, each push taking its coverage, saying
+        /// so, then holding its stream until a permit.
+        fn catch_up(&self) -> (CatchUp, mpsc::UnboundedReceiver<()>, Arc<Semaphore>) {
+            let due = plan(self.payer.ledger_dir()).due;
+            assert_eq!(due.len(), 2, "{due:?}");
+            let (taken_tx, taken) = mpsc::unbounded_channel();
+            let release = Arc::new(Semaphore::new(0));
+            let replies = Arc::new(Mutex::new(Vec::new()));
+            let (handle, provider, sender) =
+                (self.handle.clone(), self.provider.clone(), self.sender);
+            let held = release.clone();
+            let run = tokio::spawn(async move {
+                let push = |leg: Due| {
+                    let (handle, provider) = (handle.clone(), provider.clone());
+                    let (release, replies) = (held.clone(), replies.clone());
+                    let taken = taken_tx.clone();
+                    async move {
+                        let id = leg.capsule["capsule_id"].as_str().unwrap();
+                        let coverage = handle.coverage_for(id).await.unwrap();
+                        let _ = taken.send(());
+                        release.acquire().await.unwrap().forget();
+                        let reply = send(&provider, sender, &leg.capsule, &coverage).await;
+                        replies.lock().unwrap().push(reply.clone());
+                        match outcome_of(&leg.capsule, &Ok(reply.clone())) {
+                            Some(outcome) if reply.get("reason").is_none() => Sent::Ended(outcome),
+                            _ => Sent::Failed,
+                        }
+                    }
+                };
+                let counts = drive(Run::new(due, MAX_PER_RUN), push, |_, _| async {}).await;
+                let replies = replies.lock().unwrap().clone();
+                (counts, replies)
+            });
+            (run, taken, release)
+        }
+
+        /// [`Self::live_push`], queued as every live push is, once `go` has a
+        /// permit.
+        fn live(&self, go: Arc<Semaphore>) -> oneshot::Receiver<Value> {
+            let (done, reply) = oneshot::channel();
+            let push = self.live_push();
+            queue_push(self.peer, async move {
+                go.acquire().await.unwrap().forget();
+                let _ = done.send(push.await);
+            });
+            reply
+        }
+
+        /// A live push: two more legs are paid and covered, and only the
+        /// second is sent.
+        fn live_push(&self) -> impl Future<Output = Value> + Send + 'static {
+            let (payer, handle, provider) = (
+                self.payer.clone(),
+                self.handle.clone(),
+                self.provider.clone(),
+            );
+            let (peer, sender) = (self.peer, self.sender);
+            async move {
+                let mut last = None;
+                for (exchange, hash) in [("ex-third", "3"), ("ex-fourth", "4")] {
+                    pay(&payer, exchange, &hash.repeat(64), Some(peer));
+                    let leg = plan(payer.ledger_dir()).due.pop().unwrap();
+                    let id = leg.capsule["capsule_id"].as_str().unwrap();
+                    let coverage = handle.coverage_for(id).await.unwrap();
+                    last = Some((leg, coverage));
+                }
+                let (leg, coverage) = last.unwrap();
+                send(&provider, sender, &leg.capsule, &coverage).await
+            }
+        }
+    }
+
+    /// `capsule` pushed to `provider` as a bundle under `coverage`.
+    async fn send(
+        provider: &Arc<CapsuleState>,
+        sender: &str,
+        capsule: &Value,
+        coverage: &crate::producer::checkpoint::Coverage,
+    ) -> Value {
+        let body = crate::record_push_bridge::bundle_body(capsule, coverage);
+        crate::record_push_bridge::tests::answer_push(
+            provider,
+            sender,
+            &serde_json::to_vec(&body).unwrap(),
+        )
+        .await
     }
 
     /// A leg whose serving peer this node never sealed (no requested record
