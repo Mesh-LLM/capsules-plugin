@@ -244,8 +244,10 @@ setting provider "peer_keys = '$CAPSULES_PEER_KEYS'"
 # --- the requester: serves nothing, joins the provider's mesh ---------------
 # The provider is its reporter; it checks its join switch every second and
 # cuts a checkpoint every 5 s once it has a record.
+# Standard History is shared by default; this node turns it off, so the History
+# pages below cover the history card too.
 NODE_ENV=(CAPSULES_JOIN_REPORTER="$provider_id" CAPSULES_JOIN_TICK_MS=1000
-  CAPSULES_CHECKPOINT_CADENCE_SECONDS=5)
+  CAPSULES_CHECKPOINT_CADENCE_SECONDS=5 CAPSULES_SHARE_STANDARD_HISTORY=off)
 start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" --client --join "$token"
 wait_for 300 "the requester can route to the provider's model" lists_model "$REQUESTER_API"
 requester_id=$(curl -fsS "http://127.0.0.1:$REQUESTER_CONSOLE/api/diagnostics/network" | jq -er '.node_id')
