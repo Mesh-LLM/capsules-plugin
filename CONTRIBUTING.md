@@ -92,14 +92,19 @@ Once, on Linux:
   byte-identical.
 - The neutrality check (`.github/workflows/neutrality.yml`): the repository
   carries none of a reserved vocabulary, supplied as a repository secret. On a
-  pull request from a fork, a failing run says only that it failed, with no
-  term, file or line; a maintainer re-runs it on a trusted event to see the
-  details. The scanner's own tests (`node --test scripts/*.test.mjs`) run on every pull
-  request in `ci.yml`. The neutrality check runs on
-  `pull_request_target` so that fork pull requests get the secret; that is
-  safe only because the workflow never runs, builds or installs anything
-  from the pull request (it reads the files as text with the base branch's
-  scanner). The rules are written at the top of the workflow file.
+  pull request, a failing run says only that it failed, with no term, file or
+  line. Push and manual runs print details only for the ref they scan, so for a
+  pull request a maintainer who holds the term list runs `main`'s scanner on a
+  checkout of its head with the list in `NEUTRALITY_TERMS` and
+  `NEUTRALITY_REVEAL=true`. The scanner's own tests
+  (`node --test scripts/*.test.mjs`) run on every pull request in `ci.yml`. The check runs on `workflow_run` of the `dco`
+  workflow so that fork pull requests get the secret; that is safe only because
+  the workflow never runs, builds or installs anything from the pull request (it
+  reads the files as text with the default branch's scanner). Its result is the
+  `neutrality` commit status on the pull request's head, and a head without a
+  successful one has not been checked: re-run the `neutrality` run if it failed
+  to finish, or push a new commit if the head never got one. The rules are
+  written at the top of the workflow file.
 
 Changes to the sealing crates (`capsule-emit`, `checkpointed-local-log`) are
 tested in their own repositories and reach this one as version bumps.

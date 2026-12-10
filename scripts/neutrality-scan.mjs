@@ -105,7 +105,7 @@ export function lineHits(line, { pattern, allow }) {
  * Whether `file` (a path relative to `root`, as git lists it) is a regular
  * file reached without following a symlink: neither it nor any directory
  * on the way is a symlink, and its real path lies inside the real root.
- * Under pull_request_target the checked-out tree is a stranger's; a symlink
+ * On a pull request run the checked-out tree is a stranger's; a symlink
  * to a file outside it (a credentials file, /proc/self/environ) must never
  * be opened. A symlink is skipped, not scanned.
  */
@@ -228,8 +228,8 @@ export function revealRequested(value) {
 export function report(offenders, reveal) {
   if (!reveal) {
     return [
-      'neutrality: content check failed. Details are withheld on untrusted runs; ' +
-        'a maintainer can re-run this check on a trusted event (a push to main or a manual run) to see them.',
+      'neutrality: content check failed. Details are withheld on pull request runs; ' +
+        'CONTRIBUTING.md says how a maintainer sees them.',
     ]
   }
   return [

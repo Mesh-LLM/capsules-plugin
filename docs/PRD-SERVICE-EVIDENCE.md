@@ -265,12 +265,22 @@ settlement legs, verdict bodies and any TEE quote sidecar.
   model ids and weights claims, by digest), evidence requirements (by
   reference and digest), permitted spend (cap, unit, payment reference type),
   expiry, and the session bound (count or time). The provider's acceptance
-  names the agreement digest. A counter-offer is a new version. Record type
-  and name: **planned**.
+  names the agreement digest. A counter-offer is a new version.
+  Record type: none new. The agreement is the interop profile's acceptance
+  record (evidence-interop/0 §11.1), session-scoped: one `proposed` record by
+  the requester and one `accepted` record by the provider. Model policy and
+  spend terms are digested documents the session names. The acceptance digest
+  is the `accepted` record's digest. A node stores the record octets as
+  transmitted under its own ledger kind and never re-serializes them.
 - **R-19 Citation.** Each paid inference cites the accepted agreement's digest,
   in the requested and served halves and in each settlement terms leg. An
   exchange outside the bound, past expiry or over the cap is not covered and
   is shown so.
+  The digest is carried inside the signed halves and the settlement leg
+  records, never in an invoice description or memo: invoice text is visible to
+  routing nodes and wallets, and the digest would link the session across hops.
+  Outside window, over count and over cap are reported as separate labels
+  ("not covered: over cap", ...), never as a failure of the exchange.
 - **R-20 Acceptance is not spend authorization.** The provider's acceptance
   means "I will produce this evidence", not "the user authorized this spend".
   Spend authorization cites the principal's own signed authorization; without
@@ -279,21 +289,25 @@ settlement legs, verdict bodies and any TEE quote sidecar.
   authorization.
 - **R-21 Backdated agreements.** A provider can run the inference, see the
   outcome, and then sign an agreement whose own timestamp precedes it. The
-  provider's signature and timestamp cannot show order. The claim "accepted
-  before the action" is made only with **temporal-ordering evidence**, at
-  least one of:
-  1. a signed protocol exchange: the requester's own signed request half
-     cites the acceptance digest, so the request could not exist before the
-     acceptance;
-  2. execution records causally bound to the agreement: the served half
-     cites the acceptance digest **and** the acceptance is included under a
-     checkpoint that a witness, or the requester, held before the served
-     record existed;
-  3. an independently registered commitment: the acceptance digest
-     registered with a transparency service the provider does not operate,
-     with a receipt earlier than the requester-observed request.
+  provider's signature and timestamp cannot show order.
+  The claim "accepted before the action" is made only with **temporal-ordering
+  evidence** from a party other than the provider, as the interop profile
+  (evidence-interop/0 §11.1.5) defines it:
+  1. **the requester's acceptance receipt (default for paid sessions)**: on
+     receiving the provider's acceptance, the requester signs a receipt naming
+     the acceptance digest and the time it received it, once per session; that
+     time is the ordering point;
+  2. an independently registered commitment: the acceptance digest registered
+     with a transparency service or witness the provider does not operate,
+     with a time that service or witness itself signs.
 
-  Without one of these the result reads "agreement present; ordering not
+  The requester's request half and the provider's served half still cite the
+  acceptance digest (R-19). That citation binds each exchange to the
+  agreement, but on its own it is not ordering evidence; neither is a
+  checkpoint the provider wrote that includes the acceptance before the served
+  record.
+
+  Without ordering evidence the result reads "agreement present; ordering not
   established", which is `not_evaluable` for any requirement that depends on
   prior acceptance (§5.10).
 
@@ -504,13 +518,22 @@ interoperability (M1–M5).
   byte-identical artifacts and two envelopes, each binding its own request
   digest; an envelope moved to the other request fails verification; a
   recipient-specific projection carries its own identifier and recipient.
-- **T9 — Backdated agreement (negative fixture).** An agreement whose stated
-  time precedes the exchange, but which the requester's request half does not
+- **T9 — Backdated agreement.** Negative fixture: an agreement whose stated
+  time precedes the exchange, which the requester's request half does not
   cite, which first appears under a checkpoint later than the served record,
-  and which has no earlier independent receipt. **Pass only if** the result
-  reads "ordering not established" and every requirement that depends on
-  prior acceptance is `not_evaluable`. The matching positive fixture (request
-  half cites the acceptance digest) yields "accepted before the action".
+  and for which the requester holds no acceptance receipt. **Pass only if** the
+  result reads "agreement present; ordering not established" and every
+  requirement that depends on prior acceptance is `not_evaluable`.
+  Citation-only fixture: both halves cite the acceptance digest but there is
+  no receipt; the result is the same, "ordering not established". Positive
+  fixture: both halves cite the acceptance digest, and the requester's
+  acceptance receipt has a `received_at` strictly earlier than the earliest
+  evidenced time of the exchange (evidence-interop/0 §11.1.5); the result reads
+  "accepted before the earliest evidenced time of the exchange".
+  Observed-earlier fixture: as the positive one, but a party other than the
+  provider attests the exchange at a time earlier than the receipt's
+  `received_at`; the result reads "agreement present; ordering not
+  established".
 
 ## 8. Dependencies and status (checked 2026-10-12)
 
@@ -526,7 +549,7 @@ interoperability (M1–M5).
 | mesh-llm #2264 (twin-pair host additions) | Open issue | mesh-llm #2264 |
 | Authenticated peer on plugin streams | **Not provided** (SHARING-POLICY); `ChannelMessage.source_peer_id` exists, semantics **unverified** | `plugin.proto` |
 | Split-stage host seam | Design only | DESIGN-split-stage-records |
-| Agreement record type, evidence profile, test vectors | **Planned** | this document |
+| Agreement evidence profile, test vectors | **Planned** | this document |
 | A2A binding | **Planned**; no code here | repository tree |
 | Non-Lightning payment adapters | **Planned** | R-34 |
 | TEE slot fill | **Planned**; slot written empty | `producer/capsule.rs` |
@@ -557,9 +580,10 @@ interoperability (M1–M5).
    reference (§5.7a) can work without releasing record bodies to a
    third-party requester. Can the `exchange` subject be addressed by client
    nonce?
-8. **Ordering evidence.** Which of R-21's three forms is the default for paid
-   sessions, and should the requester's request half always cite the
-   acceptance digest?
+8. **Ordering evidence.** *Answered:* the default for paid sessions is the
+   requester's acceptance receipt, signed once per session (R-21 item 1); the
+   requester's and provider's halves always cite the acceptance digest (R-19),
+   which is coverage, not ordering evidence.
 9. **Streamed responses.** `agent_output_digest` binds only terminal facts on
    the streamed path ([PROTOCOL-NOTE.md](PROTOCOL-NOTE.md)); the History must
    say which exchanges have a response-body binding.

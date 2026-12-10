@@ -197,7 +197,9 @@ None of these is a failed exchange.
   the provider's `payee_observed.received`. An exchange's payments are the
   invoices this node's own payment lifecycle records name under the exchange's
   id, joined to a leg by its `payment_ref`, so a leg that cites nothing still
-  counts. `spend` gives the observed sum, whether it is only a lower bound, the
+  counts. The two sides can label the same exchange differently near the cap,
+  since the payee can receive slightly less than the payer sent: each row is
+  true for its own side. `spend` gives the observed sum, whether it is only a lower bound, the
   cap and its basis: the cap is the requester's own assertion
   (`agent_origin_assertion`).
 - **`finding`** is the interop profile's finding (§11.1.8) over the

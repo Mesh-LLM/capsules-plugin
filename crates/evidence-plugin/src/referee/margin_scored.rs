@@ -176,8 +176,7 @@ pub(crate) fn analyse(answers: &[Answer]) -> Value {
                 }
                 disagreements += 1;
                 let at = json!({"answers": name, "prompt": answer.prompt, "position": i});
-                for side in 0..2 {
-                    let g = p.gap[side];
+                for (side, &g) in p.gap.iter().enumerate() {
                     set_token = set_token.max(g);
                     if g > max_token {
                         max_token = g;
