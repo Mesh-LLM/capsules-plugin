@@ -21,29 +21,38 @@ Thanks for helping. This file covers how changes are made and what CI checks.
 Before every push, run the pre-push check from the repository root:
 
 ```bash
-scripts/check.sh
+scripts/check-touched.sh
 ```
 
-It runs every step the pull request's CI jobs run (the jobs call the same
-steps), times each, and prints a summary; it exits non-zero if any step
-failed. It always runs the two-node e2e (Tier 2 below), since the pull
-request's e2e job runs on a label as well as on the paths it selects;
-`CHECK_E2E=0` skips it and says so. The steps that share nothing run at the
-same time, so the whole check takes under ten minutes. One step at a time,
-as a CI job runs it:
+It scans for keys, then runs the lint, format, type check and tests of what
+changed since `origin/main` (or since the commit in `ASG_CHECK_BASE`); a change
+to text only takes seconds. `--plan` prints what it would run. The pull
+request's CI runs the rest: every test on Linux and macOS, the chain store,
+lock and ask-book tests on Windows, the mutants, the package and, for the paths
+it selects, the two-node e2e (`.asg-local-check` names each job).
+
+To run everything locally, e2e included:
+
+```bash
+scripts/check-touched.sh --full   # the same as scripts/check.sh
+```
+
+The full run times each step and prints a summary; it exits non-zero if any
+step failed. `CHECK_E2E=0` skips the two-node e2e and says so. One step at a
+time, as a CI job runs it:
 
 ```bash
 scripts/check.sh rust          # fmt, clippy, unit tests (all threads), interop tests (one at a time)
 scripts/check.sh mutants       # every mutant, in MUTANT_JOBS parallel shards (default 8)
 scripts/check.sh mutants 2/6   # one shard, as one CI job runs it
 scripts/check.sh web-ui        # typecheck, unit tests, bundle build
-scripts/check.sh repo          # no keys, vector checksums, scanner and script tests
+scripts/check.sh repo          # no keys, toolchain pins, vector checksums, scanner and script tests
 scripts/check.sh package       # the reproducible package, .tar.gz and .zip
 scripts/check.sh e2e           # the two-node run (scripts/e2e.sh)
 ```
 
-It needs the pinned Rust toolchain, pnpm and Node 24, python3, jq, GNU tar
-and GNU touch (`brew install gnu-tar coreutils` on macOS), zip and unzip; the
+The full run needs the pinned Rust toolchain, pnpm and Node 24, python3, jq,
+GNU tar and GNU touch (`brew install gnu-tar coreutils` on macOS), zip and unzip; the
 e2e step also downloads the pinned mesh-llm release for the host (Linux
 x86_64 or macOS arm64) and the model, about 1 GB, into
 `~/.cache/capsules-plugin-e2e`, checked against their pinned SHA-256 every run.
@@ -179,7 +188,8 @@ in `crates/evidence-plugin/src/two_node_e2e.rs` run over what each node wrote:
   [docs/REAL-HOST-VERIFICATION.md](docs/REAL-HOST-VERIFICATION.md)) pass, and
   fail on a build that serves a blocked model.
 
-The run is `scripts/e2e.sh`, which `scripts/check.sh` also runs locally. The
+The run is `scripts/e2e.sh`, which `scripts/check.sh` also runs locally (the
+default pre-push check does not). The
 mesh-llm release and the model are pinned by SHA-256 in `scripts/e2e-inputs.env`
 and cached. It runs on its own, when the pull request is opened, pushed to, reopened or labelled, for a pull
 request that changes the plugin's source, tests or dependencies, anything under `web-ui/`,
