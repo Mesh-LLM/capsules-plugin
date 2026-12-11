@@ -421,7 +421,7 @@ pub fn record_response(
 
 /// `verification`, with a signed refusal's check against the commitment the
 /// request `statement` recorded added as `policy_check`. One already there
-/// is kept.
+/// is kept, as `peer_commitments::reread_kept` reads it.
 fn with_policy_check(
     capsules: &CapsuleState,
     statement: &Value,
@@ -430,7 +430,11 @@ fn with_policy_check(
     this_node: Option<&str>,
 ) -> Value {
     let mut verification = verification.clone();
-    if verification["state"] != "refusal" || verification.get("policy_check").is_some() {
+    if verification["state"] != "refusal" {
+        return verification;
+    }
+    if verification.get("policy_check").is_some() {
+        crate::peer_commitments::reread_kept(&mut verification, statement.get("commitment"));
         return verification;
     }
     let request = &statement["request"];

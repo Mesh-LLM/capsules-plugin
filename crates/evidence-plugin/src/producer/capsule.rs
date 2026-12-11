@@ -869,6 +869,19 @@ pub struct ReceivedHalfProvenance<'a> {
     pub own_half_capsule_id: Option<&'a str>,
 }
 
+/// A `references[]` entry citing the record `cited` from a record chained
+/// after `chain_head`. Its type is capsule-emit's `agent-action-capsule`,
+/// except where `cited` is that chain parent: a reference of that type
+/// repeats the chain link, which Class 1 refuses, so the entry keeps
+/// `capsule` and the record still seals and is found by it.
+pub(crate) fn citation(cited: &str, purpose: &str, chain_head: Option<&str>) -> Value {
+    let mut reference = json!(capsule_reference(cited, purpose));
+    if chain_head == Some(cited) {
+        reference["type"] = json!(REFERENCE_TYPE_CAPSULE);
+    }
+    reference
+}
+
 /// Seal the LOCAL CITING record for a
 /// received counterparty half: OUR OWN record of the RECEIVING event, chained
 /// onto `chain_head` (`chain.relation = "follows"` -- the citation is the
@@ -956,9 +969,10 @@ pub fn seal_citing_record(
         "n/a-received-half-citation",
         "received_half",
         received_half,
-        json!([capsule_reference(
+        json!([citation(
             prov.foreign_capsule_id,
-            CITATION_PURPOSE_COUNTERPARTY_HALF
+            CITATION_PURPOSE_COUNTERPARTY_HALF,
+            chain_head
         )]),
         chain,
         signing_key,
@@ -3475,7 +3489,7 @@ mod tests {
         assert_eq!(capsule["chain"]["relation"], json!(CHAIN_RELATION_FOLLOWS));
         assert_eq!(capsule["chain"]["relation"], json!("follows"));
         let reference = &capsule["references"][0];
-        assert_eq!(reference["type"], json!(REFERENCE_TYPE_CAPSULE));
+        assert_eq!(reference["type"], json!("agent-action-capsule"));
         assert_eq!(reference["digest_alg"], json!(REFERENCE_DIGEST_ALG));
         assert_eq!(reference["digest"], json!(foreign));
         assert_eq!(
@@ -3490,6 +3504,19 @@ mod tests {
         // Inline producer envelope attached (one-capsule-shape), excluded from id.
         assert!(capsule.get("signature").is_some());
         assert!(capsule.get("key_id").is_some());
+    }
+
+    /// A citation of the record's own chain parent still seals (capsule-emit
+    /// refuses a record that fails Class 1), keeping the type that does not
+    /// repeat the chain link.
+    #[test]
+    fn a_citation_of_the_chain_parent_keeps_the_old_type_and_seals() {
+        let key = crate::producer::keys::KeyPair::generate();
+        let head = "c".repeat(64);
+        let capsule =
+            seal_citing_record(&sample_prov(&head), Some(&head), &key.signing_key).unwrap();
+        assert_eq!(capsule["references"][0]["type"], json!("capsule"));
+        assert_eq!(capsule["references"][0]["digest"], json!(head));
     }
 
     /// The FIRST record in a chain: a citing record with no head is standalone

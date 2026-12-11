@@ -10,6 +10,10 @@
 //!   a request naming another `requester_id` gets no such proof. Who pushed
 //!   the record and what the citing record calls the sender are not read.
 //!
+//! The checkpoints it shows are the ones the ask's record kept
+//! (`super::pinned_fetched`), so each was held when it asked. One counts as
+//! the responder's only when the key that signed the refusal signed it.
+//!
 //! The records an exchange or correlation subject names are never listed:
 //! the asker cannot know every record the responder holds under that key, so
 //! it cannot show it is the counterparty of all of them.
@@ -18,7 +22,7 @@ use std::path::Path;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use evidence_request::request::Derivation;
-use evidencebook::policy_check::{PolicyEvidence, PolicyRecordProof};
+use evidencebook::policy_check::{PolicyCheckpointProof, PolicyEvidence, PolicyRecordProof};
 use serde_json::Value;
 
 use crate::capsule_emit::CapsuleState;
@@ -43,15 +47,34 @@ pub fn gather(
         .map(str::trim)
         .filter(|id| !id.is_empty());
     let this_node = this_node.filter(|id| claimed.is_none_or(|c| c == *id));
-    let records = match (refusal_signer(request, reply), this_node) {
-        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, this_node),
+    let signer = refusal_signer(request, reply);
+    let records = match (&signer, this_node) {
+        (Some(key), Some(this_node)) if authenticated => proofs(capsules, key, this_node),
         _ => Vec::new(),
     };
     PolicyEvidence {
         authenticated,
         subject_records: Vec::new(),
         records,
+        checkpoints: signer.map_or_else(Vec::new, |key| checkpoints(statement, &key)),
     }
+}
+
+/// Each checkpoint the ask's record kept that `responder_key` signed.
+fn checkpoints(statement: &Value, responder_key: &str) -> Vec<PolicyCheckpointProof> {
+    statement["commitment"]["checkpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|kept| kept["key_id"] == responder_key)
+        .filter_map(|kept| {
+            Some(PolicyCheckpointProof {
+                checkpoint: kept["checkpoint"].as_str()?.to_string(),
+                signed_by: "responder".to_string(),
+                log_id: kept["log_id"].as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The key that signed `reply` as a refusal of `request`: the one it names.

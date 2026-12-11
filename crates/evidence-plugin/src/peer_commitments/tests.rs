@@ -9,6 +9,7 @@ fn policy_check(pinned: Option<&Value>, request: &Value, reason: &str) -> Value 
         authenticated: false,
         subject_records: Vec::new(),
         records: Vec::new(),
+        checkpoints: Vec::new(),
     };
     super::policy_check(
         pinned,
@@ -156,9 +157,15 @@ fn under_v1_a_policy_reason_is_judged_against_the_pinned_policy() {
     let (_dir, pinned) = held();
     let mut v1 = history_card();
     v1["profile"] = json!("evidence-interop/1");
+    // A policy_declined also stands for coverage the responder cannot meet,
+    // so with no checkpoint shown it is not read (profile §6).
+    assert_eq!(
+        policy_check(Some(&pinned), &v1, "policy_declined")["status"],
+        "NOT_CHECKED"
+    );
+    let check = policy_check(Some(&pinned), &v1, "not_authorized");
+    assert_eq!(check["status"], "MISMATCH", "{check}");
     for reason in ["policy_declined", "not_authorized"] {
-        let check = policy_check(Some(&pinned), &v1, reason);
-        assert_eq!(check["status"], "MISMATCH", "{reason}: {check}");
         let mut v0 = history_card();
         v0["profile"] = json!("evidence-interop/0");
         assert_eq!(
@@ -393,7 +400,7 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
         .map(|d| d["digest"].as_str().unwrap().to_string())
         .collect();
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 54);
+    assert_eq!(cases.len(), 160);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let strings = |v: &Value| -> Vec<String> {
@@ -409,6 +416,10 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
             subject_records: strings(&evidence["subject_records"]),
             records: serde_json::from_value(evidence.get("records").cloned().unwrap_or(json!([])))
                 .unwrap(),
+            checkpoints: serde_json::from_value(
+                evidence.get("checkpoints").cloned().unwrap_or(json!([])),
+            )
+            .unwrap(),
         };
         let pinned = case.get("retained").filter(|r| !r.is_null());
         let request = &case["request"];
@@ -505,4 +516,295 @@ fn a_policy_refusal_of_what_the_policy_gives_no_one_matches() {
     );
     corroboration.as_object_mut().unwrap().remove("derivation");
     assert_eq!(check(&pinned, &corroboration), "MATCH");
+}
+
+/// The checks below run as a node runs them: an ask recorded under the
+/// commitment fetched for it, then the peer's signed refusal sealed.
+mod through_the_adapter {
+    use super::super::{could_read_a_decline, pinned, pinned_fetched, reread_kept};
+    use super::*;
+    use crate::capsule_emit::CapsuleState;
+    use ed25519_dalek::SigningKey;
+    use evidence_request::registry::Reason;
+
+    const ASKED_AT: &str = "2026-10-29T12:00:00Z";
+
+    /// The key `commitment::tests::built` signs the commitment, its
+    /// checkpoint and so the peer's refusals with.
+    fn peer_key() -> SigningKey {
+        SigningKey::from_bytes(&crate::evidence_request_parity::NODE_KEY_SEED)
+    }
+
+    fn fetched() -> Value {
+        let frame = built(&defaults()).to_wire();
+        pinned_fetched(&frame, NODE, None).expect("a commitment that checks")
+    }
+
+    /// The fetch's time is kept beside the ask's own, so a reader of a
+    /// `MISMATCH` sees how long the peer had to change logs between them. A
+    /// commitment not fetched for the ask claims no such time.
+    #[test]
+    fn a_fetched_commitment_keeps_when_it_was_fetched() {
+        let at = fetched()["fetched_at"].as_str().unwrap().to_string();
+        assert!(chrono::DateTime::parse_from_rfc3339(&at).is_ok(), "{at}");
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let unfetched = super::super::pinned_unfetched(dir.path(), NODE).unwrap();
+        assert_eq!(unfetched.get("fetched_at"), None);
+    }
+
+    fn anchor(pinned: &Value) -> &str {
+        pinned["checkpoints"][0]["checkpoint"].as_str().unwrap()
+    }
+
+    fn card_at(pin: &str) -> Value {
+        json!({"profile": "evidence-interop/1", "subject": {"full_history": null},
+               "coverage": {"expected_pin": pin}, "derivation": "history_card/1"})
+    }
+
+    /// The ask of `request` recorded with `commitment`, and the reply to it:
+    /// `key`'s signed refusal for `reason`, verified, with `kept` added to
+    /// the verification as a reply intent carries it. The sealed check.
+    fn sealed_with(
+        commitment: Value,
+        request: &Value,
+        reason: Reason,
+        key: &SigningKey,
+        kept: Option<Value>,
+    ) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let asked =
+            crate::ask_book::record_request(&capsules, request, NODE, Some(commitment), ASKED_AT)
+                .unwrap();
+        let sent = evidence_request::jcs::to_string(request).unwrap();
+        let digest = evidence_request::digest::request_digest(sent.as_bytes());
+        let refusal =
+            evidence_request::refusal::sign(&digest, reason, "2026-10-29T12:00:01Z", key).unwrap();
+        let reply = serde_json::to_vec(&refusal.to_json()).unwrap();
+        let mut verification = crate::evidence_answer::verify_response(
+            sent.as_bytes(),
+            &serde_json::from_slice(&reply).unwrap(),
+            &key.verifying_key(),
+            &Default::default(),
+        );
+        assert_eq!(verification["state"], "refusal", "{verification}");
+        if let Some(kept) = kept {
+            verification["policy_check"] = kept;
+        }
+        let (_, verification) = crate::ask_book::record_response(
+            &capsules,
+            &asked.record_id,
+            &digest,
+            &reply,
+            &verification,
+            "2026-10-29T12:00:02Z",
+            None,
+        )
+        .unwrap();
+        verification["policy_check"].clone()
+    }
+
+    fn sealed(commitment: Value, request: &Value, reason: Reason) -> Value {
+        sealed_with(commitment, request, reason, &peer_key(), None)
+    }
+
+    #[test]
+    fn declining_a_card_pinned_to_the_checkpoint_the_node_held_is_a_mismatch() {
+        let commitment = fetched();
+        let pin = anchor(&commitment).to_string();
+        let checkpoints = json!({"profile": "evidence-interop/1", "subject": {"checkpoints": null},
+                                 "coverage": {"expected_pin": pin}});
+        for request in [card_at(&pin), checkpoints] {
+            assert!(could_read_a_decline(&request), "{request}");
+            let check = sealed(commitment.clone(), &request, Reason::PolicyDeclined);
+            assert_eq!(check["status"], "MISMATCH", "{request}: {check}");
+            assert_eq!(check["finding"]["finding"], "policy_mismatch");
+        }
+    }
+
+    #[test]
+    fn an_earlier_checkpoint_of_the_same_log_and_key_counts_and_no_other() {
+        let frame = built(&defaults()).to_wire();
+        let fresh = pinned_fetched(&frame, NODE, None).unwrap()["checkpoints"][0].clone();
+        let earlier = "1".repeat(64);
+        let held = |log_id: &Value, key_id: &Value| {
+            let held = json!({"checkpoint": earlier, "log_id": log_id, "key_id": key_id});
+            pinned_fetched(&frame, NODE, Some(held)).unwrap()
+        };
+        let status = |commitment: Value| {
+            sealed(commitment, &card_at(&earlier), Reason::PolicyDeclined)["status"].clone()
+        };
+        assert_eq!(status(held(&fresh["log_id"], &fresh["key_id"])), "MISMATCH");
+        // The log rolled before the fetch: the earlier one is of another log.
+        assert_eq!(
+            status(held(&json!("an-earlier-log"), &fresh["key_id"])),
+            "NOT_CHECKED"
+        );
+        // The key changed: the same log id under another key proves nothing.
+        assert_eq!(
+            status(held(&fresh["log_id"], &json!("ab".repeat(32)))),
+            "NOT_CHECKED"
+        );
+    }
+
+    #[test]
+    fn an_honest_decline_is_never_a_mismatch() {
+        let commitment = fetched();
+        let pin = anchor(&commitment).to_string();
+        let unheld = "0".repeat(64);
+        let mut floor = card_at(&pin);
+        floor["coverage"] = json!({"min_freshness": 1});
+        let range = json!({"profile": "evidence-interop/1", "subject": {"checkpoint_range": [0, 1]},
+                           "coverage": {"expected_pin": pin}});
+        let mut service = card_at(&pin);
+        service["derivation"] = json!(crate::service_history::definition_digest());
+        let mut v0 = card_at(&pin);
+        v0["profile"] = json!("evidence-interop/0");
+        for request in [card_at(&unheld), floor, range, service, v0] {
+            let check = sealed(commitment.clone(), &request, Reason::PolicyDeclined);
+            assert_ne!(check["status"], "MISMATCH", "{request}: {check}");
+        }
+        // A refusal under another key than the checkpoint's.
+        let other = SigningKey::from_bytes(&[9; 32]);
+        let check = sealed_with(
+            commitment,
+            &card_at(&pin),
+            Reason::PolicyDeclined,
+            &other,
+            None,
+        );
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    }
+
+    /// With no commitment fetched for the ask, the one already held is
+    /// pinned: it may be of a log the peer has since left.
+    #[test]
+    fn a_decline_under_a_commitment_not_fetched_for_the_ask_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let cached = pinned(dir.path(), NODE).unwrap();
+        assert_eq!(cached.get("log_id"), None);
+        let pin = anchor(&fetched()).to_string();
+        let check = sealed(cached, &card_at(&pin), Reason::PolicyDeclined);
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    }
+
+    #[test]
+    fn a_checkpoint_that_does_not_verify_under_the_commitments_key_is_not_kept() {
+        let signed = built(&defaults());
+        assert!(super::super::carried_checkpoint(&signed).is_some());
+        let mut bad = signed.clone();
+        bad.commitment["checkpoint"]["bytes"] = json!("bm90IGEgY2hlY2twb2ludA==");
+        assert_eq!(super::super::carried_checkpoint(&bad), None);
+        let mut other = signed;
+        other.commitment["key_id"] = json!("ab".repeat(32));
+        assert_eq!(super::super::carried_checkpoint(&other), None);
+    }
+
+    /// A reply read before the upgrade is sealed with the check it was kept
+    /// with, but not as a mismatch the profile no longer reads.
+    #[test]
+    fn a_kept_mismatch_of_a_decline_with_no_checkpoint_evidence_is_recorded_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let old = pinned(dir.path(), NODE).unwrap();
+        let kept = json!({"status": "MISMATCH", "why": "the policy answers this",
+                          "finding": {"finding": "policy_mismatch"}, "checker": "policy_check/0",
+                          "policy_digest": old["policy_digest"]});
+        let pin = anchor(&fetched()).to_string();
+        let check = sealed_with(
+            old,
+            &card_at(&pin),
+            Reason::PolicyDeclined,
+            &peer_key(),
+            Some(kept.clone()),
+        );
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+        assert!(check["why"].as_str().unwrap().contains("no checkpoint"));
+        assert_eq!(check.get("finding"), None);
+        // A new reply's kept result stands, as does an old one of another
+        // reason.
+        let commitment = fetched();
+        for (commitment, reason) in [
+            (Some(&commitment), "policy_declined"),
+            (None, "derivation_unsupported"),
+        ] {
+            let mut verification = json!({"reason": reason, "policy_check": kept});
+            reread_kept(&mut verification, commitment);
+            assert_eq!(verification["policy_check"], kept, "{reason}");
+        }
+    }
+
+    /// A held commitment kept because the fetch failed may be out of date,
+    /// so a decline is not read as keeping it either.
+    #[test]
+    fn a_decline_after_a_failed_fetch_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let pin = anchor(&fetched()).to_string();
+        let mut held = pinned(dir.path(), NODE).unwrap();
+        held["subjects"] = json!(["full_history"]);
+        let mut unfetched = super::super::pinned_unfetched(dir.path(), NODE).unwrap();
+        unfetched["subjects"] = held["subjects"].clone();
+        let request = json!({"profile": "evidence-interop/1", "subject": {"checkpoints": null},
+                             "coverage": {"expected_pin": pin}});
+        let check = sealed(held, &request, Reason::PolicyDeclined);
+        assert_eq!(check["status"], "MATCH", "{check}");
+        let check = sealed(unfetched, &request, Reason::PolicyDeclined);
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    }
+
+    /// Only a request the library reads a decline of costs the peer a fetch.
+    #[test]
+    fn no_commitment_is_fetched_for_a_request_no_decline_could_be_read_from() {
+        let pin = "a".repeat(64);
+        let asked = |coverage: Value| {
+            json!({"profile": "evidence-interop/1", "subject": {"checkpoints": null},
+                   "coverage": coverage})
+        };
+        assert!(super::super::could_read_a_decline(&asked(
+            json!({"expected_pin": pin})
+        )));
+        for coverage in [
+            json!({"expected_pin": pin, "min_freshness": 1}),
+            json!({"expected_pin": "not a digest"}),
+            json!({"min_freshness": 1}),
+        ] {
+            assert!(
+                !super::super::could_read_a_decline(&asked(coverage.clone())),
+                "{coverage}"
+            );
+        }
+    }
+
+    /// A history card is not answered over a checkpoint range, so refusing
+    /// one keeps the policy (capsule-evidence#820).
+    #[test]
+    fn refusing_a_history_card_over_a_checkpoint_range_is_not_a_mismatch() {
+        let commitment = fetched();
+        let pin = anchor(&commitment).to_string();
+        for card in ["history_card/1", "history_card/2"] {
+            let request = json!({"profile": "evidence-interop/1",
+                                 "subject": {"checkpoint_range": [0, 1]},
+                                 "coverage": {"expected_pin": pin}, "derivation": card});
+            let check = sealed(commitment.clone(), &request, Reason::NoSuchSubject);
+            assert_eq!(check["status"], "MATCH", "{card}: {check}");
+        }
+    }
+}
+
+/// The commitment `tests/mesh_evidence_bridge_interop.rs` has its fake peer
+/// serve. `CAPSULES_WRITE_FIXTURES=1` rewrites it.
+#[test]
+fn the_interop_commitment_fixture_still_checks() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/peer-commitment/frame.json");
+    if std::env::var_os("CAPSULES_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, built(&defaults()).to_wire().to_string()).unwrap();
+    }
+    let frame: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let pinned = super::pinned_fetched(&frame, NODE, None).expect("the fixture checks");
+    assert!(pinned["log_id"].is_string(), "{pinned}");
 }

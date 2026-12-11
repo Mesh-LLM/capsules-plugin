@@ -131,9 +131,7 @@
   },
   "policy_digest": "8228137cc4e94a7d0d320bbeb415822ec217e6f3e4936845f30c9c78da830d13",
   "reads": {
-   "identified": [
-    "standard_history/5"
-   ],
+   "identified": [],
    "counterparty": [
     "record",
     "exchange",

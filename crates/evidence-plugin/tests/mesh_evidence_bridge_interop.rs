@@ -28,6 +28,7 @@ use tokio::time::timeout;
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const EVIDENCE_REQUEST_CHANNEL: &str = "evidence-request/1";
+const COMMITMENT_CHANNEL: &str = "commitment/1";
 
 /// `service_history/3`'s name on the wire: the SHA-256 of the RFC 8785
 /// bytes of `derivations/service-history-3.json`, computed here so a
@@ -47,6 +48,8 @@ struct Harness {
     stream: LocalStream,
     next_request_id: u64,
     data_dir: std::path::PathBuf,
+    /// The channel of each stream `call_tool` was asked to open, in order.
+    channels: Vec<String>,
     /// The plugin's stderr, line by line, when it is captured.
     log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -132,6 +135,7 @@ impl Harness {
             stream,
             next_request_id: 1,
             data_dir,
+            channels: Vec::new(),
             log,
         }
     }
@@ -310,8 +314,14 @@ impl Harness {
             let envelope = self.recv().await;
             match envelope.payload {
                 Some(Payload::OpenMeshStreamRequest(request)) => {
-                    assert_eq!(request.channel, EVIDENCE_REQUEST_CHANNEL);
+                    assert!(
+                        [EVIDENCE_REQUEST_CHANNEL, COMMITMENT_CHANNEL]
+                            .contains(&request.channel.as_str()),
+                        "{}",
+                        request.channel
+                    );
                     assert_eq!(peer_id, request.target_peer_id.as_str());
+                    self.channels.push(request.channel.clone());
                     let peer = peers.next().expect("one stream per peer");
                     write_envelope(
                         &mut self.stream,
@@ -980,4 +990,147 @@ impl Harness {
             .expect("wait on plugin process");
         assert!(status.success(), "plugin process exited with {status:?}");
     }
+}
+
+/// The node `fixtures/peer-commitment/frame.json` is the commitment of, and
+/// the seed of the key that signs it, its checkpoint and its refusals.
+const COMMITTED_NODE: &str = "16a607c33006dd4243cb2347c4bdbaa5129a590b5257eea62ac5047abcf87864";
+const COMMITTED_KEY_SEED: [u8; 32] = [0x5e; 32];
+const COMMITMENT_FRAME: &[u8] = include_bytes!("fixtures/peer-commitment/frame.json");
+
+fn committed_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&COMMITTED_KEY_SEED)
+}
+
+/// A plugin that holds the committed peer's key, so it can check that
+/// peer's commitment and refusals.
+async fn asker() -> Harness {
+    let keys = serde_json::json!({
+        COMMITTED_NODE: hex::encode(committed_key().verifying_key().to_bytes()),
+    })
+    .to_string();
+    let mut harness = Harness::spawn(&[("CAPSULES_PEER_KEYS", &keys)]).await;
+    harness.initialize().await;
+    harness
+}
+
+/// A request for the checkpoints, pinned to the one the commitment carries.
+fn pinned_to_the_committed_checkpoint() -> serde_json::Value {
+    use base64::Engine as _;
+    let frame: serde_json::Value = serde_json::from_slice(COMMITMENT_FRAME).unwrap();
+    let statement = base64::engine::general_purpose::STANDARD
+        .decode(frame["commitment"]["checkpoint"]["bytes"].as_str().unwrap())
+        .unwrap();
+    serde_json::json!({
+        "subject": {"checkpoints": null},
+        "coverage": {"expected_pin": sha256_hex(&statement)},
+    })
+}
+
+/// A peer that refuses what it reads `policy_declined`, signed.
+async fn peer_declining() -> (std::path::PathBuf, tokio::task::JoinHandle<Vec<u8>>) {
+    peer_answering(|request| async move {
+        let refusal = evidence_request::refusal::sign(
+            &evidence_request::digest::request_digest(&request),
+            evidence_request::registry::Reason::PolicyDeclined,
+            "2026-10-29T12:00:01Z",
+            &committed_key(),
+        )
+        .unwrap();
+        serde_json::to_vec(&refusal.to_json()).unwrap()
+    })
+    .await
+}
+
+async fn ask_the_committed_peer(
+    harness: &mut Harness,
+    peers: &[&std::path::Path],
+) -> serde_json::Value {
+    harness
+        .call_tool(
+            serde_json::json!({
+                "peer_id": COMMITTED_NODE,
+                "request": pinned_to_the_committed_checkpoint(),
+            }),
+            peers,
+        )
+        .await
+        .expect("the tool answers")
+}
+
+/// An ask a `policy_declined` could be read from fetches the peer's
+/// commitment first, so declining what its policy gives anyone is a
+/// mismatch.
+#[tokio::test]
+async fn a_pinned_ask_fetches_the_commitment_and_a_decline_is_a_mismatch() {
+    let mut harness = asker().await;
+    let (commitment, fetched) = peer_answering(|_| async { COMMITMENT_FRAME.to_vec() }).await;
+    let (evidence, asked) = peer_declining().await;
+
+    let reply = ask_the_committed_peer(&mut harness, &[&commitment, &evidence]).await;
+    read_by(fetched).await;
+    read_by(asked).await;
+
+    assert_eq!(
+        harness.channels,
+        [COMMITMENT_CHANNEL, EVIDENCE_REQUEST_CHANNEL]
+    );
+
+    assert_eq!(
+        reply["verification"]["policy_check"]["status"], "MISMATCH",
+        "{reply}"
+    );
+    harness.shutdown_process().await;
+}
+
+/// A commitment that cannot be had never stops the ask, and the decline is
+/// then not read.
+#[tokio::test]
+async fn an_ask_goes_without_a_commitment_that_cannot_be_fetched() {
+    let mut harness = asker().await;
+    let (refusing, _) = peer_answering(|_| async { br#"{"error":"none"}"#.to_vec() }).await;
+    let (silent, _hung) = peer_answering(|_| async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        Vec::new()
+    })
+    .await;
+    for commitment in [refusing, silent] {
+        let (evidence, asked) = peer_declining().await;
+        let reply = ask_the_committed_peer(&mut harness, &[&commitment, &evidence]).await;
+        read_by(asked).await;
+        assert_eq!(
+            reply["verification"]["policy_check"]["status"], "NOT_CHECKED",
+            "{reply}"
+        );
+    }
+    harness.shutdown_process().await;
+}
+
+/// The `evidence-interop/0` retry fetches no second commitment, and its
+/// decline is never a mismatch.
+#[tokio::test]
+async fn the_v0_retry_fetches_no_second_commitment() {
+    let mut harness = asker().await;
+    let (commitment, _fetched) = peer_answering(|_| async { COMMITMENT_FRAME.to_vec() }).await;
+    let (first, _) =
+        peer_answering(|_| async { br#"{"reason":"request_malformed"}"#.to_vec() }).await;
+    let (second, asked) = peer_declining().await;
+
+    let reply = ask_the_committed_peer(&mut harness, &[&commitment, &first, &second]).await;
+    read_by(asked).await;
+
+    assert_eq!(
+        harness.channels,
+        [
+            COMMITMENT_CHANNEL,
+            EVIDENCE_REQUEST_CHANNEL,
+            EVIDENCE_REQUEST_CHANNEL
+        ]
+    );
+
+    assert_eq!(
+        reply["verification"]["policy_check"]["status"], "NOT_CHECKED",
+        "{reply}"
+    );
+    harness.shutdown_process().await;
 }

@@ -4580,6 +4580,25 @@ pub(crate) mod tests {
         (plan_split(&ready, 2_000).unwrap(), records)
     }
 
+    /// A stage-exchange record whose cited stage record is its own chain
+    /// parent still seals: a citation of the parent keeps the type that does
+    /// not repeat the chain link (`producer::capsule::citation`).
+    #[test]
+    fn a_stage_exchange_citing_its_chain_parent_still_seals() {
+        use crate::producer::stage::seal_stage_record;
+        let (plan, _) = released_split("relayed_all_agree");
+        let block = plan.exchanges[0].0.clone();
+        let parent = "c".repeat(64);
+        let key = KeyPair::generate();
+        let record =
+            seal_stage_record(&block, Some(&parent), Some(&parent), &key.signing_key).unwrap();
+        assert_eq!(record["references"][0]["type"], "capsule");
+        let other = "d".repeat(64);
+        let record =
+            seal_stage_record(&block, Some(&other), Some(&parent), &key.signing_key).unwrap();
+        assert_eq!(record["references"][0]["type"], "agent-action-capsule");
+    }
+
     /// Adjudication records as releases up to v0.1.26 sealed them, with
     /// purposes AAC does not register, still pass Class 1, reopen, and still
     /// count as recorded.
