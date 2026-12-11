@@ -531,12 +531,24 @@ pub(crate) async fn send_evidence_request(
     request: &serde_json::Value,
     asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
 ) -> Result<Answered, SendError> {
+    send_evidence_request_as(context, peer_id, request, asks, None).await
+}
+
+/// [`send_evidence_request`] as the node `this_node`, which a refusal of a
+/// recorded ask is checked with (`peer_commitments::evidence`).
+async fn send_evidence_request_as(
+    context: &mut PluginContext<'_>,
+    peer_id: &str,
+    request: &serde_json::Value,
+    asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
+    this_node: Option<&str>,
+) -> Result<Answered, SendError> {
     let Some(v1) = under_v1(request) else {
-        return send_once(context, peer_id, request, asks).await;
+        return send_once(context, peer_id, request, asks, this_node).await;
     };
-    let answered = send_once(context, peer_id, &v1, asks).await?;
+    let answered = send_once(context, peer_id, &v1, asks, this_node).await?;
     match fallback_to_v0(&v1, &answered.answer) {
-        Some(v0) => send_once(context, peer_id, &v0, asks).await,
+        Some(v0) => send_once(context, peer_id, &v0, asks, this_node).await,
         None => Ok(answered),
     }
 }
@@ -609,6 +621,7 @@ async fn send_once(
     peer_id: &str,
     request: &serde_json::Value,
     asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
+    this_node: Option<&str>,
 ) -> Result<Answered, SendError> {
     // The host reads a hex id in either case; a node's own id is lowercase.
     // One form, for the stream and for the audience it is signed for.
@@ -642,6 +655,10 @@ async fn send_once(
                 &crate::evidence_answer::now_utc(),
             )
             .map_err(|error| SendError::NotRecorded(error.to_string()))?;
+            let asked = crate::ask_book::Asked {
+                this_node: this_node.map(str::to_string),
+                ..asked
+            };
             Some((capsules.clone(), asked))
         }
         _ => None,
@@ -796,6 +813,7 @@ pub(crate) async fn settle_ask(
                 &reply,
                 &checked,
                 &crate::evidence_answer::now_utc(),
+                asked.this_node.as_deref(),
             ) {
                 Ok((_, recorded)) => recorded,
                 Err(error) => {
@@ -1053,30 +1071,37 @@ pub async fn handle_mesh_evidence_request(
         add_requester_id(&mut args.request, self_id.as_deref());
     }
 
-    let answered =
-        match send_evidence_request(context, &args.peer_id, &args.request, Some(&capsules)).await {
-            Ok(answered) => answered,
-            Err(SendError::NotRecorded(error)) => {
-                return Err(PluginError::internal(format!(
-                    "could not record the request, so it was not sent: {error}"
-                )))
-            }
-            Err(SendError::NotOpened(error)) => {
-                return Err(PluginError::internal(format!(
-                    "could not reach peer: {error}"
-                )))
-            }
-            Err(SendError::NoAnswer(error)) => {
-                return Err(PluginError::internal(format!(
-                    "peer does not answer evidence requests{error}"
-                )))
-            }
-            Err(SendError::Malformed(error)) => {
-                return Err(PluginError::internal(format!(
-                    "peer returned malformed response: {error}"
-                )))
-            }
-        };
+    let sent = send_evidence_request_as(
+        context,
+        &args.peer_id,
+        &args.request,
+        Some(&capsules),
+        self_id.as_deref(),
+    )
+    .await;
+    let answered = match sent {
+        Ok(answered) => answered,
+        Err(SendError::NotRecorded(error)) => {
+            return Err(PluginError::internal(format!(
+                "could not record the request, so it was not sent: {error}"
+            )))
+        }
+        Err(SendError::NotOpened(error)) => {
+            return Err(PluginError::internal(format!(
+                "could not reach peer: {error}"
+            )))
+        }
+        Err(SendError::NoAnswer(error)) => {
+            return Err(PluginError::internal(format!(
+                "peer does not answer evidence requests{error}"
+            )))
+        }
+        Err(SendError::Malformed(error)) => {
+            return Err(PluginError::internal(format!(
+                "peer returned malformed response: {error}"
+            )))
+        }
+    };
     let Answered {
         sent: request_bytes,
         answer,

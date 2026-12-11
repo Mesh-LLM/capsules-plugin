@@ -5,10 +5,10 @@
 //!   carries its own signature, addressed to the responder.
 //! - It is the counterparty of a record when it holds that record, the key
 //!   that signed the refusal signed it too, and the record itself names this
-//!   node on the other side. This node's id is the one its host reported
-//!   (`self_peer`), and a request naming another `requester_id` gets no such
-//!   proof. Who pushed the record and what the citing record calls the
-//!   sender are not read.
+//!   node on the other side. This node's id is the one it sent the ask as
+//!   (`self_peer::SelfPeer::current`, the operator's override included), and
+//!   a request naming another `requester_id` gets no such proof. Who pushed
+//!   the record and what the citing record calls the sender are not read.
 //!
 //! The records an exchange or correlation subject names are never listed:
 //! the asker cannot know every record the responder holds under that key, so
@@ -21,11 +21,16 @@ use serde_json::Value;
 
 use crate::capsule_emit::CapsuleState;
 use crate::requester_auth::{self, Channel, Form};
-use crate::self_peer;
 
 /// The evidence for the ask sealed as `statement` (`{request,
-/// responder_ref, ...}`), refused by `reply`.
-pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> PolicyEvidence {
+/// responder_ref, ...}`), sent as the node `this_node` and refused by
+/// `reply`. With no id, no record proves anything.
+pub fn gather(
+    capsules: &CapsuleState,
+    statement: &Value,
+    reply: &[u8],
+    this_node: Option<&str>,
+) -> PolicyEvidence {
     let request = &statement["request"];
     let authenticated = statement["responder_ref"]
         .as_str()
@@ -35,9 +40,9 @@ pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> Polic
         .as_str()
         .map(str::trim)
         .filter(|id| !id.is_empty());
-    let this_node = this_node(capsules).filter(|id| claimed.is_none_or(|c| c == id));
+    let this_node = this_node.filter(|id| claimed.is_none_or(|c| c == *id));
     let records = match (refusal_signer(request, reply), this_node) {
-        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, &this_node),
+        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, this_node),
         _ => Vec::new(),
     };
     PolicyEvidence {
@@ -45,18 +50,6 @@ pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> Polic
         subject_records: Vec::new(),
         records,
     }
-}
-
-/// This node's mesh id, as its host reported it (or the operator set it).
-fn this_node(capsules: &CapsuleState) -> Option<String> {
-    let learned = capsules
-        .ledger_dir()
-        .parent()
-        .and_then(|data_dir| std::fs::read_to_string(data_dir.join(self_peer::FILE_NAME)).ok())
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
-    let configured = crate::settings::var(self_peer::ENV_OVERRIDE).ok();
-    self_peer::resolve(configured.as_deref(), learned)
 }
 
 /// The key that signed `reply` as a refusal of `request`: the one it names.

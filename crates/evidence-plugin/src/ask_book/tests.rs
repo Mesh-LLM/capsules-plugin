@@ -229,6 +229,7 @@ fn a_reply_in_the_window_is_the_response_and_forecloses_an_absence() {
         &reply(&answer),
         &verification,
         "2026-10-29T12:00:02Z",
+        None,
     )
     .unwrap();
     let header = header_of(&capsules, &response.0.record_id);
@@ -273,6 +274,7 @@ fn a_late_reply_never_replaces_the_absence() {
         &reply(&json!({"reason": "policy_declined"})),
         &json!({"state": "refusal", "reason": "policy_declined"}),
         "2026-10-29T12:01:05Z",
+        None,
     );
     assert!(matches!(late, Err(AskError::Invalid(_))), "{late:?}");
     assert!(
@@ -296,6 +298,7 @@ fn a_response_cites_only_a_recorded_request() {
         &reply(&json!({})),
         &json!({"state": "artifact"}),
         ASKED_AT,
+        None,
     );
     assert!(matches!(late, Err(AskError::NotFound(_))), "{late:?}");
 }
@@ -343,6 +346,7 @@ fn at_start_the_absences_owed_are_sealed_once_and_open_windows_returned() {
         &reply(&json!({"artifact": "AAAA"})),
         &json!({"state": "artifact"}),
         "2026-10-29T12:00:01Z",
+        None,
     )
     .unwrap();
     let still_open = record_request(
@@ -408,6 +412,7 @@ fn a_signed_refusal_is_checked_against_the_commitment_the_ask_recorded() {
         &reply(&json!({"reason": "no_such_subject"})),
         &json!({"state": "refusal", "reason": "no_such_subject"}),
         "2026-10-29T12:00:02Z",
+        None,
     )
     .unwrap();
     assert_eq!(verification["policy_check"]["status"], "MISMATCH");
@@ -520,6 +525,7 @@ fn requests_sealed_in_the_old_shape_still_verify_and_read() {
         &reply(&json!({"reason": "no_such_subject"})),
         &json!({"state": "refusal", "reason": "no_such_subject"}),
         "2026-10-29T12:00:02Z",
+        None,
     )
     .unwrap();
     assert_eq!(verification["policy_check"]["status"], "MISMATCH");
@@ -550,6 +556,7 @@ fn an_artifact_carries_no_policy_check() {
         &reply(&json!({"artifact": "AAAA"})),
         &json!({"state": "artifact"}),
         "2026-10-29T12:00:02Z",
+        None,
     )
     .unwrap();
     assert_eq!(verification, json!({"state": "artifact"}));
@@ -569,6 +576,7 @@ fn answered(capsules: &CapsuleState) -> String {
         SENT_REPLY,
         &json!({"state": "refusal", "reason": "policy_declined"}),
         "2026-10-29T12:00:02Z",
+        None,
     )
     .unwrap()
     .0
@@ -697,6 +705,7 @@ fn a_reply_that_is_not_json_is_neither_kept_nor_recorded() {
         b"not json",
         &json!({"state": "not_evidence"}),
         "2026-10-29T12:00:02Z",
+        None,
     );
     assert!(matches!(refused, Err(AskError::Invalid(_))), "{refused:?}");
     assert!(!capsules.ledger_dir().join(REPLIES_DIR).exists());
@@ -931,15 +940,6 @@ mod refusal_check {
         id
     }
 
-    fn host_reported_this_node(capsules: &CapsuleState) {
-        let data_dir = capsules.ledger_dir().parent().unwrap();
-        std::fs::write(
-            data_dir.join(crate::self_peer::FILE_NAME),
-            format!("{ME}\n"),
-        )
-        .unwrap();
-    }
-
     /// The bytes of `key`'s signed refusal of `request` for `reason`.
     fn signed_refusal(key: &ed25519_dalek::SigningKey, request: &Value, reason: &str) -> Vec<u8> {
         use evidence_request::registry::Reason;
@@ -958,7 +958,16 @@ mod refusal_check {
     /// Record `request` as asked of [`KNOWN_PEER`], then its signed refusal
     /// for `reason`; the sealed `policy_check`.
     fn refused(capsules: &CapsuleState, request: &Value, reason: &str) -> Value {
-        host_reported_this_node(capsules);
+        refused_as(capsules, request, reason, Some(ME))
+    }
+
+    /// [`refused`], for an ask sent as `this_node`.
+    fn refused_as(
+        capsules: &CapsuleState,
+        request: &Value,
+        reason: &str,
+        this_node: Option<&str>,
+    ) -> Value {
         let asked =
             record_request(capsules, request, KNOWN_PEER, Some(commitment()), ASKED_AT).unwrap();
         let answer = signed_refusal(&peer_key(), request, reason);
@@ -978,6 +987,7 @@ mod refusal_check {
             &answer,
             &verification,
             "2026-10-29T12:00:02Z",
+            this_node,
         )
         .unwrap();
         let sealed = header_of(capsules, &response.record_id)["statement"].clone();
@@ -1076,6 +1086,34 @@ mod refusal_check {
         assert_eq!(check["status"], "MISMATCH", "{check}");
     }
 
+    /// The id a record must name is the one the ask was sent as, so the
+    /// proof holds whatever the `self-peer-id` file says: stale, missing, or
+    /// holding the learned id while the operator's override is another.
+    #[test]
+    fn the_check_takes_the_id_the_ask_was_sent_as() {
+        let sent_as = crate::self_peer::resolve(Some(ME), Some("the-learned-id".into()));
+        assert_eq!(sent_as.as_deref(), Some(ME));
+        for file in [Some("a-stale-id"), None, Some("the-learned-id")] {
+            let (capsules, dir) = state();
+            if let Some(id) = file {
+                std::fs::write(dir.path().join(crate::self_peer::FILE_NAME), id).unwrap();
+            }
+            let mine = hold_half(&capsules, &peer_key(), ME, "a");
+            let request = signed(&capsules, ask_about(json!({"record": mine})));
+            let check = refused_as(&capsules, &request, "no_such_subject", sent_as.as_deref());
+            assert_eq!(check["status"], "MISMATCH", "{file:?}: {check}");
+        }
+    }
+
+    #[test]
+    fn a_sender_that_knows_no_id_proves_no_counterparty() {
+        let (capsules, _dir) = state();
+        let mine = hold_half(&capsules, &peer_key(), ME, "a");
+        let request = signed(&capsules, ask_about(json!({"record": mine})));
+        let check = refused_as(&capsules, &request, "no_such_subject", None);
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    }
+
     #[test]
     fn a_torn_line_among_the_held_records_hides_none_after_it() {
         use std::io::Write;
@@ -1102,7 +1140,6 @@ mod refusal_check {
     #[test]
     fn a_restart_seals_the_check_made_when_the_reply_arrived() {
         let (capsules, _dir) = state();
-        host_reported_this_node(&capsules);
         let mine = hold_half(&capsules, &peer_key(), ME, "a");
         let request = signed(&capsules, ask_about(json!({"record": mine})));
         let asked = record_request(
@@ -1120,6 +1157,7 @@ mod refusal_check {
             &statement,
             &bytes,
             &json!({"state": "refusal", "reason": "no_such_subject"}),
+            Some(ME),
         );
         assert_eq!(verification["policy_check"]["status"], "MISMATCH");
         crate::record_push_receive::append(
@@ -1197,6 +1235,7 @@ mod refusal_check {
             &reply(&json!({"reason": "no_such_subject"})),
             &json!({"state": "refusal", "reason": "no_such_subject"}),
             "2026-10-29T12:00:02Z",
+            None,
         )
         .unwrap();
         assert_eq!(verification["policy_check"]["status"], "MISMATCH");

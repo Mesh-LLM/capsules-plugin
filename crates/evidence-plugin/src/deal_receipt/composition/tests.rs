@@ -105,6 +105,7 @@ impl Node {
             &serde_json::to_vec(reply).unwrap(),
             &verification,
             LATER,
+            None,
         )
         .unwrap();
         id
@@ -129,6 +130,7 @@ impl Node {
             &serde_json::to_vec(wire).unwrap(),
             &json!({"state": "artifact"}),
             LATER,
+            None,
         )
         .unwrap();
         id
@@ -835,6 +837,7 @@ fn an_ask_of_another_node_than_the_provider_is_not_a_member() {
         &serde_json::to_vec(&signed_refusal("n-1")).unwrap(),
         &json!({"state": "refusal", "reason": "not_authorized"}),
         LATER,
+        None,
     )
     .unwrap();
     assert!(matches!(

@@ -258,6 +258,9 @@ pub struct Asked {
     pub record_id: String,
     /// RFC 3339 UTC.
     pub window_closes: String,
+    /// This node's mesh id as the ask was sent, when the sender knew it:
+    /// what a refusal is checked with ([`record_response`]).
+    pub this_node: Option<String>,
 }
 
 /// Seal `request`, exactly as it will be transmitted to `responder`, as an
@@ -317,6 +320,7 @@ pub fn record_request(
     Ok(Asked {
         record_id: sent.record_id,
         window_closes,
+        this_node: None,
     })
 }
 
@@ -371,6 +375,7 @@ pub fn record_response(
     reply: &[u8],
     verification: &Value,
     now: &str,
+    this_node: Option<&str>,
 ) -> Result<(Sealed, Value), AskError> {
     serde_json::from_slice::<Value>(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
@@ -385,7 +390,7 @@ pub fn record_response(
         })
         .flatten();
     let verification = match &statement {
-        Some(statement) => with_policy_check(capsules, statement, reply, verification),
+        Some(statement) => with_policy_check(capsules, statement, reply, verification, this_node),
         None => verification.clone(),
     };
     // The reply is made durable together with the request it answers, in one
@@ -422,6 +427,7 @@ fn with_policy_check(
     statement: &Value,
     reply: &[u8],
     verification: &Value,
+    this_node: Option<&str>,
 ) -> Value {
     let mut verification = verification.clone();
     if verification["state"] != "refusal" || verification.get("policy_check").is_some() {
@@ -432,7 +438,7 @@ fn with_policy_check(
         statement.get("commitment"),
         request,
         verification["reason"].as_str().unwrap_or_default(),
-        crate::peer_commitments::evidence::gather(capsules, statement, reply),
+        crate::peer_commitments::evidence::gather(capsules, statement, reply, this_node),
         crate::peer_commitments::evidence::known_definitions(request),
         &hex::encode(Sha256::digest(reply)),
     );
@@ -467,8 +473,9 @@ fn seal_response(
             "an outcome is already recorded for request {request_digest}"
         )));
     }
-    // An intent kept by an earlier version carries no check yet.
-    let verification = with_policy_check(capsules, &statement, reply, verification);
+    // An intent kept by an earlier version carries no check yet, and no id
+    // it was sent as.
+    let verification = with_policy_check(capsules, &statement, reply, verification, None);
     let response_digest = hex::encode(Sha256::digest(reply));
     keep_reply(capsules.ledger_dir(), &response_digest, reply)
         .map_err(|e| SealError(format!("the reply's bytes could not be kept: {e}")))?;
@@ -645,6 +652,7 @@ pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
             Some(Asked {
                 record_id: id.clone(),
                 window_closes: window_closes(deadline, committed_at)?,
+                this_node: None,
             })
         })
         .partition(|asked| {
