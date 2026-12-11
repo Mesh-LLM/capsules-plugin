@@ -61,6 +61,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The tests hold every citation_purpose the plugin writes to AAC's
+      # registry as it is on main now.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/agent-action-capsule
+          ref: main
+          path: .aac
+          persist-credentials: false
+
+      - name: Name the AAC registry the tests read
+        run: |
+          echo "agent-action-capsule main $(git -C .aac rev-parse HEAD)"
+          echo "AAC_REGISTRY_MD=$GITHUB_WORKSPACE/.aac/spec/REGISTRY.md" >> "$GITHUB_ENV"
+
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12 (the action publishes no release tags)
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}

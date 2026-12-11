@@ -1145,7 +1145,7 @@ fn seal_local_citation(
     model_id: &str,
     block_name: &str,
     block: Map<String, Value>,
-    references: Value,
+    references: impl Into<Option<Value>>,
     chain: Option<ChainLink>,
     signing_key: &ed25519_dalek::SigningKey,
 ) -> Result<Value, SealError> {
@@ -1155,7 +1155,7 @@ fn seal_local_citation(
         action_id,
         model_id,
         blocks,
-        Some(references),
+        references.into(),
         chain,
         signing_key,
     )
@@ -1388,9 +1388,7 @@ pub fn seal_inclusion_citing_record(
 }
 
 /// `references[].citation_purpose` for the citing record of two contradicting
-/// checkpoints one sender key signed for one log. Unregistered, ahead of
-/// registry promotion, like [`CITATION_PURPOSE_PRIOR_HISTORY`]: a verifier
-/// treats an unregistered value as informational (AAC `citation_purpose`).
+/// checkpoints one sender key signed for one log.
 pub const CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION: &str = "checkpoint_equivocation";
 /// `compute_attestation` key of a `checkpoint_equivocation` citing record.
 pub const CHECKPOINT_EQUIVOCATION_BLOCK: &str = "checkpoint_equivocation";
@@ -1646,16 +1644,12 @@ pub fn seal_local_routing_choice(
 /// record KIND by the presence of this block alone.
 pub const OWNER_MAINTENANCE_BLOCK: &str = "owner_maintenance";
 
-/// `references[].citation_purpose` for a new history's first record citing the
-/// last record of the history it replaced. PROVISIONAL, same status as
-/// [`CITATION_PURPOSE_COUNTERPARTY_HALF`]: flagged ahead of registry promotion.
-pub const CITATION_PURPOSE_PRIOR_HISTORY: &str = "prior_history";
-
 /// One owner cleanup to seal. `kind` names the action (`stored_text_deleted`,
 /// `index_rebuilt`, `history_closing`, `history_started`); `facts` are the
 /// action's own measured facts (counts, ranges, digests) -- never a path, and
 /// never text the cleanup removed. `prior_history_head` is set only on a new
-/// history's first record and becomes its single `references[]` entry.
+/// history's first record: the last record of the history it replaced, sealed
+/// as the block's `prior_history_head`.
 /// `disposer` says who triggered the action, which sets the record's
 /// `disposition.approver` (AAC §5.4).
 pub struct OwnerMaintenance<'a> {
@@ -1704,6 +1698,9 @@ pub fn seal_owner_maintenance_record(
     let timestamp = crate::producer::timestamp::utc_now_minute();
     let mut block = Map::new();
     block.insert("kind".into(), json!(action.kind));
+    if let Some(prior) = action.prior_history_head {
+        block.insert("prior_history_head".into(), json!(prior));
+    }
     for (k, v) in &action.facts {
         block.entry(k.clone()).or_insert_with(|| v.clone());
     }
@@ -1721,9 +1718,7 @@ pub fn seal_owner_maintenance_record(
         format!("mesh-poc/owner-maintenance/{}/{timestamp}", action.kind),
         blocks,
         Map::new(),
-        action
-            .prior_history_head
-            .map(|prior| json!([capsule_reference(prior, CITATION_PURPOSE_PRIOR_HISTORY)])),
+        None,
         chain,
         &emit::LocalRecordOptions {
             approver: Some(if person { "human" } else { "policy" }),
@@ -1741,14 +1736,11 @@ pub fn seal_owner_maintenance_record(
 // these records cite it by its capsule id.
 // ---------------------------------------------------------------------------
 
-/// `references[].citation_purpose` for a record's reference to a referee's
-/// signed verdict.
-pub const CITATION_PURPOSE_ADJUDICATION_VERDICT: &str = "adjudication_verdict";
-/// `references[].citation_purpose` for the referee's own served record of the
-/// answer that decided the verdict.
-pub const CITATION_PURPOSE_REFEREE_ANSWER: &str = "referee_answer";
-/// `references[].citation_purpose` for a twin half a verdict judged.
-pub const CITATION_PURPOSE_ADJUDICATED_HALF: &str = "adjudicated_half";
+/// `references[].citation_purpose` for a twin half a verdict judged: AAC's
+/// registered `acted_on`. Which half is which is the block's `halves`.
+pub const CITATION_PURPOSE_ACTED_ON: &str = "acted_on";
+/// `references[].type` AAC's verifier resolves.
+const REFERENCE_TYPE_AAC: &str = "agent-action-capsule";
 /// The block a referee's record of a verdict it issued carries.
 pub const ADJUDICATION_ISSUED_BLOCK: &str = "adjudication_issued";
 /// The block a node's record of a verdict delivered to it carries.
@@ -1787,9 +1779,10 @@ fn verdict_block(facts: &VerdictFacts) -> Map<String, Value> {
     block
 }
 
-/// Seal the REFEREE's own record of a verdict it issued: it cites the
+/// Seal the REFEREE's own record of a verdict it issued. Its block names the
 /// verdict, its own served record of the answer that decided it (when one
-/// did: twins that agree need no referee answer), and both judged halves.
+/// did: twins that agree need no referee answer) and both judged halves;
+/// `references[]` cites the halves, the records other nodes produced.
 pub fn seal_adjudication_issued_record(
     facts: &VerdictFacts,
     referee_capsule_id: Option<&str>,
@@ -1806,22 +1799,28 @@ pub fn seal_adjudication_issued_record(
         block.insert("referee_capsule_id".into(), json!(referee));
     }
     block.insert("issued_at".into(), json!(committed_time(issued_at)));
-    let mut references = vec![capsule_reference(
-        facts.verdict_capsule_id,
-        CITATION_PURPOSE_ADJUDICATION_VERDICT,
-    )];
-    if let Some(referee) = referee_capsule_id {
-        references.push(capsule_reference(referee, CITATION_PURPOSE_REFEREE_ANSWER));
-    }
-    for half in facts.halves {
-        references.push(capsule_reference(half, CITATION_PURPOSE_ADJUDICATED_HALF));
-    }
+    use crate::record_push_receive::is_lower_hex;
+    // Only a capsule id can be cited as one (AAC refuses the record
+    // otherwise), and a reference never repeats the chain parent.
+    let references: Vec<Value> = facts
+        .halves
+        .iter()
+        .filter(|half| is_lower_hex(half, 64) && Some(**half) != chain_head)
+        .map(|half| {
+            json!({
+                "type": REFERENCE_TYPE_AAC,
+                "digest_alg": REFERENCE_DIGEST_ALG,
+                "digest": half,
+                "citation_purpose": CITATION_PURPOSE_ACTED_ON,
+            })
+        })
+        .collect();
     seal_local_citation(
         format!("mesh-poc/adjudication-issued/{}", facts.verdict_capsule_id),
         "n/a-adjudication-issued",
         ADJUDICATION_ISSUED_BLOCK,
         block,
-        Value::Array(references),
+        (!references.is_empty()).then_some(Value::Array(references)),
         chain,
         signing_key,
     )
@@ -1884,10 +1883,7 @@ pub fn seal_adjudication_received_record_as(
         "n/a-adjudication-received",
         ADJUDICATION_RECEIVED_BLOCK,
         block,
-        json!([capsule_reference(
-            facts.verdict_capsule_id,
-            CITATION_PURPOSE_ADJUDICATION_VERDICT
-        )]),
+        None,
         chain,
         signing_key,
     )
@@ -2024,13 +2020,41 @@ pub fn seal_adjudication_ack_refused_record(
         "n/a-adjudication-ack-refused",
         ADJUDICATION_ACK_REFUSED_BLOCK,
         block,
-        json!([capsule_reference(
-            refused.verdict_capsule_id,
-            CITATION_PURPOSE_ADJUDICATION_VERDICT
-        )]),
+        None,
         chain,
         signing_key,
     )
+}
+
+/// Every `references[]` entry of `record` carries a purpose in AAC's
+/// `citation_purpose` registry and none repeats the chain parent. The registry
+/// is the `spec/REGISTRY.md` named by `AAC_REGISTRY_MD` (CI: AAC's `main`),
+/// else the copy in the pinned `agent-action-capsule` crate.
+#[cfg(test)]
+pub(crate) fn assert_citations_registered(record: &Value) {
+    use agent_action_capsule::registries::Registries;
+    let registries = match std::env::var("AAC_REGISTRY_MD") {
+        Ok(path) => {
+            let text = std::fs::read_to_string(&path).expect("read AAC_REGISTRY_MD");
+            Registries::parse(&text).expect("parse AAC_REGISTRY_MD")
+        }
+        Err(_) => Registries::authoritative()
+            .expect("embedded registry")
+            .clone(),
+    };
+    let references = record.get("references").and_then(Value::as_array);
+    for reference in references.into_iter().flatten() {
+        let purpose = reference["citation_purpose"].as_str().unwrap_or_default();
+        assert!(
+            registries.contains("citation_purpose", purpose),
+            "citation_purpose {purpose:?} is not registered"
+        );
+        assert_ne!(
+            Some(&reference["digest"]),
+            record.pointer("/chain/parent_capsule_id"),
+            "a reference repeats the chain parent"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2057,6 +2081,9 @@ mod tests {
 
         let mut block = Map::new();
         block.insert("kind".into(), json!(action.kind));
+        if let Some(prior) = action.prior_history_head {
+            block.insert("prior_history_head".into(), json!(prior));
+        }
         for (k, v) in &action.facts {
             block.entry(k.clone()).or_insert_with(|| v.clone());
         }
@@ -2112,17 +2139,6 @@ mod tests {
         );
         if let Some(chain) = &chain {
             body.insert("chain".into(), chain.to_value());
-        }
-        if let Some(prior) = action.prior_history_head {
-            body.insert(
-                "references".into(),
-                json!([{
-                    "type": REFERENCE_TYPE_CAPSULE,
-                    "digest_alg": REFERENCE_DIGEST_ALG,
-                    "digest": prior,
-                    "citation_purpose": CITATION_PURPOSE_PRIOR_HISTORY,
-                }]),
-            );
         }
 
         let capsule_id = compute_capsule_id(&Value::Object(body.clone()))?;
@@ -2290,6 +2306,89 @@ mod tests {
         let no_block = json!({"chain": {"relation": "confirms"},
             "model_attestation": {"compute_attestation": {"epistemic_type": "adjudication"}}});
         assert!(!is_adjudication(&no_block));
+    }
+
+    /// Every record kind that writes `references[]` writes only purposes AAC
+    /// registers. The split main record and stage-exchange records are held to
+    /// the same check where they are sealed (`capsule_emit.rs`).
+    #[test]
+    fn every_citation_purpose_this_plugin_writes_is_registered() {
+        let key = crate::producer::keys::KeyPair::generate();
+        let key = &key.signing_key;
+        let head = "c".repeat(64);
+        let half = "d".repeat(64);
+        let (a, b) = ("3".repeat(64), "4".repeat(64));
+        let facts = VerdictFacts {
+            verdict: "corroborated",
+            verdict_capsule_id: &"5".repeat(64),
+            referee_node_id: "referee",
+            halves: [&a, &b],
+            half_node_ids: ["node-a", "node-b"],
+            twin_bracket_id: None,
+            model_hash: None,
+        };
+        let referee = "9".repeat(64);
+        let at = "2026-09-28T15:00:00Z";
+        let issued =
+            seal_adjudication_issued_record(&facts, Some(&referee), at, Some(&head), key).unwrap();
+        let received =
+            seal_adjudication_received_record(&facts, &a, "courier", at, Some(&head), key).unwrap();
+        let refused = seal_adjudication_ack_refused_record(
+            &RefusedDelivery {
+                verdict_capsule_id: facts.verdict_capsule_id,
+                refused_by: "node-b",
+                reason: "no",
+                refusal_digest: &"6".repeat(64),
+                refusal_key_id: None,
+                refused_at: at,
+            },
+            Some(&head),
+            key,
+        )
+        .unwrap();
+        let started = seal_owner_maintenance_record(
+            &OwnerMaintenance {
+                kind: "history_started",
+                facts: Map::new(),
+                prior_history_head: Some(&head),
+                disposer: Disposer::Person,
+            },
+            None,
+            key,
+        )
+        .unwrap();
+        let citing = seal_citing_record(&sample_prov(&half), Some(&head), key).unwrap();
+        let inclusion =
+            seal_inclusion_citing_record(&sample_inclusion(&half), Some(&head), key).unwrap();
+        for record in [&issued, &received, &refused, &started, &citing, &inclusion] {
+            assert_citations_registered(record);
+        }
+
+        let cited: Vec<&str> = issued["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["digest"].as_str().unwrap())
+            .collect();
+        assert_eq!(cited, [a.as_str(), b.as_str()]);
+        assert_eq!(issued["references"][0]["citation_purpose"], "acted_on");
+        assert_eq!(issued["references"][0]["type"], "agent-action-capsule");
+        for record in [&received, &refused, &started] {
+            assert!(record.get("references").is_none(), "{record}");
+        }
+        // A half that is the chain parent is not cited again.
+        let after_a = seal_adjudication_issued_record(&facts, None, at, Some(&a), key).unwrap();
+        assert_eq!(after_a["references"].as_array().unwrap().len(), 1);
+        assert_citations_registered(&after_a);
+    }
+
+    /// The check above fails on a purpose AAC does not register.
+    #[test]
+    #[should_panic(expected = "is not registered")]
+    fn an_unregistered_citation_purpose_fails_the_check() {
+        assert_citations_registered(&json!({
+            "references": [{"digest": "a".repeat(64), "citation_purpose": "split_stage"}]
+        }));
     }
 
     #[test]
@@ -3475,7 +3574,7 @@ mod tests {
     /// An owner-maintenance record is a well-formed format-4 capsule: chained
     /// `"follows"` onto the head, its facts under
     /// `compute_attestation.owner_maintenance` (covered by the id -- tampering
-    /// a count breaks it), and no `references` unless it starts a new history.
+    /// a count breaks it), and no `references`.
     #[test]
     fn seal_owner_maintenance_record_chains_and_covers_its_facts() {
         let key = crate::producer::keys::KeyPair::generate();
@@ -3524,10 +3623,10 @@ mod tests {
         assert_ne!(stored, compute_capsule_id(&capsule).unwrap());
     }
 
-    /// A new history's first record is standalone and cites the prior
-    /// history's last record by CPB typed digest (`prior_history`).
+    /// A new history's first record is standalone and names the prior
+    /// history's last record in its block, with no `references[]`.
     #[test]
-    fn history_started_record_is_standalone_and_cites_the_prior_head() {
+    fn history_started_record_is_standalone_and_names_the_prior_head() {
         let key = crate::producer::keys::KeyPair::generate();
         let prior = "a".repeat(64);
         let action = OwnerMaintenance {
@@ -3539,11 +3638,12 @@ mod tests {
         let capsule = seal_owner_maintenance_record(&action, None, &key.signing_key).unwrap();
         assert!(capsule.get("chain").is_none());
         assert_eq!(capsule["assurance"]["ledger_mode"], json!("standalone"));
-        assert_eq!(capsule["references"][0]["digest"], json!(prior));
         assert_eq!(
-            capsule["references"][0]["citation_purpose"],
-            json!(CITATION_PURPOSE_PRIOR_HISTORY)
+            capsule["model_attestation"]["compute_attestation"][OWNER_MAINTENANCE_BLOCK]
+                ["prior_history_head"],
+            json!(prior)
         );
+        assert!(capsule.get("references").is_none());
         assert_eq!(
             capsule["capsule_id"].as_str().unwrap(),
             compute_capsule_id(&capsule).unwrap()

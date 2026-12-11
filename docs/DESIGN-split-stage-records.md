@@ -324,20 +324,21 @@ For each remote stage k, the coordinator seals a **stage-exchange record** (`rol
 The coordinator's **main record** of the requester's exchange (`role: "served"`, as today)
 gains:
 - `x-mesh-stage-v1` for its own slice (`stage_index: 0`);
-- one `references[]` entry per stage-exchange record, with a new provisional citation
-  purpose, `split_stage`;
+- `x-mesh-stage-exchange-records-v1`, the ids of its stage-exchange records in stage order.
+  They are the coordinator's own records, so they are not `references[]` entries (AAC
+  `citation_purpose` is for records outside the citing record's own chain);
 - the `x-mesh-coordinator-receipt-v1` block (`run_id`, `topology[]`, `stages[]`), moved from
   Python onto the live producer. `stages[].bundle` keeps its three states:
   - `present` — the stage record arrived and is cited;
   - `absent` — it was asked for and did not arrive;
   - `not_requested` — it was never part of the run.
 
-  The existing producer rules hold: `present` implies a reference, and `absent` /
+  The existing producer rules hold: `present` implies a `bundle_ref`, and `absent` /
   `not_requested` imply none.
 
 **The model stays pairwise, as it is today.** Each side seals its own view, and the other
-side's record is cited, never copied into your chain. The nesting lives in references, not
-in a new composite kind.
+side's record is cited, never copied into your chain. The nesting lives in those citations
+and member ids, not in a new composite kind.
 
 ## 6. Delivery
 
@@ -522,7 +523,7 @@ earlier host ask has an answer. It asks the maintainers:
 | # | Decision | Recommendation |
 |---|---|---|
 | Q-D1 | New role value `stage` plus the `x-mesh-stage-v1` block (with `side`), versus a separate record kind | **Role value plus block.** Sequence numbers, chaining, push and pairwise citation all stay as they are. |
-| Q-D2 | Provisional citation purpose from the main record to a stage-exchange record | **`split_stage`**, flagged as provisional the same way `counterparty_half` is. |
+| Q-D2 | How the main record names a stage-exchange record | **A plugin member, `x-mesh-stage-exchange-records-v1`**, not a `references[]` entry. Releases up to v0.1.26 sealed an unregistered `split_stage` reference instead. |
 | Q-D3 | Ship v0 unsalted, or wait for part B | **Ship unsalted, to coordinator + requester only** (§4.4). |
 | Q-D4 | Whether a stage ever learns the end requester | **Not by default.** Any future switch is the requester's to set, not the coordinator's. |
 | Q-D5 | The coordinator's seal deadline for stage records | **A new, explicit deadline**, recorded in the main record, so `absent` can be read against it. No deadline exists yet to reuse. |
@@ -540,7 +541,7 @@ earlier host ask has an answer. It asks the maintainers:
    - hop fields are present exactly per stage position;
    - `request_id` survives as a string;
    - `layer_end` stays exclusive.
-3. **Coordinator side.** Stage-exchange records, the main record's `references[]`, and
+3. **Coordinator side.** Stage-exchange records, the main record's list of them, and
    `x-mesh-coordinator-receipt-v1` in Rust. The Python producer rules carry over, each shown
    failing against its mutant:
    - `present` without a reference is rejected;
@@ -587,8 +588,8 @@ The decisions in §10 are built as recommended.
   request that completed. The direct return lane is required only for a `direct` request that
   completed. A lane that is not required and is empty on both ends reads `not_applicable`,
   never `agree`, and the run line needs at least one lane that agrees.
-- **Main-record citations.** The main record carries one `split_stage` reference per remote
-  stage, to the coordinator's stage-exchange record, whether or not that stage's own record
+- **Main-record ids.** `x-mesh-stage-exchange-records-v1` names the coordinator's
+  stage-exchange record for each remote stage, whether or not that stage's own record
   arrived. `stages[k].bundle_ref` names the stage's own record.
 - **What the requester's check does not repeat.** It recomputes every `capsule_id`. Signatures
   are checked where records are received, and a stage key is not yet linked to

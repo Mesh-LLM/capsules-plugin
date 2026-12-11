@@ -1286,7 +1286,7 @@ impl CapsuleState {
     /// exchange record [`Self::emit_for_observed_host_exchange`] seals, with
     /// the split added. Its stage-exchange records are appended first, under
     /// the same ledger lock, so the main record chains straight after them
-    /// and cites each one `split_stage`.
+    /// and names each one.
     pub fn emit_for_observed_split_exchange(
         &self,
         observed: &ObservedHostExchange,
@@ -4579,8 +4579,89 @@ pub(crate) mod tests {
         (plan_split(&ready, 2_000).unwrap(), records)
     }
 
+    /// Adjudication records as releases up to v0.1.26 sealed them, with
+    /// purposes AAC does not register, still pass Class 1, reopen, and still
+    /// count as recorded.
     #[test]
-    fn a_split_main_record_chains_after_its_stage_exchange_records_and_cites_them() {
+    fn records_sealed_with_the_old_citation_purposes_stay_readable() {
+        use crate::producer::capsule::{
+            seal_local_record, RefusedDelivery, ADJUDICATION_ACK_REFUSED_BLOCK,
+            ADJUDICATION_ISSUED_BLOCK,
+        };
+        let dir = std::env::temp_dir().join(format!("cap-old-purpose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
+        let verdict = "5".repeat(64);
+        let refused_key = format!("{verdict}/node-b");
+        for (block, index_key) in [
+            (ADJUDICATION_ISSUED_BLOCK, verdict.as_str()),
+            (ADJUDICATION_ACK_REFUSED_BLOCK, refused_key.as_str()),
+        ] {
+            let sealed = state
+                .emit_keyed_record(block, index_key, |head, key| {
+                    let mut blocks = serde_json::Map::new();
+                    blocks.insert(
+                        block.into(),
+                        serde_json::json!({"verdict_capsule_id": verdict, "refused_by": "node-b"}),
+                    );
+                    seal_local_record(
+                        format!("mesh-poc/old/{block}"),
+                        "n/a-old",
+                        blocks,
+                        Some(serde_json::json!([{
+                            "type": "capsule",
+                            "digest_alg": "SHA-256",
+                            "digest": verdict,
+                            "citation_purpose": "adjudication_verdict",
+                        }])),
+                        head.map(|parent| ChainLink {
+                            parent_capsule_id: parent.to_string(),
+                            relation: "follows".to_string(),
+                        }),
+                        key,
+                    )
+                })
+                .expect("append")
+                .expect("first of its key");
+            let mut bare = sealed.capsule.clone();
+            let object = bare.as_object_mut().unwrap();
+            object.remove("signature");
+            object.remove("key_id");
+            let class1 = agent_action_capsule::verify::verify(&bare, None);
+            assert!(class1.ok, "{:?}", class1.findings);
+        }
+        drop(state);
+
+        let state = CapsuleState::open(&dir, "node-under-test").expect("reopen");
+        let facts = VerdictFacts {
+            verdict: "corroborated",
+            verdict_capsule_id: &verdict,
+            referee_node_id: "referee",
+            halves: [&"3".repeat(64), &"4".repeat(64)],
+            half_node_ids: ["node-a", "node-b"],
+            twin_bracket_id: None,
+            model_hash: None,
+        };
+        let again = state
+            .emit_adjudication_issued(&facts, None, "2026-09-28T15:00:00Z")
+            .expect("emit");
+        assert!(again.is_none(), "the old record already holds this verdict");
+        let again = state
+            .emit_adjudication_ack_refused(&RefusedDelivery {
+                verdict_capsule_id: &verdict,
+                refused_by: "node-b",
+                reason: "no",
+                refusal_digest: &"6".repeat(64),
+                refusal_key_id: None,
+                refused_at: "2026-09-28T15:00:00Z",
+            })
+            .expect("emit");
+        assert!(again.is_none(), "the old record already holds this refusal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_split_main_record_chains_after_its_stage_exchange_records_and_names_them() {
         let dir = std::env::temp_dir().join(format!("cap-split-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
@@ -4602,8 +4683,15 @@ pub(crate) mod tests {
         assert_eq!(last["capsule_id"], Value::from(main.capsule_id.as_str()));
         assert_eq!(ex2["chain"]["parent_capsule_id"], ex1["capsule_id"]);
         assert_eq!(last["chain"]["parent_capsule_id"], ex2["capsule_id"]);
-        assert_eq!(last["references"][0]["digest"], ex1["capsule_id"]);
-        assert_eq!(last["references"][1]["digest"], ex2["capsule_id"]);
+        assert_eq!(
+            last["model_attestation"]["compute_attestation"]
+                [crate::producer::stage::STAGE_EXCHANGE_RECORDS_BLOCK],
+            serde_json::json!([ex1["capsule_id"], ex2["capsule_id"]])
+        );
+        assert!(last.get("references").is_none());
+        for line in &lines {
+            crate::producer::capsule::assert_citations_registered(line);
+        }
         assert_eq!(ex1["references"][0]["digest"], records[0]["capsule_id"]);
         assert_eq!(
             ex1["references"][0]["citation_purpose"],

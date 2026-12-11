@@ -3,13 +3,13 @@
   "capsule": {
     "spec_version": "draft-mih-scitt-agent-action-capsule-05",
     "format_version": "4",
-    "capsule_id": "9c317700b78ac389beed558783369dd1d2794f47fc09ab9845e16ad6a35b0bca",
+    "capsule_id": "f72ee956e28584d4b51dd1f13f890767b0805c0b70369c60a85446d3074e9eca",
     "canonicalization_id": "jcs",
     "action_id": "mesh-poc/capsule-emit-mesh-host-served/unknown-request:m",
     "action_type": "fyi",
     "operator": "capsule-emit-mesh-poc-rust",
-    "developer": "capsule-emit-mesh/0.1.0",
-    "timestamp": "2026-09-30T03:38:00.000Z",
+    "developer": "capsule-emit-mesh/0.1.26",
+    "timestamp": "2026-12-11T05:20:00Z",
     "domain": "action",
     "provenance": "collector",
     "model_attestation": {
@@ -19,7 +19,7 @@
         "agent_input_digest": "unknown-request:m",
         "runtime": {
           "name": "observer/capsule-emit-mesh",
-          "runtime_digest": "3ecc82eb88fe2e31c84651ae71b25429ed8e973c037502b5fd5ceb3270880219",
+          "runtime_digest": "d53b3c702dd2d21b0bc9b5857901f3c5cd20fef81665f839e1bd750ce4309ce3",
           "measurement_class": "os_measured",
           "platform_integrity": {
             "sip_enabled": true,
@@ -89,15 +89,15 @@
             "binary_attestation": {
               "type": "binary_attestation",
               "measurement_class": "os_measured",
-              "digest": "3ecc82eb88fe2e31c84651ae71b25429ed8e973c037502b5fd5ceb3270880219",
+              "digest": "d53b3c702dd2d21b0bc9b5857901f3c5cd20fef81665f839e1bd750ce4309ce3",
               "digest_alg": "sha256",
-              "binary_path": "capsule_emit_mesh-0a4c29644f1ab224",
-              "binary_size_bytes": 35172496,
-              "signature": "1818571fa2eb9c59ec22d59a10bfaec18ab77c0dcaffdb7789a58327b45f3da455726f5e9d86a51a8deeee923341ce5370e5081856e28964b92b4f88fcfd8800",
+              "binary_path": "capsules-dd5c728e234d5545",
+              "binary_size_bytes": 134028968,
+              "signature": "8784a7c12754b28ee80c2ed6fa72462c387ace0f90843724e7548d6a93038d7997ec74191c57d8c0ce691dd06ce13720857eba2a784cdaa1cbbee87f2229780a",
               "signature_algorithm": "ed25519",
-              "signer_key_id": "3dfa9afff2e25711",
-              "measured_at": "2026-09-30T03:38:00.000Z",
-              "code_directory_hash": "077984018d067d4296146afb478aeafc97c8f80d",
+              "signer_key_id": "18edc302bbfd61c0",
+              "measured_at": "2026-12-11T05:20:00Z",
+              "code_directory_hash": "334969870d457ef46b9b964703bd8b6bf8340d5f",
               "cdhash_source": "csops(CS_OPS_CDHASH)",
               "kernel_valid": true,
               "kernel_signed": true,
@@ -109,7 +109,7 @@
             }
           }
         },
-        "store_nonce": "af8ec23acbc61e0c8352ecade48c7529e123ce19fa2903b101bc0d9c54cab66d",
+        "store_nonce": "a3f61b82fe15fbe6306a2c5f50ecf38ca190571db4cf9cde187e0969879e3327",
         "x-mesh-stage-v1": {
           "v": 1,
           "side": "coordinator",
@@ -195,7 +195,7 @@
               "bundle_ref": {
                 "type": "capsule",
                 "digest_alg": "SHA-256",
-                "digest": "ee550164e1c49cf5ba0f91ce1b5acc98d7d41a10c343639d88085ca83243b9cd"
+                "digest": "65a3002b619a104a98cce1cb08aa13341aa03c4605d4073308f448f1231e6ae5"
               }
             },
             {
@@ -204,14 +204,18 @@
               "bundle_ref": {
                 "type": "capsule",
                 "digest_alg": "SHA-256",
-                "digest": "c695144e2aa6e7ec92d1e5219b9754871e34ef61a2906a1b61d991c4203e52ce"
+                "digest": "675cebd7889dd919625aa92bc80a0edeff64689b5306114a575851fb33fdf531"
               }
             }
           ],
           "coordinator_node_id": "node-coordinator-c",
           "request_id": "18446744073709551615",
           "stage_seal_deadline_ms": 2000
-        }
+        },
+        "x-mesh-stage-exchange-records-v1": [
+          "289662ceea71fa2a7335efc40dc7b56cd6d9287faaf500c117d95ca0ddb55d97",
+          "2e0b8a31f225945a108a87b8e0615c2a35f9f13b56576d6bfe376012c1b29ecb"
+        ]
       }
     },
     "effect": {
@@ -231,25 +235,11 @@
       "verdict_class": "executed"
     },
     "chain": {
-      "parent_capsule_id": "ed941ccd425fc6b18a0500439672cd6014384162c7c76345d8ac496e51d9ce22",
+      "parent_capsule_id": "2e0b8a31f225945a108a87b8e0615c2a35f9f13b56576d6bfe376012c1b29ecb",
       "relation": "follows"
     },
-    "references": [
-      {
-        "type": "capsule",
-        "digest_alg": "SHA-256",
-        "digest": "bdbc634cfe4e1b18788ec2df8327f97b8cf57417dbfdb087aea0b7fb4f349b9d",
-        "citation_purpose": "split_stage"
-      },
-      {
-        "type": "capsule",
-        "digest_alg": "SHA-256",
-        "digest": "ed941ccd425fc6b18a0500439672cd6014384162c7c76345d8ac496e51d9ce22",
-        "citation_purpose": "split_stage"
-      }
-    ],
-    "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208c1a8b3d249ca4aa8722743c407a57c2a2650d30a90ad08c3af01cbea1401000a058209c317700b78ac389beed558783369dd1d2794f47fc09ab9845e16ad6a35b0bca5840268a34ac49ccc7e9e48a5b77d4a88f0fca625cd2373c7cbb1c17ec5d2c0d5fa14c5fd878b8d02c5b9140a78464e64a7da58500ea3ee0f1a12a2beb8818f7bb0f",
-    "key_id": "8c1a8b3d249ca4aa8722743c407a57c2a2650d30a90ad08c3af01cbea1401000"
+    "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d6964045820e9af3725369c8e10589316cc70c397e8f8f44cfa5c87c0915fe891de8f198df9a05820f72ee956e28584d4b51dd1f13f890767b0805c0b70369c60a85446d3074e9eca5840c37280c2d6b4b3406d1d7162f75c35f060b16573c85c2ceded493d20f649f6e710329256dd6b8ef1feb417091457b44c29512e008b4b801818ed186e4dd31706",
+    "key_id": "e9af3725369c8e10589316cc70c397e8f8f44cfa5c87c0915fe891de8f198df9"
   },
   "inclusion": {
     "leaf_index": 2,
@@ -260,7 +250,7 @@
       "leaf_index": 2,
       "witness": [],
       "peaks_left": [
-        "035ae7cece3000debd021379f276cdee209abe446398bd7107edeee2bdba9d92"
+        "84fbf6273fdecb0bd071639b62d910b6de303365caea94b7b1e7b11ee92b1b12"
       ],
       "peaks_right": []
     }
@@ -270,24 +260,24 @@
     "kind": "mmr_checkpoint",
     "log_id": "rust-node",
     "mmr_size": 4,
-    "root": "9348907967e0a44e131a7c9c96386e884dcc1c4cbb3f12b26c73b2a1a84e251c",
+    "root": "be873eaa7491cd8ef6e4fff81928383dc30863b05a269c9adb6e48fdbe7ad2e9",
     "prev_size": 0,
     "prev_root": "",
-    "key_id": "8c1a8b3d249ca4aa8722743c407a57c2a2650d30a90ad08c3af01cbea1401000",
-    "timestamp": "2026-09-30T03:38:00.000Z",
-    "signature": "4e01950b5c56003e7527cfc74aa71dfa4d05909f8ad104504e6f00dd742b76b489daf49d89f328155572d64553b4599512ece3eb93ff1db585f8ea1018f0e70e"
+    "key_id": "e9af3725369c8e10589316cc70c397e8f8f44cfa5c87c0915fe891de8f198df9",
+    "timestamp": "2026-12-11T05:20:00Z",
+    "signature": "cf0637400f3fac2fbe594b6aeec91d3bf199b68ba14ff2b9f1f517c2c4ef30d7f5dff01de4ebca5df3de0796dafbfa1df487db1f66e9e8025123540945168d07"
   },
   "split_stage_records": [
     {
-      "capsule_id": "ee550164e1c49cf5ba0f91ce1b5acc98d7d41a10c343639d88085ca83243b9cd",
+      "capsule_id": "65a3002b619a104a98cce1cb08aa13341aa03c4605d4073308f448f1231e6ae5",
       "spec_version": "draft-mih-scitt-agent-action-capsule-05",
       "format_version": "4",
       "canonicalization_id": "jcs",
       "action_id": "mesh-poc/split-stage/stage/node-coordinator-c/mesh-split-1790000000000000000-g2/18446744073709551615/1",
       "action_type": "fyi",
       "operator": "capsule-emit-mesh-poc-rust",
-      "developer": "capsule-emit-mesh/0.1.0",
-      "timestamp": "2026-09-30T03:38:00.000Z",
+      "developer": "capsule-emit-mesh/0.1.26",
+      "timestamp": "2026-12-11T05:20:00Z",
       "domain": "action",
       "provenance": "collector",
       "model_attestation": {
@@ -339,7 +329,7 @@
             },
             "terminal_state": "completed"
           },
-          "store_nonce": "9256c3c097529b06f7b3bce621f4159b2ac9fcbe30581ebf221091ecf2832104"
+          "store_nonce": "58804a8a73e90563625c7e528d7091f64859d9397570bf372b6cc6a8f569eb41"
         }
       },
       "assurance": {
@@ -353,19 +343,19 @@
         "human_disposed": false,
         "verdict_class": "executed"
       },
-      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d6964045820e74b97f06c437c8056392be8ab7b7da541a89d69d1871d8b4665513ec6f0d231a05820ee550164e1c49cf5ba0f91ce1b5acc98d7d41a10c343639d88085ca83243b9cd5840ea2bfec0f5f02a0563bbe03620fa677d77ce55fe5848ae59252e8329c6b7b7dba57fd2e79d5fe1d38d3155565c34878e1ada561d6fd98b0a5943e486cc250103",
-      "key_id": "e74b97f06c437c8056392be8ab7b7da541a89d69d1871d8b4665513ec6f0d231"
+      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458207dc433ca2be5fdc57cee7af6e469a72ce7698c4dc1abe0799902d85a0943651fa0582065a3002b619a104a98cce1cb08aa13341aa03c4605d4073308f448f1231e6ae5584088a2871f3eefb2d4b2d1ec40332912b7cc5f578ba7013ed28f49c52bd64517376efd774256d19bae89c048c770cbb82f1abe004fef71e987a15be0bdf84efd0c",
+      "key_id": "7dc433ca2be5fdc57cee7af6e469a72ce7698c4dc1abe0799902d85a0943651f"
     },
     {
-      "capsule_id": "c695144e2aa6e7ec92d1e5219b9754871e34ef61a2906a1b61d991c4203e52ce",
+      "capsule_id": "675cebd7889dd919625aa92bc80a0edeff64689b5306114a575851fb33fdf531",
       "spec_version": "draft-mih-scitt-agent-action-capsule-05",
       "format_version": "4",
       "canonicalization_id": "jcs",
       "action_id": "mesh-poc/split-stage/stage/node-coordinator-c/mesh-split-1790000000000000000-g2/18446744073709551615/2",
       "action_type": "fyi",
       "operator": "capsule-emit-mesh-poc-rust",
-      "developer": "capsule-emit-mesh/0.1.0",
-      "timestamp": "2026-09-30T03:38:00.000Z",
+      "developer": "capsule-emit-mesh/0.1.26",
+      "timestamp": "2026-12-11T05:20:00Z",
       "domain": "action",
       "provenance": "collector",
       "model_attestation": {
@@ -407,7 +397,7 @@
             },
             "terminal_state": "completed"
           },
-          "store_nonce": "2b43bce826d8c3f8a172b95e5034f937e77764954da88d8c7c74b244594c065e"
+          "store_nonce": "4dfba8d7f0cba8e2d9f166a32be1a06e7e5da82b2e0572cc48701c8bfabdc627"
         }
       },
       "assurance": {
@@ -421,8 +411,8 @@
         "human_disposed": false,
         "verdict_class": "executed"
       },
-      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d696404582057a88de9f9b27223cce110354161c699352c5fe4246a8cac31841df1e7a6dfada05820c695144e2aa6e7ec92d1e5219b9754871e34ef61a2906a1b61d991c4203e52ce584055e0e4df6cc2c663a94fc4e4a03376ba298493c612c266a530aadb6b0c842aa1c671912d10b1713653026e3726d5cda15628e66f6ab33af54353695e0cd8560d",
-      "key_id": "57a88de9f9b27223cce110354161c699352c5fe4246a8cac31841df1e7a6dfad"
+      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208904520664c905d90b34eb14b8a1800651dfcf2fd2ae67369b506cd4a7db164ba05820675cebd7889dd919625aa92bc80a0edeff64689b5306114a575851fb33fdf53158406d39262275c63707ea779c0f26aa3e55aaedd42966fd48665619b09b44fd7e1eae5e0aa00e42206a8a9eee0a7079d420c061470dfa43a0e9380a4ddcd6db3b0d",
+      "key_id": "8904520664c905d90b34eb14b8a1800651dfcf2fd2ae67369b506cd4a7db164b"
     }
   ]
 }
