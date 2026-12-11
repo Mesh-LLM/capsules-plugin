@@ -1236,12 +1236,6 @@ const SETTLEMENT_LEG_MODEL_ID: &str = "n/a-settlement-leg";
 // The record of one receipt audit verdict (capsules-plugin#455).
 // ---------------------------------------------------------------------------
 
-/// The exchange record a verdict is about. PROVISIONAL, flagged ahead of
-/// registry promotion like [`CITATION_PURPOSE_PRIOR_HISTORY`].
-pub const CITATION_PURPOSE_AUDITED_EXCHANGE: &str = "audited_exchange";
-/// The timed-out verdict record a late verdict follows. PROVISIONAL, as above.
-pub const CITATION_PURPOSE_PRIOR_VERDICT: &str = "prior_audit_verdict";
-
 /// Where a verdict record keeps its member, under `compute_attestation`.
 const RECEIPT_AUDIT_POINTER: &str =
     "/model_attestation/compute_attestation/x-mesh-poc-v1/receipt_audit";
@@ -1252,25 +1246,29 @@ pub fn is_receipt_audit(record: &Value) -> bool {
     record.pointer(RECEIPT_AUDIT_POINTER).is_some()
 }
 
-/// The capsule id of the exchange record a verdict cites.
+/// Whether `record` says what this node did to the audited peer, which only
+/// that peer may be sent: a node's block of a peer is its own, never shared.
+pub fn names_peer_action(record: &Value) -> bool {
+    record.pointer(RECEIPT_AUDIT_POINTER).is_some_and(|audit| {
+        audit.get("receipt_peer_action").is_some() || audit.get("receipt_block_until_ms").is_some()
+    })
+}
+
+/// The capsule id of the exchange record a verdict is about.
 pub fn audited_exchange(record: &Value) -> Option<&str> {
     record
-        .get("references")?
-        .as_array()?
-        .iter()
-        .find(|r| {
-            r.get("citation_purpose").and_then(Value::as_str)
-                == Some(CITATION_PURPOSE_AUDITED_EXCHANGE)
-        })?
-        .get("digest")?
+        .pointer(RECEIPT_AUDIT_POINTER)?
+        .get("exchange_capsule_id")?
         .as_str()
 }
 
-/// Seal one verdict record: `member` is `x-mesh-poc-v1.receipt_audit`, citing
-/// the exchange record and, for a verdict later than a timeout, the record
-/// that said `unverified`. Neither earlier record is touched.
+/// Seal one verdict record: `member` is `x-mesh-poc-v1.receipt_audit`, to
+/// which this adds the exchange record's capsule id and, for a verdict later
+/// than a timeout, that of the record that said `unverified`. Both are this
+/// node's own records, so neither is a `references[]` citation (one could also
+/// repeat the chain parent). Neither earlier record is touched.
 pub fn seal_receipt_audit_record(
-    member: Value,
+    mut member: Value,
     exchange_capsule_id: &str,
     prior_capsule_id: Option<&str>,
     chain_head: Option<&str>,
@@ -1280,21 +1278,19 @@ pub fn seal_receipt_audit_record(
         parent_capsule_id: parent.to_string(),
         relation: CHAIN_RELATION_FOLLOWS.to_string(),
     });
-    let mut references = vec![capsule_reference(
-        exchange_capsule_id,
-        CITATION_PURPOSE_AUDITED_EXCHANGE,
-    )];
-    references.extend(
-        prior_capsule_id.map(|prior| capsule_reference(prior, CITATION_PURPOSE_PRIOR_VERDICT)),
-    );
+    member["exchange_capsule_id"] = exchange_capsule_id.into();
+    if let Some(prior) = prior_capsule_id {
+        member["prior_verdict_capsule_id"] = prior.into();
+    }
     let mut block = Map::new();
     block.insert("receipt_audit".into(), member);
-    seal_local_citation(
+    let mut blocks = Map::new();
+    blocks.insert("x-mesh-poc-v1".into(), Value::Object(block));
+    seal_local_record(
         format!("mesh-poc/receipt-audit/{}", fresh_store_nonce()),
         "n/a-receipt-audit",
-        "x-mesh-poc-v1",
-        block,
-        Value::Array(references),
+        blocks,
+        None,
         chain,
         signing_key,
     )

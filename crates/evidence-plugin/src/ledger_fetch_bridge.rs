@@ -231,8 +231,9 @@ async fn bridge_inbound_ledger_fetch_stream(
 /// responders never decide a record differently (#371). `off` serves
 /// nothing; a record that never leaves (a local block, an ask, a deal's
 /// report, an owner-maintenance record) is never served; under `peers` any
-/// other record goes to any proven node; otherwise only to the other side
-/// of its exchange, by the node id it names or by the key its cited half
+/// other record goes to any proven node, but a receipt audit verdict that
+/// says what this node did to a peer goes to that peer alone; otherwise only
+/// to the other side of its exchange, by the node id it names or by the key its cited half
 /// verified under (#172). A record the index does not hold (past a line the
 /// index stopped at) is not served, as the evidence-request path does not
 /// serve it either. `requester` and `requester_key` are what the request's

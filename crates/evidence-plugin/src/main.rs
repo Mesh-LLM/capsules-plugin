@@ -3794,7 +3794,8 @@ mod failed_exchange_tests {
                 .partition(|r| producer::capsule::is_receipt_audit(r));
             assert_eq!((exchanges.len(), verdicts.len()), (1, 1), "{name}");
             assert_eq!(
-                verdicts[0]["references"][0]["digest"], exchanges[0]["capsule_id"],
+                producer::capsule::audited_exchange(verdicts[0]),
+                exchanges[0]["capsule_id"].as_str(),
                 "{name}"
             );
             assert_eq!(poc(verdicts[0])["receipt_audit"]["status"], "passed");

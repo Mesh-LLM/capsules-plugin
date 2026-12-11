@@ -61,8 +61,9 @@
 //! record bodies, by the same rule the plugin's `ledger-fetch/1` channel uses:
 //! `off` serves none; a local block or an owner-maintenance record is never
 //! served; under `peers` every other record goes to any node a signed
-//! request proves; otherwise a record goes only to the node it names as the
-//! other side of its exchange. A request with no proven node gets no record
+//! request proves, but a receipt audit verdict that says what this node did
+//! to a peer goes to that peer alone; otherwise a record goes only to the
+//! node it names as the other side of its exchange. A request with no proven node gets no record
 //! under any setting. `range` and `full_history` reach records no one
 //! requester is party to, and are refused `not_authorized` under every
 //! setting, since only a derivation prepared for one recipient could grant
@@ -1071,7 +1072,7 @@ pub(crate) fn may_serve_all_to(
         };
         !leaf.never_leaves
             && proven
-            && (history_segments == "peers"
+            && ((history_segments == "peers" && !leaf.counterparty_only)
                 || (!leaf.padding
                     && (names(principal, leaf.counterparty.as_deref())
                         || principal_key

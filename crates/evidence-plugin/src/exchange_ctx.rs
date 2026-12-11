@@ -31,6 +31,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use agent_action_capsule::canonical::MAX_SAFE_INTEGER;
 use serde_json::Value;
 
 use crate::lifecycle_channel::OpenAiExchangeEnvelope;
@@ -185,6 +186,11 @@ struct Verdict {
     receipt_digest: Option<String>,
     receipt_version: Option<Value>,
     receipt_evidence_digest: Option<String>,
+    /// Why there was no audit. The host's codes are an open set.
+    receipt_no_audit_reason: Option<String>,
+    /// What this node did to the peer after a failed audit.
+    receipt_peer_action: Option<String>,
+    receipt_block_until_ms: Option<u64>,
 }
 
 impl Verdict {
@@ -204,6 +210,13 @@ impl Verdict {
             receipt_digest: text(event, "receipt_digest").map(str::to_string),
             receipt_version: event.get("receipt_version").filter(|v| v.is_u64()).cloned(),
             receipt_evidence_digest: text(event, "receipt_evidence_digest").map(str::to_string),
+            receipt_no_audit_reason: text(event, "receipt_no_audit_reason").map(str::to_string),
+            receipt_peer_action: text(event, "receipt_peer_action").map(str::to_string),
+            // A larger integer cannot be sealed, and would lose the verdict.
+            receipt_block_until_ms: event
+                .get("receipt_block_until_ms")
+                .and_then(Value::as_u64)
+                .filter(|ms| *ms <= MAX_SAFE_INTEGER as u64),
         }
     }
 }
@@ -267,6 +280,15 @@ impl Audit {
         }
         if let Some(digest) = &verdict.receipt_evidence_digest {
             object.insert("receipt_evidence_digest".into(), digest.clone().into());
+        }
+        if let Some(reason) = &verdict.receipt_no_audit_reason {
+            object.insert("receipt_no_audit_reason".into(), reason.clone().into());
+        }
+        if let Some(action) = &verdict.receipt_peer_action {
+            object.insert("receipt_peer_action".into(), action.clone().into());
+        }
+        if let Some(until_ms) = verdict.receipt_block_until_ms {
+            object.insert("receipt_block_until_ms".into(), until_ms.into());
         }
         member
     }
@@ -1076,6 +1098,57 @@ mod tests {
         );
     }
 
+    /// capsules-plugin#280: each of the host's three facts is kept as sent,
+    /// a reason code this node does not know included, and omitted when the
+    /// host sends none or sends what cannot be sealed.
+    #[test]
+    fn the_hosts_reason_and_peer_action_are_kept_when_sent() {
+        let past_safe = MAX_SAFE_INTEGER as u64 + 1;
+        for (status, sent, kept) in [
+            (
+                "not_audited",
+                json!({"receipt_no_audit_reason": "workers_busy"}),
+                json!({"receipt_no_audit_reason": "workers_busy"}),
+            ),
+            (
+                "unverified",
+                json!({"receipt_no_audit_reason": "a_code_from_a_newer_host"}),
+                json!({"receipt_no_audit_reason": "a_code_from_a_newer_host"}),
+            ),
+            (
+                "failed",
+                json!({"receipt_peer_action": "blocked", "receipt_block_until_ms": 1797547445000u64}),
+                json!({"receipt_peer_action": "blocked", "receipt_block_until_ms": 1797547445000u64}),
+            ),
+            (
+                "failed",
+                json!({"receipt_peer_action": "strike"}),
+                json!({"receipt_peer_action": "strike"}),
+            ),
+            ("not_audited", json!({}), json!({})),
+            (
+                "failed",
+                json!({"receipt_peer_action": 1, "receipt_block_until_ms": past_safe}),
+                json!({}),
+            ),
+        ] {
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            let mut event = verdict("ex", "at", status);
+            for (key, value) in sent.as_object().unwrap() {
+                event[key] = value.clone();
+            }
+            trail.on_event(&event, &keeping(&sealed));
+            let mut expected = json!({"status": status, "attempt_id": "at",
+                "target_peer_id": PEER_A, "basis": "host_reported"});
+            for (key, value) in kept.as_object().unwrap() {
+                expected[key] = value.clone();
+            }
+            assert_eq!(sealed.borrow()[0].0, expected, "{sent}");
+        }
+    }
+
     #[test]
     fn a_verdict_from_another_peer_or_attempt_is_unverified_without_its_digests() {
         for (key, value) in [
@@ -1087,6 +1160,7 @@ mod tests {
             trail.on_sealed("ex", "capsule", &keeping(&sealed));
             let mut event = verdict("ex", "at", "passed");
             event["receipt_digest"] = json!("d1");
+            event["receipt_peer_action"] = json!("blocked");
             event[key] = json!(value);
             trail.on_event(&event, &keeping(&sealed));
             assert_eq!(
