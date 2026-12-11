@@ -4752,6 +4752,50 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn the_receiving_door_holds_a_split_bundle_as_sealed_now() {
+        let dir = std::env::temp_dir().join(format!("cap-split-door-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let body = real_split_bundle(&dir);
+        let held = tempfile::tempdir().unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        let peer_keys = serde_json::json!({ "rust-node": body["capsule"]["key_id"] }).to_string();
+        let node = crate::record_push_receive::Receiver {
+            ledger_dir: held.path(),
+            signing_key: &key,
+            peer_keys: Some(&peer_keys),
+            announced: crate::peer_keys::NONE_ANNOUNCED,
+            record_at_completion_off: false,
+            rejected_log_limit: crate::record_push_receive::MAX_REJECTED_LOG_BYTES,
+        };
+        let reply = crate::record_push_receive::receive(
+            &node,
+            body.to_string().as_bytes(),
+            Some("rust-node"),
+            "2026-10-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(reply["status"], "received", "{reply}");
+        let lines = |name: &str| {
+            std::fs::read_to_string(held.path().join(name))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        assert_eq!(
+            lines(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME),
+            1
+        );
+        assert_eq!(
+            lines(crate::record_push_receive::RECEIVED_SPLIT_STAGE_FILENAME),
+            body[crate::record_push_bridge::SPLIT_STAGE_RECORDS]
+                .as_array()
+                .unwrap()
+                .len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Writes `vectors/split-stage/rust-split-bundle.json`, which the
     /// Python reference's split test verifies. Run to regenerate:
     ///   cargo test writes_the_split_bundle_fixture -- --ignored

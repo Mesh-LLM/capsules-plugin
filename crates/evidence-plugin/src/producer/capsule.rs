@@ -1799,13 +1799,13 @@ pub fn seal_adjudication_issued_record(
         block.insert("referee_capsule_id".into(), json!(referee));
     }
     block.insert("issued_at".into(), json!(committed_time(issued_at)));
-    use crate::record_push_receive::is_lower_hex;
+    use evidence_request::registry::is_digest;
     // Only a capsule id can be cited as one (AAC refuses the record
     // otherwise), and a reference never repeats the chain parent.
     let references: Vec<Value> = facts
         .halves
         .iter()
-        .filter(|half| is_lower_hex(half, 64) && Some(**half) != chain_head)
+        .filter(|half| is_digest(half) && Some(**half) != chain_head)
         .map(|half| {
             json!({
                 "type": REFERENCE_TYPE_AAC,
@@ -2360,7 +2360,29 @@ mod tests {
         let citing = seal_citing_record(&sample_prov(&half), Some(&head), key).unwrap();
         let inclusion =
             seal_inclusion_citing_record(&sample_inclusion(&half), Some(&head), key).unwrap();
-        for record in [&issued, &received, &refused, &started, &citing, &inclusion] {
+        let equivocation = seal_equivocation_citing_record(
+            &EquivocationCitation {
+                key_id: &"7".repeat(64),
+                log_id: "log",
+                mmr_size: 3,
+                received_from: None,
+                detected_at: at,
+                held_checkpoint_digest: &"1".repeat(64),
+                claimed_checkpoint_digest: &"2".repeat(64),
+            },
+            Some(&head),
+            key,
+        )
+        .unwrap();
+        for record in [
+            &issued,
+            &received,
+            &refused,
+            &started,
+            &citing,
+            &inclusion,
+            &equivocation,
+        ] {
             assert_citations_registered(record);
         }
 
