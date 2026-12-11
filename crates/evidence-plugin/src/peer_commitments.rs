@@ -243,16 +243,15 @@ pub fn policy_check(
     sealed
 }
 
-/// Marks a held commitment retained because the one fetched for the ask
-/// could not be had. It may be out of date, so no `policy_declined` is read
+/// Marks a held commitment retained because none was fetched for the ask. It may be out of date, so no `policy_declined` is read
 /// against it.
 const FETCH_FAILED: &str = "fetch_failed";
 
 /// The sealed `why` under [`FETCH_FAILED`].
 const NOT_FETCHED: &str =
-    "the commitment could not be fetched for this ask, without which a policy_declined is not read";
+    "no commitment was fetched for this ask, without which a policy_declined is not read";
 
-/// The held commitment, as an ask retains it when the fetch for it failed.
+/// The held commitment, as an ask retains it when none was fetched for it.
 pub fn pinned_unfetched(data_dir: &Path, peer_id: &str) -> Option<Value> {
     let mut pinned = pinned(data_dir, peer_id)?;
     pinned[FETCH_FAILED] = json!(true);

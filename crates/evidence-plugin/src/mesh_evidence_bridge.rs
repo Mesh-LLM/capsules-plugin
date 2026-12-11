@@ -547,9 +547,15 @@ async fn send_evidence_request_as(
     let request = v1.as_ref().unwrap_or(request);
     // Before the request is signed, so its default deadline starts after.
     let fetched = match asks {
-        Some(capsules) if crate::peer_commitments::could_read_a_decline(request) => {
-            Some(fetched_for_ask(context, &one_form(peer_id), capsules, fetch_wait(request)).await)
-        }
+        Some(capsules) if crate::peer_commitments::could_read_a_decline(request) => Some(
+            fetched_for_ask(
+                context,
+                &one_form(peer_id),
+                capsules,
+                time_to_fetch(request),
+            )
+            .await,
+        ),
         _ => None,
     };
     let answered = send_once(context, peer_id, request, asks, this_node, fetched).await?;
@@ -562,33 +568,33 @@ async fn send_evidence_request_as(
     }
 }
 
-/// How long the fetch before an ask may take: one wait, and at most half of
-/// what is left to a deadline the caller set, so the ask still arrives in time.
-fn fetch_wait(request: &serde_json::Value) -> Duration {
-    let wait = Duration::from_millis(requester_idle_timeout_ms());
-    let deadline = request["deadline"]
+/// Whether the ask can wait out a fetch: its caller set no deadline, or one
+/// at least two waits away. A nearer one is not spent on the fetch at all.
+fn time_to_fetch(request: &serde_json::Value) -> bool {
+    let two_waits = Duration::from_millis(requester_idle_timeout_ms() * 2);
+    request["deadline"]
         .as_str()
-        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok());
-    match deadline {
-        Some(deadline) => {
+        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+        .is_none_or(|deadline| {
             let left = deadline.with_timezone(&chrono::Utc) - chrono::Utc::now();
-            wait.min(left.to_std().unwrap_or_default() / 2)
-        }
-        None => wait,
-    }
+            left.to_std().is_ok_and(|left| left >= two_waits)
+        })
 }
 
 /// The peer's commitment, fetched now for the ask about to be sent, as its
-/// record keeps it (`peer_commitments::pinned_fetched`). When it cannot be
-/// had within `wait` the ask goes anyway, under the commitment already held,
+/// record keeps it (`peer_commitments::pinned_fetched`). When there is no
+/// time for it, or it cannot be had within one wait, the ask goes anyway, under the commitment already held,
 /// marked so (`peer_commitments::pinned_unfetched`).
 async fn fetched_for_ask(
     context: &mut PluginContext<'_>,
     peer_id: &str,
     capsules: &crate::capsule_emit::CapsuleState,
-    wait: Duration,
+    time_to_fetch: bool,
 ) -> Option<serde_json::Value> {
     let data_dir = capsules.ledger_dir().parent()?.to_path_buf();
+    if !time_to_fetch {
+        return crate::peer_commitments::pinned_unfetched(&data_dir, peer_id);
+    }
     let held_before = crate::peer_commitments::held_checkpoint(&data_dir, peer_id);
     let fetch = crate::commitment_bridge::handle_fetch(
         crate::commitment_bridge::MeshCommitmentFetchArgs {
@@ -597,6 +603,7 @@ async fn fetched_for_ask(
         context,
         Some(data_dir.clone()),
     );
+    let wait = Duration::from_millis(requester_idle_timeout_ms());
     let fetched = tokio::time::timeout(wait, fetch)
         .await
         .map_err(|_| "no answer in time".to_string())
@@ -1422,16 +1429,18 @@ pub(crate) fn record_requested_adjudication(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_fetch_before_an_ask_leaves_time_before_its_deadline() {
-        let whole = Duration::from_millis(super::requester_idle_timeout_ms());
-        assert_eq!(super::fetch_wait(&serde_json::json!({})), whole);
-        let deadline = chrono::Utc::now() + chrono::Duration::seconds(4);
-        let near = serde_json::json!({
-            "deadline": deadline.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-        });
-        assert!(super::fetch_wait(&near) <= Duration::from_secs(2));
+    fn the_commitment_is_not_fetched_when_the_deadline_is_near() {
+        let wait = Duration::from_millis(super::requester_idle_timeout_ms());
+        let in_waits = |waits: u32| {
+            let left = chrono::Duration::from_std(wait * waits).unwrap();
+            let deadline = chrono::Utc::now() + left;
+            serde_json::json!({"deadline": deadline.format("%Y-%m-%dT%H:%M:%SZ").to_string()})
+        };
+        assert!(super::time_to_fetch(&serde_json::json!({})));
+        assert!(super::time_to_fetch(&in_waits(4)));
+        assert!(!super::time_to_fetch(&in_waits(1)));
         let past = serde_json::json!({"deadline": "2020-01-01T00:00:00Z"});
-        assert_eq!(super::fetch_wait(&past), Duration::ZERO);
+        assert!(!super::time_to_fetch(&past));
     }
 
     use super::*;
