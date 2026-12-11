@@ -1359,7 +1359,7 @@ mod tests {
         assert_eq!(block(&first)["kind"], json!("history_started"));
         assert_eq!(block(&first)["prior_log_id"], json!("node-under-test"));
         assert_eq!(block(&first)["prior_record_count"], json!(4));
-        assert_eq!(first["references"][0]["digest"], json!(closing_id));
+        assert_eq!(block(&first)["prior_history_head"], json!(closing_id));
         assert!(first.get("chain").is_none());
 
         // A later start is a no-op: same log id, nothing re-sealed.

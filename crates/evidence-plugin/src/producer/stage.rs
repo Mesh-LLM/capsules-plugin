@@ -13,8 +13,9 @@
 //!   once that arrived;
 //! - the coordinator's **main record** of the requester's exchange (`role =
 //!   "served"`, sealed through [`crate::producer::capsule::seal`]'s body) extended with
-//!   its own slice (`stage_index: 0`), one `split_stage` reference per
-//!   stage-exchange record, and the `x-mesh-coordinator-receipt-v1` block.
+//!   its own slice (`stage_index: 0`), the ids of its stage-exchange records
+//!   ([`STAGE_EXCHANGE_RECORDS_BLOCK`]) and the
+//!   `x-mesh-coordinator-receipt-v1` block.
 //!
 //! The per-hop, per-lane frame fold ([`FrameFold`]) is defined here too, so the
 //! producer, the fixtures and the verifier ([`crate::producer::stage_verify`]) share one
@@ -47,10 +48,10 @@ pub const STAGE_BLOCK: &str = "x-mesh-stage-v1";
 /// The `compute_attestation` block on the coordinator's main record: stage
 /// order (`topology[]`) kept apart from what came back (`stages[]`).
 pub const COORDINATOR_RECEIPT_BLOCK: &str = "x-mesh-coordinator-receipt-v1";
-/// `references[].citation_purpose` from the coordinator's main record to each
-/// of its stage-exchange records. PROVISIONAL: not registered
-/// yet, hard-coded ahead of registration the way `counterparty_half` was.
-pub const CITATION_PURPOSE_SPLIT_STAGE: &str = "split_stage";
+/// The `compute_attestation` member on the coordinator's main record naming
+/// its own stage-exchange record for each remote stage, in stage order. They
+/// are this node's own records, so they are not `references[]` entries.
+pub const STAGE_EXCHANGE_RECORDS_BLOCK: &str = "x-mesh-stage-exchange-records-v1";
 /// Domain tag of the hop frame fold (design §4.2).
 pub const FRAME_FOLD_DOMAIN: &[u8] = b"skippy-stage-frames/v1";
 /// The receipt block's `kind`, unchanged from the Python reference emitter.
@@ -1012,21 +1013,16 @@ impl SplitMainExtension {
         Ok(())
     }
 
-    fn references(&self) -> Value {
+    fn stage_exchange_record_ids(&self) -> Value {
         let mut ordered = self.stage_exchange_records.clone();
         ordered.sort_by_key(|(k, _)| *k);
-        Value::Array(
-            ordered
-                .iter()
-                .map(|(_, id)| capsule_reference(id, CITATION_PURPOSE_SPLIT_STAGE))
-                .collect(),
-        )
+        Value::Array(ordered.into_iter().map(|(_, id)| Value::from(id)).collect())
     }
 }
 
 /// Seal the coordinator's main record of a split request: `input` exactly as
 /// [`crate::producer::capsule::seal`] would seal it (it must be a `served` record),
-/// plus the own-slice block, the receipt and the `split_stage` references, all
+/// plus the own-slice block, the receipt and the stage-exchange record ids, all
 /// committed under the one `capsule_id`. The caller attaches the envelope, as
 /// for every exchange record.
 pub fn seal_split_main_record(
@@ -1048,7 +1044,10 @@ pub fn seal_split_main_record(
         .expect("seal_body always builds compute_attestation");
     compute_attestation.insert(STAGE_BLOCK.into(), split.own_slice.to_value());
     compute_attestation.insert(COORDINATOR_RECEIPT_BLOCK.into(), split.receipt.to_value());
-    body.insert("references".into(), split.references());
+    compute_attestation.insert(
+        STAGE_EXCHANGE_RECORDS_BLOCK.into(),
+        split.stage_exchange_record_ids(),
+    );
     if let Some(subject) = subject {
         subject.add_to(&mut body);
     }
