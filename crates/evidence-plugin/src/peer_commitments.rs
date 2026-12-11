@@ -115,13 +115,16 @@ fn pin(signed: &Signed) -> Option<Value> {
 }
 
 /// [`pinned`] from `frame`, a commitment fetched from `peer_id` for this
-/// ask. When its checkpoint verifies under its own key, the record also
+/// ask, with `fetched_at`, when this node got it: the ask's record has its
+/// own time, so a reader sees how long the peer had to change logs between
+/// the two. When its checkpoint verifies under its own key, the record also
 /// keeps `log_id`, that checkpoint's log, and `checkpoints`, each `{
 /// checkpoint, log_id, key_id}`: that one and `held_before`
 /// ([`held_checkpoint`], read before the fetch) when the same key signed it.
 pub fn pinned_fetched(frame: &Value, peer_id: &str, held_before: Option<Value>) -> Option<Value> {
     let signed = checked(frame, peer_id)?;
     let mut pinned = pin(&signed)?;
+    pinned["fetched_at"] = json!(crate::evidence_answer::now_utc());
     if let Some(fresh) = carried_checkpoint(&signed) {
         pinned["log_id"] = fresh["log_id"].clone();
         let earlier = held_before.filter(|c| c["key_id"] == fresh["key_id"] && *c != fresh);

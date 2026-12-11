@@ -540,6 +540,19 @@ mod through_the_adapter {
         pinned_fetched(&frame, NODE, None).expect("a commitment that checks")
     }
 
+    /// The fetch's time is kept beside the ask's own, so a reader of a
+    /// `MISMATCH` sees how long the peer had to change logs between them. A
+    /// commitment not fetched for the ask claims no such time.
+    #[test]
+    fn a_fetched_commitment_keeps_when_it_was_fetched() {
+        let at = fetched()["fetched_at"].as_str().unwrap().to_string();
+        assert!(chrono::DateTime::parse_from_rfc3339(&at).is_ok(), "{at}");
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let unfetched = super::super::pinned_unfetched(dir.path(), NODE).unwrap();
+        assert_eq!(unfetched.get("fetched_at"), None);
+    }
+
     fn anchor(pinned: &Value) -> &str {
         pinned["checkpoints"][0]["checkpoint"].as_str().unwrap()
     }
