@@ -79,7 +79,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use evidencebook::deal;
+use evidencebook_deal as deal;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};

@@ -374,6 +374,16 @@ pub fn record_response(
 ) -> Result<(Sealed, Value), AskError> {
     serde_json::from_slice::<Value>(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
+    // A signed refusal is checked once, here, from what this node holds as
+    // the reply arrives, so a restart seals the same result.
+    let request = AskBook::open(capsules, now)
+        .header(request_record_id)
+        .and_then(|h| h.get("statement"))
+        .cloned();
+    let verification = match &request {
+        Some(statement) => with_policy_check(capsules, statement, reply, verification),
+        None => verification.clone(),
+    };
     // The reply is made durable together with the request it answers, in one
     // line of a held file, before anything else: a crash after this line is
     // finished by [`resume_asks`], which seals the response from it.
@@ -395,9 +405,38 @@ pub fn record_response(
         request_record_id,
         request_digest,
         reply,
-        verification,
+        &verification,
         now,
     )
+}
+
+/// `verification`, with a signed refusal's check against the commitment the
+/// request `statement` recorded added as `policy_check`. One already there
+/// is kept.
+fn with_policy_check(
+    capsules: &CapsuleState,
+    statement: &Value,
+    reply: &[u8],
+    verification: &Value,
+) -> Value {
+    let mut verification = verification.clone();
+    if verification["state"] != "refusal" || verification.get("policy_check").is_some() {
+        return verification;
+    }
+    let registry = crate::peer_keys::registry();
+    let responder_key = statement["responder_ref"]
+        .as_str()
+        .and_then(|peer| crate::peer_keys::announced_key_in(registry.as_deref(), peer));
+    let request = &statement["request"];
+    verification["policy_check"] = crate::peer_commitments::policy_check(
+        statement.get("commitment"),
+        request,
+        verification["reason"].as_str().unwrap_or_default(),
+        crate::peer_commitments::evidence::gather(capsules, statement, responder_key.as_deref()),
+        crate::peer_commitments::evidence::known_definitions(request),
+        &hex::encode(Sha256::digest(reply)),
+    );
+    verification
 }
 
 /// [`record_response`] without the intent line: keep the reply's bytes and
@@ -428,18 +467,8 @@ fn seal_response(
             "an outcome is already recorded for request {request_digest}"
         )));
     }
-    let mut verification = verification.clone();
-    if verification.get("state").and_then(Value::as_str) == Some("refusal") {
-        let reason = verification["reason"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        verification["policy_check"] = crate::peer_commitments::policy_check(
-            statement.get("commitment"),
-            &statement["request"],
-            &reason,
-        );
-    }
+    // An intent kept by an earlier version carries no check yet.
+    let verification = with_policy_check(capsules, &statement, reply, verification);
     let response_digest = hex::encode(Sha256::digest(reply));
     keep_reply(capsules.ledger_dir(), &response_digest, reply)
         .map_err(|e| SealError(format!("the reply's bytes could not be kept: {e}")))?;

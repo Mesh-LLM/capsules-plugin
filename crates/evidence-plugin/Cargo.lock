@@ -22,13 +22,12 @@ dependencies = [
 
 [[package]]
 name = "agent-action-capsule"
-version = "0.13.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76c00b95000b446f500b7cdc1c413d1c098cef599e39c875fec0913b64f36b62"
+checksum = "679b921bf619e3425b8c823aa80077bdc2f6409fffa734142aa6fe47b2f8439a"
 dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log",
- "curve25519-dalek",
  "ed25519-dalek",
  "evidence-request",
  "hex",
@@ -46,6 +45,7 @@ checksum = "d653e7f4b3cc39ddc3027815fb62e77dc4a5189380c4b1c691b322c8bbfdb56d"
 dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log",
+ "curve25519-dalek",
  "ed25519-dalek",
  "evidence-request",
  "hex",
@@ -338,7 +338,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "capsule-emit"
 version = "0.0.16"
-source = "git+https://github.com/action-state-group/capsule-emit?rev=dafb57c65baa3c0a348b725795429c271ea69779#dafb57c65baa3c0a348b725795429c271ea69779"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=eb3cc558581f242768a1aabc84fe2de5df0ca9f7#eb3cc558581f242768a1aabc84fe2de5df0ca9f7"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "anyhow",
@@ -362,11 +362,33 @@ dependencies = [
 [[package]]
 name = "capsule-emit-artifact"
 version = "0.0.4"
-source = "git+https://github.com/action-state-group/capsule-emit?rev=dafb57c65baa3c0a348b725795429c271ea69779#dafb57c65baa3c0a348b725795429c271ea69779"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=eb3cc558581f242768a1aabc84fe2de5df0ca9f7#eb3cc558581f242768a1aabc84fe2de5df0ca9f7"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "base64 0.22.1",
  "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "capsule-emit-store"
+version = "0.0.1"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=eb3cc558581f242768a1aabc84fe2de5df0ca9f7#eb3cc558581f242768a1aabc84fe2de5df0ca9f7"
+dependencies = [
+ "agent-action-capsule 0.15.0",
+ "base64 0.22.1",
+ "capsule-emit-artifact",
+ "checkpointed-local-log",
+ "ciborium",
+ "ed25519-dalek",
+ "evidence-request",
+ "hex",
+ "libc",
+ "rand_core 0.6.4",
  "rusqlite",
  "serde",
  "serde_json",
@@ -405,8 +427,9 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "checkpointed-local-log"
-version = "0.6.2"
-source = "git+https://github.com/action-state-group/checkpointed-local-log?rev=c4bf89f8340a0e14ba3e0ecbe62b1f03453c1245#c4bf89f8340a0e14ba3e0ecbe62b1f03453c1245"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "468cf32fd66f155cde0ad47a6a6a9abb527530eee33761486908a22639e85181"
 dependencies = [
  "base64 0.22.1",
  "coset",
@@ -892,6 +915,7 @@ dependencies = [
  "ed25519-dalek",
  "evidence-request",
  "evidencebook",
+ "evidencebook-deal",
  "getrandom 0.2.17",
  "hex",
  "k256",
@@ -945,26 +969,30 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=45a87a926c8bbae35c2a2e1a443907961556f6d3#45a87a926c8bbae35c2a2e1a443907961556f6d3"
+source = "git+https://github.com/action-state-group/evidencebook?rev=9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f#9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f"
 dependencies = [
- "agent-action-capsule 0.13.0",
- "base64 0.22.1",
+ "capsule-emit-store",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "evidencebook-deal"
+version = "0.0.1"
+source = "git+https://github.com/action-state-group/evidencebook?rev=9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f#9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f"
+dependencies = [
+ "agent-action-capsule 0.16.0",
  "boon",
- "capsule-emit-artifact",
- "checkpointed-local-log",
- "ciborium",
- "ed25519-dalek",
- "evidence-request",
+ "evidencebook",
  "hex",
  "hmac",
  "icu_casemap",
  "icu_normalizer",
  "icu_properties",
  "idna",
- "libc",
  "rand_core 0.6.4",
  "regex",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -29,7 +29,7 @@ use agent_action_capsule::bundle::{
     RangeProof, StoredRecord,
 };
 use cll::mmr::leaf_count;
-use evidencebook::deal;
+use evidencebook_deal as deal;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
 use schemars::JsonSchema;
 use serde::Deserialize;
