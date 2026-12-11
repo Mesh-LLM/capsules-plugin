@@ -29,7 +29,11 @@ pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> Polic
     let request = &statement["request"];
     let responder = statement["responder_ref"].as_str();
     let this_node = this_node(capsules);
-    let claimed = request["requester_id"].as_str();
+    // Read as a responder reads it: trimmed, and blank states nothing.
+    let claimed = request["requester_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let authenticated = responder
         .is_some_and(|responder| signed_by_this_node(capsules, request, responder))
         && (claimed.is_none() || claimed == this_node.as_deref());

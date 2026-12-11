@@ -1042,6 +1042,18 @@ mod refusal_check {
         }
     }
 
+    #[test]
+    fn a_requester_id_is_read_trimmed_and_blank_states_none() {
+        let (capsules, _dir) = state();
+        for stated in [format!(" {ME} "), " ".to_string()] {
+            let mut request = history_ask();
+            request["requester_id"] = json!(stated);
+            let request = signed(&capsules, request);
+            let check = refused(&capsules, &request, "derivation_unsupported");
+            assert_eq!(check["status"], "MISMATCH", "{stated:?}: {check}");
+        }
+    }
+
     /// The request's `requester_id` is the caller's word: naming another node
     /// there gives this node none of that node's records.
     #[test]
