@@ -162,7 +162,7 @@ describe('PeerTableRow -- payments with this peer', () => {
   it('counts paid exchanges from your own records, with a one-sentence hover', () => {
     renderInTable(<PeerTableRow meshStatus={null} view={dealtWithRowView({ ...CLEAN_ROW, settlement })} />)
     const line = document.querySelector('[data-peer-payments]') as HTMLElement
-    expect(line.textContent).toContain('3 paid · 2 settled by your wallet · 1 no payment seen')
+    expect(line.textContent).toContain('3 invoiced · 2 paid by your wallet · 1 no payment seen')
     const describedBy = line.closest('[aria-describedby]')?.getAttribute('aria-describedby') as string
     expect(document.getElementById(describedBy)?.textContent).toBe(PEER_PAYMENTS_TOOLTIP)
   })

@@ -494,14 +494,14 @@ export const SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS = {
 
 /** The Peers row's payments line. */
 export const PEER_PAYMENTS_TOOLTIP =
-  'Counts of your paid requests with this peer, from your own records. The provider’s own book isn’t shared with this node.'
+  'Counts of your invoiced requests with this peer, from your own records. The provider’s own book isn’t shared with this node.'
 
 /** Integrity's Close card: agreed periods, then the counts that are in none. */
 export const CLOSE_CARD_TOOLTIP =
   'A period both sides have closed: one side seals a Close with its counts for the period, and the other side acknowledges it. None yet on this node.'
 
 export const CLOSE_CARD_COUNTS_TOOLTIP =
-  'Counts over the requests shown here, none of them in an agreed period: how many are saved as confirmed, and how many were paid and settled by your wallet.'
+  'Counts over the requests shown here, none of them in an agreed period: how many are saved as confirmed, and how many were invoiced and how many your wallet paid.'
 
 /** Where a check result in the checks panel came from, in words. */
 export const CHECK_SOURCE_WORDS = { here: 'checked here', node: 'node says' } as const

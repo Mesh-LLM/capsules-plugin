@@ -135,7 +135,7 @@ describe('peerSettlementText', () => {
 
   it('counts paid and settled from your own records, and names the provider’s book as not available', () => {
     const text = peerSettlementText(counts)
-    expect(text).toBe('3 paid · 2 settled by your wallet · 1 no payment seen · provider’s book: not available')
+    expect(text).toBe('3 invoiced · 2 paid by your wallet · 1 no payment seen · provider’s book: not available')
     expect(text).not.toMatch(/lapsed|debt/)
   })
 
@@ -156,7 +156,7 @@ describe('Close card counts', () => {
     const rows = [paneRow('a', book('settled')), paneRow('b', book('no_settlement_seen')), paneRow('c', null)]
     const counts = settlementCloseCounts(rows, (row) => row.exchange_key === 'a')
     expect(counts).toEqual({ exchanges: 3, closed: 1, paid: 2, settled: 1, settledWithoutReference: 0 })
-    expect(settlementCloseLine(counts, 'on')).toBe('2 paid · 1 settled by your wallet · provider’s book: not available')
+    expect(settlementCloseLine(counts, 'on')).toBe('2 invoiced · 1 paid by your wallet · provider’s book: not available')
   })
 
   it('a row that reads "no reference" is counted and worded the same way on the card', () => {
@@ -165,7 +165,7 @@ describe('Close card counts', () => {
     const counts = settlementCloseCounts([paneRow('a', noReference), paneRow('b', book('settled'))], () => false)
     expect(counts).toMatchObject({ paid: 2, settled: 1, settledWithoutReference: 1 })
     expect(settlementCloseLine(counts, 'on')).toBe(
-      '2 paid · 1 settled by your wallet · 1 settled · no reference · provider’s book: not available'
+      '2 invoiced · 1 paid by your wallet · 1 settled · no reference · provider’s book: not available'
     )
   })
 
@@ -194,7 +194,7 @@ describe('Close card counts', () => {
   it('records held on a node now reporting payments off are still counted', () => {
     const counts = settlementCloseCounts([paneRow('a', book('settled'))], () => false)
     expect(settlementCloseLine(counts, 'off')).toBe(
-      '1 paid · 1 settled by your wallet · provider’s book: not available'
+      '1 invoiced · 1 paid by your wallet · provider’s book: not available'
     )
   })
 })
@@ -323,7 +323,9 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
       who_paid: 'requester',
       state: 'settled',
       terms_digests: ['t'.repeat(64)],
-      entries: [],
+      entries: [
+        { phase: 'input_settlement_observed', source: 'wallet_reported', amount_msat: 1000 } as PayerBook['entries'][number]
+      ],
       delivered_tokens: 42
     }
     const view = providerSettlementView(provider, 'node:aa11bb22cc33')

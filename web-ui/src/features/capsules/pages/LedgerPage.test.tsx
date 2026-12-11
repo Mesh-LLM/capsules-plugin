@@ -1419,7 +1419,7 @@ describe('LedgerPageContent — Integrity Close card', () => {
     const card = await screen.findByTestId('close-card')
     expect(within(card).getByText('none yet')).toBeInTheDocument()
     expect(within(card).getByText(/So far: 2 requests · 0 saved as confirmed/)).toBeInTheDocument()
-    expect(within(card).getByText('2 paid · 1 settled by your wallet · provider’s book: not available')).toBeInTheDocument()
+    expect(within(card).getByText('2 invoiced · 1 paid by your wallet · provider’s book: not available')).toBeInTheDocument()
     expect(within(card).getByText('2 payment records not matched to a request here.')).toBeInTheDocument()
     // The recorded amount stays in the row's own entries: the card never
     // shows or adds one up.

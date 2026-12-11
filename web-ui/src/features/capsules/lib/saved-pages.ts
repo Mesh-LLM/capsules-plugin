@@ -212,6 +212,9 @@ export const NO_PAID_DEAL_WHY = 'this request was not paid, so this node sealed 
  *  exchange, or a payer row without its own record). */
 export const UNNAMED_DEAL_WHY = 'this request was paid, but this node cannot yet name the one payment record it belongs to'
 
+/** The same, for a row that was invoiced and no wallet reported paid. */
+export const UNNAMED_INVOICE_WHY = 'this request was invoiced, but this node cannot yet name the one record it belongs to'
+
 /** One exchange's receipt page (Steven's 10-29 ruling, item 1): the receipt
  *  bundle as the node served it, checked by the page when it opens, or a
  *  note saying why there is none. */

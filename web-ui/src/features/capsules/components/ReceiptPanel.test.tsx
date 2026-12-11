@@ -184,7 +184,7 @@ describe('ReceiptPanel states', () => {
     routeAnswers({ state: 'refused', why: 'no signed checkpoint covers the deal yet' })
     render(<ReceiptPanel row={payerRow} />)
     await check()
-    expect(await screen.findByText('no receipt yet: no signed checkpoint covers the deal yet')).toBeInTheDocument()
+    expect(await screen.findByText('no receipt yet: no signed checkpoint covers the payment record yet')).toBeInTheDocument()
     expect(screen.queryByText(/Receipt: no record/)).not.toBeInTheDocument()
     expect(screen.queryByText(/holds no sealed deal/)).not.toBeInTheDocument()
   })
@@ -194,7 +194,7 @@ describe('ReceiptPanel states', () => {
     routeAnswers({ state: 'refused', why })
     render(<ReceiptPanel row={providerRow} />)
     await check()
-    expect(await screen.findByText(why)).toBeInTheDocument()
+    expect(await screen.findByText('this node holds no single served record for that request')).toBeInTheDocument()
     expect(screen.queryByText(/sealed deal/)).not.toBeInTheDocument()
   })
 
@@ -225,7 +225,7 @@ describe('ReceiptPanel states', () => {
     const button = screen.getByRole('button', { name: 'Check receipt' })
     await userEvent.click(button)
     const status = screen.getByRole('status')
-    await waitFor(() => expect(status).toHaveTextContent('no receipt yet: the deal has no report yet'))
+    await waitFor(() => expect(status).toHaveTextContent('no receipt yet: the payment record has no report yet'))
     expect(button).toBeInTheDocument()
   })
 

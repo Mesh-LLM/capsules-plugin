@@ -5,7 +5,8 @@ import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import type { PayerBook } from '@/features/capsules/api/sidecarTypes'
-import { rowNoun, settlementRowView } from '@/features/capsules/lib/settlement-view'
+import { rowReason } from '@/features/capsules/lib/receipt-view'
+import { providerSettlementView, rowNoun, settlementCloseLine, settlementRowView } from '@/features/capsules/lib/settlement-view'
 
 const book = (state: string, entries: object[]) =>
   ({ state, entries, terms_digests: [], matched_by_segment_only: false }) as unknown as PayerBook
@@ -34,12 +35,43 @@ describe('rowNoun', () => {
   })
 })
 
+describe('an invoice with no wallet payment never reads as paid', () => {
+  it('on the chip, on the provider side and in the counts', () => {
+    expect(settlementRowView(walletPaid)?.chipLabel).toBe('paid')
+    expect(settlementRowView(invoicedOnly)?.chipLabel).toBe('invoiced')
+    expect(providerSettlementView(walletPaid, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^paid by /)
+    expect(providerSettlementView(invoicedOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^invoiced to /)
+    expect(providerSettlementView(termsOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^terms accepted by /)
+    const counts = { exchanges: 2, closed: 0, paid: 2, settled: 1, settledWithoutReference: 0 }
+    expect(settlementCloseLine(counts, 'on')).toMatch(/^2 invoiced · 1 paid by your wallet · /)
+  })
+})
+
+describe("the route's refusals, as a row says them", () => {
+  it.each([
+    ['this node holds no deal for that exchange', 'this node holds no payment record for that request'],
+    ['this node noted no payment received for that exchange', 'this node noted no payment received for that request'],
+    ['the payload of deal record abc is not kept', 'the payload of record abc is not kept'],
+    ['no signed checkpoint covers the records yet', 'no signed checkpoint covers the records yet']
+  ])('%s', (sent, shown) => {
+    expect(rowReason(sent)).toBe(shown)
+  })
+})
+
 /** Strings that name something other than a row, or are drawn on a receipt page. */
 const NOT_A_ROW: Record<string, readonly string[]> = {
   // The saved receipt page, which #504 leaves alone.
   'lib/saved-pages.ts': ['This node’s own receipt for exchange ', 'Receipt for one exchange'],
   // The node's own error text, matched as sent.
-  'lib/receipt-view.ts': ['this node holds no deal for that exchange', 'this node holds no single served record for that exchange'],
+  'lib/receipt-view.ts': [
+    'this node holds no deal for that exchange',
+    'this node holds no single served record for that exchange',
+    'this node noted no payment received for that exchange',
+    'the deal has no report yet',
+    'no signed checkpoint covers the deal yet',
+    '^the payload of deal record',
+    'No receipt is drawn for this exchange here.'
+  ],
   // Protocol terms of a split stage record.
   'lib/split-stage.ts': [
     'stage-exchange fields here',

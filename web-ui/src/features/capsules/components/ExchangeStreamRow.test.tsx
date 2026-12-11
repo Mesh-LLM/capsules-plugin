@@ -887,6 +887,25 @@ describe('ExchangeStreamRow — the trust line reads the record the row was judg
       'data-trust-answer',
       'trust.as_offered.advertised.met.one'
     )
+    expect(container.querySelector('[data-trust="as_offered"]')).toHaveTextContent('Record matches the advertisement')
+  })
+})
+
+describe('ExchangeStreamRow — what the row is called (#504)', () => {
+  const wallet = { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0, timestamp: null, payment_hash: null }
+  const book = (observedBy: 'payer' | 'provider', state: string, entries: object[]) =>
+    ({ observed_by: observedBy, state, terms_digests: [], entries }) as never
+
+  it.each([
+    ['paid', { settlement: book('payer', 'settled', [wallet]) }, 'ASKED', 'Payment'],
+    ['received as provider', { provider_settlement: book('provider', 'settled', [wallet]) }, 'SERVED', 'Payment'],
+    ['invoiced only', { settlement: book('payer', 'outcome_not_reported', []) }, 'ASKED', 'Request'],
+    ['paid, then failed', { settlement: book('payer', 'settled', [wallet]) }, 'FAILED', 'Request']
+  ])('%s', (_name, books, roleTag, noun) => {
+    const base = makeRow('closed')
+    const row = { ...base, roleTag, raw: { ...base.raw, ...books } } as ExchangeLedgerRow
+    render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
+    expect(screen.getByRole('group', { name: `${noun} ${row.exchangeKey}` })).toBeInTheDocument()
   })
 })
 

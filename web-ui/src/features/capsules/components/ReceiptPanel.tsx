@@ -14,8 +14,7 @@ import {
   receiptLines,
   receiptRequest,
   receiptView,
-  type ReceiptView
-} from '@/features/capsules/lib/receipt-view'
+  type ReceiptView, rowReason } from '@/features/capsules/lib/receipt-view'
 
 type State = { phase: 'idle' } | { phase: 'checking' } | { phase: 'done'; view: ReceiptView }
 
@@ -82,11 +81,11 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
           </span>
         ) : null}
         {view?.kind === 'no_record' ? (
-          <span className="text-fg-dim">{view.why}</span>
+          <span className="text-fg-dim">{rowReason(view.why)}</span>
         ) : null}
         {view?.kind === 'no_receipt_yet' ? (
           <span className="text-fg-dim" data-receipt-case="no-receipt-yet">
-            {RECEIPT_NOT_YET} {view.why}
+            {RECEIPT_NOT_YET} {rowReason(view.why)}
           </span>
         ) : null}
         {view?.kind === 'cannot_check' ? (

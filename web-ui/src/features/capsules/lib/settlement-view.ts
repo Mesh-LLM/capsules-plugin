@@ -97,6 +97,12 @@ function walletPayments(settlement: PayerBook): number[] {
     .map((entry) => entry.amount_msat as number)
 }
 
+/** A wallet reported money moving for the row: it paid, or received as the
+ *  provider. */
+export function walletMoved(row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }): boolean {
+  return [row.settlement, row.provider_settlement].some((book) => book != null && walletPayments(book).length > 0)
+}
+
 /** What a row is called: "Payment" only when a wallet reported money moving
  *  for it (paid, or received as the provider); an invoice or accepted terms
  *  alone is no payment. Everything else, a failed row included, is a
@@ -105,8 +111,7 @@ export function rowNoun(
   row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null },
   failed: boolean
 ): { title: string; lower: string } {
-  const paid = !failed && [row.settlement, row.provider_settlement].some((book) => book != null && walletPayments(book).length > 0)
-  return paid
+  return !failed && walletMoved(row)
     ? { title: dealingSay('noun.payment'), lower: dealingSay('noun.payment.lower') }
     : { title: 'Request', lower: 'request' }
 }
@@ -158,7 +163,8 @@ export function settlementRowView(settlement: PayerBook | null | undefined): Set
   if (!settlement) return null
   const providerBook = PROVIDER_BOOK_NOT_AVAILABLE_TEXT
   const chip = settlement.state === 'terms_only' ? 'terms' : 'paid'
-  const chipLabel = chip === 'paid' ? 'paid' : 'terms accepted'
+  // A `paid` chip's book holds an invoice; only a wallet report says it was paid.
+  const chipLabel = chip === 'terms' ? 'terms accepted' : walletPayments(settlement).length > 0 ? 'paid' : 'invoiced'
   const termsNote = settlement.terms_digests.length > 1 ? 'these payment records name different terms' : null
   const finalAmount = finalAmountText(settlement)
   const walletPaid = walletPaidText(settlement)
@@ -237,7 +243,8 @@ export function providerSettlementView(
   requester: string | null | undefined
 ): ProviderSettlementView | null {
   if (!book) return null
-  const whoPaid = requester ? `paid by ${shortId(requester)}` : 'payer not recorded'
+  const asked = book.state === 'terms_only' ? 'terms accepted by' : walletPayments(book).length > 0 ? 'paid by' : 'invoiced to'
+  const whoPaid = requester ? `${asked} ${shortId(requester)}` : 'payer not recorded'
   const delivered =
     typeof book.delivered_tokens === 'number' ? `${book.delivered_tokens} tokens delivered, as you recorded` : null
   const termsNote = book.terms_digests.length > 1 ? 'these payment records name different terms' : null
@@ -360,7 +367,7 @@ export function settlementEntryViews(
  *  zero. `null` when the peer has no paid exchange on record. */
 export function peerSettlementText(counts: PeerSettlementCounts | undefined): string | null {
   if (!counts || counts.paid_exchanges === 0) return null
-  const parts = [`${counts.paid_exchanges} paid`, `${counts.settled_payer_observed} settled by your wallet`]
+  const parts = [`${counts.paid_exchanges} invoiced`, `${counts.settled_payer_observed} paid by your wallet`]
   if (counts.no_settlement_seen > 0) parts.push(`${counts.no_settlement_seen} no payment seen`)
   if ((counts.outcome_not_reported ?? 0) > 0) parts.push(`${counts.outcome_not_reported} outcome not reported`)
   parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
@@ -412,7 +419,7 @@ export function settlementCloseCounts(
 export function settlementCloseLine(counts: SettlementCloseCounts, payments: PaymentsPresence | undefined): string {
   if (payments === 'off' && counts.paid === 0) return 'Payments: off on this node.'
   if (payments !== 'on' && counts.paid === 0) return 'Payments: not known for this node.'
-  const parts = [`${counts.paid} paid`, `${counts.settled} settled by your wallet`]
+  const parts = [`${counts.paid} invoiced`, `${counts.settled} paid by your wallet`]
   if (counts.settledWithoutReference > 0) parts.push(`${counts.settledWithoutReference} settled · no reference`)
   parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
   return parts.join(' · ')
