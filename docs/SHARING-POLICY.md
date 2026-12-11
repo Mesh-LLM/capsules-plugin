@@ -8,7 +8,7 @@ here is a score, and nothing here ranks anyone.
 
 ```
 share_record_at_completion:  counterparty | off                    # default: counterparty
-share_history_segments:      counterparties | peers | off          # default: counterparties
+share_history_segments:      counterparties | off                  # default: counterparties
 share_standard_history:      on | off                              # default: off
 share_exchange_corroboration: on | off                             # default: on
 advertise_evidence_requests: on | off                              # default: off
@@ -27,6 +27,13 @@ asks for its checkpoint list (or a range of it), `history_card/1` or `history_ca
 a counterparty that asks: for one of its records (`share_history_segments`)
 or for the rest of its Standard History (`share_standard_history`). The
 referee (`adjudicate_differing_twins`) is off by default too.
+
+`share_history_segments` also accepts `peers`, which until this version gave
+records to any node a signature proves. No disclosure pack may state that, so
+it is now narrowed: `peers` is read as `counterparties`, a log line says so,
+and `doctor` says the setting was narrowed. This narrowing is on `main` only:
+it waits for Steven's ruling before a release carries it
+([#532](https://github.com/Mesh-LLM/capsules-plugin/issues/532)).
 
 `share_history_segments` also accepts `prospective`, its default before 0.1.5.
 It is deprecated: it always served exactly whom `counterparties` serves, so it
@@ -130,24 +137,21 @@ A peer can ask this node for one of its records by id, over the plugin's
 | value | counterparty (a node this record names as the other side) | any other proven node |
 | --- | :---: | :---: |
 | `off` | | |
-| `counterparties` (default) | ✓ | |
-| `peers` | ✓ | ✓ |
+| `counterparties` (default; `peers` is read as this) | ✓ | |
 
 A local block and an owner-maintenance record are never served. A receipt
 audit record that says what this node did to a peer after a failed audit is
-sent only to that peer, even under `peers`. A declined
+sent only to that peer. A declined
 request is answered `not_authorized`. The counterparty is the node the
 request's signature proves it came from, checked as for an evidence request
 (below) before anything is looked up: the id a request states is never
 trusted. Under every setting an unsigned request, one whose signature fails,
 or one signed under a key no host announced, is refused before the record is
-looked up: `peers` opens records to any node a signature proves, never to a
-stranger.
+looked up.
 
 A record of an exchange this node served for a peer names that peer as the
 other side (mesh-llm reports it from the mesh connection, never from the
-request). That is what makes the peer its counterparty, and under `peers` it
-also means any peer that reads the record learns which node asked.
+request). That is what makes the peer its counterparty.
 
 **Evidence requests** (`evidence-request/1`, draft-mih-agent-evidence-request-00)
 are answered in-process by `evidence_answer.rs`, with the protocol from the
@@ -237,8 +241,7 @@ asks under, is its identity. Under `counterparties`:
   subject is resolved, the same refusal for any subject, so which refusal it
   gets tells it nothing about the log's size.
 
-Under `peers` a record goes to any node proven this way, whether or not a
-record names it. An unsigned request gets no record under any setting, and
+An unsigned request gets no record under any setting, and
 neither does a valid signature under a key bound to no node: it proves no
 node. That signature is the one failure answered as an unsigned request would
 be, and only where an unsigned request is answered (the checkpoint list or a range of it,
@@ -461,22 +464,99 @@ what it can answer, never what it has done, and it carries no counts. Both
 shapes are the ones evidence-network/loop's step 3 checks
 (`steps/03-advertise.md` there).
 
-With the defaults, the policy's `policy` member is exactly
+The policy's `policy` member is a `disclosure-pack/0` document
+([the profile](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md)):
+for each kind of requester, what this node answers. With the defaults, under a
+key that does not serve the Service History, and while the full history card and
+checkpoint list each fit one answer (below), it is exactly
 [`policies/disclosure-default.json`](../policies/disclosure-default.json):
 
 ```json
 {
-  "advertise_evidence_requests": "off",
-  "share_adjudications": "deliver_to_subjects",
-  "share_exchange_corroboration": "on",
-  "share_history_segments": "counterparties",
-  "share_record_at_completion": "counterparty",
-  "share_standard_history": "off",
-  "stranger_safe": ["checkpoints", "history_card/1", "history_card/2", "checkpoint_range"]
+  "baseline": "disclosure-baseline@1",
+  "judged": [],
+  "max_request_bytes": 16384,
+  "private": [
+    "amounts",
+    "counterparty_identities",
+    "exact_timestamps",
+    "free_text",
+    "other_customers",
+    "payload_content",
+    "reasoning"
+  ],
+  "profile": "disclosure-pack/0",
+  "settings": {
+    "advertise_evidence_requests": "off",
+    "share_record_at_completion": "counterparty"
+  },
+  "tiers": {
+    "counterparty": {
+      "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "identified": {
+      "answers": [
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "stranger": {
+      "answers": [
+        "checkpoints",
+        "history_card/1",
+        "history_card/2",
+        "checkpoint_range"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "under_contract": {
+      "answers": []
+    }
+  }
 }
 ```
 
-`stranger_safe` and the commitment's `answers.derivations` name
+- `tiers.stranger.answers` is what anyone is answered.
+- `tiers.identified.answers` is what a proven node is answered beyond that:
+  `exchange_corroboration/1` (by its definition digest) while
+  `share_exchange_corroboration` is on, and the Service History digests while
+  `share_standard_history` is on. The plugin also gives these to an unsigned
+  asker, which is wider than the member says.
+- `tiers.counterparty.answers` is what a counterparty is answered beyond that:
+  `record`, `exchange` and `correlation` unless `share_history_segments` is
+  `off`; `deal_half` (the push of its record at completion) unless
+  `share_record_at_completion` is `off`; `adjudication` unless
+  `share_adjudications` is `off`; `exchange_corroboration/1`; and the Service
+  History digests.
+- The Service History digests appear only under a key that serves the Service
+  History. Under any other key `share_standard_history` changes nothing in the
+  member.
+- `budget.asks: null` states no limit. `under_contract` and `judged` are empty:
+  this node has neither.
+- Terms Pack digests are not listed: the profile has a signer refuse any
+  digest but those of `exchange_corroboration/1` and the Service History.
+
+`tiers.stranger.answers` and the commitment's `answers.derivations` name
 `history_card/1` only while a stranger's full `/1` answer over the node's own
 log fits `MAX_ANSWER_BYTES` (1 MiB; between 300 and 340 checkpoints in the plugin's test corpus). Past that size the
 node drops `history_card/1` from both and keeps `history_card/2`; a log only
@@ -484,24 +564,30 @@ grows, so this happens once and the digest moves once (Mesh-LLM/capsules-plugin#
 The same holds for the unranged `checkpoints` (ER -03 §8.1.3): its full answer is
 a little smaller than the card's, so it crosses later (between 360 and 370
 checkpoints in the plugin's test corpus). Past that size the
-node drops `checkpoints` from `stranger_safe`, `answers.derivations` and
-`answers.subjects`, and keeps `checkpoint_range` and the cards; a range of
+node drops `checkpoints` from `tiers.stranger.answers`, `answers.derivations` and
+`answers.subjects`, and keeps `checkpoint_range` and `history_card/2`; a range of
 checkpoints, named as its own subject form, is answered whatever the size of the
 whole list. The digest moves once at each of the two crossings, and once at the
-upgrade that adds `checkpoint_range` to the default list. The measurement is
+upgrade that adds `checkpoint_range` to the default list. It also moves at the
+upgrade that writes the member as a disclosure pack. The measurement is
 kept in memory, so a request declined for being busy right after a restart may
 name the earlier digest until the node measures again.
 
-Each switch appears as the plugin reads it, so an unknown value appears as
-`off`. A test requires the default settings to give this file, so the file
-and the code cannot differ. Change a switch and the policy, and its digest,
-change with it.
+Each switch is read as the plugin reads it, so an unknown value is `off`. A
+test requires the default settings to give this file, so the file and the code
+cannot differ. The digest changes when the member says something different.
+
+A version of the policy sealed before this one keeps the earlier shape, one key
+per switch, and still governs the pushes of the records sealed under it. A
+version sealed from now on repeats `share_record_at_completion` beside the
+member's own keys, where an older plugin looks for it, so a downgrade decides
+those pushes the same way.
 
 - **The digest.** The commitment's `lcap.policy_digest` is the SHA-256 of the
   signed policy file's bytes (its RFC 8785 form), not of the pinned file. The
   signed file wraps the `policy` member with `profile`, `key_id` and `sig`, so
   two nodes with the same settings have different digests, and one node's
-  digest changes only when its switches or its key do. The plugin computes it
+  digest changes only when what its member says, or its key, changes. The plugin computes it
   from the switches it is answering under.
 - **Each version is sealed in the node's log.** When the digest differs from
   the one sealed last, the node seals a `disclosure_policy` record holding the

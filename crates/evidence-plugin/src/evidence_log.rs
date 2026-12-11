@@ -140,10 +140,6 @@ pub struct Leaf {
     /// (`crate::ask_book`), an owner-maintenance record or a deal's report:
     /// it never leaves this node, whoever asks.
     pub never_leaves: bool,
-    /// The record says what this node did to a peer
-    /// (`producer::capsule::names_peer_action`): it goes to that peer alone,
-    /// under `peers` too.
-    pub counterparty_only: bool,
     /// The record is of a failed exchange (`evidence_panes::is_failed`): it
     /// binds no digest, so `exchange_corroboration/1` has nothing to say of it.
     pub failed: bool,
@@ -546,7 +542,6 @@ impl LedgerIndex {
             counterparty,
             counterparty_key,
             never_leaves: never_leaves(&record),
-            counterparty_only: crate::producer::capsule::names_peer_action(&record),
             failed: crate::evidence_panes::is_failed(&record),
             facts: leaf_facts(&record),
             verdict: crate::verdict_counts::held_about_self(&record),

@@ -17,7 +17,6 @@ enum Seal {
     Served(&'static str),
     Padding,
     /// A deal, whose report never leaves the node.
-    Deal,
     /// A checkpoint over everything sealed so far.
     Cut,
 }
@@ -55,7 +54,6 @@ impl Node {
                 Seal::Padding => {
                     state.pad_one().unwrap();
                 }
-                Seal::Deal => crate::deal_receipt::tests::seal_deal(state, &"e".repeat(64), true),
                 Seal::Cut => crate::deal_receipt::tests::cut(state),
             }
         }
@@ -140,6 +138,22 @@ fn node() -> Node {
         Served("node-a"),
         Cut,
         Served("node-b"),
+        Served("node-a"),
+        Cut,
+    ])
+}
+
+/// [`node`] with every half node-a's, so any interval may go to node-a.
+fn node_of_one_party() -> Node {
+    use Seal::*;
+    Node::new(&[
+        Served("node-a"),
+        Cut,
+        Served("node-a"),
+        Served("node-a"),
+        Served("node-a"),
+        Cut,
+        Served("node-a"),
         Served("node-a"),
         Cut,
     ])
@@ -238,11 +252,11 @@ fn a_counterparty_gets_the_half_to_the_earliest_covering_checkpoint_as_a_bundle(
 
 #[test]
 fn the_same_request_gets_the_same_artifact_as_the_log_grows() {
-    let mut node = node();
+    let mut node = node_of_one_party();
     let sent = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
-    let before = envelope_of(&wire_of(node.ask(&sent, "peers"))).artifact;
+    let before = envelope_of(&wire_of(node.ask(&sent, "counterparties"))).artifact;
     node.seal(&[Seal::Served("node-a"), Seal::Cut]);
-    let after = envelope_of(&wire_of(node.ask(&sent, "peers"))).artifact;
+    let after = envelope_of(&wire_of(node.ask(&sent, "counterparties"))).artifact;
     assert_eq!(before, after);
 }
 
@@ -254,14 +268,20 @@ fn a_pinned_or_fresher_anchor_extends_the_interval_and_another_party_refuses_it(
         json!({"min_freshness": 6}),
     ] {
         let sent = signed("node-a", for_record(&node, 1, coverage.clone()));
-        // Leaf 5 is node-b's (leaf 0 is the subject root): never to node-a
-        // under the default policy.
+        // Leaf 5 is node-b's (leaf 0 is the subject root): never to node-a.
         assert_eq!(
             refused(&node.ask(&sent, "counterparties")),
             Some(Reason::NotAuthorized),
             "{coverage}"
         );
-        let wire = wire_of(node.ask(&sent, "peers"));
+    }
+    let node = node_of_one_party();
+    for coverage in [
+        json!({"expected_pin": node.anchors()[2]}),
+        json!({"min_freshness": 6}),
+    ] {
+        let sent = signed("node-a", for_record(&node, 1, coverage.clone()));
+        let wire = wire_of(node.ask(&sent, "counterparties"));
         let checked = node
             .check(&sent, &wire)
             .expect("the requester's check holds");
@@ -273,15 +293,13 @@ fn a_pinned_or_fresher_anchor_extends_the_interval_and_another_party_refuses_it(
 #[test]
 fn a_record_that_never_leaves_refuses_the_whole_answer_under_every_setting() {
     use Seal::*;
-    let node = Node::new(&[
-        Served("node-b"),
-        Served("node-a"),
-        Deal,
-        Served("node-a"),
-        Cut,
-    ]);
+    let mut node = Node::new(&[Served("node-b"), Served("node-a")]);
+    // A deal of node-a's own exchange, so node-a may have every record of the
+    // interval but the one that never leaves.
+    crate::deal_receipt::tests::seal_deal(&node.state, &node.id(1), true);
+    node.seal(&[Served("node-a"), Cut]);
     let sent = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
-    for setting in ["counterparties", "peers"] {
+    for setting in ["counterparties", "off"] {
         assert_eq!(
             refused(&node.ask(&sent, setting)),
             Some(Reason::NotAuthorized),
@@ -296,7 +314,7 @@ fn an_unsigned_request_another_party_and_sharing_off_are_not_authorized() {
     let request = for_record(&node, 1, json!({"min_freshness": 1}));
     let unsigned = serde_json::to_vec(&request).unwrap();
     assert_eq!(
-        refused(&node.ask(&unsigned, "peers")),
+        refused(&node.ask(&unsigned, "counterparties")),
         Some(Reason::NotAuthorized)
     );
     // node-b is a counterparty of this node, but not of this half.
@@ -305,12 +323,16 @@ fn an_unsigned_request_another_party_and_sharing_off_are_not_authorized() {
         refused(&node.ask(&by_b, "counterparties")),
         Some(Reason::NotAuthorized)
     );
-    // node-y is named by no record.
+    // node-y is named by no record, and an operator's `peers` gives it
+    // nothing either.
     let by_y = signed("node-y", request.clone());
-    assert_eq!(
-        refused(&node.ask(&by_y, "counterparties")),
-        Some(Reason::NotAuthorized)
-    );
+    let peers = crate::share_policy::history_segments_for(Some("peers"));
+    for setting in ["counterparties", peers] {
+        assert_eq!(
+            refused(&node.ask(&by_y, setting)),
+            Some(Reason::NotAuthorized)
+        );
+    }
     let by_a = signed("node-a", request);
     assert_eq!(
         refused(&node.ask(&by_a, "off")),
@@ -322,7 +344,10 @@ fn an_unsigned_request_another_party_and_sharing_off_are_not_authorized() {
 fn only_an_exchange_half_under_a_covering_checkpoint_is_answered() {
     let node = node();
     let ask = |subject: Value, coverage: Value| {
-        refused(&node.ask(&signed("node-a", request(subject, coverage)), "peers"))
+        refused(&node.ask(
+            &signed("node-a", request(subject, coverage)),
+            "counterparties",
+        ))
     };
     let fresh = json!({"min_freshness": 1});
     // An unknown digest is not held.
@@ -351,7 +376,7 @@ fn a_half_no_checkpoint_covers_yet_is_coverage_unsatisfiable() {
     let node = Node::new(&[Served("node-b"), Cut, Served("node-a")]);
     let sent = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
     assert_eq!(
-        refused(&node.ask(&sent, "peers")),
+        refused(&node.ask(&sent, "counterparties")),
         Some(Reason::CoverageUnsatisfiable)
     );
 }
@@ -378,9 +403,9 @@ fn resigned(node: &Node, sent: &[u8], wire: &Value, artifact: Vec<u8>) -> Value 
 
 #[test]
 fn the_requester_refuses_a_bundle_that_is_not_the_canonical_interval_under_the_anchor() {
-    let node = node();
+    let node = node_of_one_party();
     let sent = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
-    let wire = wire_of(node.ask(&sent, "peers"));
+    let wire = wire_of(node.ask(&sent, "counterparties"));
     let bundle: Value = serde_json::from_slice(&envelope_of(&wire).artifact).unwrap();
 
     // Not its canonical form: the artifact digest is no BundleDigest.
@@ -403,7 +428,7 @@ fn the_requester_refuses_a_bundle_that_is_not_the_canonical_interval_under_the_a
         "node-a",
         for_record(&node, 1, json!({"expected_pin": node.anchors()[2]})),
     );
-    let later = envelope_of(&wire_of(node.ask(&later, "peers"))).artifact;
+    let later = envelope_of(&wire_of(node.ask(&later, "counterparties"))).artifact;
     assert!(node
         .check(&sent, &resigned(&node, &sent, &wire, later))
         .unwrap_err()
@@ -411,7 +436,7 @@ fn the_requester_refuses_a_bundle_that_is_not_the_canonical_interval_under_the_a
 
     // Rooted elsewhere: the half asked for is not the root.
     let other = signed("node-a", for_record(&node, 3, json!({"min_freshness": 1})));
-    let other = envelope_of(&wire_of(node.ask(&other, "peers"))).artifact;
+    let other = envelope_of(&wire_of(node.ask(&other, "counterparties"))).artifact;
     assert!(node
         .check(&sent, &resigned(&node, &sent, &wire, other))
         .unwrap_err()
@@ -436,7 +461,7 @@ fn an_interval_over_padding_is_declined_until_bundles_carry_it() {
     // Padding is no half.
     let padding = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
     assert_eq!(
-        refused(&node.ask(&padding, "peers")),
+        refused(&node.ask(&padding, "counterparties")),
         Some(Reason::NoSuchSubject)
     );
 }

@@ -27,6 +27,22 @@ fn held() -> (tempfile::TempDir, Value) {
     (dir, pinned)
 }
 
+/// [`held`] with the member this plugin signed before the pack, which a peer
+/// not yet upgraded still serves.
+fn held_earlier() -> (tempfile::TempDir, Value) {
+    let (dir, mut pinned) = held();
+    pinned["policy"] = json!({
+        "advertise_evidence_requests": "off",
+        "share_adjudications": "deliver_to_subjects",
+        "share_exchange_corroboration": "on",
+        "share_history_segments": "counterparties",
+        "share_record_at_completion": "counterparty",
+        "share_standard_history": "off",
+        "stranger_safe": ["checkpoints", "history_card/1", "history_card/2", "checkpoint_range"],
+    });
+    (dir, pinned)
+}
+
 fn pinned_of(dir: &std::path::Path) -> Value {
     pinned(dir, NODE).expect("a held commitment")
 }
@@ -196,12 +212,14 @@ fn a_refusal_the_policy_allows_is_a_match() {
     }
     let mut standard = history_card();
     standard["derivation"] = json!("standard_history/1");
-    // `standard_history/1` is answered through `full_history`, but the
-    // default policy does not give it to a stranger.
-    assert_eq!(
-        policy_check(Some(&pinned), &standard, "no_such_subject")["status"],
-        "NOT_CHECKED"
-    );
+    // No tier of a pack may list `standard_history/1`, so refusing it is
+    // what the policy says; the earlier member left it to who asks.
+    for (member, status) in [(pinned, "MATCH"), (held_earlier().1, "NOT_CHECKED")] {
+        assert_eq!(
+            policy_check(Some(&member), &standard, "no_such_subject")["status"],
+            status
+        );
+    }
 }
 
 #[test]
@@ -299,25 +317,65 @@ fn a_null_or_empty_derivation_is_no_derivation() {
     }
 }
 
-/// Mesh-LLM/capsules-plugin#526: an operator's Terms Pack is not counted as
-/// a definition this node holds, so a refusal of one seals `NOT_CHECKED`.
-/// Counting it flips the first assertion.
+/// A reader that does not know the pack reads the earlier member's names, so
+/// it loses the stranger `MISMATCH` it had; this node's reader keeps it
+/// (evidencebook `docs/design/117-disclosure-pack.md` §11: readers move
+/// before writers). The commitment's own checks pass either way.
 #[test]
-fn a_terms_pack_definition_is_not_yet_counted_as_held() {
+fn a_reader_that_does_not_know_the_pack_loses_the_mismatch_this_one_keeps() {
+    let signed = built(&defaults());
+    assert_eq!(crate::commitment::verify(&signed), Vec::<String>::new());
+    let (_dir, pinned) = held();
+    assert_eq!(pinned["policy"]["profile"], "disclosure-pack/0");
+    let check = |pinned: &Value| policy_check(Some(pinned), &history_card(), "no_such_subject");
+
+    let (_dir, earlier) = held_earlier();
+    assert_eq!(check(&earlier)["status"], "MISMATCH");
+    // The earlier rules ignore `profile`, so they read the pack as a member
+    // with none of the names they look for.
+    let mut unknowing = pinned.clone();
+    unknowing["policy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("profile");
+    assert_eq!(check(&unknowing)["status"], "NOT_CHECKED");
+
+    let kept = check(&pinned);
+    assert_eq!(kept["status"], "MISMATCH", "{kept}");
+    assert_eq!(kept["finding"]["policy_digest"], pinned["policy_digest"]);
+    assert_eq!(kept["finding"]["refusal_digest"], "e".repeat(64));
+    assert_eq!(
+        kept["finding"]["request_digest"],
+        json!(hex::encode(Sha256::digest(
+            evidence_request::jcs::to_string(&history_card()).unwrap()
+        )))
+    );
+}
+
+#[test]
+fn a_terms_pack_the_operator_opted_in_counts_as_a_definition_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let document = json!({"pack": "terms", "version": 1});
     let pack = evidencebook::derivation::Derivations::new()
         .register(evidencebook::derivation::DerivationDefinition {
-            document: br#"{"pack":"terms","version":1}"#.to_vec(),
+            document: serde_json::to_vec(&document).unwrap(),
             forms: vec![evidencebook::request::SubjectKind::Record],
             fields: vec!["seq".into()],
             ..Default::default()
         })
         .unwrap();
-    assert!(evidence::known_definitions(&json!({"derivation": pack})).is_empty());
+    let held =
+        |digest: &str| evidence::known_definitions(dir.path(), &json!({"derivation": digest}));
+    assert!(held(&pack).is_empty(), "not opted in");
+    let packs = dir.path().join("terms-packs");
+    std::fs::create_dir_all(&packs).unwrap();
+    let file = json!({"document": document, "recipients": ["node-a"],
+                      "forms": ["record"], "fields": ["seq"]});
+    std::fs::write(packs.join("terms.json"), file.to_string()).unwrap();
+    assert_eq!(held(&pack), [pack.as_str()]);
     let built_in = crate::exchange_corroboration::DEFINITION_DIGEST;
-    assert_eq!(
-        evidence::known_definitions(&json!({"derivation": built_in})),
-        [built_in]
-    );
+    assert_eq!(held(built_in), [built_in]);
+    assert!(held("history_card/1").is_empty());
 }
 
 /// The profile's shared cases (evidencebook `testdata/disclosure-pack`),
@@ -416,7 +474,7 @@ fn two_holds_of_one_peer_at_once_leave_one_whole_commitment() {
 /// depends on who asks, and under /0 the reason stays ambiguous.
 #[test]
 fn a_policy_refusal_of_what_the_policy_gives_no_one_matches() {
-    let (_dir, mut pinned) = held();
+    let (_dir, mut pinned) = held_earlier();
     let half = "ab".repeat(32);
     let exchange = json!({"subject": {"exchange": half}, "coverage": {"expected_pin": half},
                           "profile": "evidence-interop/1"});

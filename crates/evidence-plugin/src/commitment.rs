@@ -6,11 +6,12 @@
 //! filed as one `history_cards` entry that names its stream and the
 //! checkpoint key, so a third party verifies the staple offline (a `/0`, with
 //! a bare `history_card`, is still read from a peer). Its policy is
-//! `disclosure-policy/0`, exactly as evidence-network/loop checks them
-//! (`steps/03-advertise.md`, `scripts/check_commitment.py`): the members
-//! below and no others, each signed with this node's key by Ed25519 over the
-//! RFC 8785 (JCS) form of the object without `sig`, `sig.value` unpadded
-//! base64url. `lcap.policy_digest` is the SHA-256 of the signed policy
+//! `disclosure-policy/0`, whose `policy` member is a `disclosure-pack/0`
+//! (evidencebook `docs/disclosure-pack-profile-v0.md`), as
+//! evidence-network/loop checks them (`steps/03-advertise.md`,
+//! `scripts/check_commitment.py`): the members below and no others, each
+//! signed with this node's key by Ed25519 over the RFC 8785 (JCS) form of the
+//! object without `sig`, `sig.value` unpadded base64url. `lcap.policy_digest` is the SHA-256 of the signed policy
 //! file's bytes, which are that file's JCS form, so the same settings and key
 //! always give the same digest.
 //!
@@ -44,6 +45,9 @@ use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use evidence_request::registry::is_digest;
 use evidence_request::registry::{SubjectForm, DERIVATION_HISTORY_CARD};
+use evidencebook::policy_check::{
+    DisclosurePack, PackBudget, PackTier, PackTiers, PACK_BASELINE, PACK_PROFILE,
+};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -190,6 +194,22 @@ pub const STRANGER_SAFE: [&str; 4] = [
     CHECKPOINT_RANGE,
 ];
 
+/// The private classes of `disclosure-baseline@1`, which every member lists
+/// (profile §2). A node adds none of its own.
+const PRIVATE_CLASSES: [&str; 7] = [
+    "amounts",
+    "counterparty_identities",
+    "exact_timestamps",
+    "free_text",
+    "other_customers",
+    "payload_content",
+    "reasoning",
+];
+
+/// The window of every tier's budget. This node sets no limit (`asks: null`),
+/// so the window bounds nothing; the profile requires one (§4).
+const BUDGET_PER: &str = "P7D";
+
 /// DER SubjectPublicKeyInfo prefix of an Ed25519 key (RFC 8410).
 const ED25519_SPKI_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
@@ -217,7 +237,11 @@ pub struct Policy {
     /// and then `service_history/3` and `/4` are not listed. Not a setting.
     pub service_history: bool,
     pub record_at_completion: bool,
+    /// `counterparties` or `off`, as the answer gate reads it.
     pub history_segments: &'static str,
+    /// The operator set `peers`, which is read as `counterparties`
+    /// (`share_policy::history_segments_is_narrowed_for`): `doctor` says so.
+    pub history_segments_narrowed: bool,
     pub share_standard_history: bool,
     pub share_exchange_corroboration: bool,
     pub advertise_evidence_requests: bool,
@@ -233,6 +257,8 @@ impl Policy {
     /// The policy `var` gives, each switch read by its own reader.
     pub fn from_settings(var: impl Fn(&str) -> Option<String>) -> Self {
         let raw = |env: &str| var(env);
+        // Read once: the console can change a setting between two reads.
+        let history_segments = raw(share_policy::ENV_HISTORY_SEGMENTS);
         Self {
             history_card_1: true,
             checkpoints: true,
@@ -240,8 +266,9 @@ impl Policy {
             record_at_completion: !share_policy::record_at_completion_is_off_for(
                 raw(share_policy::ENV_RECORD_AT_COMPLETION).as_deref(),
             ),
-            history_segments: share_policy::history_segments_for(
-                raw(share_policy::ENV_HISTORY_SEGMENTS).as_deref(),
+            history_segments: share_policy::history_segments_for(history_segments.as_deref()),
+            history_segments_narrowed: share_policy::history_segments_is_narrowed_for(
+                history_segments.as_deref(),
             ),
             share_standard_history: share_policy::shares_standard_history_for(
                 raw(share_policy::ENV_STANDARD_HISTORY).as_deref(),
@@ -276,22 +303,86 @@ impl Policy {
         }
     }
 
-    /// The `policy` member: each switch under its setting name, with the
-    /// value the operator would set for it.
+    /// The `policy` member: [`Policy::pack`] as it is signed.
     pub fn body(&self) -> Value {
+        serde_json::to_value(self.pack()).expect("a pack member always serializes")
+    }
+
+    /// The `disclosure-pack/0` member these settings give, by the profile's
+    /// migration table (§7). Each tier also gets what the tiers below it
+    /// list. Where this node answers more widely than a tier can say (Service
+    /// History or corroboration it shares goes to an unsigned asker too), the
+    /// member lists it under `identified`, the lowest tier that may.
+    /// `verdict_held/1`, `evidence_bundle/1` and Terms Packs are not
+    /// derivations a member may list.
+    pub fn pack(&self) -> DisclosurePack {
+        let corroboration = crate::exchange_corroboration::DEFINITION_DIGEST;
+        let service_history = [
+            crate::service_history::definition_digest(),
+            crate::service_history::definition_digest_verdicts(),
+        ];
+        let mut identified = Vec::new();
+        if self.share_exchange_corroboration {
+            identified.push(corroboration);
+        }
+        if self.share_standard_history && self.service_history {
+            identified.extend(service_history);
+        }
+        let mut counterparty = Vec::new();
+        if self.history_segments != "off" {
+            counterparty.extend(["record", "exchange", "correlation"]);
+        }
+        if self.record_at_completion {
+            counterparty.push("deal_half");
+        }
+        if self.adjudications_delivered {
+            counterparty.push("adjudication");
+        }
+        // A counterparty is answered each of these under every setting.
+        counterparty.push(corroboration);
+        if self.service_history {
+            counterparty.extend(service_history);
+        }
+        let tier = |answers: Vec<&str>| PackTier {
+            answers: answers.into_iter().map(str::to_string).collect(),
+            budget: Some(PackBudget {
+                asks: None,
+                per: BUDGET_PER.to_string(),
+                placeholder: true,
+                shared: false,
+            }),
+        };
         let on_off = |on: bool| if on { "on" } else { "off" };
-        json!({
-            share_policy::ADVERTISE_EVIDENCE_REQUESTS_KEY: on_off(self.advertise_evidence_requests),
-            share_policy::ADJUDICATIONS_KEY: self.adjudications_value(),
-            share_policy::EXCHANGE_CORROBORATION_KEY: on_off(self.share_exchange_corroboration),
-            share_policy::HISTORY_SEGMENTS_KEY: self.history_segments,
-            share_policy::RECORD_AT_COMPLETION_KEY: self.record_at_completion_value(),
-            share_policy::STANDARD_HISTORY_KEY: on_off(self.share_standard_history),
-            "stranger_safe": STRANGER_SAFE
-                .iter()
-                .filter(|d| self.names(d))
-                .collect::<Vec<_>>(),
-        })
+        DisclosurePack {
+            profile: PACK_PROFILE.to_string(),
+            baseline: PACK_BASELINE.to_string(),
+            private: PRIVATE_CLASSES.map(str::to_string).to_vec(),
+            tiers: PackTiers {
+                stranger: tier(self.stranger_answers()),
+                identified: tier(identified),
+                counterparty: tier(counterparty),
+                under_contract: PackTier {
+                    answers: Vec::new(),
+                    budget: None,
+                },
+            },
+            judged: Vec::new(),
+            max_request_bytes: evidence_answer::MAX_REQUEST_BYTES as i64,
+            settings: Some(json!({
+                share_policy::ADVERTISE_EVIDENCE_REQUESTS_KEY: on_off(self.advertise_evidence_requests),
+                share_policy::RECORD_AT_COMPLETION_KEY: self.record_at_completion_value(),
+            })),
+        }
+    }
+
+    /// What this node answers anyone ([`STRANGER_SAFE`]), without what it no
+    /// longer names.
+    pub fn stranger_answers(&self) -> Vec<&'static str> {
+        STRANGER_SAFE
+            .iter()
+            .copied()
+            .filter(|d| self.names(d))
+            .collect()
     }
 
     /// Whether this policy names `derivation` (or subject, for the two

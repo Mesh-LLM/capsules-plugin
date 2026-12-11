@@ -52,16 +52,14 @@ pub(crate) fn version_of(record: &Value) -> Option<Version> {
         return None;
     }
     let statement = header.get("statement")?;
+    let at_completion = statement
+        .get("policy")?
+        .get(share_policy::RECORD_AT_COMPLETION_KEY)?
+        .as_str()?;
     Some(Version {
         record_id: id.to_string(),
         policy_digest: statement.get("policy_digest")?.as_str()?.to_string(),
-        pushes_at_completion: statement
-            .pointer(&format!(
-                "/policy/{}",
-                share_policy::RECORD_AT_COMPLETION_KEY
-            ))?
-            .as_str()?
-            == "counterparty",
+        pushes_at_completion: at_completion == "counterparty",
     })
 }
 
@@ -137,12 +135,18 @@ pub fn seal_policy(
     if latest(capsules)?.is_some_and(|v| v.policy_digest == digest) {
         return Ok(None);
     }
-    let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": policy.body()});
+    // The sealed copy repeats this switch at the top, where `version_of`
+    // reads it, in an earlier plugin too: one that missed it would skip the
+    // version after a downgrade and could push a record sealed with sharing
+    // off.
+    let mut member = policy.body();
+    member[share_policy::RECORD_AT_COMPLETION_KEY] = json!(policy.record_at_completion_value());
+    let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": member});
     let id = crate::ask_book::record_policy(capsules, now, statement)?;
     tracing::info!(
         record_id = %id,
         policy_digest = %digest,
-        stranger_safe = %policy.body()["stranger_safe"],
+        stranger_safe = ?policy.stranger_answers(),
         "a disclosure policy version was sealed; last fit measurement: {}",
         crate::commitment::last_fit_line(capsules.ledger_dir())
             .as_deref()
