@@ -480,7 +480,7 @@ pub fn handle_adjudicate_request(
         "halves": halves,
         "half_node_ids": [node_a, node_b],
         "twin_bracket_id": bracket,
-        "issued_at": now,
+        "issued_at": crate::commitment::whole_second(now).unwrap_or_else(|| now.to_string()),
     });
     crate::record_push_receive::append(node.ledger_dir, ISSUED_ADJUDICATIONS_FILENAME, &held)?;
     Ok(reply(&held))

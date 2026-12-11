@@ -501,7 +501,8 @@ fn received_reply(held: &Value) -> Value {
 /// `{issued_at, reason, request_digest}` (evidence-request's writer), plus
 /// `refused_key_id` when the refusal names the refused half's
 /// key (`signature_unverified`), `key_id` the raw public key.
-/// `policy_decline` also carries the fabric's `status`.
+/// `policy_decline` also carries the fabric's `status`. `issued_at` is
+/// written in whole seconds, whatever fraction the caller's clock carries.
 fn refusal(
     key: &SigningKey,
     request_digest: &str,
@@ -509,6 +510,7 @@ fn refusal(
     issued_at: &str,
     refused_key: Option<&str>,
 ) -> Value {
+    let issued_at = &crate::commitment::whole_second(issued_at).unwrap_or_else(|| issued_at.into());
     let mut body =
         json!({"issued_at": issued_at, "reason": reason, "request_digest": request_digest});
     if let Some(refused) = refused_key {
@@ -1013,7 +1015,7 @@ pub(crate) fn names_other_model(half: &Value, own: &[&Value]) -> bool {
 fn own_requested_records(ledger_dir: &Path, request_digest: &str) -> std::io::Result<Vec<Value>> {
     let mut own = Vec::new();
     for line in crate::chain_store::chain_lines(ledger_dir)? {
-        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+        let Ok(record) = crate::producer::jcs::decode_record(&line) else {
             continue;
         };
         let requested = poc(&record)
@@ -1508,6 +1510,41 @@ mod tests {
         let node = receiver(dir.path(), &key, &stranger, MAX_REJECTED_LOG_BYTES);
         let unknown = receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
         assert_eq!(unknown["reason"], REASON_SIGNATURE_UNVERIFIED);
+    }
+
+    /// A refusal's time is whole seconds, and its signature is over the
+    /// value it carries, with or without a refused key (#447).
+    #[test]
+    fn a_refusal_signs_its_time_in_whole_seconds() {
+        let key = SigningKey::from_bytes(&[9; 32]);
+        for refused in [None, Some("cd".repeat(32))] {
+            let reply = refusal(
+                &key,
+                &"ab".repeat(32),
+                REASON_REQUEST_MALFORMED,
+                "2026-11-28T12:00:00.719Z",
+                refused.as_deref(),
+            );
+            assert_eq!(reply["issued_at"], "2026-11-28T12:00:00Z");
+            let mut body = json!({
+                "issued_at": reply["issued_at"],
+                "reason": reply["reason"],
+                "request_digest": reply["request_digest"],
+            });
+            if let Some(refused) = &refused {
+                body["refused_key_id"] = json!(refused);
+            }
+            let sig: [u8; 64] = hex::decode(reply["sig"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            key.verifying_key()
+                .verify_strict(
+                    evidence_request::jcs::to_string(&body).unwrap().as_bytes(),
+                    &Signature::from_bytes(&sig),
+                )
+                .expect("signed over the time it carries");
+        }
     }
 
     /// A delivered verdict goes to the referee's door, not the record

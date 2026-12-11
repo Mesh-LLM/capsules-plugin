@@ -126,7 +126,7 @@ fn held_verdict(ledger_dir: &std::path::Path, verdict_capsule_id: &str) -> Optio
 fn recorded_as(ledger_dir: &std::path::Path, verdict_capsule_id: &str) -> Option<&'static str> {
     let text = crate::chain_store::chain_string(ledger_dir);
     for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
+        let Ok(record) = crate::producer::jcs::decode_record(line.as_bytes()) else {
             continue;
         };
         let Some(attestation) = record.pointer("/model_attestation/compute_attestation") else {

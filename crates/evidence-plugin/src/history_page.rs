@@ -16,7 +16,8 @@
 //! at a period boundary, asked under `evidence-interop/1`. The page says
 //! which form it holds. A node with the switch on but no boundary checkpoint
 //! yet, or whose key serves no Service History (`service_history`, ISH §6.1
-//! item 9), gives the card, and says so in `form`.
+//! item 9), gives the card, and says so in `form`. Under such a key
+//! `sharing` has no `standard_history`: the switch gives nobody anything.
 //!
 //! The route answers `{form, outcome, reply, node_key_id, sharing}`. `reply` is the
 //! reply's wire bytes as text, unchanged, which the page embeds as it got
@@ -129,12 +130,16 @@ fn outcome_json(
     // The node's live settings, for the page's "What this node shares" block.
     // Read when the page is saved; the page is a snapshot.
     let mut sharing = json!({
-        "standard_history": policy.share_standard_history,
         "history_segments": policy.history_segments,
         "record_at_completion": policy.record_at_completion_value(),
         "adjudications": policy.adjudications_value(),
         "exchange_corroboration": policy.share_exchange_corroboration,
     });
+    // Left out under a key that serves no Service History: the node gives it
+    // to nobody, and either value would have the page name who gets it.
+    if crate::service_history::key_serves(responder.ledger_dir, responder.signing_key) {
+        sharing["standard_history"] = json!(policy.share_standard_history);
+    }
     let witnesses = crate::checkpoint_cadence::active_witness_urls().0;
     if !witnesses.is_empty() {
         let own = own_witnesses(
@@ -294,6 +299,25 @@ mod tests {
             policy_digest: None,
         };
         let policy = crate::commitment::Policy::from_settings(|_| None);
+        // No revision record beside the key: it serves no Service History,
+        // whatever the switch says, and the page is told of no one who gets it.
+        for on in [false, true] {
+            let policy = crate::commitment::Policy {
+                share_standard_history: on,
+                ..policy.clone()
+            };
+            let served = serve(&responder, &policy).unwrap();
+            assert!(served["sharing"].get("standard_history").is_none());
+        }
+        crate::service_history::record_for_test(dir.path(), &key);
+        let on = crate::commitment::Policy {
+            share_standard_history: true,
+            ..policy.clone()
+        };
+        assert_eq!(
+            serve(&responder, &on).unwrap()["sharing"]["standard_history"],
+            json!(true)
+        );
         let served = serve(&responder, &policy).unwrap();
         assert_eq!(served["outcome"], "answered");
         let reply: Value = serde_json::from_str(served["reply"].as_str().unwrap()).unwrap();

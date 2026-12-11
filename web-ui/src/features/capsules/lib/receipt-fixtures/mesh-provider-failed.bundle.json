@@ -1,31 +1,31 @@
 {
   "bundle_version": "2",
   "bundle_kind": "evidence-bundle/v2",
-  "root": "400c28879be0b5877aff94469a3dee295d242c0f907c543abe9c86ccb253b632",
+  "root": "2f966e9ae91dd678dc33b3449a1cd83816b6dc5355e5740bea3515d3fda29bcd",
   "records": [
     {
-      "capsule_id": "bd7f26b64314584bf6419c1328ed9d14f920b08223d18bcf5817ba4c19fc5e72",
+      "capsule_id": "a3e9d440340c178b96be527e2b6ea918349c41129d1e035c320ce863184f2445",
       "spec_version": "draft-mih-scitt-agent-action-capsule-05",
       "format_version": "4",
       "canonicalization_id": "jcs",
       "action_id": "mesh/settlement/payee_observed",
       "action_type": "fyi",
       "operator": "capsule-emit-mesh-poc-rust",
-      "developer": "capsule-emit-mesh/0.1.24",
-      "timestamp": "2026-11-27T07:41:00Z",
+      "developer": "capsule-emit-mesh/0.1.26",
+      "timestamp": "2026-12-11T10:27:00Z",
       "domain": "action",
       "provenance": "collector",
       "model_attestation": {
         "model_id": "n/a-settlement-leg",
         "provider": "mesh-llm",
         "compute_attestation": {
-          "store_nonce": "9dfe4c67241739cec224150c64be0f426f9f254ebd3226e71e33ea336a7d5134"
+          "store_nonce": "98cb705c97817cc45c44157eacfa8eaed3f0e5329e1726072fec633a490be629"
         }
       },
       "assurance": {
         "attestation_mode": "self_attested",
         "effect_mode": "not_applicable",
-        "ledger_mode": "standalone"
+        "ledger_mode": "chained"
       },
       "disposition": {
         "decision": "accept",
@@ -33,11 +33,15 @@
         "human_disposed": false,
         "verdict_class": "executed"
       },
+      "chain": {
+        "parent_capsule_id": "277bdd92c424b3b57ee6fb28f7ebb83153886600b45cf0b7ad5d15533f9a8e26",
+        "relation": "follows"
+      },
       "settlement": {
         "version": "0",
         "leg": "payee_observed",
         "sealer_role": "payee",
-        "terms_ref": "c40de54b5a40905dfbd35eeee0dd0ecb7f616575df3130a180f1f3d9c896988e",
+        "terms_ref": "f2916c646e54cabc2e48412a17899b35d31a0864fbc63d31aea4141f393c4140",
         "received": {
           "value": "995",
           "assetCode": "BTC",
@@ -53,28 +57,28 @@
           "value": "8437d5a5e0c5aa3304c0e0d17288cd504593ca7e560e3691a30739f1725ee7c5"
         },
         "status": "settled",
-        "observed_at": "2026-11-27T07:41:00Z"
+        "observed_at": "2026-12-11T10:27:00Z"
       },
-      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d696404582058c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772a05820bd7f26b64314584bf6419c1328ed9d14f920b08223d18bcf5817ba4c19fc5e7258403c9517b2d818535bdec2d0a4ffaab147daa90642abfea69471cb4d791cf04e9d7124dcb2648b935dd0c361dfba0ca1c08f416263cd8890f7b073a6fd7dc59c03",
-      "key_id": "58c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772"
+      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d6964045820ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50ca05820a3e9d440340c178b96be527e2b6ea918349c41129d1e035c320ce863184f24455840a216b548a05d036f4dfe9538e152fbc4ca29f1021f3d843de41faf15c75c1130d357801ca91414e9b154996d8de669b7c70da023557613e84a32e13f67b5a007",
+      "key_id": "ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50c"
     },
     {
-      "capsule_id": "46a2876aff8a15766eff66c7faa3e70e159ba1b9bbadee36d666a1f8c87824be",
+      "capsule_id": "be282cd03ef947cd462a376a045e743da402ae26691ce488b2781e3b83d36dc2",
       "spec_version": "draft-mih-scitt-agent-action-capsule-05",
       "format_version": "4",
       "canonicalization_id": "jcs",
       "action_id": "mesh/settlement/payee_observed",
       "action_type": "fyi",
       "operator": "capsule-emit-mesh-poc-rust",
-      "developer": "capsule-emit-mesh/0.1.24",
-      "timestamp": "2026-11-27T07:41:00Z",
+      "developer": "capsule-emit-mesh/0.1.26",
+      "timestamp": "2026-12-11T10:27:00Z",
       "domain": "action",
       "provenance": "collector",
       "model_attestation": {
         "model_id": "n/a-settlement-leg",
         "provider": "mesh-llm",
         "compute_attestation": {
-          "store_nonce": "42432b41214f39ac5eac16e2a5fb41a00928bdf17e3e0ccdcad889ee424040f2"
+          "store_nonce": "5ceef01e24837d727ce017b0be19b2efe09592e168c4aa3d07cce78850b3f35d"
         }
       },
       "assurance": {
@@ -89,14 +93,14 @@
         "verdict_class": "executed"
       },
       "chain": {
-        "parent_capsule_id": "bd7f26b64314584bf6419c1328ed9d14f920b08223d18bcf5817ba4c19fc5e72",
+        "parent_capsule_id": "a3e9d440340c178b96be527e2b6ea918349c41129d1e035c320ce863184f2445",
         "relation": "follows"
       },
       "settlement": {
         "version": "0",
         "leg": "payee_observed",
         "sealer_role": "payee",
-        "terms_ref": "b147d361f9687a2bcdf72f18f4d30ea51bd2e3f52129eb516e9f81f5b3a53e98",
+        "terms_ref": "1b0d95bbd5de03803200dcd9e5a16be00de890e48e06075183fe54dbe076a1b2",
         "received": {
           "value": "995",
           "assetCode": "BTC",
@@ -112,21 +116,21 @@
           "value": "59c0c4d2859c994004ad65ce13831b9cdaf688828d6c9f08cdb06f1bda9f15dd"
         },
         "status": "settled",
-        "observed_at": "2026-11-27T07:41:00Z"
+        "observed_at": "2026-12-11T10:27:00Z"
       },
-      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d696404582058c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772a0582046a2876aff8a15766eff66c7faa3e70e159ba1b9bbadee36d666a1f8c87824be5840111b95a8797aea63692bdab5bdd7f62562b8bf9072020d12c4031f09c508ebd0fc3e9a03558f041dfaf0ff74a5937ad209ebe7ad79922074c786a902d3251c03",
-      "key_id": "58c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772"
+      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d6964045820ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50ca05820be282cd03ef947cd462a376a045e743da402ae26691ce488b2781e3b83d36dc25840280098d39523ed0f9c55b0ab191b1bc321760c99c39797d41f336f1a95ed1864e782462d3593a23b9bcad6928228bf91cf70972d23af42d93f661279ab668503",
+      "key_id": "ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50c"
     },
     {
       "spec_version": "draft-mih-scitt-agent-action-capsule-05",
       "format_version": "4",
-      "capsule_id": "400c28879be0b5877aff94469a3dee295d242c0f907c543abe9c86ccb253b632",
+      "capsule_id": "2f966e9ae91dd678dc33b3449a1cd83816b6dc5355e5740bea3515d3fda29bcd",
       "canonicalization_id": "jcs",
       "action_id": "mesh-poc/capsule-emit-mesh-host-failed/unknown-request:m",
       "action_type": "fyi",
       "operator": "capsule-emit-mesh-poc-rust",
-      "developer": "capsule-emit-mesh/0.1.24",
-      "timestamp": "2026-11-27T07:41:00Z",
+      "developer": "capsule-emit-mesh/0.1.26",
+      "timestamp": "2026-12-11T10:27:00Z",
       "domain": "action",
       "provenance": "collector",
       "model_attestation": {
@@ -136,7 +140,7 @@
           "agent_input_digest": "unknown-request:m",
           "runtime": {
             "name": "observer/capsule-emit-mesh",
-            "runtime_digest": "56e4a66cc279cffb5649a2daa3fda2895da1e2716fc131d294c463bf8fa85cf4",
+            "runtime_digest": "769dd19e1e27be55ddcec8d6d556a1aa38e7d74c8591b9b1872155a3d563cf18",
             "measurement_class": "os_measured",
             "platform_integrity": {
               "sip_enabled": true,
@@ -206,15 +210,15 @@
               "binary_attestation": {
                 "type": "binary_attestation",
                 "measurement_class": "os_measured",
-                "digest": "56e4a66cc279cffb5649a2daa3fda2895da1e2716fc131d294c463bf8fa85cf4",
+                "digest": "769dd19e1e27be55ddcec8d6d556a1aa38e7d74c8591b9b1872155a3d563cf18",
                 "digest_alg": "sha256",
-                "binary_path": "capsules-7d3bb02ca9904a53",
-                "binary_size_bytes": 118257656,
-                "signature": "60e50d534bd713ef7916ff91540d6f8dd62cfa76d238f8a50cc4f93fd29d09e003ac2215236c9b19564ce1f0f72d4b83436c689c73e56e5f5b686a995cc17807",
+                "binary_path": "capsules-e6d9476c0996dc55",
+                "binary_size_bytes": 134425416,
+                "signature": "9909aca5d80b7ad545020c1a4f38fb53b493522abd2117e7e9df0b0bc9558535d67e08eb942994bab0fe171073445ee2c4567ea4f0703d25ce4f03c358ec4308",
                 "signature_algorithm": "ed25519",
-                "signer_key_id": "8aa69ca6d13c0fc0",
-                "measured_at": "2026-11-27T07:41:00Z",
-                "code_directory_hash": "1f74ba1bf644b962a3307f4b1f88f17c02f3395a",
+                "signer_key_id": "a2563ec9a8828283",
+                "measured_at": "2026-12-11T10:27:00Z",
+                "code_directory_hash": "cfe42a73c79ddb2f4a1d26bfd33dbe339015b9c1",
                 "cdhash_source": "csops(CS_OPS_CDHASH)",
                 "kernel_valid": true,
                 "kernel_signed": true,
@@ -228,7 +232,7 @@
             "outcome": "failed",
             "failure_class": "upstream_error"
           },
-          "store_nonce": "217c3ae44af8f27d6d3b15ec803d968eee96a24e206169b7cc4c2b0f2e76bd5f"
+          "store_nonce": "6ed229a58e9bc8bad6d96e63003fd4f053df0f4c48131f66bfd7df86fab73ba6"
         }
       },
       "effect": {
@@ -248,11 +252,11 @@
         "verdict_class": "executed"
       },
       "chain": {
-        "parent_capsule_id": "46a2876aff8a15766eff66c7faa3e70e159ba1b9bbadee36d666a1f8c87824be",
+        "parent_capsule_id": "be282cd03ef947cd462a376a045e743da402ae26691ce488b2781e3b83d36dc2",
         "relation": "follows"
       },
-      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d696404582058c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772a05820400c28879be0b5877aff94469a3dee295d242c0f907c543abe9c86ccb253b6325840ebb8fe5df88796b6db7383ef9851fe988f0c787b6eca33877077f6cfb892aafb5f108d442a1c7cfc76e6b568a3cb61c799ea3cc8539da10fc7a17979241d4504",
-      "key_id": "58c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772"
+      "signature": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d6964045820ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50ca058202f966e9ae91dd678dc33b3449a1cd83816b6dc5355e5740bea3515d3fda29bcd5840affd69a551bed7e8920630a4f115e79167c919750121045224c7cfd8c702547531e8457220bfff7e3ae6c9195b6d3432a85c8c95a603b30e1f2b99d3865b5808",
+      "key_id": "ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50c"
     }
   ],
   "completeness": {
@@ -265,29 +269,9 @@
   },
   "completeness_certificate": {
     "log_id": "test-log",
-    "range_root": "aab2df6e71b66de674ada11a32d92ee1d3780794bb8ca07be36cfcd2e2b147f5",
+    "range_root": "8d072e2b09baa549bde9eb16225b6e41cd706853399c173a6ed5a8952c9a4776",
     "memberships": {
-      "bd7f26b64314584bf6419c1328ed9d14f920b08223d18bcf5817ba4c19fc5e72": {
-        "log_coordinates": {
-          "log_id": "test-log",
-          "seq": 1,
-          "leaf_index": 0
-        },
-        "inclusion_proof": {
-          "v": 1,
-          "kind": "inclusion",
-          "size": 4,
-          "leaf_index": 0,
-          "witness": [
-            "a4ff41e30db672d7bd7b94c653637c6156076540a45e05762286b7c3e2a95771"
-          ],
-          "peaks_left": [],
-          "peaks_right": [
-            "edacd6165ddb91362eb0b61a9a7f038bcc6fca74afbbcb3dc6a94f22ccfd545a"
-          ]
-        }
-      },
-      "46a2876aff8a15766eff66c7faa3e70e159ba1b9bbadee36d666a1f8c87824be": {
+      "a3e9d440340c178b96be527e2b6ea918349c41129d1e035c320ce863184f2445": {
         "log_coordinates": {
           "log_id": "test-log",
           "seq": 2,
@@ -296,18 +280,17 @@
         "inclusion_proof": {
           "v": 1,
           "kind": "inclusion",
-          "size": 4,
+          "size": 7,
           "leaf_index": 1,
           "witness": [
-            "f2822bf17a2ee2d8f548356ac5a439bf3d3d6fe6cd8a9f98dcf08c2525356e6f"
+            "50aea755c31b31b0a316c87699f9b6b05319b2221e0712d42f6372528a9447da",
+            "ecf34378849afe02b5483a881b0fb36a744f2dcedab1e71e05be2b49b4655581"
           ],
           "peaks_left": [],
-          "peaks_right": [
-            "edacd6165ddb91362eb0b61a9a7f038bcc6fca74afbbcb3dc6a94f22ccfd545a"
-          ]
+          "peaks_right": []
         }
       },
-      "400c28879be0b5877aff94469a3dee295d242c0f907c543abe9c86ccb253b632": {
+      "be282cd03ef947cd462a376a045e743da402ae26691ce488b2781e3b83d36dc2": {
         "log_coordinates": {
           "log_id": "test-log",
           "seq": 3,
@@ -316,12 +299,32 @@
         "inclusion_proof": {
           "v": 1,
           "kind": "inclusion",
-          "size": 4,
+          "size": 7,
           "leaf_index": 2,
-          "witness": [],
-          "peaks_left": [
-            "3a92c7000028c5f866b8d79eaf7eb0755611e7619cc833b7421532200463f29d"
+          "witness": [
+            "4a5ba8cfc29e2fc5a40790ae24f00043b85a2dfc39cfe7a718b0a6bce6cd509f",
+            "92087d2cfc1cf0a961b59792a9efac31749cae36bcd9a91a8f2e674ba44676f9"
           ],
+          "peaks_left": [],
+          "peaks_right": []
+        }
+      },
+      "2f966e9ae91dd678dc33b3449a1cd83816b6dc5355e5740bea3515d3fda29bcd": {
+        "log_coordinates": {
+          "log_id": "test-log",
+          "seq": 4,
+          "leaf_index": 3
+        },
+        "inclusion_proof": {
+          "v": 1,
+          "kind": "inclusion",
+          "size": 7,
+          "leaf_index": 3,
+          "witness": [
+            "0b03271556c26a1838a766e37deaa4794d6180469282648b751d36b68d488a97",
+            "92087d2cfc1cf0a961b59792a9efac31749cae36bcd9a91a8f2e674ba44676f9"
+          ],
+          "peaks_left": [],
           "peaks_right": []
         }
       }
@@ -329,17 +332,17 @@
   },
   "checkpoint": {
     "log_id": "test-log",
-    "mmr_size": 4,
-    "root": "aab2df6e71b66de674ada11a32d92ee1d3780794bb8ca07be36cfcd2e2b147f5",
+    "mmr_size": 7,
+    "root": "8d072e2b09baa549bde9eb16225b6e41cd706853399c173a6ed5a8952c9a4776",
     "prev_size": 0,
     "prev_root": "",
-    "key_id": "58c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772",
-    "timestamp": "2026-11-27T07:41:00Z",
-    "cose": "0oRYXqQBJwN4H2FwcGxpY2F0aW9uL2NsbC1jaGVja3BvaW50K2Nib3IEWCBYwRjPpcHg2SH-11mSfQJE8GYO0-c3pyC9_um-OeWncg-iAWh0ZXN0LWxvZwJodGVzdC1sb2egWKymZGtpbmRuY2xsLWNoZWNrcG9pbnRobG9nX3NpemUEaWlzc3VlZF9hdHQyMDI2LTExLTI3VDA3OjQxOjAwWmlwcmV2X3NpemUAamNvbW1pdG1lbnRYRYJYIDqSxwAAKMX4ZrjXnq9-sHVWEedhnMgzt0IVMiAEY_KdWCDtrNYWXduRNi6wthqafwOLzG_KdK-7yz3GqU8izP1UWm9wcmV2X2NvbW1pdG1lbnRAWEDM24F7ydD68_84-wJGJlG_XgAFXKJNLKOh7JGa6VyqbZp4Hasx_IsbbYlFReBEkC4BzxW-bIZSML1C6TCNoo8G"
+    "key_id": "ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50c",
+    "timestamp": "2026-12-11T10:27:00Z",
+    "cose": "0oRYXqQBJwN4H2FwcGxpY2F0aW9uL2NsbC1jaGVja3BvaW50K2Nib3IEWCCsesACWxMzHkaOr8RaEHfgjw_o5xnrOqlB1uAWNxOlDA-iAWh0ZXN0LWxvZwJodGVzdC1sb2egWIqmZGtpbmRuY2xsLWNoZWNrcG9pbnRobG9nX3NpemUHaWlzc3VlZF9hdHQyMDI2LTEyLTExVDEwOjI3OjAwWmlwcmV2X3NpemUAamNvbW1pdG1lbnRYI4FYII0HLisJuqVJvenrFiJbbkHNcGhTOZwXOm7VqJUsmkd2b3ByZXZfY29tbWl0bWVudEBYQB-rZlfsAYE6SqkWv_lRhkQ0be5ce2dezYbilyZkpnIC93vTz6rB4LQFAyamZXc_0X71R9lYd3ICMKg5AQgjQQo"
   },
   "extensions": {
     "producer-key/v1": {
-      "public_key": "58c118cfa5c1e0d921fed759927d0244f0660ed3e737a720bdfee9be39e5a772"
+      "public_key": "ac7ac0025b13331e468eafc45a1077e08f0fe8e719eb3aa941d6e0163713a50c"
     }
   }
 }

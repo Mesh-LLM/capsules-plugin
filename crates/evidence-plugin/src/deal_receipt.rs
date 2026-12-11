@@ -206,7 +206,7 @@ impl ProofSource for LogSource<'_> {
         let Some(record) = self.view.record_at(leaf_index) else {
             return Err(failed(format!("record {capsule_id} is not readable")));
         };
-        let line: Value = serde_json::from_slice(&record.body)
+        let line = crate::producer::jcs::decode_record(&record.body)
             .map_err(|e| failed(format!("record {capsule_id}: {e}")))?;
         // The inline envelope is the producer signature (hex of the COSE
         // octets); the bundle producer takes it as the separate member.
@@ -343,6 +343,9 @@ fn built(
     let interval = interval_from.map_or(Interval::ProducerSelected, Interval::From);
     let mut options = BuildOptions::new(selection.root.to_string(), interval);
     // The records named are the whole selection: no citation is followed.
+    // At depth 0 a cited counterparty record needs no `completeness.missing`
+    // entry; a depth above 0 must list it there, and carrying it by default
+    // would be a disclosure decision (#524).
     options.closure_depth = 0;
     options.include = selection.ids.to_vec();
     options.disclosures = selection.disclosures;
@@ -683,7 +686,7 @@ pub fn cli(args: &[String]) -> i32 {
     {
         Ok(text) => text
             .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|l| crate::producer::jcs::decode_record(l.as_bytes()).ok())
             .filter_map(|v| {
                 let id = v.get("capsule_id").and_then(Value::as_str)?;
                 let at = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
@@ -817,6 +820,63 @@ pub(crate) mod tests {
                 &crate::checkpoint_cadence::anchor_for(),
             )
             .unwrap();
+    }
+
+    /// A sealed record holding `serde_json`'s private number marker is a
+    /// record to the panes and to the bundle builder, as it is to the
+    /// producer that sealed it (#518).
+    #[test]
+    fn a_private_marker_record_is_listed_and_bundled() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "node").unwrap();
+        let odd = crate::producer::jcs::decode_record(br#"{"$serde_json::private::Number":"x"}"#)
+            .unwrap();
+        let marked = state
+            .emit_admission_decision(Map::from_iter([("odd".to_string(), odd)]))
+            .unwrap()
+            .capsule_id;
+        // `cut` reads the last line with a plain decoder.
+        state
+            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .unwrap();
+        cut(&state);
+        assert!(
+            crate::evidence_panes::read_capsule_records(state.ledger_dir())
+                .iter()
+                .any(|r| r["capsule_id"] == json!(marked))
+        );
+        assert!(crate::chain_store::holds_record(
+            state.ledger_dir(),
+            &marked
+        ));
+        let key = crate::commitment::key_id(state.signing_key());
+        let ids = [marked.clone()];
+        let bundle = evidence_log::with_index(state.ledger_dir(), &key, |index| {
+            selected_bundle(
+                index,
+                &key,
+                Selection {
+                    root: &marked,
+                    ids: &ids,
+                    disclosures: Default::default(),
+                    extensions: Default::default(),
+                },
+            )
+        })
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(bundle["records"][0]["capsule_id"], json!(marked));
+        // To the flat files an earlier release reads, and back onto a shelf.
+        drop(state);
+        let lock = crate::data_dir::lock(dir.path()).unwrap();
+        crate::flat_export::export(dir.path()).unwrap();
+        drop(lock);
+        let state = CapsuleState::open(dir.path(), "node").unwrap();
+        assert!(crate::chain_store::is_store_layout(state.ledger_dir()));
+        assert!(crate::chain_store::holds_record(
+            state.ledger_dir(),
+            &marked
+        ));
     }
 
     /// A bundle that may leave the owner's hands, or go to a peer, carries

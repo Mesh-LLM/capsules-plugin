@@ -180,7 +180,7 @@ pub fn export(data_dir: &Path) -> anyhow::Result<ExportReport> {
     let mut text = Vec::new();
     let mut ids = Vec::with_capacity(lines.len());
     for line in &lines {
-        let id = serde_json::from_slice::<Value>(line)?
+        let id = crate::producer::jcs::decode_record(line)?
             .get("capsule_id")
             .and_then(Value::as_str)
             .map(str::to_owned)
@@ -283,7 +283,9 @@ fn flat_checkpoint_text(text: &[u8]) -> anyhow::Result<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(text.len());
     for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-        out.extend_from_slice(&serde_json::to_vec(&sorted(serde_json::from_slice(line)?))?);
+        out.extend_from_slice(&serde_json::to_vec(&sorted(
+            crate::producer::jcs::decode_record(line)?,
+        ))?);
         out.push(b'\n');
     }
     Ok(out)

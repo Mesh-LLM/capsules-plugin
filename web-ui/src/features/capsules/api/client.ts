@@ -73,7 +73,9 @@ export async function fetchDisclosurePreimage(capsuleId: string): Promise<Disclo
 /** The node's sharing settings when the page was saved, for the page's
  *  "What this node shares" block. */
 export type HistorySharing = {
-  standard_history: boolean
+  /** Absent under a node key that serves no Service History: the page then
+   *  names no one who gets it. */
+  standard_history?: boolean
   history_segments: 'counterparties' | 'peers' | 'off'
   record_at_completion: 'counterparty' | 'off'
   adjudications: 'deliver_to_subjects' | 'off'
@@ -122,7 +124,7 @@ export function servedHistoryFrom(raw: unknown): ServedHistory {
     (i): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < witnesses.length
   )
   if (
-    typeof standard_history !== 'boolean' ||
+    (standard_history !== undefined && typeof standard_history !== 'boolean') ||
     typeof exchange_corroboration !== 'boolean' ||
     (history_segments !== 'counterparties' && history_segments !== 'peers' && history_segments !== 'off') ||
     (record_at_completion !== 'counterparty' && record_at_completion !== 'off') ||
@@ -136,7 +138,7 @@ export function servedHistoryFrom(raw: unknown): ServedHistory {
     form: body.form === 'service_history/3' ? 'service_history' : 'history_card',
     nodeKeyId: body.node_key_id,
     sharing: {
-      standard_history,
+      ...(standard_history === undefined ? {} : { standard_history }),
       history_segments,
       record_at_completion,
       adjudications,

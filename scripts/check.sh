@@ -147,6 +147,7 @@ step_repo() {
   node --test scripts/*.test.mjs
   bash scripts/mutant-shards.test.sh
   bash scripts/e2e-cleanup.test.sh
+  bash scripts/e2e-scope.test.sh
   bash scripts/package-cleanup.test.sh
   bash scripts/check-touched.test.sh
 }

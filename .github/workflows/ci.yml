@@ -3,7 +3,8 @@
 # minutes. See CONTRIBUTING.md for what each tier covers.
 #
 # Each job runs a step of scripts/check.sh, so a local `scripts/check.sh` runs
-# what these jobs run. The pre-push check, scripts/check-touched.sh, runs only
+# what these jobs run (settlement-report apart: it needs tools built from other
+# repositories). The pre-push check, scripts/check-touched.sh, runs only
 # what a change touches and leaves the rest to these jobs.
 #
 # Every action is pinned to a full commit SHA (the tag it was taken from is in
@@ -246,6 +247,64 @@ jobs:
       # and tests (the scan itself is neutrality.yml); the mutant shards.
       - name: Repository checks
         run: scripts/check.sh repo
+
+  # settlement-report.sh against the real tools: interrupted and repeated
+  # publishing, and the sealed page as headless Chrome shows it. capsulectl,
+  # capsulectl-book and the report skills are taken from their current main
+  # (a main that does not build fails the job); the commits are in the summary.
+  settlement-report:
+    name: settlement report (real capsulectl)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/capsule-cli
+          ref: main
+          path: .deps/capsule-cli
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/evidencebook
+          ref: main
+          path: .deps/evidencebook
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/evidencebook-skills
+          ref: main
+          path: .deps/evidencebook-skills
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: .deps/evidencebook/capsulectl/go.mod
+          cache: false
+
+      - name: Build capsulectl and the capsulectl-book plugin
+        run: |
+          echo "capsule-cli main at $(git -C .deps/capsule-cli rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "evidencebook main at $(git -C .deps/evidencebook rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "evidencebook-skills main at $(git -C .deps/evidencebook-skills rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
+          chmod 755 "$RUNNER_TEMP/plugins"
+          (cd .deps/capsule-cli && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
+          (cd .deps/evidencebook/capsulectl && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
+
+      - name: The report, end to end
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml rfc8785
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" SETTLEMENT_REPORT_REQUIRED=1 \
+            CAPSULECTL="$RUNNER_TEMP/bin/capsulectl" CAPSULECTL_PLUGIN_ROOTS="$RUNNER_TEMP/plugins" \
+            EVIDENCEBOOK_SKILLS="$GITHUB_WORKSPACE/.deps/evidencebook-skills" \
+            scripts/settlement-report.test.sh
 
   # The release packaging, end to end on a debug build, twice per archive
   # format: the two archives must be byte-identical.

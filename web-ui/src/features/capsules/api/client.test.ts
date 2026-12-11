@@ -51,6 +51,14 @@ describe('servedHistoryFrom', () => {
     }
   })
 
+  it('takes a body with no Service History setting, from a key that serves none, and adds none', () => {
+    const text = reply({ responder: KEY })
+    const { standard_history: _omitted, ...sharing } = SHARING
+    const got = servedHistoryFrom({ form: 'history_card/2', outcome: 'answered', reply: text, node_key_id: KEY, sharing })
+    expect(got.sharing).toEqual(sharing)
+    expect('standard_history' in got.sharing).toBe(false)
+  })
+
   it('refuses a body that is not a history', () => {
     for (const body of [null, 'text', {}, { outcome: 'answered', reply: 7 }, { outcome: 'maybe', reply: '{}' }]) {
       expect(() => servedHistoryFrom(body)).toThrow('this node did not give its history')

@@ -150,6 +150,9 @@ node_key() {
   openssl pkey -pubin -in "$(plugin_data "$1")/keys/node-key.pub.pem" -outform DER \
     | tail -c 32 | od -An -v -tx1 | tr -d ' \n'
 }
+# has_key NODE: the key reads whole. A loaded model says nothing about the
+# plugin having written its keys, and a file that exists may be half written.
+has_key() { local key; key=$(node_key "$1") && [ ${#key} = 64 ]; }
 # setting NODE LINE: set a line in the node's [plugin.settings] (the last
 # table), replacing an earlier line for the same key: TOML refuses duplicates.
 setting() {
@@ -232,8 +235,8 @@ setting provider "join_reporter = \"$provider_id\""
 # The requester accepts the provider's record under the provider's own key
 # (its raw Ed25519 public key, hex). The provider cannot be given the
 # requester's: a client node's id is new each time it starts.
+wait_for 120 "the provider's plugin has written its key" has_key provider
 provider_key=$(node_key provider)
-[ ${#provider_key} = 64 ] || { echo "could not read the provider's public key" >&2; exit 1; }
 CAPSULES_PEER_KEYS=$(jq -cn --arg id "$provider_id" --arg k "$provider_key" --argjson twins "$twin_keys" \
   '{($id): $k} + $twins')
 export CAPSULES_PEER_KEYS
@@ -454,8 +457,8 @@ wait_for 180 "the requester sealed the absence of its unanswered ask" absent
 # X's record and both nodes' keys; both nodes now run, so the requester's id
 # is known. First with the provider declining (off), then with it
 # answering.
+wait_for 120 "the requester's plugin has written its key" has_key requester
 requester_key=$(node_key requester)
-[ ${#requester_key} = 64 ] || { echo "could not read the requester's public key" >&2; exit 1; }
 # Both defaults are on; the requester's is set anyway so the run does not
 # depend on it, and the provider's is turned off for the declined run.
 setting requester 'share_exchange_corroboration = "on"'

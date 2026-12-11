@@ -154,8 +154,8 @@ pub(crate) fn entries(
     let mut entries = Vec::with_capacity(records.len());
     for &i in records {
         let record = view.record_at(i).ok_or(Reason::CapacityExceeded)?;
-        let body: Value =
-            serde_json::from_slice(&record.body).map_err(|_| Reason::CapacityExceeded)?;
+        let body = crate::producer::jcs::decode_record(&record.body)
+            .map_err(|_| Reason::CapacityExceeded)?;
         let proof = crate::evidence_artifact::inclusion(view, i, anchor.mmr_size)?;
         entries.push(json!({
             "half": record.digest,

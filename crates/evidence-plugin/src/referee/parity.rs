@@ -673,6 +673,46 @@ fn the_referee_answers_the_corpus_as_expected() {
     );
 }
 
+/// A verdict's time is whole seconds, in the reply and in the line this node
+/// keeps, whatever fraction the caller's clock carries (#447).
+#[test]
+fn a_verdict_is_issued_in_whole_seconds() {
+    let corpus = read_json(&referee_dir().join("corpus/service.json"));
+    let verdicts = at_the_rule(|| {
+        let mut verdicts = 0;
+        for case in corpus["cases"].as_array().expect("cases") {
+            let node = CaseNode::new(&case["node"]);
+            let referee = crate::referee::service::Referee {
+                ledger_dir: node.ledger_dir(),
+                signing_key: &node.key,
+                peer_keys: node.peer_keys.as_deref(),
+            };
+            for request in case["requests"].as_array().expect("requests") {
+                let reply = crate::referee::service::handle_adjudicate_request(
+                    &referee,
+                    &body_bytes(request),
+                    "2026-09-29T00:00:00.719Z",
+                )
+                .expect("local writes succeed");
+                assert_eq!(reply["issued_at"], NOW, "{}", case["name"]);
+                if reply.get("reason").is_some() {
+                    continue;
+                }
+                let held = std::fs::read_to_string(
+                    node.ledger_dir()
+                        .join(crate::referee::service::ISSUED_ADJUDICATIONS_FILENAME),
+                )
+                .expect("the verdict is kept");
+                let held: Value = serde_json::from_str(held.lines().last().unwrap()).unwrap();
+                assert_eq!(held["issued_at"], NOW, "{}", case["name"]);
+                verdicts += 1;
+            }
+        }
+        verdicts
+    });
+    assert!(verdicts > 0, "no corpus case issued a verdict");
+}
+
 /// The corpus is the pinned copy: every file matches `vectors/SHA256SUMS`.
 #[test]
 fn the_corpus_is_the_pinned_copy() {

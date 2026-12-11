@@ -650,7 +650,7 @@ pub fn exchange_price(
                 .correlated(exchange_id)
                 .iter()
                 .filter_map(|&leaf| view.record_at(leaf))
-                .filter_map(|record| serde_json::from_slice::<Value>(&record.body).ok())
+                .filter_map(|record| crate::producer::jcs::decode_record(&record.body).ok())
                 .collect::<Vec<_>>(),
         )
     })??;

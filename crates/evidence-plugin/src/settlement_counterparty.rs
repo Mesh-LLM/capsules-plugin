@@ -74,7 +74,7 @@ pub fn settlements_with(index: &LedgerIndex, peers: &[String]) -> std::io::Resul
         let Some(record) = view.record_at(i as u64) else {
             continue;
         };
-        let Ok(capsule) = serde_json::from_slice::<Value>(&record.body) else {
+        let Ok(capsule) = crate::producer::jcs::decode_record(&record.body) else {
             continue;
         };
         let Some(observation) = Observation::from_lifecycle_record(&capsule)
@@ -96,7 +96,7 @@ pub fn settlements_with(index: &LedgerIndex, peers: &[String]) -> std::io::Resul
             };
             let binds = view
                 .record_at(j)
-                .and_then(|r| serde_json::from_slice::<Value>(&r.body).ok())
+                .and_then(|r| crate::producer::jcs::decode_record(&r.body).ok())
                 .is_some_and(|exchange| {
                     crate::evidence_panes::record_exchange_id(&exchange)
                         == Some(observation.exchange_id.as_str())
