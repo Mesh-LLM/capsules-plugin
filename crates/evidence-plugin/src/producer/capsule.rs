@@ -1249,9 +1249,17 @@ pub fn is_receipt_audit(record: &Value) -> bool {
 /// Whether `record` says what this node did to the audited peer, which only
 /// that peer may be sent: a node's block of a peer is its own, never shared.
 pub fn names_peer_action(record: &Value) -> bool {
-    record.pointer(RECEIPT_AUDIT_POINTER).is_some_and(|audit| {
-        audit.get("receipt_peer_action").is_some() || audit.get("receipt_block_until_ms").is_some()
-    })
+    record
+        .pointer(RECEIPT_AUDIT_POINTER)
+        .is_some_and(|audit| audit.get("receipt_peer_action").is_some())
+}
+
+/// The peer a verdict record's audit was of.
+pub fn audit_target(record: &Value) -> Option<&str> {
+    record
+        .pointer(RECEIPT_AUDIT_POINTER)?
+        .get("target_peer_id")?
+        .as_str()
 }
 
 /// The capsule id of the exchange record a verdict is about.

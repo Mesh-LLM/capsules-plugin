@@ -4402,7 +4402,7 @@ pub(crate) mod tests {
         };
         exchange("other", &other);
         let verdict = |status: &str, of: &str, prior: Option<&str>| {
-            let mut member = serde_json::json!({"status": status});
+            let mut member = serde_json::json!({"status": status, "target_peer_id": peer});
             if status == "failed" {
                 member["receipt_peer_action"] = "blocked".into();
             }
@@ -4414,6 +4414,10 @@ pub(crate) mod tests {
         let second = exchange("late", &peer);
         let timeout = verdict("unverified", &second.capsule_id, None);
         let late = verdict("failed", &second.capsule_id, Some(&timeout.capsule_id));
+        // An action against a peer the exchange record does not name as
+        // having served it: sent to neither.
+        let elsewhere = exchange("elsewhere", &other);
+        let mismatched = verdict("failed", &elsewhere.capsule_id, None);
 
         for (record, parent, of, prior) in [
             (&on_time, &first, &first, None),
@@ -4455,8 +4459,27 @@ pub(crate) mod tests {
                 let blocks = record.capsule_id == late.capsule_id;
                 assert_eq!(readable(&other, "peers"), !blocks);
             }
+            let at = [index
+                .leaf_index_of(&mismatched.capsule_id)
+                .expect("indexed")];
+            for who in [&peer, &other] {
+                for tier in ["counterparties", "peers"] {
+                    let who = std::slice::from_ref(who);
+                    assert!(!crate::evidence_answer::may_serve_all(
+                        index, &at, who, tier
+                    ));
+                }
+            }
         })
         .unwrap();
+        // The ledger-fetch channel decides the same way.
+        let fetched = |who: &String| {
+            let who = std::slice::from_ref(who);
+            crate::ledger_fetch_bridge::may_serve(&state, &late.capsule_id, who, None, "peers")
+                .unwrap()
+        };
+        assert!(fetched(&peer));
+        assert!(!fetched(&other));
     }
 
     fn observed_with(

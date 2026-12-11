@@ -202,6 +202,7 @@ impl Verdict {
     }
 
     fn of(event: &Value) -> Self {
+        let peer_action = text(event, "receipt_peer_action").map(str::to_string);
         let status = text(event, "receipt_audit")
             .and_then(|said| AUDIT_STATUSES.into_iter().find(|known| *known == said))
             .unwrap_or(UNVERIFIED);
@@ -211,12 +212,13 @@ impl Verdict {
             receipt_version: event.get("receipt_version").filter(|v| v.is_u64()).cloned(),
             receipt_evidence_digest: text(event, "receipt_evidence_digest").map(str::to_string),
             receipt_no_audit_reason: text(event, "receipt_no_audit_reason").map(str::to_string),
-            receipt_peer_action: text(event, "receipt_peer_action").map(str::to_string),
-            // A larger integer cannot be sealed, and would lose the verdict.
+            // The host sends an expiry only with an action. A larger integer
+            // cannot be sealed, and would lose the verdict.
             receipt_block_until_ms: event
                 .get("receipt_block_until_ms")
                 .and_then(Value::as_u64)
-                .filter(|ms| *ms <= MAX_SAFE_INTEGER as u64),
+                .filter(|ms| peer_action.is_some() && *ms <= MAX_SAFE_INTEGER as u64),
+            receipt_peer_action: peer_action,
         }
     }
 }
@@ -1126,6 +1128,16 @@ mod tests {
                 json!({"receipt_peer_action": "strike"}),
             ),
             ("not_audited", json!({}), json!({})),
+            (
+                "failed",
+                json!({"receipt_block_until_ms": 1797547445000u64}),
+                json!({}),
+            ),
+            (
+                "failed",
+                json!({"receipt_peer_action": "blocked", "receipt_block_until_ms": past_safe}),
+                json!({"receipt_peer_action": "blocked"}),
+            ),
             (
                 "failed",
                 json!({"receipt_peer_action": 1, "receipt_block_until_ms": past_safe}),

@@ -509,11 +509,17 @@ impl LedgerIndex {
             }
         }
         // A receipt audit verdict goes to whoever its exchange goes to, and
-        // makes nobody a counterparty the exchange record did not.
+        // makes nobody a counterparty the exchange record did not. One that
+        // says what this node did to a peer also has to be about that peer:
+        // the exchange record's serving node can be the peer's own word.
         let counterparty = if crate::producer::capsule::is_receipt_audit(&record) {
             crate::producer::capsule::audited_exchange(&record)
                 .and_then(|id| self.by_id.get(id))
                 .and_then(|&at| self.leaves.get(at as usize)?.counterparty.clone())
+                .filter(|peer| {
+                    !crate::producer::capsule::names_peer_action(&record)
+                        || crate::producer::capsule::audit_target(&record) == Some(peer)
+                })
         } else {
             crate::evidence_panes::full_counterparty_node_id(&record).or_else(|| {
                 is_deal_capsule(&record)
