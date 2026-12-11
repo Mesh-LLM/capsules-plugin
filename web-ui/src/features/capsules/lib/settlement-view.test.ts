@@ -165,7 +165,7 @@ describe('Close card counts', () => {
     const counts = settlementCloseCounts([paneRow('a', noReference), paneRow('b', book('settled'))], () => false)
     expect(counts).toMatchObject({ paid: 2, settled: 1, settledWithoutReference: 1 })
     expect(settlementCloseLine(counts, 'on')).toBe(
-      '2 invoiced · 1 paid by your wallet · 1 settled · no reference · provider’s book: not available'
+      '2 invoiced · 2 paid by your wallet · 1 settled · no reference · provider’s book: not available'
     )
   })
 

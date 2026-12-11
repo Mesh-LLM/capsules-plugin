@@ -52,7 +52,8 @@ describe("the route's refusals, as a row says them", () => {
     ['this node holds no deal for that exchange', 'this node holds no payment record for that request'],
     ['this node noted no payment received for that exchange', 'this node noted no payment received for that request'],
     ['the payload of deal record abc is not kept', 'the payload of record abc is not kept'],
-    ['no signed checkpoint covers the records yet', 'no signed checkpoint covers the records yet']
+    ['no signed checkpoint covers the records yet', 'no signed checkpoint covers the records yet'],
+    ['__proto__', '__proto__']
   ])('%s', (sent, shown) => {
     expect(rowReason(sent)).toBe(shown)
   })

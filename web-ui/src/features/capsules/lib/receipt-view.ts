@@ -121,7 +121,7 @@ const ROW_REASONS: Record<string, string> = {
 }
 
 export function rowReason(why: string): string {
-  return ROW_REASONS[why] ?? why.replace(/^the payload of deal record /, 'the payload of record ')
+  return Object.hasOwn(ROW_REASONS, why) ? ROW_REASONS[why] : why.replace(/^the payload of deal record /, 'the payload of record ')
 }
 
 /** A route's refusal, by its words: "no record", or a state that can change. */

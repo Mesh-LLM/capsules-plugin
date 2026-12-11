@@ -21,7 +21,8 @@ import {
   SAVED_BECAUSE_YOU_ASKED,
   OWN_RECORD_FAILS_WARNING,
   SEE_IN_LOGS_NOT_ON_THIS_PAGE,
-  SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+  SERVED_FOR_PAY_NO_PAYER_TOOLTIP,
+  SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP
 } from '@/features/capsules/lib/tooltip-copy'
 import { buildExchangeLedgerRows, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import type { RightCellStateKind } from '@/features/capsules/lib/exchange-row-state'
@@ -266,7 +267,7 @@ describe('ExchangeStreamRow — a served exchange with no other side', () => {
       who_paid: 'requester',
       state: 'settled',
       terms_digests: ['t'.repeat(64)],
-      entries: []
+      entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000 }] as never
     })
     expect(row.rightCellState.kind).toBe('open_not_asked')
     renderClassified(row)
@@ -277,6 +278,21 @@ describe('ExchangeStreamRow — a served exchange with no other side', () => {
     // The badge's (i) says it may stay open, and why.
     expect(screen.getAllByText(SERVED_FOR_PAY_NO_PAYER_TOOLTIP).length).toBeGreaterThan(0)
     expect(document.body).not.toHaveTextContent(/served this yourself/)
+  })
+
+  it('the same row where the wallet received nothing never says anyone paid (#504)', () => {
+    renderClassified(
+      classifiedServedRow({
+        observed_by: 'provider',
+        who_paid: 'requester',
+        state: 'outcome_not_reported',
+        terms_digests: ['t'.repeat(64)],
+        entries: []
+      })
+    )
+    expect(screen.getByText('Served, no payment received — requester not recorded')).toBeInTheDocument()
+    expect(screen.getAllByText(SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP).length).toBeGreaterThan(0)
+    expect(document.body).not.toHaveTextContent(SERVED_FOR_PAY_NO_PAYER_TOOLTIP)
   })
 
   it('the same row with no provider book is LOCAL, through the same classifier', () => {

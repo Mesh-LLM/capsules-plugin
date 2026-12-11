@@ -244,7 +244,8 @@ export function providerSettlementView(
 ): ProviderSettlementView | null {
   if (!book) return null
   const asked = book.state === 'terms_only' ? 'terms accepted by' : walletPayments(book).length > 0 ? 'paid by' : 'invoiced to'
-  const whoPaid = requester ? `${asked} ${shortId(requester)}` : 'payer not recorded'
+  const unnamed = asked === 'paid by' ? 'payer not recorded' : 'requester not recorded'
+  const whoPaid = requester ? `${asked} ${shortId(requester)}` : unnamed
   const delivered =
     typeof book.delivered_tokens === 'number' ? `${book.delivered_tokens} tokens delivered, as you recorded` : null
   const termsNote = book.terms_digests.length > 1 ? 'these payment records name different terms' : null
@@ -419,7 +420,9 @@ export function settlementCloseCounts(
 export function settlementCloseLine(counts: SettlementCloseCounts, payments: PaymentsPresence | undefined): string {
   if (payments === 'off' && counts.paid === 0) return 'Payments: off on this node.'
   if (payments !== 'on' && counts.paid === 0) return 'Payments: not known for this node.'
-  const parts = [`${counts.paid} invoiced`, `${counts.settled} paid by your wallet`]
+  // A payment with no reference to match on was still made by the wallet.
+  const walletPaid = counts.settled + counts.settledWithoutReference
+  const parts = [`${counts.paid} invoiced`, `${walletPaid} paid by your wallet`]
   if (counts.settledWithoutReference > 0) parts.push(`${counts.settledWithoutReference} settled · no reference`)
   parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
   return parts.join(' · ')

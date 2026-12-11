@@ -270,6 +270,10 @@ export const FAILED_TOOLTIP =
 
 /** The OPEN badge's (i) on a row served for pay whose payer is not recorded:
  *  it has no ask target, so it stays open unless the payer's record arrives. */
+export const SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP =
+  'Open, and it may stay open: this node served this request for another node but didn’t record which one, so it can’t ask for their record. It closes only if that node sends theirs.'
+
+/** The same row when this node's wallet did receive a payment for it. */
 export const SERVED_FOR_PAY_NO_PAYER_TOOLTIP =
   'Open, and it may stay open: another node paid for this request, but this node didn’t record which one, so it can’t ask for their record. It closes only if the payer sends theirs.'
 

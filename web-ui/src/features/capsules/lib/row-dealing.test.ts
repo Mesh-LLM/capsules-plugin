@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import { rowAmountText, rowTrust, type RowTrustInput } from '@/features/capsules/lib/row-dealing'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
 
@@ -79,5 +80,15 @@ describe('the verdict’s amount', () => {
     expect(rowAmountText({ settlement, providerSettlement: null, counterparty: null })).toBe(
       'your wallet made this payment: 1,000 msat · metered bill, as you recorded it: 900 msat'
     )
+  })
+})
+
+describe("the advertisement check's words on a row (#504)", () => {
+  it.each([
+    ['trust.as_offered.advertised.met.one', undefined, 'Record matches the advertisement'],
+    ['trust.as_offered.advertised.not_met.one', { k: '1' }, '1 record doesn’t match its advertisement'],
+    ['trust.as_offered.advertised.absent', undefined, 'Not compared with an advertisement']
+  ])('%s', (key, values, words) => {
+    expect(dealingSay(key, values).replace("'", '’')).toBe(words)
   })
 })
