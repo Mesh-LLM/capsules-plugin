@@ -1461,7 +1461,7 @@ mod tests {
                         ledger_dir: &self.ledger,
                         signing_key: &key,
                         now: NOW,
-                        history_segments: "peers",
+                        history_segments: "counterparties",
                         share_standard_history: true,
                         share_exchange_corroboration: setup.corroboration,
                         keys: crate::requester_auth::Keys {
@@ -2246,7 +2246,7 @@ mod tests {
                     ledger_dir: ledger,
                     signing_key: key,
                     now: NOW,
-                    history_segments: "peers",
+                    history_segments: "counterparties",
                     share_standard_history: true,
                     share_exchange_corroboration: false,
                     keys: crate::requester_auth::Keys {
@@ -2537,7 +2537,7 @@ mod tests {
                 ledger_dir: &ledger,
                 signing_key: &key,
                 now: NOW,
-                history_segments: "peers",
+                history_segments: "counterparties",
                 share_standard_history: true,
                 share_exchange_corroboration: false,
                 keys: crate::requester_auth::Keys {
@@ -2578,7 +2578,7 @@ mod tests {
     fn every_answer_form_is_byte_for_byte_the_baseline() {
         const FIXTURE: &str = "tests/fixtures/evidence_answers_5d2d102.json";
         const FIXTURE_SHA256: &str =
-            "7aeb53c3b3f6f826cb9a8b753deb9ee34368940338753fb330712c0feeebbd7e";
+            "375b43a5e2bdbada5a2fdf80b286957c6b56a02cb630d4be6c5d2761112ca72d";
         let node = node();
         let last = node.anchors.len() - 1;
         let half = hex::encode(Sha256::digest(b"the counterparty's own half"));

@@ -119,6 +119,41 @@ fn a_half_sealed_under_a_tighter_version_is_not_pushed_after_a_loosening() {
     assert!(!decide(&capsules, &h, true));
 }
 
+/// A version sealed before the member took the pack's shape still governs
+/// its halves after an upgrade, read from the chain on disk.
+#[test]
+fn an_earlier_versions_switch_still_governs_after_an_upgrade() {
+    let (capsules, dir) = state();
+    let earlier = json!({"kind": "adopted", "policy_digest": "a".repeat(64),
+        "policy": {"share_record_at_completion": "off"}});
+    crate::ask_book::record_policy(&capsules, T, earlier).unwrap();
+    let h = half(&capsules, "n-1");
+    let upgraded = policy("counterparty");
+    assert!(seal_policy(&capsules, T, &upgraded).unwrap().is_some());
+    drop(capsules);
+    // A copy, so the index is built from the files and not the cached one.
+    let copy = tempfile::tempdir().unwrap();
+    copy_dir(dir.path(), copy.path());
+    let capsules = CapsuleState::open(copy.path(), "node-under-test").unwrap();
+    assert!(!decide(&capsules, &h, true));
+    assert!(seal_policy(&capsules, T, &upgraded).unwrap().is_none());
+    let later = half(&capsules, "n-2");
+    assert!(decide(&capsules, &later, true));
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_push_of_a_record_the_chain_does_not_hold_is_withheld() {
     let (capsules, _dir) = state();
@@ -224,13 +259,11 @@ fn a_sealed_version_is_logged_once() {
 
 /// The subjects the signed policy names a stranger (`stranger_safe`) now.
 fn named(capsules: &CapsuleState, now: &str) -> Vec<String> {
-    let body = crate::commitment::effective_policy(capsules, now, false).body();
-    body["stranger_safe"]
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|s| s.as_str().expect("a name").to_string())
-        .collect()
+    crate::commitment::effective_policy(capsules, now, false)
+        .pack()
+        .tiers
+        .stranger
+        .answers
 }
 
 /// Issue 445: the exchange path passes capsule-emit's millisecond clock; the

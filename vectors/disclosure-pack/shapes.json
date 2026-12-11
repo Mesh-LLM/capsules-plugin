@@ -1,0 +1,430 @@
+[
+ {
+  "name": "mesh plugin default",
+  "policy": {
+   "advertise_evidence_requests": "off",
+   "share_adjudications": "deliver_to_subjects",
+   "share_exchange_corroboration": "on",
+   "share_history_segments": "counterparties",
+   "share_record_at_completion": "counterparty",
+   "share_standard_history": "off",
+   "stranger_safe": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ]
+  },
+  "policy_digest": "e83d14b14d75b0bf25fa2c678e01351825cf06bb827522e62a734a55b9ee22e6",
+  "reads": {
+   "stranger": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ],
+   "identified": [
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+   ],
+   "counterparty": [
+    "record",
+    "exchange",
+    "correlation",
+    "deal_half",
+    "adjudication",
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+   ],
+   "kept_as_settings": [
+    "advertise_evidence_requests"
+   ]
+  }
+ },
+ {
+  "name": "mesh plugin, all off",
+  "policy": {
+   "advertise_evidence_requests": "off",
+   "share_adjudications": "off",
+   "share_exchange_corroboration": "off",
+   "share_history_segments": "off",
+   "share_record_at_completion": "off",
+   "share_standard_history": "off",
+   "stranger_safe": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ]
+  },
+  "policy_digest": "acc9e89cecdc05362f2f1dd37ec047e603b6358638b00924077504ad8f6de6f5",
+  "reads": {
+   "stranger": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ],
+   "identified": [],
+   "counterparty": [
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+   ],
+   "kept_as_settings": [
+    "advertise_evidence_requests"
+   ]
+  }
+ },
+ {
+  "name": "capsule-cli",
+  "policy": {
+   "stranger_safe": [
+    "history_card/2"
+   ]
+  },
+  "policy_digest": "5f41cc2c210f95ce7b38a0e5d0f575b6d7ef1342941320fef8469feec5b6b98e",
+  "reads": {
+   "stranger": [
+    "history_card/2"
+   ]
+  }
+ },
+ {
+  "name": "capsule-cli with the deal half",
+  "policy": {
+   "stranger_safe": [
+    "history_card/2"
+   ],
+   "share_deal_half": "counterparty"
+  },
+  "policy_digest": "60c22cf852c6c2d6f26d4e61be7bb75777768eb08deb118873386dd645cc0987",
+  "reads": {
+   "stranger": [
+    "history_card/2"
+   ],
+   "counterparty": [
+    "deal_half"
+   ]
+  }
+ },
+ {
+  "name": "goose example",
+  "policy": {
+   "stranger_safe": [
+    "history_card/2"
+   ],
+   "share_deal_file": "counterparty"
+  },
+  "policy_digest": "dd095db61c71e0a92c1cc89ce43c0fbaf440ea7c7a684bb7ee09fcf531f2e591",
+  "reads": {
+   "stranger": [
+    "history_card/2"
+   ],
+   "counterparty": [
+    "deal_half"
+   ]
+  }
+ },
+ {
+  "name": "loop join.sh default SharePolicy",
+  "policy": {
+   "record_at_completion": "counterparty",
+   "history_segments": "counterparties",
+   "adjudications": "deliver_to_subjects"
+  },
+  "policy_digest": "8228137cc4e94a7d0d320bbeb415822ec217e6f3e4936845f30c9c78da830d13",
+  "reads": {
+   "identified": [
+    "standard_history/5"
+   ],
+   "counterparty": [
+    "record",
+    "exchange",
+    "correlation",
+    "deal_half",
+    "adjudication"
+   ]
+  }
+ },
+ {
+  "name": "SharePolicy set to peers",
+  "policy": {
+   "record_at_completion": "counterparty",
+   "history_segments": "peers",
+   "adjudications": "deliver_to_subjects",
+   "standard_history": "off"
+  },
+  "policy_digest": "37b2d0e871bea6cce8c370b98ae95b7029b5ede56aa1ba2f33d89fbcaaf2f3c9",
+  "reads": {
+   "identified": [],
+   "counterparty": [
+    "record",
+    "exchange",
+    "correlation",
+    "deal_half",
+    "adjudication"
+   ],
+   "narrowed": [
+    "history_segments"
+   ]
+  }
+ },
+ {
+  "name": "SharePolicy all off",
+  "policy": {
+   "record_at_completion": "off",
+   "history_segments": "off",
+   "adjudications": "off",
+   "standard_history": "off"
+  },
+  "policy_digest": "d1c98ef3cb3ddf94e45fa26add46760f3abac35a1e086b2d8de907f666ad5600",
+  "reads": {
+   "identified": [],
+   "counterparty": []
+  }
+ },
+ {
+  "name": "DisclosurePolicy person default",
+  "policy": {
+   "name": "evidencebook default v1",
+   "holder": "person",
+   "round": 0,
+   "standard_history": "on",
+   "window": "3",
+   "staple": "off",
+   "more_than_standard": "ask_me",
+   "receipt": "always",
+   "unsigned_asks_per_week": 3,
+   "under_contract": "none",
+   "asked_log_retention_days": 0,
+   "never": [
+    "name",
+    "contact",
+    "items",
+    "amounts_beyond_bands",
+    "counterparties_except_to_themselves",
+    "messages",
+    "rules",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history",
+    "forum_exception_holders_own_copy_only"
+   ]
+  },
+  "policy_digest": "0e5713ff75bb1d4f788a20bc2d29e0ee427447a4b5063d8ea4ab62b2d3ef90eb",
+  "reads": {
+   "settings": {
+    "name": "evidencebook default v1",
+    "holder": "person",
+    "round": 0,
+    "window": "3",
+    "staple": "off",
+    "more_than_standard": "ask_me",
+    "receipt": "always",
+    "asked_log_retention_days": 0
+   },
+   "private_adds": [
+    "name",
+    "contact",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history"
+   ],
+   "stranger_budget": {
+    "asks": 3,
+    "per": "P7D",
+    "placeholder": true,
+    "shared": true
+   },
+   "identified": [
+    "standard_history/5"
+   ],
+   "counterparty": [
+    "deal_half"
+   ],
+   "under_contract": []
+  }
+ },
+ {
+  "name": "DisclosurePolicy sealed under the earlier default name",
+  "policy": {
+   "name": "Action State default v1",
+   "holder": "person",
+   "round": 0,
+   "standard_history": "on",
+   "window": "3",
+   "staple": "off",
+   "more_than_standard": "ask_me",
+   "receipt": "always",
+   "unsigned_asks_per_week": 3,
+   "under_contract": "none",
+   "asked_log_retention_days": 0,
+   "never": [
+    "name",
+    "contact",
+    "items",
+    "amounts_beyond_bands",
+    "counterparties_except_to_themselves",
+    "messages",
+    "rules",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history",
+    "forum_exception_holders_own_copy_only"
+   ]
+  },
+  "policy_digest": "6c6a5290b5325544e837e725ee3192c459e04937300c0f923530ddeb39fcf3e9",
+  "reads": {
+   "settings": {
+    "name": "Action State default v1",
+    "holder": "person",
+    "round": 0,
+    "window": "3",
+    "staple": "off",
+    "more_than_standard": "ask_me",
+    "receipt": "always",
+    "asked_log_retention_days": 0
+   },
+   "private_adds": [
+    "name",
+    "contact",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history"
+   ],
+   "stranger_budget": {
+    "asks": 3,
+    "per": "P7D",
+    "placeholder": true,
+    "shared": true
+   },
+   "identified": [
+    "standard_history/5"
+   ],
+   "counterparty": [
+    "deal_half"
+   ],
+   "under_contract": []
+  }
+ },
+ {
+  "name": "DisclosurePolicy node default",
+  "policy": {
+   "name": "evidencebook default v1",
+   "holder": "node",
+   "round": 0,
+   "standard_history": "on",
+   "window": "12",
+   "staple": "on",
+   "more_than_standard": "operator_decides",
+   "receipt": "always",
+   "unsigned_asks_per_week": 0,
+   "under_contract": "none",
+   "asked_log_retention_days": 0,
+   "never": [
+    "name",
+    "contact",
+    "items",
+    "amounts_beyond_bands",
+    "counterparties_except_to_themselves",
+    "messages",
+    "rules",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history",
+    "forum_exception_holders_own_copy_only"
+   ]
+  },
+  "policy_digest": "32bf2a9a3c325672082063c2f2999a6c295c4d86e8044f8079c07dccc5ed5bd8",
+  "reads": {
+   "settings": {
+    "name": "evidencebook default v1",
+    "holder": "node",
+    "round": 0,
+    "window": "12",
+    "staple": "on",
+    "more_than_standard": "operator_decides",
+    "receipt": "always",
+    "asked_log_retention_days": 0
+   },
+   "private_adds": [
+    "name",
+    "contact",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history"
+   ],
+   "stranger_budget": {
+    "asks": null,
+    "per": "P7D",
+    "placeholder": true
+   },
+   "identified": [
+    "standard_history/5"
+   ],
+   "counterparty": [
+    "deal_half"
+   ],
+   "under_contract": []
+  }
+ },
+ {
+  "name": "DisclosurePolicy named_by_contract",
+  "policy": {
+   "name": "evidencebook default v1",
+   "holder": "person",
+   "round": 0,
+   "standard_history": "on",
+   "window": "3",
+   "staple": "off",
+   "more_than_standard": "ask_me",
+   "receipt": "always",
+   "unsigned_asks_per_week": 3,
+   "under_contract": "named_by_contract",
+   "asked_log_retention_days": 0,
+   "never": [
+    "name",
+    "contact",
+    "items",
+    "amounts_beyond_bands",
+    "counterparties_except_to_themselves",
+    "messages",
+    "rules",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history",
+    "forum_exception_holders_own_copy_only"
+   ]
+  },
+  "policy_digest": "65a22a9865b4fe878aab918da9ec301a696d6261b9753d6d29d6635130293ca3",
+  "reads": {
+   "settings": {
+    "name": "evidencebook default v1",
+    "holder": "person",
+    "round": 0,
+    "window": "3",
+    "staple": "off",
+    "more_than_standard": "ask_me",
+    "receipt": "always",
+    "asked_log_retention_days": 0
+   },
+   "private_adds": [
+    "name",
+    "contact",
+    "asked_of_you_log",
+    "shop_purchases",
+    "pre_book_history"
+   ],
+   "stranger_budget": {
+    "asks": 3,
+    "per": "P7D",
+    "placeholder": true,
+    "shared": true
+   },
+   "identified": [
+    "standard_history/5"
+   ],
+   "counterparty": [
+    "deal_half"
+   ],
+   "under_contract": []
+  }
+ }
+]

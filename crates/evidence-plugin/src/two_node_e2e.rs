@@ -1035,7 +1035,10 @@ fn each_ask_is_sealed_before_it_is_sent_and_an_unanswered_one_ends_in_absence() 
         Some(64),
         "the ask recorded the provider's commitment it held: {pinned:#}"
     );
-    assert!(pinned["policy"]["stranger_safe"].is_array(), "{pinned:#}");
+    assert!(
+        pinned["policy"]["tiers"]["stranger"]["answers"].is_array(),
+        "{pinned:#}"
+    );
 
     let unanswered = std::env::var("E2E_UNANSWERED_PEER")
         .expect("E2E_UNANSWERED_PEER must name the peer the run asked and nobody answered for");

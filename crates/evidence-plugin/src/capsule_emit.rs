@@ -4387,9 +4387,8 @@ pub(crate) mod tests {
 
     /// capsules-plugin#521: a verdict sealed right after its exchange, and a
     /// late one right after its timeout record, name those records in the
-    /// member only and pass the AAC verifier. Under `counterparties` each is
-    /// readable by that exchange's counterparty alone; under `peers`, so is
-    /// one that says what this node did to that peer (#280).
+    /// member only and pass the AAC verifier. Each is readable by that
+    /// exchange's counterparty alone (#280).
     #[test]
     fn adjacent_receipt_audit_records_verify_and_go_to_the_exchange_counterparty() {
         let dir = tempfile::tempdir().unwrap();
@@ -4453,30 +4452,32 @@ pub(crate) mod tests {
                 };
                 assert!(readable(&peer, "counterparties"));
                 assert!(!readable(&other, "counterparties"));
-                // Under `peers` any proven node reads a verdict, except one
-                // that says this node blocked the peer.
-                assert!(readable(&peer, "peers"));
-                let blocks = record.capsule_id == late.capsule_id;
-                assert_eq!(readable(&other, "peers"), !blocks);
             }
             let at = [index
                 .leaf_index_of(&mismatched.capsule_id)
                 .expect("indexed")];
             for who in [&peer, &other] {
-                for tier in ["counterparties", "peers"] {
-                    let who = std::slice::from_ref(who);
-                    assert!(!crate::evidence_answer::may_serve_all(
-                        index, &at, who, tier
-                    ));
-                }
+                let who = std::slice::from_ref(who);
+                assert!(!crate::evidence_answer::may_serve_all(
+                    index,
+                    &at,
+                    who,
+                    "counterparties"
+                ));
             }
         })
         .unwrap();
         // The ledger-fetch channel decides the same way.
         let fetched = |who: &String| {
             let who = std::slice::from_ref(who);
-            crate::ledger_fetch_bridge::may_serve(&state, &late.capsule_id, who, None, "peers")
-                .unwrap()
+            crate::ledger_fetch_bridge::may_serve(
+                &state,
+                &late.capsule_id,
+                who,
+                None,
+                "counterparties",
+            )
+            .unwrap()
         };
         assert!(fetched(&peer));
         assert!(!fetched(&other));

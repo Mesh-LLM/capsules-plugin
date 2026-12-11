@@ -60,10 +60,8 @@
 //! **The sharing policy** (`share_policy::history_segments`) decides who gets
 //! record bodies, by the same rule the plugin's `ledger-fetch/1` channel uses:
 //! `off` serves none; a local block or an owner-maintenance record is never
-//! served; under `peers` every other record goes to any node a signed
-//! request proves, but a receipt audit verdict that says what this node did
-//! to a peer goes to that peer alone; otherwise a record goes only to the
-//! node it names as the other side of its exchange. A request with no proven node gets no record
+//! served; otherwise a record goes only to the node it names as the other
+//! side of its exchange. A request with no proven node gets no record
 //! under any setting. `range` and `full_history` reach records no one
 //! requester is party to, and are refused `not_authorized` under every
 //! setting, since only a derivation prepared for one recipient could grant
@@ -113,9 +111,8 @@
 //!
 //! **Record requests** (record bodies: `record`, `exchange`, `correlation`
 //! with no derivation) get `not_authorized`, never `policy_declined`, when
-//! the asker may not have them. Unless records go to any proven node
-//! (`peers`), a proven node that no record names gets it before the subject
-//! is resolved too, so a stranger cannot read this log's size or cadence
+//! the asker may not have them. A proven node that no record names gets it
+//! before the subject is resolved too, so a stranger cannot read this log's size or cadence
 //! from which refusal it gets (it reads them from the checkpoint list). A
 //! real counterparty asking for more than its own records still can. A
 //! record that never leaves this node (`evidence_log::never_leaves`) is in
@@ -153,6 +150,11 @@ use crate::evidence_log::{self, LedgerIndex, LogView};
 use crate::requester_auth::{self, Form, Principal};
 
 mod terms_pack;
+
+/// Whether `derivation` names a Terms Pack the operator opted in.
+pub(crate) fn serves_terms_pack(ledger_dir: &Path, derivation: &Derivation) -> bool {
+    terms_pack::registry_for(ledger_dir, Some(derivation)).is_some()
+}
 
 /// The largest request answered. A -00 request is a few hundred bytes; this
 /// turns a large one away before it is parsed.
@@ -488,14 +490,6 @@ fn needs_requester(req: &Request, responder: &Responder<'_>) -> bool {
     }
 }
 
-/// Whether the answer to `req` goes only to a counterparty: one that depends
-/// on who asks, except record bodies under `peers`, which go to any proven
-/// node.
-fn needs_counterparty(req: &Request, responder: &Responder<'_>) -> bool {
-    needs_requester(req, responder)
-        && !(carries_records(req) && responder.history_segments == "peers")
-}
-
 /// Step 5: the principal a signed request proves (`requester_auth::check`),
 /// `None` for an unsigned one this answer does not need, or the refusal.
 ///
@@ -656,12 +650,12 @@ fn answer_from(
 ) -> Result<Value, Reason> {
     let index = view.index;
     // 6. An answer only a counterparty may have, decided before the subject
-    // is resolved: Standard History unless it is shared, and record bodies
-    // unless they go to any peer. A node no record names learns nothing of
-    // this log's size or cadence from which refusal it gets.
+    // is resolved: record bodies, and Standard History unless it is shared.
+    // A node no record names learns nothing of this log's size or cadence
+    // from which refusal it gets.
     // For record bodies, the holder of a key a cited half verified under is
     // a counterparty too (#172); Standard History keeps the id rule.
-    if needs_counterparty(req, responder)
+    if needs_requester(req, responder)
         && policy_gate_applies()
         && !is_counterparty(index, principal)
         && !(carries_records(req) && holds_a_cited_key(index, principal_key))
@@ -1072,11 +1066,9 @@ pub(crate) fn may_serve_all_to(
         };
         !leaf.never_leaves
             && proven
-            && ((history_segments == "peers" && !leaf.counterparty_only)
-                || (!leaf.padding
-                    && (names(principal, leaf.counterparty.as_deref())
-                        || principal_key
-                            .is_some_and(|key| leaf.counterparty_key.as_deref() == Some(key)))))
+            && !leaf.padding
+            && (names(principal, leaf.counterparty.as_deref())
+                || principal_key.is_some_and(|key| leaf.counterparty_key.as_deref() == Some(key)))
     })
 }
 
@@ -1625,7 +1617,7 @@ pub(crate) mod tests {
             long_id.into_bytes(),
         ];
         for bytes in inputs {
-            let outcome = ask(dir.path(), &bytes, "peers");
+            let outcome = ask(dir.path(), &bytes, "counterparties");
             let Outcome::Refused { wire, reason, .. } = &outcome else {
                 panic!(
                     "{:?} was not refused: {outcome:?}",
@@ -1649,7 +1641,7 @@ pub(crate) mod tests {
             br#"{"subject":{"checkpoints":null},"coverage":{"min_freshness":1},"requester_id":5}"#;
         assert_eq!(requester_id(bytes), None);
         assert!(matches!(
-            ask(dir.path(), bytes, "peers"),
+            ask(dir.path(), bytes, "counterparties"),
             Outcome::Answered { .. }
         ));
     }
@@ -1660,7 +1652,7 @@ pub(crate) mod tests {
     fn a_refusal_is_bound_to_its_request_digest() {
         let dir = node(&corpus_ledger());
         let bytes = br#"{"subject":{"record":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"coverage":{"min_freshness":1}}"#;
-        let Outcome::Refused { wire, .. } = ask(dir.path(), bytes, "peers") else {
+        let Outcome::Refused { wire, .. } = ask(dir.path(), bytes, "counterparties") else {
             panic!("refused");
         };
         let other = request_digest(b"another request");
@@ -1679,7 +1671,7 @@ pub(crate) mod tests {
         let nowhere = missing.path().join("no-such-ledger");
         let big = vec![b' '; MAX_REQUEST_BYTES + 1];
         assert_eq!(
-            refused(&ask(&nowhere, &big, "peers")),
+            refused(&ask(&nowhere, &big, "counterparties")),
             Some(Reason::PolicyDeclined)
         );
         let record = format!(
@@ -1696,8 +1688,12 @@ pub(crate) mod tests {
     /// declined, not sent to be cut off.
     #[test]
     fn an_answer_over_the_stream_cap_is_declined() {
-        let mut ledger = vec![sealed(
-            json!({"action_type": "fyi", "blob": "x".repeat(MAX_ANSWER_BYTES)}),
+        let mut ledger = vec![served(
+            "node-y",
+            "model-x",
+            "confirmed",
+            "10.000",
+            json!({"blob": "x".repeat(MAX_ANSWER_BYTES)}),
         )];
         let rest = corpus_ledger();
         ledger.extend(rest.into_iter().skip(1).take(15));
@@ -1708,7 +1704,11 @@ pub(crate) mod tests {
         );
         let record: Value = serde_json::from_str(&record).unwrap();
         assert_eq!(
-            refused(&ask(dir.path(), &signed_by("node-y", &record), "peers")),
+            refused(&ask(
+                dir.path(),
+                &signed_by("node-y", &record),
+                "counterparties"
+            )),
             Some(Reason::PolicyDeclined)
         );
     }
@@ -1729,10 +1729,11 @@ pub(crate) mod tests {
                 "role": "served",
                 "client_nonce": crate::evidence_log::HOST_SERVED_NO_NONCE,
                 "client_nonce_source": "host_served_observed",
+                "serving_provenance": {"requesting_party": "node-y"},
             }}},
         }));
         let dir = node(&ledger);
-        // Asked by a proven node: under `peers` any proven node may have it.
+        // Asked by the node the half names.
         let by = |id: &str| {
             signed_by(
                 "node-y",
@@ -1742,22 +1743,22 @@ pub(crate) mod tests {
 
         let by_nonce = by("payer-forwarded-nonce");
         assert_eq!(
-            refused(&ask(dir.path(), &by_nonce, "peers")),
+            refused(&ask(dir.path(), &by_nonce, "counterparties")),
             Some(Reason::NoSuchSubject)
         );
         let by_placeholder = by(crate::evidence_log::HOST_SERVED_NO_NONCE);
         assert_eq!(
-            refused(&ask(dir.path(), &by_placeholder, "peers")),
+            refused(&ask(dir.path(), &by_placeholder, "counterparties")),
             Some(Reason::NoSuchSubject)
         );
         let by_one_wrong_digest = by(&crate::evidence_log::exchange_binding(&req, &req));
         assert_eq!(
-            refused(&ask(dir.path(), &by_one_wrong_digest, "peers")),
+            refused(&ask(dir.path(), &by_one_wrong_digest, "counterparties")),
             Some(Reason::NoSuchSubject)
         );
 
         let by_digests = by(&crate::evidence_log::exchange_binding(&req, &resp));
-        let Outcome::Answered { wire, .. } = ask(dir.path(), &by_digests, "peers") else {
+        let Outcome::Answered { wire, .. } = ask(dir.path(), &by_digests, "counterparties") else {
             panic!("answered");
         };
         let verification = verify_response(
@@ -1779,7 +1780,7 @@ pub(crate) mod tests {
             ledger_dir: Path::new("/nonexistent"),
             signing_key: &key,
             now: NOW,
-            history_segments: "peers",
+            history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
             keys: Keys {
@@ -1842,7 +1843,7 @@ pub(crate) mod tests {
             );
             let bytes = serde_json::to_vec(&request).unwrap();
             let reads = evidence_log::index_reads();
-            let outcome = ask_with(dir.path(), &bytes, "peers", false);
+            let outcome = ask_with(dir.path(), &bytes, "counterparties", false);
             assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
             assert_eq!(
                 outcome.wire_bytes(),
@@ -1857,7 +1858,7 @@ pub(crate) mod tests {
             ledger_dir: Path::new("/nonexistent"),
             signing_key: &key,
             now: NOW,
-            history_segments: "peers",
+            history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
             keys: Keys {
@@ -1951,7 +1952,7 @@ pub(crate) mod tests {
             }
             let bytes = signed_by("node-a", &request);
             let reads = evidence_log::index_reads();
-            let outcome = ask_cached(dir.path(), &bytes, "peers", false, &replay);
+            let outcome = ask_cached(dir.path(), &bytes, "counterparties", false, &replay);
             assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
             assert_eq!(
                 outcome.wire_bytes(),
@@ -1999,7 +2000,7 @@ pub(crate) mod tests {
             ledger_dir: Path::new("/nonexistent"),
             signing_key: &key,
             now: "yesterday",
-            history_segments: "peers",
+            history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
             keys: Keys {
@@ -2029,7 +2030,7 @@ pub(crate) mod tests {
             "requester_id": "peer-x",
         })
         .to_string();
-        let outcome = ask(dir.path(), request.as_bytes(), "peers");
+        let outcome = ask(dir.path(), request.as_bytes(), "counterparties");
         assert!(refused(&outcome).is_some(), "refused");
         let wire = outcome.wire_bytes().expect("something signed is sent");
         let reply: Value = serde_json::from_slice(&wire).unwrap();
@@ -2130,7 +2131,7 @@ pub(crate) mod tests {
         br#"{"subject":{"checkpoints":null},"coverage":{"min_freshness":1}}"#;
 
     fn verified_with(dir: &Path, keys: &[(&str, &SigningKey)]) -> Value {
-        let Outcome::Answered { wire, .. } = ask(dir, CHECKPOINTS, "peers") else {
+        let Outcome::Answered { wire, .. } = ask(dir, CHECKPOINTS, "counterparties") else {
             panic!("answered");
         };
         let keys = keys
@@ -2909,7 +2910,7 @@ pub(crate) mod tests {
             let who = |id: &str| vec![id.to_string()];
             let (step, report, unlinked) = ([1u64], [2u64], [3u64]);
             // The report is the owner's alone: no policy serves it.
-            for policy in ["counterparties", "peers", "off"] {
+            for policy in ["counterparties", "off"] {
                 assert!(!may_serve_all(index, &report, &who("node-a"), policy));
                 assert!(!may_serve_all(index, &[1, 2], &who("node-a"), policy));
             }
@@ -2927,9 +2928,8 @@ pub(crate) mod tests {
                     &who("node-b"),
                     "counterparties"
                 ));
-                assert!(may_serve_all(index, records, &who("node-b"), "peers"));
                 assert!(!may_serve_all(index, records, &who("node-a"), "off"));
-                assert!(!may_serve_all(index, records, &[], "peers"));
+                assert!(!may_serve_all(index, records, &[], "counterparties"));
             }
             // No link: the capsule names nobody, so `counterparties` serves it to no one.
             assert!(!may_serve_all(
@@ -3640,11 +3640,11 @@ pub(crate) mod tests {
             Outcome::Answered { wire, .. } => wire["artifact"].clone(),
             other => panic!("{other:?}"),
         };
-        // A record needs an identity under every setting, `peers` included.
+        // A record needs an identity under every setting.
         for bytes in [&unbound, &unsigned] {
             let reads = evidence_log::index_reads();
             assert_eq!(
-                refused(&ask_with(dir.path(), bytes, "peers", false)),
+                refused(&ask_with(dir.path(), bytes, "counterparties", false)),
                 Some(Reason::NotAuthorized),
                 "a record under peers"
             );
@@ -3810,7 +3810,7 @@ pub(crate) mod tests {
             serde_json::from_slice(&signed_by("node-a", &node_a_record(&ledger))).unwrap();
         signed.as_object_mut().unwrap().remove("audience");
         let bytes = serde_json::to_vec(&signed).unwrap();
-        for segments in ["counterparties", "peers", "off"] {
+        for segments in ["counterparties", "off"] {
             assert_eq!(
                 refused(&ask_with(dir.path(), &bytes, segments, true)),
                 Some(Reason::RequestMalformed),
@@ -3834,7 +3834,11 @@ pub(crate) mod tests {
         };
         for profile in [json!("evidence-interop/2"), json!(""), json!(0)] {
             assert_eq!(
-                refused(&ask(dir.path(), &with_profile(profile.clone()), "peers")),
+                refused(&ask(
+                    dir.path(),
+                    &with_profile(profile.clone()),
+                    "counterparties"
+                )),
                 Some(Reason::RequestMalformed),
                 "{profile}"
             );
@@ -3852,7 +3856,7 @@ pub(crate) mod tests {
                 "evidence-interop/1",
             ),
         ] {
-            let Outcome::Answered { wire, .. } = ask(dir.path(), &bytes, "peers") else {
+            let Outcome::Answered { wire, .. } = ask(dir.path(), &bytes, "counterparties") else {
                 panic!("answered");
             };
             assert_eq!(wire["profile"], json!(answered_under));
@@ -3884,7 +3888,8 @@ pub(crate) mod tests {
                 RESPONDER,
             );
             let bytes = serde_json::to_vec(&request).unwrap();
-            for segments in ["counterparties", "peers"] {
+            {
+                let segments = "counterparties";
                 let reads = evidence_log::index_reads();
                 let outcome = ask_with(dir.path(), &bytes, segments, false);
                 assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
@@ -3920,7 +3925,8 @@ pub(crate) mod tests {
             "node-x",
         );
         let to_x = serde_json::to_vec(&to_x).unwrap();
-        for segments in ["counterparties", "peers"] {
+        {
+            let segments = "counterparties";
             let reads = evidence_log::index_reads();
             let outcome = ask_with(dir.path(), &to_x, segments, false);
             assert_eq!(evidence_log::index_reads(), reads, "the ledger was read");
@@ -3942,7 +3948,7 @@ pub(crate) mod tests {
             ledger_dir: dir.path(),
             signing_key: &key,
             now: NOW,
-            history_segments: "peers",
+            history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
             keys: Keys {
@@ -3960,8 +3966,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// What is never read as unsigned (ruling addendum §2): under `peers`,
-    /// where an unsigned request is answered, each of these is still refused,
+    /// What is never read as unsigned (ruling addendum §2): where an
+    /// unsigned request is answered, each of these is still refused,
     /// signed by a bound key and by an unbound one alike. (A malformed
     /// `requester_auth`, a missing audience and a passed deadline are refused
     /// before the signature is looked at; the u289 hand mutants N1 and N2
@@ -4031,7 +4037,7 @@ pub(crate) mod tests {
             ];
             for (what, bytes, reason) in cases {
                 assert_eq!(
-                    refused(&ask_with(dir.path(), &bytes, "peers", true)),
+                    refused(&ask_with(dir.path(), &bytes, "counterparties", true)),
                     Some(reason),
                     "{what}"
                 );
@@ -4040,11 +4046,17 @@ pub(crate) mod tests {
             let bytes = serde_json::to_vec(&signed).unwrap();
             let replay = ReplayCache::default();
             assert!(matches!(
-                ask_cached(dir.path(), &bytes, "peers", true, &replay),
+                ask_cached(dir.path(), &bytes, "counterparties", true, &replay),
                 Outcome::Answered { .. }
             ));
             assert_eq!(
-                refused(&ask_cached(dir.path(), &bytes, "peers", true, &replay)),
+                refused(&ask_cached(
+                    dir.path(),
+                    &bytes,
+                    "counterparties",
+                    true,
+                    &replay
+                )),
                 Some(Reason::RequestUnauthenticated),
                 "replay"
             );
@@ -4054,7 +4066,7 @@ pub(crate) mod tests {
     /// A node announcing node-a's public key as its own does not shut node-a
     /// out: node-a's request, signed and naming node-a, is still node-a's.
     /// The same signature naming no node is bound to neither, and naming a
-    /// third node is a false claim, refused even under `peers`.
+    /// third node is a false claim, refused.
     #[test]
     fn a_node_announcing_another_nodes_key_does_not_unbind_it() {
         let ledger = corpus_ledger();
@@ -4097,14 +4109,14 @@ pub(crate) mod tests {
         ));
         request["requester_id"] = json!("node-z");
         assert_eq!(
-            refused(&ask(&signed_by("node-a", &request), "peers")),
+            refused(&ask(&signed_by("node-a", &request), "counterparties")),
             Some(Reason::NotAuthorized),
             "naming neither node: a false claim, never read as unsigned"
         );
     }
 
-    /// A node stating another node's id under its own bound key is refused
-    /// under `peers` too: a false claim is never read as unsigned.
+    /// A node stating another node's id under its own bound key is refused:
+    /// a false claim is never read as unsigned.
     #[test]
     fn a_false_claim_is_refused_even_where_unsigned_is_answered() {
         let ledger = corpus_ledger();
@@ -4115,7 +4127,7 @@ pub(crate) mod tests {
             refused(&ask_with(
                 dir.path(),
                 &signed_by("node-z", &request),
-                "peers",
+                "counterparties",
                 true
             )),
             Some(Reason::NotAuthorized)
@@ -4304,32 +4316,37 @@ pub(crate) mod tests {
             artifact(&signed_by("node-a", checkpoints), "counterparties"),
             artifact(&signed_by("node-b", checkpoints), "counterparties")
         );
-        let record = record_request(&ledger, 0);
-        assert_eq!(
-            artifact(&signed_by("node-y", &record), "peers"),
-            artifact(&signed_by("node-z", &record), "peers")
-        );
     }
 
-    /// Under `peers` a record goes to any node a signed request proves, one
-    /// no record names included, and to no stranger: an unsigned request, or
-    /// one under a key no host binds, is refused before the ledger is read
+    /// An operator's `peers` is narrowed to `counterparties`: a record goes
+    /// to the node it names and to no other proven node. An unsigned request,
+    /// or one under a key no host binds, is refused before the ledger is read
     /// (the evidencebook#114 ruling, Q2). A signature that fails is refused.
     #[test]
-    fn under_peers_a_record_goes_to_any_proven_node_and_never_to_a_stranger() {
+    fn peers_gives_a_record_to_its_counterparty_alone() {
         let ledger = corpus_ledger();
         let dir = node(&ledger);
         let record = record_request(&ledger, 0);
+        let segments = crate::share_policy::history_segments_for(Some("peers"));
         assert!(matches!(
-            ask_with(dir.path(), &signed_by("node-z", &record), "peers", false),
+            ask_with(dir.path(), &signed_by("node-a", &record), segments, false),
             Outcome::Answered { .. }
         ));
+        assert_eq!(
+            refused(&ask_with(
+                dir.path(),
+                &signed_by("node-z", &record),
+                segments,
+                false
+            )),
+            Some(Reason::NotAuthorized)
+        );
         let unsigned = serde_json::to_vec(&record).unwrap();
         let unbound = signed_with(&SigningKey::from_bytes(&[0x77; 32]), &record);
         for (what, bytes) in [("unsigned", &unsigned), ("unbound", &unbound)] {
             let reads = evidence_log::index_reads();
             assert_eq!(
-                refused(&ask_with(dir.path(), bytes, "peers", true)),
+                refused(&ask_with(dir.path(), bytes, segments, true)),
                 Some(Reason::NotAuthorized),
                 "{what}"
             );
@@ -4339,13 +4356,13 @@ pub(crate) mod tests {
                 "{what}: refused before the ledger is read"
             );
         }
-        let mut tampered: Value = serde_json::from_slice(&signed_by("node-z", &record)).unwrap();
+        let mut tampered: Value = serde_json::from_slice(&signed_by("node-a", &record)).unwrap();
         tampered["nonce"] = json!("not-the-signed-one");
         assert_eq!(
             refused(&ask_with(
                 dir.path(),
                 &serde_json::to_vec(&tampered).unwrap(),
-                "peers",
+                segments,
                 false
             )),
             Some(Reason::NotAuthorized)
@@ -4377,7 +4394,7 @@ pub(crate) mod tests {
                 ("node-a", signed_by("node-a", &request)),
                 ("node-z", signed_by("node-z", &request)),
             ];
-            for segments in ["counterparties", "peers", "off"] {
+            for segments in ["counterparties", "off"] {
                 for (who, bytes) in &askers {
                     let reads = evidence_log::index_reads();
                     assert_eq!(
@@ -4409,7 +4426,7 @@ pub(crate) mod tests {
             |key: &str| json!({"subject": {"correlation": key}, "coverage": {"min_freshness": 1}});
         let n1 = by("n-1");
         let stranger = SigningKey::from_bytes(&[0x77; 32]);
-        for segments in ["counterparties", "peers", "off"] {
+        for segments in ["counterparties", "off"] {
             for (who, bytes) in [
                 ("unsigned", serde_json::to_vec(&n1).unwrap()),
                 ("unbound", signed_with(&stranger, &n1)),
@@ -4479,10 +4496,6 @@ pub(crate) mod tests {
                 "{asker}: refused whole, never filtered"
             );
         }
-        assert!(matches!(
-            ask_with(dir.path(), &signed_by("node-z", &n1), "peers", true),
-            Outcome::Answered { .. }
-        ));
     }
 
     /// An `exchange` request about a half this node accepted on node-b's
@@ -4585,8 +4598,7 @@ pub(crate) mod tests {
             }
         };
         let answered = [
-            (by(json!({"correlation": "n-1"})), "node-y", "peers"),
-            (by(json!({"exchange": half})), "node-y", "peers"),
+            (by(json!({"exchange": half})), "node-b", "counterparties"),
             (
                 by(json!({"correlation": "n-1"})),
                 "node-a",
@@ -4606,7 +4618,7 @@ pub(crate) mod tests {
             by(json!({"correlation": "n-only"})),
             by(json!({"exchange": only_half})),
         ] {
-            for (asker, segments) in [("node-y", "peers"), ("node-a", "counterparties")] {
+            for (asker, segments) in [("node-b", "counterparties"), ("node-a", "counterparties")] {
                 for (what, ledger) in [("with", &with_report), ("without", &ledger)] {
                     assert_eq!(
                         outcome(ledger, &request, asker, segments),

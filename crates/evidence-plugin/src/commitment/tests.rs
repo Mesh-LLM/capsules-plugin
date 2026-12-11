@@ -2,6 +2,7 @@ use super::*;
 use crate::evidence_request_parity::{corpus_ledger_dir, NODE_KEY_SEED};
 use crate::requester_auth::{Keys, ReplayCache};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: &str = "2026-10-28T00:00:00Z";
 pub(crate) const NODE: &str = "16a607c33006dd4243cb2347c4bdbaa5129a590b5257eea62ac5047abcf87864";
@@ -96,10 +97,15 @@ fn the_default_settings_give_exactly_the_pinned_policy_file() {
 #[test]
 fn every_switch_changes_the_policy_and_its_digest() {
     let key = key();
-    let default_digest = defaults().digest(&key);
+    // Under a key that serves Service History: with none, the member has
+    // nothing `share_standard_history` could add.
+    let serving = |p: Policy| Policy {
+        service_history: true,
+        ..p
+    };
+    let default_digest = serving(defaults()).digest(&key);
     for (env, value) in [
         (share_policy::ENV_RECORD_AT_COMPLETION, "off"),
-        (share_policy::ENV_HISTORY_SEGMENTS, "peers"),
         (share_policy::ENV_HISTORY_SEGMENTS, "off"),
         (share_policy::ENV_STANDARD_HISTORY, "on"),
         (share_policy::ENV_EXCHANGE_CORROBORATION, "off"),
@@ -108,7 +114,11 @@ fn every_switch_changes_the_policy_and_its_digest() {
     ] {
         let policy = Policy::from_settings(|e| (e == env).then(|| value.to_string()));
         assert_ne!(policy, defaults(), "{env}={value}");
-        assert_ne!(policy.digest(&key), default_digest, "{env}={value}");
+        assert_ne!(
+            serving(policy).digest(&key),
+            default_digest,
+            "{env}={value}"
+        );
     }
 }
 
@@ -119,7 +129,128 @@ fn a_value_the_plugin_does_not_know_is_stated_as_it_is_read() {
     let policy = Policy::from_settings(|e| {
         (e == share_policy::ENV_HISTORY_SEGMENTS).then(|| "everyone".to_string())
     });
-    assert_eq!(policy.body()["share_history_segments"], "off");
+    assert_eq!(
+        policy.pack().tiers.counterparty.answers,
+        [
+            "deal_half",
+            "adjudication",
+            crate::exchange_corroboration::DEFINITION_DIGEST
+        ]
+    );
+}
+
+#[test]
+fn peers_is_signed_and_answered_as_counterparties() {
+    let peers = Policy::from_settings(|e| {
+        (e == share_policy::ENV_HISTORY_SEGMENTS).then(|| " Peers ".to_string())
+    });
+    assert_eq!(peers.history_segments, "counterparties");
+    assert!(peers.history_segments_narrowed);
+    assert!(!defaults().history_segments_narrowed);
+    assert_eq!(peers.body(), defaults().body());
+}
+
+/// The profile's migration table, as its shared vectors read this plugin's
+/// earlier member (evidencebook `testdata/disclosure-pack/shapes.json`): the
+/// same settings give a member whose tiers list exactly that.
+#[test]
+fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
+    let shapes: Value = serde_json::from_str(include_str!(
+        "../../../../vectors/disclosure-pack/shapes.json"
+    ))
+    .unwrap();
+    let mut read = 0;
+    for shape in shapes.as_array().unwrap() {
+        let name = shape["name"].as_str().unwrap();
+        if !name.starts_with("mesh plugin") {
+            continue;
+        }
+        read += 1;
+        let earlier = &shape["policy"];
+        let policy = Policy::from_settings(|env| {
+            let key = match env {
+                share_policy::ENV_RECORD_AT_COMPLETION => share_policy::RECORD_AT_COMPLETION_KEY,
+                share_policy::ENV_HISTORY_SEGMENTS => share_policy::HISTORY_SEGMENTS_KEY,
+                share_policy::ENV_STANDARD_HISTORY => share_policy::STANDARD_HISTORY_KEY,
+                share_policy::ENV_EXCHANGE_CORROBORATION => {
+                    share_policy::EXCHANGE_CORROBORATION_KEY
+                }
+                share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS => {
+                    share_policy::ADVERTISE_EVIDENCE_REQUESTS_KEY
+                }
+                share_policy::ENV_ADJUDICATIONS => share_policy::ADJUDICATIONS_KEY,
+                _ => return None,
+            };
+            earlier[key].as_str().map(str::to_string)
+        });
+        let tiers = policy.pack().tiers;
+        let set = |listed: &[String]| listed.iter().cloned().collect::<BTreeSet<_>>();
+        for (tier, listed) in [
+            ("stranger", &tiers.stranger.answers),
+            ("identified", &tiers.identified.answers),
+            ("counterparty", &tiers.counterparty.answers),
+        ] {
+            let expected: Vec<String> =
+                serde_json::from_value(shape["reads"][tier].clone()).unwrap();
+            assert_eq!(set(listed), set(&expected), "{name}: {tier}");
+        }
+        for kept in shape["reads"]["kept_as_settings"].as_array().unwrap() {
+            let kept = kept.as_str().unwrap();
+            assert_eq!(policy.body()["settings"][kept], earlier[kept], "{name}");
+        }
+    }
+    assert_eq!(read, 2, "the plugin's two shapes");
+}
+
+/// Service History is listed only under a key that serves it: for a
+/// counterparty always, for the identified tier only when shared.
+#[test]
+fn service_history_is_listed_by_the_key_and_the_switch() {
+    let ish = [
+        crate::service_history::DEFINITION_DIGEST,
+        crate::service_history::DEFINITION_DIGEST_VERDICTS,
+    ];
+    for serves in [false, true] {
+        for shared in [false, true] {
+            let tiers = Policy {
+                service_history: serves,
+                share_standard_history: shared,
+                ..defaults()
+            }
+            .pack()
+            .tiers;
+            for digest in ish {
+                let lists = |a: &[String]| a.iter().any(|a| a == digest);
+                assert_eq!(lists(&tiers.counterparty.answers), serves);
+                assert_eq!(lists(&tiers.identified.answers), serves && shared);
+                assert!(!lists(&tiers.stranger.answers));
+            }
+        }
+    }
+}
+
+/// Every combination of the switches signs a member the profile's reader
+/// takes.
+#[test]
+fn every_policy_gives_a_member_the_profile_reads() {
+    for bits in 0..256u32 {
+        let on = |i: u32| bits & (1 << i) != 0;
+        let policy = Policy {
+            history_card_1: on(0),
+            checkpoints: on(1),
+            service_history: on(2),
+            record_at_completion: on(3),
+            history_segments: if on(4) { "counterparties" } else { "off" },
+            share_standard_history: on(5),
+            share_exchange_corroboration: on(6),
+            adjudications_delivered: on(7),
+            ..defaults()
+        };
+        let member = serde_json::to_vec(&policy.body()).unwrap();
+        let read = evidencebook::policy_check::DisclosurePack::parse(&member)
+            .unwrap_or_else(|e| panic!("{bits:08b}: {e}"));
+        assert_eq!(read, policy.pack(), "{bits:08b}");
+    }
 }
 
 #[test]
@@ -222,7 +353,7 @@ fn history_card_1_is_named_until_its_full_answer_would_not_fit() {
     };
     assert_ne!(long.digest(&key()), defaults().digest(&key()));
     assert_eq!(
-        long.body()["stranger_safe"],
+        long.body()["tiers"]["stranger"]["answers"],
         json!(["checkpoints", "history_card/2", "checkpoint_range"])
     );
     assert!(!long.derivations().contains(&"history_card/1"));
@@ -249,7 +380,7 @@ fn the_responder_policy_follows_the_log() {
         with_responder(capsules, NOW, None, |_, policy| {
             (
                 policy.history_card_1,
-                policy.body()["stranger_safe"].clone(),
+                policy.body()["tiers"]["stranger"]["answers"].clone(),
             )
         })
     };
@@ -597,7 +728,7 @@ fn each_tampering_is_refused() {
             Signed {
                 commitment: signed.commitment.clone(),
                 policy: Policy::from_settings(|e| {
-                    (e == share_policy::ENV_STANDARD_HISTORY).then(|| "on".to_string())
+                    (e == share_policy::ENV_EXCHANGE_CORROBORATION).then(|| "off".to_string())
                 })
                 .signed_bytes(&key()),
             },
@@ -1045,7 +1176,7 @@ fn checkpoints_is_named_until_its_own_full_answer_would_not_fit() {
     );
     let after = policy(long);
     assert_eq!(
-        after.body()["stranger_safe"],
+        after.body()["tiers"]["stranger"]["answers"],
         json!(["history_card/2", "checkpoint_range"])
     );
     assert!(!after.derivations().contains(&"checkpoints"));

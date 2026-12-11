@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **An opted-in Terms Pack counts as a definition the node holds when a peer's signed refusal is checked (Mesh-LLM/capsules-plugin#526).**
+
 - **The neutrality check no longer prints matched terms into CI logs (security).** Push and manual runs printed each matched term and its file and line into this public repository's logs. Every event now prints one constant verdict; CONTRIBUTING.md says how a maintainer sees the details.
 
 ### Added
@@ -17,6 +19,9 @@
 - **A witness list entry can name a SCRAPI Transparency Service (Mesh-LLM/capsules-plugin#458; action-state-group/checkpointed-local-log#164).** `scrapi+https://host` in the `witness` setting (or `CAPSULES_CHECKPOINT_WITNESS_URLS`) selects registration through SCRAPI `POST /entries` instead of a CLL `POST /checkpoints`, the prefix the agent-action-capsule witness clients already use. The plugin makes no key or holdings request to such an entry, takes its key only from the key the operator gave, and counts its Receipt (on the Evidence page and in a verified answer) only when it verifies under that key for the checkpoint statement the line or answer carries, whose SHA-256 is the entry. Existing `/checkpoints` witnesses are unchanged, and unset still means no witness. `INSTALL.md` says which transports work.
 
 ### Changed
+
+- **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The commitment's `policy` member now says, for each kind of requester, what this node answers, in place of one key per sharing switch, so `policy_digest` moves once at the upgrade. A peer on a plugin that does not read the new shape still verifies the commitment but cannot check a refusal against it. An older plugin cannot read a policy version sealed in the new shape: after a downgrade, a record sealed under one is decided on the earlier version it can read and the current settings.
+- **`share_history_segments = "peers"` is narrowed to `counterparties`.** Records now go only to a counterparty, on the evidence request, the direct record fetch and the bundle. A node set to `peers` logs it, and `doctor` says the setting was narrowed. What every other requester is answered or refused is unchanged.
 
 - **The rate ceiling is set in pay-lightning (Refs Mesh-LLM/capsules-plugin#396).** `INSTALL.md` no longer tells an operator to set rate caps in a `CAPSULES_ADMISSION_PROFILE` file, which on a host that sends no prices refuses every mesh peer, and `doctor`'s price-rule warning calls such a cap a second ceiling that checks nothing. The price rule is unchanged.
 

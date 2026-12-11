@@ -52,16 +52,18 @@ pub(crate) fn version_of(record: &Value) -> Option<Version> {
         return None;
     }
     let statement = header.get("statement")?;
+    // A `disclosure-pack/0` member keeps the switch in `settings`; a version
+    // sealed before the member took that shape has it at the top.
+    let policy = statement.get("policy")?;
+    let at_completion = policy
+        .get("settings")
+        .unwrap_or(policy)
+        .get(share_policy::RECORD_AT_COMPLETION_KEY)?
+        .as_str()?;
     Some(Version {
         record_id: id.to_string(),
         policy_digest: statement.get("policy_digest")?.as_str()?.to_string(),
-        pushes_at_completion: statement
-            .pointer(&format!(
-                "/policy/{}",
-                share_policy::RECORD_AT_COMPLETION_KEY
-            ))?
-            .as_str()?
-            == "counterparty",
+        pushes_at_completion: at_completion == "counterparty",
     })
 }
 
@@ -142,7 +144,7 @@ pub fn seal_policy(
     tracing::info!(
         record_id = %id,
         policy_digest = %digest,
-        stranger_safe = %policy.body()["stranger_safe"],
+        stranger_safe = ?policy.stranger_answers(),
         "a disclosure policy version was sealed; last fit measurement: {}",
         crate::commitment::last_fit_line(capsules.ledger_dir())
             .as_deref()

@@ -21,7 +21,7 @@
         "apply_mode": "static_on_load",
         "restart_scope": "none",
         "visibility": "user",
-        "description": "Who may read your records and correlations: past counterparties (the default), any peer, or nobody. prospective is deprecated and read as counterparties. A refusal says nothing about the peer asking.",
+        "description": "Who may read your records and correlations: past counterparties (the default) or nobody. peers and prospective are read as counterparties. A refusal says nothing about the peer asking.",
         "presentation": {
           "label": "History segments",
           "category_id": "show",

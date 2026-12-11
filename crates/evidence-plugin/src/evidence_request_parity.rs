@@ -459,7 +459,7 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         ),
         case(
             "record_signed_by_an_unannounced_key",
-            "a key no host binds proves no node: a stranger gets no record, even under peers",
+            "a key no host binds proves no node: a stranger gets no record",
             "peers",
             signed_as(
                 &SigningKey::from_bytes(&[0x77; 32]),
@@ -520,7 +520,7 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         ),
         case_by(
             "record_under_peers",
-            "under peers a record goes to any proven node, one no record names included",
+            "peers is narrowed to counterparties: a proven node no record names gets no record",
             "peers",
             "node-y",
             req(json!({"record": id(0)}), &latest),
@@ -555,36 +555,36 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         case_by(
             "record_unknown",
             "a record this node does not hold",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"record": "a".repeat(64)}), &latest),
         ),
         case_by(
             "record_padding",
             "padding is a leaf, never a record",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"record": id(9)}), &latest),
         ),
         case_by(
             "record_prefix",
             "a record id must be the whole digest (no prefix match)",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"record": id(0)[..16]}), &latest),
         ),
         case_by(
             "record_not_yet_checkpointed",
             "a record after the newest checkpoint is not committed under any anchor",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"record": id(300)}), &fresh),
         ),
         case_by(
             "record_under_first_anchor",
             "a pinned older anchor serves what it covers",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"record": id(3)}), &first),
         ),
         // Ranges and the full history.
@@ -649,15 +649,15 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         case_by(
             "correlation_by_exchange_id",
             "an exchange_id is a correlation identifier",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"correlation": "ex-1"}), &latest),
         ),
         case_by(
             "correlation_unknown",
             "no record carries this identifier",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-a",
             req(json!({"correlation": "n-9"}), &latest),
         ),
         // Exchange corroboration (exchange_corroboration/1): the subject is the
@@ -702,8 +702,8 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         case_by(
             "exchange_citing_the_half",
             "the record citing the asker's half, proven under the earliest checkpoint covering it",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-b",
             req(
                 json!({"exchange": foreign_half()}),
                 &json!({"expected_pin": foreign_half()}),
@@ -712,8 +712,8 @@ fn corpus_cases(ledger: &[Value], cps: &[CorpusCheckpoint]) -> Vec<Value> {
         case_by(
             "exchange_nothing_cites",
             "no record cites this half",
-            "peers",
-            "node-y",
+            "counterparties",
+            "node-b",
             req(json!({"exchange": "b".repeat(64)}), &latest),
         ),
         // Checkpoints and derivations: no record bodies, so never gated.
@@ -1272,8 +1272,8 @@ fn aac(file: &str) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// A node over the corpus ledger that serves records to any peer and shares
-/// Standard History: what it answers depends on the request alone.
+/// A node over the corpus ledger that serves records to their counterparties
+/// and shares Standard History.
 fn answer_openly(dir: &Path, bytes: &[u8]) -> Outcome {
     let key = SigningKey::from_bytes(&NODE_KEY_SEED);
     let announced = announced_keys();
@@ -1285,7 +1285,7 @@ fn answer_openly(dir: &Path, bytes: &[u8]) -> Outcome {
             ledger_dir: dir,
             signing_key: &key,
             now: NOW,
-            history_segments: "peers",
+            history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
             keys: crate::requester_auth::Keys {
@@ -1595,7 +1595,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_under_peers",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[1]","checkpoints":0,"records":[0],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"refused":"not_authorized"}}"#,
     ),
     (
         "record_unsigned_under_peers",
@@ -1615,11 +1615,11 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_unknown",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"refused":"no_such_subject"}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"refused":"no_such_subject"}}"#,
     ),
     (
         "record_padding",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"refused":"no_such_subject"}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"refused":"no_such_subject"}}"#,
     ),
     (
         "record_prefix",
@@ -1627,11 +1627,11 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_not_yet_checkpointed",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"refused":"coverage_unsatisfiable"}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"refused":"coverage_unsatisfiable"}}"#,
     ),
     (
         "record_under_first_anchor",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[3],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[3],"state":"artifact"}}}"#,
     ),
     (
         "range_under_peers",
@@ -1671,11 +1671,11 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "correlation_by_exchange_id",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"correlation"},"reply":{"answered":"correlation","verification":{"anchor":"checkpoints[1]","checkpoints":0,"records":[2],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"correlation"},"reply":{"answered":"correlation","verification":{"anchor":"checkpoints[1]","checkpoints":0,"records":[2],"state":"artifact"}}}"#,
     ),
     (
         "correlation_unknown",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"correlation"},"reply":{"refused":"no_such_subject"}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"correlation"},"reply":{"refused":"no_such_subject"}}"#,
     ),
     (
         "corroboration_to_a_stranger",
@@ -1699,11 +1699,11 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "exchange_citing_the_half",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"exchange"},"reply":{"answered":"exchange","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[6],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"86f14770b6f56d58727d65f274104d73ecf947c2e0ed1330d09818fad8b8fa05","principal_node_id":"node-b","replay":"checked","subject_kind":"exchange"},"reply":{"answered":"exchange","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[6],"state":"artifact"}}}"#,
     ),
     (
         "exchange_nothing_cites",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"78461563dd9830102634c9eadaaad51c39787a472cef9303f7a23ab31e5ba0d4","principal_node_id":"node-y","replay":"checked","subject_kind":"exchange"},"reply":{"refused":"no_such_subject"}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"86f14770b6f56d58727d65f274104d73ecf947c2e0ed1330d09818fad8b8fa05","principal_node_id":"node-b","replay":"checked","subject_kind":"exchange"},"reply":{"refused":"no_such_subject"}}"#,
     ),
     (
         "checkpoints_with_sharing_off",

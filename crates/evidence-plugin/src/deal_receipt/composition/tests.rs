@@ -998,21 +998,26 @@ fn the_composition_record_never_leaves_the_node_by_any_answer_or_fetch() {
     assert!(crate::evidence_log::never_leaves(&record));
     // Every serving path reads that predicate: the index's leaf flag (the
     // evidence answers and their sharing gate) and the ledger fetch. Not
-    // even to a proven peer under `peers`.
+    // even to a proven peer.
     let peer = ["node-b".to_string()];
     let (flag, served) = evidence_log::with_index(node.state.ledger_dir(), &node.key(), |index| {
         let leaf = index.leaf_index_of(&id).unwrap();
         (
             index.leaves[leaf as usize].never_leaves,
-            crate::evidence_answer::may_serve_all(index, &[leaf], &peer, "peers"),
+            crate::evidence_answer::may_serve_all(index, &[leaf], &peer, "counterparties"),
         )
     })
     .unwrap();
     assert!(flag);
     assert!(!served);
-    assert!(
-        !crate::ledger_fetch_bridge::may_serve(&node.state, &id, &peer, None, "peers").unwrap()
-    );
+    assert!(!crate::ledger_fetch_bridge::may_serve(
+        &node.state,
+        &id,
+        &peer,
+        None,
+        "counterparties"
+    )
+    .unwrap());
     // It is not one of the deal's records: the receipt bundle is unchanged.
     let deal_ids = evidence_log::with_index(node.state.ledger_dir(), &node.key(), |index| {
         index.deal_capsules_of(&node.exchange).len()

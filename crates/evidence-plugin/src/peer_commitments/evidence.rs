@@ -14,6 +14,8 @@
 //! the asker cannot know every record the responder holds under that key, so
 //! it cannot show it is the counterparty of all of them.
 
+use std::path::Path;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use evidence_request::request::Derivation;
 use evidencebook::policy_check::{PolicyEvidence, PolicyRecordProof};
@@ -66,17 +68,21 @@ fn refusal_signer(request: &Value, reply: &[u8]) -> Option<String> {
     Some(key_id.to_string())
 }
 
-/// The definition `request` asks under, when it is one built into this node.
-/// An operator's Terms Pack is not counted yet
-/// (Mesh-LLM/capsules-plugin#526), so a refusal of one seals `NOT_CHECKED`.
-pub fn known_definitions(request: &Value) -> Vec<String> {
+/// The definition `request` asks under, when this node holds it: one built
+/// into the plugin, or a Terms Pack the operator opted in under
+/// `ledger_dir`.
+pub fn known_definitions(ledger_dir: &Path, request: &Value) -> Vec<String> {
     let Some(digest) = request["derivation"].as_str() else {
         return Vec::new();
     };
+    if !evidence_request::registry::is_digest(digest) {
+        return Vec::new();
+    }
     let derivation = Derivation::Digest(digest.to_string());
     let held = digest == crate::exchange_corroboration::DEFINITION_DIGEST
         || digest == crate::verdict_held::DEFINITION_DIGEST
-        || crate::service_history::is_derivation(Some(&derivation));
+        || crate::service_history::is_derivation(Some(&derivation))
+        || crate::evidence_answer::serves_terms_pack(ledger_dir, &derivation);
     held.then(|| digest.to_string()).into_iter().collect()
 }
 
