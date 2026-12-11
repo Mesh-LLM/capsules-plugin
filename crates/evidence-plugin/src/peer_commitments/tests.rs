@@ -400,7 +400,7 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
         .map(|d| d["digest"].as_str().unwrap().to_string())
         .collect();
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 77);
+    assert_eq!(cases.len(), 160);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let strings = |v: &Value| -> Vec<String> {

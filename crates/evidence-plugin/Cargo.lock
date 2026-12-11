@@ -338,7 +338,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "capsule-emit"
 version = "0.0.16"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=9f5cd6ce9748426d310aab2b22fb92a858a3921f#9f5cd6ce9748426d310aab2b22fb92a858a3921f"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=a5112f014c33199f495dd45fd542f83da43c1c9b#a5112f014c33199f495dd45fd542f83da43c1c9b"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "anyhow",
@@ -362,7 +362,7 @@ dependencies = [
 [[package]]
 name = "capsule-emit-artifact"
 version = "0.0.4"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=9f5cd6ce9748426d310aab2b22fb92a858a3921f#9f5cd6ce9748426d310aab2b22fb92a858a3921f"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=a5112f014c33199f495dd45fd542f83da43c1c9b#a5112f014c33199f495dd45fd542f83da43c1c9b"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "base64 0.22.1",
@@ -377,7 +377,7 @@ dependencies = [
 [[package]]
 name = "capsule-emit-store"
 version = "0.0.1"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=9f5cd6ce9748426d310aab2b22fb92a858a3921f#9f5cd6ce9748426d310aab2b22fb92a858a3921f"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=a5112f014c33199f495dd45fd542f83da43c1c9b#a5112f014c33199f495dd45fd542f83da43c1c9b"
 dependencies = [
  "agent-action-capsule 0.15.0",
  "base64 0.22.1",
@@ -969,7 +969,7 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38#c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38"
+source = "git+https://github.com/action-state-group/evidencebook?rev=8cecc899b76b8047d0c67feaf34c62f73e4a2a06#8cecc899b76b8047d0c67feaf34c62f73e4a2a06"
 dependencies = [
  "capsule-emit-store",
  "serde",
@@ -980,7 +980,7 @@ dependencies = [
 [[package]]
 name = "evidencebook-deal"
 version = "0.0.1"
-source = "git+https://github.com/action-state-group/evidencebook?rev=c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38#c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38"
+source = "git+https://github.com/action-state-group/evidencebook?rev=8cecc899b76b8047d0c67feaf34c62f73e4a2a06#8cecc899b76b8047d0c67feaf34c62f73e4a2a06"
 dependencies = [
  "agent-action-capsule 0.16.0",
  "boon",
