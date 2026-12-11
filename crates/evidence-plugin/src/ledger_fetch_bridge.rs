@@ -231,8 +231,9 @@ async fn bridge_inbound_ledger_fetch_stream(
 /// responders never decide a record differently (#371). `off` serves
 /// nothing; a record that never leaves (a local block, an ask, a deal's
 /// report, an owner-maintenance record) is never served; under `peers` any
-/// other record goes to any proven node; otherwise only to the other side
-/// of its exchange, by the node id it names or by the key its cited half
+/// other record goes to any proven node, but a receipt audit verdict that
+/// says what this node did to a peer goes to that peer alone; otherwise only
+/// to the other side of its exchange, by the node id it names or by the key its cited half
 /// verified under (#172). A record the index does not hold (past a line the
 /// index stopped at) is not served, as the evidence-request path does not
 /// serve it either. `requester` and `requester_key` are what the request's
@@ -647,6 +648,29 @@ mod tests {
 
     fn is_refused(response: &LedgerFetchResponse) -> bool {
         matches!(response, LedgerFetchResponse::NotAuthorized { .. })
+    }
+
+    /// A verdict saying what this node did to a peer is answered to that peer
+    /// alone, under `peers` too; one about a peer its exchange record does not
+    /// name is answered to nobody (capsules-plugin#280).
+    #[test]
+    fn a_peer_action_is_fetched_only_by_the_peer_it_was_taken_against() {
+        let state = open_state("peer-action");
+        let exchange = seal_one(&state);
+        let verdict = |target: &str| {
+            let member = json!({"status": "failed", "target_peer_id": target,
+                "receipt_peer_action": "blocked"});
+            state
+                .emit_receipt_audit(member, &exchange, None)
+                .unwrap()
+                .capsule_id
+        };
+        let (matching, mismatched) = (verdict(ASKER), verdict("node-b"));
+        assert!(is_found(&ask(&state, &matching, Some(ASKER), "peers")));
+        assert!(is_refused(&ask(&state, &matching, Some("node-b"), "peers")));
+        for asker in [ASKER, "node-b"] {
+            assert!(is_refused(&ask(&state, &mismatched, Some(asker), "peers")));
+        }
     }
 
     /// Only the other side of the exchange gets the record: another node, or

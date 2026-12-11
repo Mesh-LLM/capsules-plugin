@@ -2239,7 +2239,7 @@ impl CapsuleState {
     }
 
     /// Seal one receipt audit verdict (`crate::exchange_ctx::AuditTrail`) onto
-    /// the same single-writer chain, citing the exchange record it is about.
+    /// the same single-writer chain, naming the exchange record it is about.
     pub fn emit_receipt_audit(
         &self,
         member: Value,
@@ -4383,6 +4383,103 @@ pub(crate) mod tests {
     /// ruling called out "deliberately top-level siblings").
     fn poc_block(capsule: &Value) -> &Value {
         &capsule["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    /// capsules-plugin#521: a verdict sealed right after its exchange, and a
+    /// late one right after its timeout record, name those records in the
+    /// member only and pass the AAC verifier. Under `counterparties` each is
+    /// readable by that exchange's counterparty alone; under `peers`, so is
+    /// one that says what this node did to that peer (#280).
+    #[test]
+    fn adjacent_receipt_audit_records_verify_and_go_to_the_exchange_counterparty() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "node-under-test").expect("open state");
+        let (peer, other) = ("ab".repeat(32), "cd".repeat(32));
+        let exchange = |id: &str, served_by: &str| {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some(served_by));
+            observed.exchange_id = Some(id);
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        exchange("other", &other);
+        let verdict = |status: &str, of: &str, prior: Option<&str>| {
+            let mut member = serde_json::json!({"status": status, "target_peer_id": peer});
+            if status == "failed" {
+                member["receipt_peer_action"] = "blocked".into();
+            }
+            state.emit_receipt_audit(member, of, prior).unwrap()
+        };
+
+        let first = exchange("on-time", &peer);
+        let on_time = verdict("passed", &first.capsule_id, None);
+        let second = exchange("late", &peer);
+        let timeout = verdict("unverified", &second.capsule_id, None);
+        let late = verdict("failed", &second.capsule_id, Some(&timeout.capsule_id));
+        // An action against a peer the exchange record does not name as
+        // having served it: sent to neither.
+        let elsewhere = exchange("elsewhere", &other);
+        let mismatched = verdict("failed", &elsewhere.capsule_id, None);
+
+        for (record, parent, of, prior) in [
+            (&on_time, &first, &first, None),
+            (&timeout, &second, &second, None),
+            (&late, &timeout, &second, Some(&timeout.capsule_id)),
+        ] {
+            let capsule = &record.capsule;
+            assert_eq!(capsule["chain"]["parent_capsule_id"], parent.capsule_id);
+            assert!(capsule.get("references").is_none(), "{capsule}");
+            let audit = &capsule["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+                ["receipt_audit"];
+            assert_eq!(audit["exchange_capsule_id"], of.capsule_id);
+            assert_eq!(
+                audit
+                    .get("prior_verdict_capsule_id")
+                    .and_then(Value::as_str),
+                prior.map(String::as_str)
+            );
+            let mut bare = capsule.clone();
+            let object = bare.as_object_mut().unwrap();
+            object.remove("signature");
+            object.remove("key_id");
+            let verified = agent_action_capsule::verify::verify(&bare, None);
+            assert!(verified.ok, "{:?}", verified.findings);
+        }
+
+        crate::evidence_log::with_index(state.ledger_dir(), "audit-test", |index| {
+            for record in [&on_time, &timeout, &late] {
+                let at = [index.leaf_index_of(&record.capsule_id).expect("indexed")];
+                let readable = |who: &String, tier: &str| {
+                    let who = std::slice::from_ref(who);
+                    crate::evidence_answer::may_serve_all(index, &at, who, tier)
+                };
+                assert!(readable(&peer, "counterparties"));
+                assert!(!readable(&other, "counterparties"));
+                // Under `peers` any proven node reads a verdict, except one
+                // that says this node blocked the peer.
+                assert!(readable(&peer, "peers"));
+                let blocks = record.capsule_id == late.capsule_id;
+                assert_eq!(readable(&other, "peers"), !blocks);
+            }
+            let at = [index
+                .leaf_index_of(&mismatched.capsule_id)
+                .expect("indexed")];
+            for who in [&peer, &other] {
+                for tier in ["counterparties", "peers"] {
+                    let who = std::slice::from_ref(who);
+                    assert!(!crate::evidence_answer::may_serve_all(
+                        index, &at, who, tier
+                    ));
+                }
+            }
+        })
+        .unwrap();
+        // The ledger-fetch channel decides the same way.
+        let fetched = |who: &String| {
+            let who = std::slice::from_ref(who);
+            crate::ledger_fetch_bridge::may_serve(&state, &late.capsule_id, who, None, "peers")
+                .unwrap()
+        };
+        assert!(fetched(&peer));
+        assert!(!fetched(&other));
     }
 
     fn observed_with(
