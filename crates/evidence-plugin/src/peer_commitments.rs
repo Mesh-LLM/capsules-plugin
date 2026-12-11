@@ -82,21 +82,25 @@ pub fn pinned(data_dir: &Path, peer_id: &str) -> Option<Value> {
     if !commitment::verify(&signed).is_empty() || signed.commitment["node_id"] != peer_id {
         return None;
     }
-    let file: Value = serde_json::from_slice(&signed.policy).ok()?;
-    let policy = file.get("policy")?;
-    // A file that repeats a member name says two things, and parsing keeps
-    // one of them. It is pinned as its text, which the check reads as a
-    // member it cannot read.
-    let policy = match crate::strict_json::parse(&signed.policy) {
-        Ok(_) => policy.clone(),
-        Err(_) => Value::String(String::from_utf8_lossy(&signed.policy).into_owned()),
-    };
+    let policy = retained_member(&signed.policy)?;
     Some(json!({
         "digest": hex::encode(Sha256::digest(evidence_request::jcs::to_string(&signed.commitment).ok()?)),
         "policy_digest": signed.commitment.pointer("/lcap/policy_digest")?,
         "policy": policy,
         "subjects": signed.commitment.pointer("/answers/subjects")?,
     }))
+}
+
+/// The policy member an ask retains from the policy `file`'s bytes. A file
+/// that repeats a member name says two things, and parsing keeps one of
+/// them, so it is retained as its text, which the check cannot read.
+fn retained_member(file: &[u8]) -> Option<Value> {
+    let parsed: Value = serde_json::from_slice(file).ok()?;
+    let member = parsed.get("policy")?;
+    Some(match crate::strict_json::parse(file) {
+        Ok(_) => member.clone(),
+        Err(_) => Value::String(String::from_utf8_lossy(file).into_owned()),
+    })
 }
 
 /// The check of a signed refusal of `request` for `reason` against the

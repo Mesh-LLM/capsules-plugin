@@ -267,6 +267,21 @@ fn a_retained_member_the_check_cannot_read_is_not_checked() {
     }
 }
 
+#[test]
+fn a_policy_file_that_repeats_a_name_is_retained_as_unreadable() {
+    let once = br#"{"policy":{"stranger_safe":["checkpoints"]}}"#;
+    assert_eq!(
+        retained_member(once),
+        Some(json!({"stranger_safe": ["checkpoints"]}))
+    );
+    let twice = br#"{"policy":{"stranger_safe":[],"stranger_safe":["checkpoints"]}}"#;
+    let (_dir, mut pinned) = held();
+    pinned["policy"] = retained_member(twice).unwrap();
+    let ask = json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}});
+    let check = policy_check(Some(&pinned), &ask, "no_such_subject");
+    assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+}
+
 /// A `null` or empty `derivation` asks under none, as it did before the
 /// check moved to the library.
 #[test]
