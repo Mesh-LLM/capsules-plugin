@@ -99,9 +99,13 @@ test('an untrusted run prints one constant verdict: no term, path, line or count
 test('the CI setting prints only the constant verdict, on every event', () => {
   const dir = join(import.meta.dirname, '..', '.github', 'workflows')
   const workflow = readFileSync(join(dir, 'neutrality.yml'), 'utf8')
-  const settings = [...workflow.matchAll(/^\s*NEUTRALITY_REVEAL:\s*(.*?)\s*$/gm)].map((m) => m[1])
+  // Every non-comment line naming the variable, so no other spelling can override it.
+  const settings = workflow
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.includes('NEUTRALITY_REVEAL') && !line.startsWith('#'))
   // One literal string, no expression: the same on push, dispatch and workflow_run.
-  assert.deepEqual(settings, ['"false"'])
+  assert.deepEqual(settings, ['NEUTRALITY_REVEAL: "false"'])
   const { repo } = fixture()
   const result = cli(repo, { NEUTRALITY_TERMS: TERMS, NEUTRALITY_REVEAL: 'false' })
   assert.equal(result.status, 1)
