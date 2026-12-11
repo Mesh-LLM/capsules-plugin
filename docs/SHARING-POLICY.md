@@ -133,7 +133,9 @@ A peer can ask this node for one of its records by id, over the plugin's
 | `counterparties` (default) | ✓ | |
 | `peers` | ✓ | ✓ |
 
-A local block and an owner-maintenance record are never served. A declined
+A local block and an owner-maintenance record are never served. A receipt
+audit record that says what this node did to a peer after a failed audit is
+sent only to that peer, even under `peers`. A declined
 request is answered `not_authorized`. The counterparty is the node the
 request's signature proves it came from, checked as for an evidence request
 (below) before anything is looked up: the id a request states is never

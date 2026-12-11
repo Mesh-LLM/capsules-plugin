@@ -92,7 +92,7 @@ start: restart the node after changing them. Defaults below are from the reviewe
 
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `share_history_segments` | enum | `"counterparties"` | Who may read your records and correlations: past counterparties, any peer (`"peers"`), or nobody (`"off"`). `"prospective"` is deprecated and read as `"counterparties"`. A refusal says nothing about the peer asking. |
+| `share_history_segments` | enum | `"counterparties"` | Who may read your records and correlations: past counterparties, any peer (`"peers"`), or nobody (`"off"`). A receipt audit record that says what your node did to a peer after a failed audit is sent only to that peer, even under `"peers"`. `"prospective"` is deprecated and read as `"counterparties"`. A refusal says nothing about the peer asking. |
 | `share_standard_history` | enum | `"off"` | Answer a node you've never dealt with when it asks what you serve (`service_history/3`, `/4`, `verdict_held/1`). Checkpoints and the history card go to anyone who asks regardless. |
 | `share_exchange_corroboration` | enum | `"on"` | Tell a stranger whether you hold your half of one exchange, by its nonce. Ids and digests only. |
 | `share_record_at_completion` | enum | `"counterparty"` | Push your sealed record of each exchange to the counterparty. Symmetric: `"off"` means you don't receive theirs either. Asks are checked and held either way. |
