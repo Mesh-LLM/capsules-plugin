@@ -633,6 +633,26 @@ pub(crate) async fn seal_citing_record(
     via: &'static str,
     accepted_key: Option<&crate::peer_keys::Accepted>,
 ) -> anyhow::Result<()> {
+    seal_citing_record_waiting(
+        capsules,
+        sender_peer_id,
+        capsule_bytes,
+        via,
+        accepted_key,
+        OwnHalfWait::default(),
+    )
+    .await
+}
+
+/// [`seal_citing_record`], waiting for the own half as `wait` says.
+async fn seal_citing_record_waiting(
+    capsules: &Arc<CapsuleState>,
+    sender_peer_id: &str,
+    capsule_bytes: &[u8],
+    via: &'static str,
+    accepted_key: Option<&crate::peer_keys::Accepted>,
+    wait: OwnHalfWait,
+) -> anyhow::Result<()> {
     let foreign: serde_json::Value = serde_json::from_slice(capsule_bytes)
         // A received body that does not parse? The receiver refuses
         // request_malformed first, so it never happens -- but if that ever
@@ -652,7 +672,7 @@ pub(crate) async fn seal_citing_record(
         .map(str::to_string);
     let accepted_via = accepted_key.map(|a| a.via.clone());
     let controller_binding = accepted_key.and_then(|a| a.binding.clone());
-    let tied = own_half_tie(capsules, &foreign, sender_peer_id, via).await;
+    let tied = own_half_tie(capsules, &foreign, sender_peer_id, via, wait).await;
     let capsules = capsules.clone();
 
     let sealed = tokio::task::spawn_blocking(move || {
@@ -744,6 +764,24 @@ pub(crate) fn same_controller_as_receiver(
 const OWN_HALF_WAIT: Duration = Duration::from_secs(2);
 const OWN_HALF_POLL: Duration = Duration::from_millis(50);
 
+/// How a pushed half waits for the own half. A node always uses the default;
+/// a test takes the clock out of it.
+struct OwnHalfWait {
+    /// `None` waits for as long as it takes.
+    limit: Option<Duration>,
+    /// Told after each look that found no own half yet.
+    not_yet: Option<Arc<tokio::sync::Notify>>,
+}
+
+impl Default for OwnHalfWait {
+    fn default() -> Self {
+        Self {
+            limit: Some(OWN_HALF_WAIT),
+            not_yet: None,
+        }
+    }
+}
+
 /// Whether this node's own half of `foreign`'s exchange can be named.
 #[derive(Debug, PartialEq, Eq)]
 enum OwnHalf {
@@ -767,17 +805,26 @@ async fn own_half_tie(
     foreign: &serde_json::Value,
     sender: &str,
     via: &str,
+    wait: OwnHalfWait,
 ) -> Option<String> {
-    let deadline = tokio::time::Instant::now() + OWN_HALF_WAIT;
+    let deadline = wait.limit.map(|limit| tokio::time::Instant::now() + limit);
     loop {
         let (capsules, foreign, sender) = (capsules.clone(), foreign.clone(), sender.to_string());
         let look = tokio::task::spawn_blocking(move || own_half(&capsules, &foreign, &sender));
         // The deadline bounds the look too: a tie found after it is not taken.
-        match tokio::time::timeout_at(deadline, look).await {
-            Ok(Ok(OwnHalf::Tied(id))) => return Some(id),
-            Ok(Ok(OwnHalf::NotYet))
-                if via == "push" && tokio::time::Instant::now() + OWN_HALF_POLL < deadline =>
+        let looked = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, look).await.ok()?,
+            None => look.await,
+        };
+        match looked {
+            Ok(OwnHalf::Tied(id)) => return Some(id),
+            Ok(OwnHalf::NotYet)
+                if via == "push"
+                    && deadline.is_none_or(|d| tokio::time::Instant::now() + OWN_HALF_POLL < d) =>
             {
+                if let Some(not_yet) = &wait.not_yet {
+                    not_yet.notify_one();
+                }
                 tokio::time::sleep(OWN_HALF_POLL).await;
             }
             _ => return None,
@@ -1837,8 +1884,11 @@ pub(crate) mod tests {
         let (_t, _m, theirs, mine) = two_nodes(peer);
         let own = half(&mine, "nonce-race", "e-mine-1", peer);
         let foreign = half(&theirs, "nonce-race", "e-theirs", "my-node");
-        let tied = own_half_tie(&mine, &foreign, peer, "ask").await;
-        assert_eq!(tied.as_deref(), own["capsule_id"].as_str());
+        // The look itself, with no deadline around it.
+        let OwnHalf::Tied(tied) = own_half(&mine, &foreign, peer) else {
+            panic!("the one own half is tied");
+        };
+        assert_eq!(Some(tied.as_str()), own["capsule_id"].as_str());
         half(&mine, "nonce-race", "e-mine-2", peer);
 
         let foreign_id = foreign["capsule_id"].as_str().unwrap();
@@ -1855,7 +1905,7 @@ pub(crate) mod tests {
             accepted_via: None,
             controller_binding: None,
             same_controller_as_receiver: None,
-            own_half_capsule_id: tied.as_deref(),
+            own_half_capsule_id: Some(&tied),
         };
         mine.emit_citing_record_checked(&prov, |own| {
             own_half(&mine, &foreign, peer) == OwnHalf::Tied(own.to_string())
@@ -1895,20 +1945,34 @@ pub(crate) mod tests {
     }
 
     /// The other side pushed first: the pushed half waits for this node's
-    /// own half to seal, then the citing record names it.
+    /// own half to seal, then the citing record names it. The own half is
+    /// sealed only after a look has found none, and the wait has no deadline,
+    /// so load cannot decide the result; the timeout only reports a hang.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pushed_half_that_arrives_first_is_tied_when_the_own_half_seals() {
         let peer = "peer-own-half-late";
         let (_t, _m, theirs, mine) = two_nodes(peer);
         let foreign = half(&theirs, "nonce-late", "e-theirs", "my-node");
         let bytes = serde_json::to_vec(&foreign).unwrap();
-        let receiving = {
-            let mine = mine.clone();
-            tokio::spawn(async move { seal_citing_record(&mine, peer, &bytes, "push", None).await })
+        let not_yet = Arc::new(tokio::sync::Notify::new());
+        let wait = OwnHalfWait {
+            limit: None,
+            not_yet: Some(not_yet.clone()),
         };
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let own = half(&mine, "nonce-late", "e-mine", peer);
-        receiving.await.unwrap().unwrap();
+        let own = tokio::time::timeout(Duration::from_secs(600), async {
+            let receiving = {
+                let mine = mine.clone();
+                tokio::spawn(async move {
+                    seal_citing_record_waiting(&mine, peer, &bytes, "push", None, wait).await
+                })
+            };
+            not_yet.notified().await;
+            let own = half(&mine, "nonce-late", "e-mine", peer);
+            receiving.await.unwrap().unwrap();
+            own
+        })
+        .await
+        .expect("the pushed half is cited");
         let cited = received_halves(&mine);
         assert_eq!(cited.len(), 1, "{cited:?}");
         assert_eq!(cited[0]["own_half_capsule_id"], own["capsule_id"]);

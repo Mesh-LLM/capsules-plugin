@@ -130,7 +130,7 @@ fn read_ledger_lines(ledger_dir: &Path) -> Vec<Option<Value>> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|line| crate::producer::jcs::decode_record(line.as_bytes()).ok())
         .collect()
 }
 

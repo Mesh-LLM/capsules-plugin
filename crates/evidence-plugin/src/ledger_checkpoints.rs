@@ -120,7 +120,7 @@ fn hex_hash(text: &str) -> Option<Hash> {
 fn node_body_digest(rule: LeafRule, index: usize, line: &[u8]) -> Result<Hash, String> {
     match rule {
         LeafRule::Sha256Line => Ok(sha256(line)),
-        LeafRule::CapsuleId => serde_json::from_slice::<Value>(line)
+        LeafRule::CapsuleId => crate::producer::jcs::decode_record(line)
             .ok()
             .and_then(|v| v.get("capsule_id")?.as_str().and_then(hex_hash))
             .ok_or_else(|| format!("line {} states no capsule_id", index + 1)),
@@ -751,6 +751,19 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chain line is read as the producer reads it: an object holding
+    /// `serde_json`'s private number marker stays an object, so the tree does
+    /// not end at that line (#518).
+    #[test]
+    fn a_private_marker_member_does_not_end_the_chain_tree() {
+        let id = "1".repeat(64);
+        let line = format!(r#"{{"capsule_id":"{id}","x":{{"$serde_json::private::Number":"x"}}}}"#);
+        assert_eq!(
+            node_body_digest(LeafRule::CapsuleId, 0, line.as_bytes()),
+            Ok(hex_hash(&id).unwrap())
+        );
+    }
     use crate::record_push_receive::RECEIVED_PROVENANCE_FILENAME as PROVENANCE;
     use std::io::Write;
 

@@ -141,7 +141,7 @@ pub(crate) fn normalize_reply(
         "status": reply.get("status").cloned().unwrap_or(Value::Null),
         "signed_by_node": signed,
         "request_digest_is_body_sha256": text("request_digest") == hex::encode(Sha256::digest(body)),
-        "issued_at_is_now": text("issued_at") == now,
+        "issued_at_is_now": Some(text("issued_at")) == crate::commitment::whole_second(now),
     })
 }
 

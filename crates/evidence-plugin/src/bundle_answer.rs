@@ -88,7 +88,7 @@ pub(crate) fn is_exchange_half(view: &LogView<'_>, leaf: u64) -> bool {
         return false;
     }
     view.record_at(leaf)
-        .and_then(|record| serde_json::from_slice::<Value>(&record.body).ok())
+        .and_then(|record| crate::producer::jcs::decode_record(&record.body).ok())
         .is_some_and(|record| {
             !crate::producer::capsule::is_receipt_audit(&record)
                 && record

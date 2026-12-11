@@ -135,7 +135,7 @@ fn legs_of(ledger_dir: &Path, exchange_id: &str) -> std::io::Result<Vec<String>>
         if !hashes.iter().any(|h| text.contains(h.as_str())) {
             continue;
         }
-        let Ok(capsule) = serde_json::from_str::<Value>(&text) else {
+        let Ok(capsule) = crate::producer::jcs::decode_record(line) else {
             continue;
         };
         let leg = capsule.get("settlement");
@@ -167,7 +167,7 @@ fn exchange_record(index: &LedgerIndex, exchange_id: &str) -> Option<String> {
     let view = index.view().ok()?;
     let mut own = index.correlated(exchange_id).iter().filter_map(|&i| {
         let record = view.record_at(i)?;
-        let capsule: Value = serde_json::from_slice(&record.body).ok()?;
+        let capsule = crate::producer::jcs::decode_record(&record.body).ok()?;
         let poc = capsule.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1")?;
         let named = poc
             .pointer("/serving_provenance/exchange_id")
@@ -507,9 +507,125 @@ mod tests {
             .all(|r| r["settlement"]["leg"] == json!("payee_observed")
                 && r["settlement"]["status"] == json!("settled")));
         crate::deal_receipt::tests::assert_selection_only(&bundle);
+        let checked = agent_action_capsule::bundle::verify_bundle_strict(
+            &bundle,
+            &agent_action_capsule::bundle::StrictOptions {
+                require_signature: true,
+                witness_directory: None,
+                ..Default::default()
+            },
+        );
+        for (name, claim) in &checked.claims {
+            assert_ne!(
+                claim.status.as_str(),
+                "fail",
+                "{name}: {:?}",
+                claim.findings
+            );
+        }
         if let Some(out) = std::env::var_os("PROVIDER_FAILED_BUNDLE_OUT") {
             std::fs::write(out, serde_json::to_vec_pretty(&bundle).unwrap()).unwrap();
+            return;
         }
+        // The web UI tests read the committed copy (#427).
+        let committed: Value = serde_json::from_str(
+            &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../../web-ui/src/features/capsules/lib/receipt-fixtures/mesh-provider-failed.bundle.json",
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            without_per_run_values(committed),
+            without_per_run_values(bundle),
+            "mesh-provider-failed.bundle.json is stale: rewrite it by running this test \
+             with PROVIDER_FAILED_BUNDLE_OUT set to its path"
+        );
+    }
+
+    /// `bundle` with what differs from run to run, or machine to machine,
+    /// blanked: keys, times, hashes, signatures, the version, and what this
+    /// host measured of its own binary. Record ids become their position, so
+    /// which record names which is still compared, and so are every member's
+    /// presence, the log positions and each proof's shape.
+    fn without_per_run_values(mut bundle: Value) -> Value {
+        fn blank(value: &mut Value, pointer: &str) {
+            if let Some(member) = value.pointer_mut(pointer) {
+                *member = json!("*");
+            }
+        }
+        let mut names = Vec::new();
+        for (i, record) in bundle["records"].as_array().unwrap().iter().enumerate() {
+            let id = record["capsule_id"].as_str().unwrap().to_string();
+            names.push((id, format!("record-{i}")));
+        }
+        // A parent the bundle does not carry.
+        for (i, record) in bundle["records"].as_array().unwrap().iter().enumerate() {
+            if let Some(parent) = record["chain"]["parent_capsule_id"].as_str() {
+                if names.iter().all(|(id, _)| id != parent) {
+                    names.push((parent.to_string(), format!("outside-parent-of-{i}")));
+                }
+            }
+        }
+        let name = |id: &str| {
+            names
+                .iter()
+                .find(|(known, _)| known == id)
+                .map_or_else(|| id.to_string(), |(_, name)| name.clone())
+        };
+        let rename = |value: &mut Value, pointer: &str| {
+            if let Some(member) = value.pointer_mut(pointer) {
+                if let Some(id) = member.as_str() {
+                    *member = json!(name(id));
+                }
+            }
+        };
+        rename(&mut bundle, "/root");
+        for record in bundle["records"].as_array_mut().unwrap() {
+            rename(record, "/capsule_id");
+            rename(record, "/chain/parent_capsule_id");
+            for pointer in [
+                "/key_id",
+                "/signature",
+                "/timestamp",
+                "/developer",
+                "/settlement/terms_ref",
+                "/settlement/observed_at",
+                "/model_attestation/compute_attestation/store_nonce",
+                "/model_attestation/compute_attestation/runtime",
+                "/model_attestation/compute_attestation/x-mesh-poc-v1/evidence_refs/binary_attestation",
+            ] {
+                blank(record, pointer);
+            }
+        }
+        for pointer in [
+            "/checkpoint/cose",
+            "/checkpoint/key_id",
+            "/checkpoint/root",
+            "/checkpoint/timestamp",
+            "/completeness_certificate/range_root",
+            "/extensions/producer-key~1v1/public_key",
+        ] {
+            blank(&mut bundle, pointer);
+        }
+        let memberships = bundle["completeness_certificate"]["memberships"]
+            .as_object_mut()
+            .unwrap();
+        *memberships = std::mem::take(memberships)
+            .into_iter()
+            .map(|(id, mut membership)| {
+                for hashes in ["witness", "peaks_left", "peaks_right"] {
+                    for hash in membership["inclusion_proof"][hashes]
+                        .as_array_mut()
+                        .unwrap()
+                    {
+                        *hash = json!("*");
+                    }
+                }
+                (name(&id), membership)
+            })
+            .collect();
+        bundle
     }
 
     /// A failed exchange with no payment noted has no receipt from this route;

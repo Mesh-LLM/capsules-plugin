@@ -4690,6 +4690,13 @@ pub(crate) mod tests {
             serde_json::json!([ex1["capsule_id"], ex2["capsule_id"]])
         );
         assert!(last.get("references").is_none());
+        // AAC Class 1 on the main record as sealed.
+        let mut bare = last.clone();
+        let object = bare.as_object_mut().unwrap();
+        object.remove("signature");
+        object.remove("key_id");
+        let class1 = agent_action_capsule::verify::verify(&bare, None);
+        assert!(class1.ok, "{:?}", class1.findings);
         for line in &lines {
             crate::producer::capsule::assert_citations_registered(line);
         }
@@ -4708,6 +4715,135 @@ pub(crate) mod tests {
                 .unwrap();
         assert!(verdict.handoffs_agree, "{verdict:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bundle of records that cite a counterparty record this node holds
+    /// does not carry it, and passes graph closure: it declares
+    /// `closure_depth` 0, so no citation is followed (#524).
+    #[test]
+    fn a_bundle_citing_a_held_counterparty_record_leaves_it_out() {
+        let theirs_dir = tempfile::tempdir().unwrap();
+        let mine_dir = tempfile::tempdir().unwrap();
+        let theirs = CapsuleState::open(theirs_dir.path(), "their-node").unwrap();
+        let mine = CapsuleState::open(mine_dir.path(), "my-node").unwrap();
+        let foreign = theirs
+            .emit_for_exchange(&sample_exchange("my-node"))
+            .unwrap()
+            .capsule;
+        let foreign_id = foreign["capsule_id"].as_str().unwrap();
+
+        // Held through the receiving door, as a pushed half is.
+        let peer_keys = serde_json::json!({ "their-node": foreign["key_id"] }).to_string();
+        let node = crate::record_push_receive::Receiver {
+            ledger_dir: mine.ledger_dir(),
+            signing_key: mine.signing_key(),
+            peer_keys: Some(&peer_keys),
+            announced: crate::peer_keys::NONE_ANNOUNCED,
+            record_at_completion_off: false,
+            rejected_log_limit: crate::record_push_receive::MAX_REJECTED_LOG_BYTES,
+        };
+        let reply = crate::record_push_receive::receive(
+            &node,
+            foreign.to_string().as_bytes(),
+            Some("their-node"),
+            "2026-10-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(reply["status"], "received", "{reply}");
+        let held = std::fs::read_to_string(
+            mine.ledger_dir()
+                .join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME),
+        )
+        .unwrap();
+        assert!(held.contains(foreign_id));
+
+        // One record citing it as `counterparty_half`, and a verdict whose
+        // `acted_on` entry already has the reference type AAC follows.
+        let citing = mine
+            .emit_citing_record(&ReceivedHalfProvenance {
+                foreign_capsule_id: foreign_id,
+                received_from: "their-node",
+                via: "push",
+                received_at: "2026-10-01T00:00:00Z",
+                signature_ok: true,
+                digest_match: None,
+                foreign_agent_input_digest: None,
+                foreign_agent_output_digest: None,
+                sender_key_id: None,
+                accepted_via: None,
+                controller_binding: None,
+                same_controller_as_receiver: None,
+                own_half_capsule_id: None,
+            })
+            .unwrap()
+            .expect("a new citing record");
+        let verdict = mine
+            .emit_adjudication_issued(
+                &VerdictFacts {
+                    verdict: "corroborated",
+                    verdict_capsule_id: &"5".repeat(64),
+                    referee_node_id: "my-node",
+                    halves: [foreign_id, &"4".repeat(64)],
+                    half_node_ids: ["their-node", "node-b"],
+                    twin_bracket_id: None,
+                    model_hash: None,
+                },
+                None,
+                "2026-10-01T00:00:00Z",
+            )
+            .unwrap()
+            .expect("a new verdict record");
+        assert!(verdict.capsule["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["type"] == "agent-action-capsule" && r["digest"] == foreign_id));
+        crate::deal_receipt::tests::cut(&mine);
+
+        let key = crate::commitment::key_id(mine.signing_key());
+        let ids = [citing.capsule_id.clone(), verdict.capsule_id.clone()];
+        let bundle = crate::evidence_log::with_index(mine.ledger_dir(), &key, |index| {
+            crate::deal_receipt::selected_bundle(
+                index,
+                &key,
+                crate::deal_receipt::Selection {
+                    root: &ids[1],
+                    ids: &ids,
+                    disclosures: Default::default(),
+                    extensions: Default::default(),
+                },
+            )
+        })
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let carried: Vec<&Value> = bundle["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["capsule_id"])
+            .collect();
+        assert_eq!(carried.len(), 2, "{carried:?}");
+        assert!(carried.iter().all(|id| **id != foreign["capsule_id"]));
+        assert!(bundle["disclosures"]
+            .as_object()
+            .is_none_or(|d| d.is_empty()));
+        assert_eq!(bundle["completeness"]["closure_depth"], 0);
+        let checked = agent_action_capsule::bundle::verify_bundle_strict(
+            &bundle,
+            &agent_action_capsule::bundle::StrictOptions {
+                require_signature: true,
+                witness_directory: None,
+                ..Default::default()
+            },
+        );
+        for (name, claim) in &checked.claims {
+            assert_ne!(
+                claim.status.as_str(),
+                "fail",
+                "{name}: {:?}",
+                claim.findings
+            );
+        }
     }
 
     /// The coordinator's push body for a split: the main record, covered by

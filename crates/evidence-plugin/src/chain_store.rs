@@ -1025,7 +1025,7 @@ pub fn line_count(ledger_dir: &Path) -> usize {
 pub fn holds_record(ledger_dir: &Path, capsule_id: &str) -> bool {
     chain_lines(ledger_dir).is_ok_and(|lines| {
         lines.iter().any(|line| {
-            serde_json::from_slice::<Value>(line)
+            crate::producer::jcs::decode_record(line)
                 .is_ok_and(|r| r.get("capsule_id").and_then(Value::as_str) == Some(capsule_id))
         })
     })
@@ -1242,7 +1242,7 @@ pub fn stays_flat(ledger_dir: &Path) -> anyhow::Result<Option<String>> {
     }
     let text = fs::read(&path)?;
     for (i, line) in text.split(|&b| b == b'\n').enumerate() {
-        let Ok(Value::Object(mut record)) = serde_json::from_slice::<Value>(line) else {
+        let Ok(Value::Object(mut record)) = crate::producer::jcs::decode_record(line) else {
             continue;
         };
         let owner = record

@@ -5,7 +5,8 @@
 # records through capsulectl's own `cll list`, so it holds on capsulectl and
 # capsulectl-book v0.1.0-rc49 (jsonl store) and v0.1.0-rc52 (shelf database).
 # Needs a capsulectl that loads capsulectl-book and an evidencebook-skills checkout, so it runs
-# only when both are named:
+# only when both are named (ci.yml's settlement-report job names them, with
+# SETTLEMENT_REPORT_REQUIRED=1 so that a skip fails there):
 #
 #   CAPSULECTL=PATH EVIDENCEBOOK_SKILLS=DIR scripts/settlement-report.test.sh
 #
@@ -30,6 +31,7 @@ set -euo pipefail
 
 if [ -z "${CAPSULECTL:-}" ] || [ -z "${EVIDENCEBOOK_SKILLS:-}" ]; then
   echo "settlement-report.test: skipped (set CAPSULECTL and EVIDENCEBOOK_SKILLS)"
+  [ "${SETTLEMENT_REPORT_REQUIRED:-}" != 1 ] || exit 1
   exit 0
 fi
 here=$(cd "$(dirname "$0")" && pwd)

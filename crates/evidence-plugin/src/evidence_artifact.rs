@@ -1195,7 +1195,7 @@ fn check_record_set(
 /// `mesh_evidence_bridge`); -00 §3 does not yet define what "carries" means
 /// for other responders.
 fn record_fits(subject: &Subject, body: &[u8]) -> bool {
-    let Some(record) = serde_json::from_slice::<Value>(body)
+    let Some(record) = crate::producer::jcs::decode_record(body)
         .ok()
         .filter(|r| r.is_object() && !crate::producer::padding::is_padding(r))
     else {
