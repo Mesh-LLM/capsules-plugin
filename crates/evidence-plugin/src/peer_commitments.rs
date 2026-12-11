@@ -14,57 +14,36 @@
 //! in the `evidence_request` record (`crate::ask_book`), so a later fetch
 //! never changes what the ask is judged against.
 //!
-//! **The check** ([`policy_check`]) on a signed refusal:
-//! - `NOT_CHECKED` when no commitment was held at ask time;
-//! - `MATCH` when the pinned policy allows the refusal: its reason blames
-//!   the request, or the commitment does not answer the subject form;
-//! - `MISMATCH` when the policy answers it to a stranger (`stranger_safe`)
-//!   and the refusal withholds it (`derivation_unsupported`,
-//!   `no_such_subject`);
-//! - `MATCH` for a policy refusal under `evidence-interop/1` of record bodies
-//!   the policy gives no one (`range` and `full_history`, or any record-body
-//!   subject while `share_history_segments` is `off`);
-//! - `NOT_CHECKED` otherwise: a `policy_declined` or `not_authorized`, which
-//!   honest responders also send for load, size and signature limits, or an
-//!   answer that depends on who asks, which the policy alone does not
-//!   settle.
+//! **The check** ([`policy_check`]) of a signed refusal is the disclosure
+//! pack profile's (evidencebook `docs/disclosure-pack-profile-v0.md`), run
+//! by `evidencebook::policy_check` over both shapes of a policy member: the
+//! earlier ones and `disclosure-pack/0`. This module gives it what this
+//! node sealed and holds ([`evidence`]) and seals its answer as
+//! `{status, why, policy_digest, finding, checker}`: `policy_digest`
+//! whenever a commitment was held, `finding` on a `MISMATCH` only, and
+//! [`CHECKER`] always, so a reader tells it from a record sealed before the
+//! member existed.
 
 use std::path::{Path, PathBuf};
 
-use evidence_request::registry::Reason;
+use evidencebook::policy_check::{PolicyCheckInput, PolicyEvidence, RetainedPolicy};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::commitment::{self, Signed};
 
+pub mod evidence;
+
 /// The directory under the data directory.
 pub const DIR: &str = "peer-commitments";
 
-/// The refusal reasons that can only mean the peer withheld what the policy
-/// may promise: a derivation not offered, or a subject said not to exist.
-/// `policy_declined` and `not_authorized` are not among them: an honest
-/// responder also sends them for reasons no policy promises past. It sends
-/// `policy_declined` for load and size limits (a full stranger pool, too
-/// many checkpoints, an answer too large) and `not_authorized` when a
-/// signed request fails a check (its audience before the responder knows
-/// its own id, a deadline too far ahead, a full replay cache). So both read
-/// `NOT_CHECKED`. The rest (`request_malformed`, `deadline_unmet`,
-/// `coverage_unsatisfiable`, `retention_expired`) blame the request and
-/// read `MATCH`.
-///
-/// That is the reading of a refusal to an `evidence-interop/0` request.
-/// Under `evidence-interop/1` (IP v1 §6.3, ER -02) a responder declines for
-/// its own load or limits with `capacity_exceeded` and refuses a requester
-/// authentication that does not verify with `request_unauthenticated`, so
-/// `policy_declined` and `not_authorized` are statements about policy and
-/// are judged against the pinned policy like the reasons above.
-/// `capacity_exceeded` reads `NOT_CHECKED` (no policy promises past a limit)
-/// and `request_unauthenticated` blames the request.
-const WITHHOLDING_REASONS: [Reason; 2] = [Reason::DerivationUnsupported, Reason::NoSuchSubject];
+/// The sealed result's `checker`: this node ran the profile's check.
+pub const CHECKER: &str = "policy_check/0";
 
-/// Refusal reasons the wire cannot tell apart from an honest limit under
-/// `evidence-interop/0`; policy only under /1.
-const AMBIGUOUS_REASONS: [Reason; 2] = [Reason::PolicyDeclined, Reason::NotAuthorized];
+/// The sealed `why` when no commitment was held. The library words this case
+/// differently; readers of records sealed earlier match this sentence, so it
+/// stays.
+const NOTHING_HELD: &str = "no commitment held for the peer";
 
 fn path(data_dir: &Path, peer_id: &str) -> Option<PathBuf> {
     // A mesh id is lowercase hex: nothing else names a file here.
@@ -103,117 +82,73 @@ pub fn pinned(data_dir: &Path, peer_id: &str) -> Option<Value> {
     if !commitment::verify(&signed).is_empty() || signed.commitment["node_id"] != peer_id {
         return None;
     }
-    let policy: Value = serde_json::from_slice(&signed.policy).ok()?;
+    let policy = retained_member(&signed.policy)?;
     Some(json!({
         "digest": hex::encode(Sha256::digest(evidence_request::jcs::to_string(&signed.commitment).ok()?)),
         "policy_digest": signed.commitment.pointer("/lcap/policy_digest")?,
-        "policy": policy.get("policy")?,
+        "policy": policy,
         "subjects": signed.commitment.pointer("/answers/subjects")?,
     }))
 }
 
+/// The policy member an ask retains from the policy `file`'s bytes. A file
+/// that repeats a member name says two things, and parsing keeps one of
+/// them, so it is retained as its text, which the check cannot read.
+fn retained_member(file: &[u8]) -> Option<Value> {
+    let parsed: Value = serde_json::from_slice(file).ok()?;
+    let member = parsed.get("policy")?;
+    Some(match crate::strict_json::parse(file) {
+        Ok(_) => member.clone(),
+        Err(_) => Value::String(String::from_utf8_lossy(file).into_owned()),
+    })
+}
+
 /// The check of a signed refusal of `request` for `reason` against the
-/// commitment `pinned` at ask time (see the module doc).
-pub fn policy_check(pinned: Option<&Value>, request: &Value, reason: &str) -> Value {
+/// commitment `pinned` at ask time, as it is sealed (see the module doc).
+/// `evidence` is what this node can show about who asked
+/// ([`evidence::gather`]) and `known_definitions` the derivation definitions
+/// it holds ([`evidence::known_definitions`]). A mismatch's finding names the
+/// request's digest and `response_digest`, the reply's.
+pub fn policy_check(
+    pinned: Option<&Value>,
+    request: &Value,
+    reason: &str,
+    evidence: PolicyEvidence,
+    known_definitions: Vec<String>,
+    response_digest: &str,
+) -> Value {
     let Some(pinned) = pinned else {
-        return json!({"status": "NOT_CHECKED", "why": "no commitment held for the peer"});
+        return json!({"status": "NOT_CHECKED", "why": NOTHING_HELD, "checker": CHECKER});
     };
-    let status = |status: &str, why: &str| json!({"status": status, "why": why, "policy_digest": pinned["policy_digest"]});
-    let v1 = request.get("profile").and_then(Value::as_str)
-        == Some(evidence_request::envelope::PROFILE_V1);
-    // A request over the responder's size limit is refused before its
-    // profile is read, so with /0's tokens (`evidence_answer`): its
-    // `policy_declined` is that limit, not policy.
-    let oversize = evidence_request::jcs::to_string(request).map_or(true, |text| {
-        text.len() > crate::evidence_answer::MAX_REQUEST_BYTES
-    });
-    let v1 = v1 && !oversize;
-    let ambiguous = AMBIGUOUS_REASONS.iter().any(|r| r.token() == reason);
-    if reason == Reason::CapacityExceeded.token() {
-        return status(
-            "NOT_CHECKED",
-            "the responder states a limit of its own, which no policy promises past",
-        );
-    }
-    if ambiguous && !v1 {
-        return status(
-            "NOT_CHECKED",
-            "an honest responder also sends this reason for limits no policy promises past",
-        );
-    }
-    let withholds = ambiguous || WITHHOLDING_REASONS.iter().any(|r| r.token() == reason);
-    if !withholds {
-        return status("MATCH", "the refusal blames the request");
-    }
-    let Some(form) = subject_form(request) else {
-        return status("NOT_CHECKED", "the request names no subject form");
+    // The bytes the request was sent and sealed as. A request with no such
+    // form was never sealed; the check reads it as it can.
+    let request = evidence_request::jcs::to_string(request)
+        .map_or_else(|_| request.to_string().into_bytes(), String::into_bytes);
+    let input = PolicyCheckInput {
+        retained: Some(RetainedPolicy {
+            policy_digest: pinned["policy_digest"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            subjects: pinned["subjects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect(),
+            policy: pinned["policy"].to_string().into_bytes(),
+        }),
+        request_digest: evidence_request::digest::request_digest(&request),
+        request,
+        reason: reason.to_string(),
+        evidence,
+        known_definitions,
+        refusal_digest: response_digest.to_string(),
     };
-    let answered = pinned["subjects"]
-        .as_array()
-        .is_some_and(|s| s.iter().any(|f| f == form));
-    if !answered {
-        return status("MATCH", "the commitment does not answer this subject form");
-    }
-    let stranger_safe = pinned
-        .pointer("/policy/stranger_safe")
-        .and_then(Value::as_array)
-        .is_some_and(|safe| {
-            // `history_card/1` is answered over `full_history` or
-            // `checkpoints` alike (`evidence_log`'s derivation forms).
-            let asked = match request.get("derivation").and_then(Value::as_str) {
-                Some(derivation) if matches!(form, "full_history" | "checkpoints") => derivation,
-                None if matches!(form, "checkpoints" | "checkpoint_range") => form,
-                _ => return false,
-            };
-            safe.iter().any(|s| s == asked)
-        });
-    if stranger_safe {
-        return status(
-            "MISMATCH",
-            "the pinned policy answers this to any asker, and the refusal withholds it by policy",
-        );
-    }
-    if ambiguous && answered_to_no_one(pinned, request, form) {
-        return status(
-            "MATCH",
-            "the pinned policy answers record bodies of this subject to no one",
-        );
-    }
-    status(
-        "NOT_CHECKED",
-        "whether this is answered depends on who asks",
-    )
-}
-
-/// Whether the pinned policy gives `request`'s record bodies to no asker,
-/// so a policy refusal of it is what the policy says for everyone (#172):
-/// `range` and `full_history` with no derivation, under every setting (the
-/// evidencebook#114 ruling, as `evidence_answer` applies it), and every
-/// record-body subject while `share_history_segments` is `off`. A
-/// derivation is answered by its own rules, so it is never one of these.
-fn answered_to_no_one(pinned: &Value, request: &Value, form: &str) -> bool {
-    if request.get("derivation").is_some() {
-        return false;
-    }
-    let segments = pinned
-        .pointer(&format!(
-            "/policy/{}",
-            crate::share_policy::HISTORY_SEGMENTS_KEY
-        ))
-        .and_then(Value::as_str);
-    match form {
-        "range" | "full_history" => true,
-        "record" | "exchange" | "correlation" => segments == Some("off"),
-        _ => false,
-    }
-}
-
-/// The request's subject form token (`full_history`, `checkpoints`, ...).
-fn subject_form(request: &Value) -> Option<&str> {
-    let subject = request.get("subject")?.as_object()?;
-    (subject.len() == 1)
-        .then(|| subject.keys().next().map(String::as_str))
-        .flatten()
+    let mut sealed = json!(evidencebook::policy_check::policy_check(&input));
+    sealed["policy_digest"] = pinned["policy_digest"].clone();
+    sealed["checker"] = json!(CHECKER);
+    sealed
 }
 
 #[cfg(test)]

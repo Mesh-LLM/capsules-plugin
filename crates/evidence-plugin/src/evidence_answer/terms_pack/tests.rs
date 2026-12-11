@@ -388,20 +388,36 @@ fn an_answer_nested_past_what_a_requester_reads_is_refused() {
     }
 }
 
-/// A hyphen is outside the field-path grammar, so `x-mesh-poc-v1` is read only
-/// through a path above it: a pack that names it is not served.
+/// A member name may hold a `-` after its first character: a pack names a
+/// leaf inside `x-mesh-poc-v1`, and nothing beside it is shown.
 #[test]
-fn a_pack_naming_a_hyphenated_member_is_not_served() {
-    let dir = tempfile::tempdir().unwrap();
-    let fields = ["statement.model_attestation.compute_attestation.x-mesh-poc-v1"];
+fn a_pack_naming_a_hyphenated_member_shows_only_that_leaf() {
+    let ledger = ledger();
+    let dir = node(&ledger);
+    let fields = ["statement.model_attestation.compute_attestation.x-mesh-poc-v1.exchange_id"];
     write_pack(
         dir.path(),
         "terms.json",
         &pack_file(1, json!({"fields": fields})).to_string(),
     );
-    assert!(load(&dir.path().join(PACK_DIR))
-        .get(&digest_of(1))
-        .is_none());
+    let bytes = signed(
+        "node-a",
+        &request(&ledger, json!({"correlation": "ex-1"}), 1, &digest_of(1)),
+    );
+    let rows = proven_rows(&bytes, &ask(dir.path(), &bytes, "counterparties"));
+    // The served record holds a role, a latency and its provenance beside it.
+    assert!(
+        ledger[2]["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]["role"].is_string()
+    );
+    assert_eq!(
+        rows,
+        [json!({
+            "digest": id(&ledger, 2),
+            "leaf_index": 2,
+            "statement": {"model_attestation": {"compute_attestation":
+                {"x-mesh-poc-v1": {"exchange_id": "ex-1"}}}},
+        })]
+    );
 }
 
 /// A deal step's header members are its own record header's, and a `statement`

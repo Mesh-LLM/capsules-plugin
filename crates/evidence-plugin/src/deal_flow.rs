@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use capsule_emit_lib::produce::BuiltPayload;
-use evidencebook::deal;
+use evidencebook_deal as deal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

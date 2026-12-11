@@ -44,8 +44,8 @@ use std::sync::Arc;
 
 use agent_action_capsule::canonical::jcs;
 use capsule_emit_lib::produce;
-use evidencebook::deal;
 use evidencebook::record::record_types;
+use evidencebook_deal as deal;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
 use schemars::JsonSchema;
 use serde::Deserialize;

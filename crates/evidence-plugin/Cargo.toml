@@ -191,9 +191,14 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # The node's shelf (`shelf`, evidencebook#254 §7): the chain is one host log
 # on it. 0.0.12 is the first release with it, on checkpointed-local-log 0.4.0.
 # Pinned exactly: the shelf's file is a cross-language contract. Pinned to
-# evidencebook main at 45a87a92 (0.0.26, `ask::request_sent_with_commitment`
-# (evidencebook#934) and the subject convention, evidencebook#1012) until the next release carries it; then back to a version.
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "45a87a926c8bbae35c2a2e1a443907961556f6d3", version = "=0.0.26", features = ["deal", "shelf"] }
+# evidencebook main at 9485345e until the next release carries it; then back
+# to a version. That revision re-exports capsule-evidence's store at eb3cc558,
+# which has `policy_check` (evidencebook#1138, the check of a signed refusal,
+# `peer_commitments`) and hyphens in derivation field paths (evidencebook#1540).
+# The x-deal profiles are their own crate there (`evidencebook-deal`), taken at
+# the same revision.
+evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f", version = "=0.0.26", features = ["shelf"] }
+evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f", features = ["shelf"] }
 # Admission's price rule (#105) is decided by capsule-engine's guard with its
 # asg/inference terms pack (capsule-engine#265, `rust/capsule-engine`), the
 # evaluator Muse's Go guard shares vectors with, so the plugin runs no second
@@ -287,11 +292,12 @@ opt-level = 3
 # above moves to that release.
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64aecdcebaa4242d0718e257bbd59cbf2575" }
-# SCRAPI delivery (Mesh-LLM/capsules-plugin#458): capsule-emit's `scrapi+`
-# dispatch (action-state-group/capsule-emit#514) needs `cll::scrapi`, neither
-# of which is in a release yet. Pinned by exact SHA, for every crate that links
-# them, until capsule-emit and checkpointed-local-log release; then drop these
-# three lines and raise the version requirements.
-capsule-emit = { git = "https://github.com/action-state-group/capsule-emit", rev = "dafb57c65baa3c0a348b725795429c271ea69779" }
-capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-emit", rev = "dafb57c65baa3c0a348b725795429c271ea69779" }
-checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "c4bf89f8340a0e14ba3e0ecbe62b1f03453c1245" }
+# The store evidencebook re-exports takes its artifact store from
+# capsule-evidence (the repository capsule-emit became) at this revision, so
+# capsule-emit and capsule-emit-artifact come from it too: records pass through
+# one artifact `Store` trait. It also carries the SCRAPI dispatch
+# (Mesh-LLM/capsules-plugin#458). Until capsule-emit and capsule-emit-artifact
+# release with record classes; then drop these two lines and raise the version
+# requirements.
+capsule-emit = { git = "https://github.com/action-state-group/capsule-evidence", rev = "eb3cc558581f242768a1aabc84fe2de5df0ca9f7" }
+capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "eb3cc558581f242768a1aabc84fe2de5df0ca9f7" }

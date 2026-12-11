@@ -5,15 +5,15 @@
 //! seals it.
 //!
 //! A deal's records are built as JSON and passed through
-//! `evidencebook::deal::encode`, which refuses a record the profile's
+//! `evidencebook_deal::encode`, which refuses a record the profile's
 //! schema, personal-data, wording or canonicalization stage would refuse, so
 //! nothing malformed reaches the ledger. The Capsule a record is sealed in is
-//! the one `evidencebook::deal::step_capsule` states, built by
+//! the one `evidencebook_deal::step_capsule` states, built by
 //! `capsule_emit::produce::build` (Go-identical bytes, capsule-emit#383).
 
 use capsule_emit_lib::produce;
 use chrono::{DateTime, Utc};
-use evidencebook::deal;
+use evidencebook_deal as deal;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -429,7 +429,7 @@ mod tests {
         for settled in [true, false] {
             let built = chain(settled);
             let records: Vec<&[u8]> = built.iter().map(|e| e.payload.as_slice()).collect();
-            evidencebook::deal::check_chain(&records)
+            evidencebook_deal::check_chain(&records)
                 .unwrap_or_else(|err| panic!("settled {settled}: {err}"));
         }
     }

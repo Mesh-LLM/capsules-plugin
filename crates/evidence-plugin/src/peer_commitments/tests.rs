@@ -1,6 +1,24 @@
 use super::*;
 
 use crate::commitment::tests::{built, defaults, NODE};
+use evidencebook::policy_check::PolicyEvidence;
+
+/// The check as a requester that showed nothing about itself gets it.
+fn policy_check(pinned: Option<&Value>, request: &Value, reason: &str) -> Value {
+    let evidence = PolicyEvidence {
+        authenticated: false,
+        subject_records: Vec::new(),
+        records: Vec::new(),
+    };
+    super::policy_check(
+        pinned,
+        request,
+        reason,
+        evidence,
+        Vec::new(),
+        &"e".repeat(64),
+    )
+}
 
 fn held() -> (tempfile::TempDir, Value) {
     let dir = tempfile::tempdir().unwrap();
@@ -204,8 +222,165 @@ fn a_refusal_of_a_subject_form_the_commitment_does_not_answer_is_a_match() {
 #[test]
 fn without_a_commitment_a_refusal_is_not_checked_never_a_mismatch() {
     let check = policy_check(None, &history_card(), "no_such_subject");
-    assert_eq!(check["status"], "NOT_CHECKED");
-    assert_eq!(check.get("policy_digest"), None);
+    // The whole object, wording included: readers of records sealed before
+    // `checker` existed match this sentence.
+    assert_eq!(
+        check,
+        json!({"status": "NOT_CHECKED", "why": "no commitment held for the peer",
+               "checker": "policy_check/0"})
+    );
+}
+
+#[test]
+fn a_mismatch_seals_its_finding_over_the_three_digests() {
+    let (_dir, pinned) = held();
+    let request = history_card();
+    let check = policy_check(Some(&pinned), &request, "no_such_subject");
+    let request_digest = hex::encode(Sha256::digest(
+        evidence_request::jcs::to_string(&request).unwrap(),
+    ));
+    assert_eq!(check["checker"], "policy_check/0");
+    assert_eq!(check["policy_digest"], pinned["policy_digest"]);
+    assert_eq!(
+        check["finding"],
+        json!({"finding": "policy_mismatch", "policy_digest": pinned["policy_digest"],
+               "request_digest": request_digest, "refusal_digest": "e".repeat(64)})
+    );
+    let matched = policy_check(Some(&pinned), &request, "request_malformed");
+    assert_eq!(matched["status"], "MATCH");
+    assert_eq!(matched["checker"], "policy_check/0");
+    assert_eq!(matched.get("finding"), None);
+}
+
+#[test]
+fn a_retained_member_the_check_cannot_read_is_not_checked() {
+    let (_dir, held) = held();
+    let mut not_an_object = held.clone();
+    not_an_object["policy"] = json!([]);
+    let mut other_profile = held.clone();
+    other_profile["policy"] = json!({"profile": "disclosure-pack/9"});
+    for pinned in [not_an_object, other_profile] {
+        let check = policy_check(Some(&pinned), &history_card(), "no_such_subject");
+        assert_eq!(check["status"], "NOT_CHECKED", "{pinned}: {check}");
+        assert_eq!(check["policy_digest"], pinned["policy_digest"]);
+        assert_eq!(check["checker"], "policy_check/0");
+    }
+}
+
+#[test]
+fn a_policy_file_that_repeats_a_name_is_retained_as_unreadable() {
+    let once = br#"{"policy":{"stranger_safe":["checkpoints"]}}"#;
+    assert_eq!(
+        retained_member(once),
+        Some(json!({"stranger_safe": ["checkpoints"]}))
+    );
+    let twice = br#"{"policy":{"stranger_safe":[],"stranger_safe":["checkpoints"]}}"#;
+    let (_dir, mut pinned) = held();
+    pinned["policy"] = retained_member(twice).unwrap();
+    let ask = json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}});
+    let check = policy_check(Some(&pinned), &ask, "no_such_subject");
+    assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+}
+
+/// A `null` or empty `derivation` asks under none, as it did before the
+/// check moved to the library.
+#[test]
+fn a_null_or_empty_derivation_is_no_derivation() {
+    let (_dir, pinned) = held();
+    let bare = json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}});
+    for derivation in [json!(null), json!("")] {
+        let mut request = bare.clone();
+        request["derivation"] = derivation;
+        assert_eq!(
+            policy_check(Some(&pinned), &request, "no_such_subject")["status"],
+            "MISMATCH",
+            "{request}"
+        );
+    }
+}
+
+/// Mesh-LLM/capsules-plugin#526: an operator's Terms Pack is not counted as
+/// a definition this node holds, so a refusal of one seals `NOT_CHECKED`.
+/// Counting it flips the first assertion.
+#[test]
+fn a_terms_pack_definition_is_not_yet_counted_as_held() {
+    let pack = evidencebook::derivation::Derivations::new()
+        .register(evidencebook::derivation::DerivationDefinition {
+            document: br#"{"pack":"terms","version":1}"#.to_vec(),
+            forms: vec![evidencebook::request::SubjectKind::Record],
+            fields: vec!["seq".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(evidence::known_definitions(&json!({"derivation": pack})).is_empty());
+    let built_in = crate::exchange_corroboration::DEFINITION_DIGEST;
+    assert_eq!(
+        evidence::known_definitions(&json!({"derivation": built_in})),
+        [built_in]
+    );
+}
+
+/// The profile's shared cases (evidencebook `testdata/disclosure-pack`),
+/// each run through this node's adapter.
+#[test]
+fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
+    let file: Value = serde_json::from_str(include_str!(
+        "../../../../vectors/disclosure-pack/check-cases.json"
+    ))
+    .unwrap();
+    let definitions: Vec<String> = file["known_definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["digest"].as_str().unwrap().to_string())
+        .collect();
+    let cases = file["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 54);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let strings = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let evidence = &case["evidence"];
+        let evidence = PolicyEvidence {
+            authenticated: evidence["authenticated"].as_bool().unwrap_or(false),
+            subject_records: strings(&evidence["subject_records"]),
+            records: serde_json::from_value(evidence.get("records").cloned().unwrap_or(json!([])))
+                .unwrap(),
+        };
+        let pinned = case.get("retained").filter(|r| !r.is_null());
+        let request = &case["request"];
+        let request_digest = hex::encode(Sha256::digest(
+            evidence_request::jcs::to_string(request).unwrap(),
+        ));
+        let sealed = super::policy_check(
+            pinned,
+            request,
+            case["reason"].as_str().unwrap(),
+            evidence,
+            definitions.clone(),
+            "the-reply",
+        );
+        assert_eq!(sealed["status"], case["expect"], "{name}: {sealed}");
+        assert_eq!(sealed["checker"], "policy_check/0", "{name}");
+        assert_eq!(
+            sealed.get("finding").is_some(),
+            sealed["status"] == "MISMATCH",
+            "{name}"
+        );
+        if let Some(finding) = sealed.get("finding") {
+            assert_eq!(
+                finding["policy_digest"], case["finding"]["policy_digest"],
+                "{name}"
+            );
+            assert_eq!(finding["refusal_digest"], "the-reply", "{name}");
+            assert_eq!(finding["request_digest"], request_digest, "{name}");
+        }
+    }
 }
 
 #[test]
