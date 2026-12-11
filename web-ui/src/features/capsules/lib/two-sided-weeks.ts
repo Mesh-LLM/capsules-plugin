@@ -86,7 +86,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** The line for exchanges with no readable time. */
 export function undatedLine(rest: Rest): string {
-  return `${plural(rest.exchanges, 'exchange has', 'exchanges have')} no time, so no week: ${weekLine(rest)}.`
+  return `${plural(rest.exchanges, 'request has', 'requests have')} no time, so no week: ${weekLine(rest)}.`
 }
 
 /** The line for weeks past the listed ones. */

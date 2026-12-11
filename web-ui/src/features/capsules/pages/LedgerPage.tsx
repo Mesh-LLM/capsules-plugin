@@ -819,7 +819,7 @@ function ExchangesSection({
     return (
       <div className="flex flex-col gap-2">
         <EmptyState
-          description="Once you ask another node for an answer, or serve one to a peer, each exchange appears here as a two-sided record — your sealed record and theirs, as they send it."
+          description="Once you ask another node for an answer, or serve one to a peer, each request appears here as a two-sided record — your sealed record and theirs, as they send it."
           hint={
             <div className="flex flex-col items-center gap-2">
               <Button
@@ -835,7 +835,7 @@ function ExchangesSection({
             </div>
           }
           icon={<ArrowLeftRight aria-hidden="true" className="size-10" strokeWidth={1.4} />}
-          title="No exchanges yet"
+          title="No requests yet"
         />
       </div>
     )
@@ -926,10 +926,10 @@ function ExchangesSection({
               className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-faint"
             />
             <Input
-              aria-label="Search exchanges"
+              aria-label="Search requests"
               className="ui-control h-8 w-52 rounded-[var(--radius)] border-border-soft pl-8 text-[length:var(--density-type-caption)]"
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Exchange ID or other side…"
+              placeholder="Request ID or other side…"
               ref={searchInputRef}
               value={search}
             />
@@ -941,10 +941,10 @@ function ExchangesSection({
               { key: 'checks', label: 'Checks' },
               { key: 'state', label: 'State' }
             ]}
-            contentLabel="Exchange filters"
+            contentLabel="Request filters"
             formatOptionLabel={exchangeFilterOptionLabel}
             id="exchange-ledger-filters"
-            itemLabel="exchanges"
+            itemLabel="requests"
             onClear={() => {
               setRoleFilter(new Set(ALL_ROLE_VALUES))
               setChecksFilter(new Set(ALL_CHECKS_VALUES))
@@ -971,9 +971,9 @@ function ExchangesSection({
             }}
             optionsByCategory={{ role: roleOptions, checks: checksOptions, state: stateOptions }}
             selectedValuesByCategory={{ role: roleFilter, checks: checksFilter, state: stateFilter }}
-            title="Exchange filters"
+            title="Request filters"
             totalCount={allRows.length}
-            triggerLabel="Filter exchanges"
+            triggerLabel="Filter requests"
             visibleCount={visibleRows.length}
           />
           {/* Only when there is one to jump to: a greyed control that can
@@ -993,7 +993,7 @@ function ExchangesSection({
              view vs. the portable evidence bundle (full records). */}
           <Button
             className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-            onClick={() => saveTextFile('mesh-exchanges-view.csv', exchangeRowsToCsv(visibleRows, (row) => {
+            onClick={() => saveTextFile('mesh-requests-view.csv', exchangeRowsToCsv(visibleRows, (row) => {
                 const id = rowOtherSide(row, recordsById, keyNodeIds)
                 return id ? peerName(id) : null
               }), 'text/csv')}
@@ -1011,8 +1011,8 @@ function ExchangesSection({
          exchange. A row's only detail surface is its "Technical details" disclosure (the
          `o` and `c` keys above). */}
       {streamRows.length === 0 ? (
-        <p aria-label="Exchange records" className="py-6 text-center text-sm text-fg-dim" role="status">
-          No exchanges match this filter.
+        <p aria-label="Request records" className="py-6 text-center text-sm text-fg-dim" role="status">
+          No requests match this filter.
         </p>
       ) : (
         <>
@@ -1029,7 +1029,7 @@ function ExchangesSection({
                 </p>
                 <div className="flex items-center gap-1">
                   <Button
-                    aria-label="Older exchanges"
+                    aria-label="Older requests"
                     className="ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]"
                     disabled={safePageIndex >= pages.length - 1}
                     onClick={() => setPageIndex((prev) => Math.min(prev + 1, pages.length - 1))}
@@ -1040,7 +1040,7 @@ function ExchangesSection({
                     ← Older
                   </Button>
                   <Button
-                    aria-label="Newer exchanges"
+                    aria-label="Newer requests"
                     className="ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]"
                     disabled={safePageIndex <= 0}
                     onClick={() => setPageIndex((prev) => Math.max(prev - 1, 0))}
@@ -1053,7 +1053,7 @@ function ExchangesSection({
                 </div>
               </div>
               <p className="type-caption text-fg-faint">
-                Not shown here: exchanges outside this range. Counts above are for the full range.
+                Not shown here: requests outside this range. Counts above are for the full range.
               </p>
             </div>
           ) : null}
@@ -1061,7 +1061,7 @@ function ExchangesSection({
           {/* One page scroll, no nested scroll box. No column header: a row
              reads top to bottom, in the deal's layer order. */}
           <div className="rounded border border-border-soft" data-testid="exchange-list">
-            <div aria-label="Exchange records" className="flex flex-col divide-y divide-border-soft" role="list">
+            <div aria-label="Request records" className="flex flex-col divide-y divide-border-soft" role="list">
               {continuity.continuesFromPreviousPage ? (
                 <p className="pl-3 pt-2 type-caption font-mono text-fg-faint">…session continues</p>
               ) : null}
@@ -1338,7 +1338,7 @@ function CloseCard({
         />
       </span>
       <p className="type-caption text-fg-dim" data-close-inference="true">
-        So far: {counts.exchanges} exchanges · {counts.closed} saved as confirmed
+        So far: {counts.exchanges} requests · {counts.closed} saved as confirmed
       </p>
       <p className="type-caption text-fg-dim" data-close-settlement="true">
         {settlementCloseLine(counts, payments)}
@@ -1370,7 +1370,7 @@ function TwoSidedWeeksCard({ rows }: { rows: readonly PaneCRow[] }) {
       data-testid="two-sided-weeks"
     >
       <h3 className="type-label text-fg-faint" id="two-sided-weeks-heading">
-        Two-sided exchanges by week
+        Two-sided requests by week
       </h3>
       <ul className="flex flex-col gap-0.5">
         {weeks.map((week) => (
@@ -1580,7 +1580,7 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
         ) : null}
 
         <p className="type-caption text-fg-faint" data-testid="integrity-footer">
-          This page reads the node’s own status and doesn’t re-check it. Open an exchange to see checks redone in
+          This page reads the node’s own status and doesn’t re-check it. Open a request to see checks redone in
           your browser.
         </p>
 
@@ -1876,7 +1876,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
               },
               {
                 value: 'exchanges',
-                label: 'Exchanges',
+                label: 'Requests',
                 content: (
                   <ExchangesSection
                     focusExchangeKey={focusExchangeKey}

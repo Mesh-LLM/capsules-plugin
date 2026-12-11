@@ -34,7 +34,7 @@ export function ExchangeIdCell({ exchangeKey }: { exchangeKey: string }) {
       </span>
       {isRealExchangeId(exchangeKey) ? (
         <button
-          aria-label={`Open exchange ${exchangeKey} in Logs`}
+          aria-label={`Open request ${exchangeKey} in Logs`}
           className="ui-control-ghost rounded-[var(--radius)] p-0.5 text-fg-dim hover:text-foreground"
           onClick={(event) => {
             event.stopPropagation()

@@ -149,7 +149,7 @@ function attemptText(
                   not_their_key: SERVED_NOT_THEIR_KEY
                 }[servedOtherProviderReason(ours, outcome.evidence.peerRecord)]
               : reasons[verdict.why]
-        return `their record checks out but doesn’t confirm this exchange: ${why}`
+        return `their record checks out but doesn’t confirm this request: ${why}`
       }
       if (verdict.kind === 'closed') return 'their record matches yours'
       return verdict.why === 'altered' ? ALTERED : 'their record disagrees with yours'

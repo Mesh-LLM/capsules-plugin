@@ -126,7 +126,7 @@ function weightsLine(weights: WeightsStanding, digests: WeightsDigests): CheckLi
 
 function teeSide(text: string | undefined): LineSide | null {
   if (text === undefined || text === '—') return null
-  if (text === TEE_COPY.bound) return { kind: 'text', text: 'quote bound to this exchange', mark: 'node' }
+  if (text === TEE_COPY.bound) return { kind: 'text', text: 'quote bound to this request', mark: 'node' }
   if (text === TEE_COPY.absent) return { kind: 'text', text: 'none', mark: 'not_set_up' }
   return { kind: 'text', text: 'quote failed a check', mark: 'failed' }
 }

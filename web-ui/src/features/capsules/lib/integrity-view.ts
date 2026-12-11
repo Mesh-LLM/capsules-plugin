@@ -229,12 +229,12 @@ export function buildSetupSteps(
       tone: total === null || total === 0 ? 'muted' : allReceived ? 'good' : 'pending',
       body:
         total === null
-          ? 'Every exchange produces two signed records, one per side. This page has not read the exchange list.'
+          ? 'Every completed request produces two signed records, one per side. This page has not read the request list.'
           : total === 0
-            ? 'Every exchange produces two signed records, one per side. There are no exchanges yet.'
-            : `Every exchange produces two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
+            ? 'Every completed request produces two signed records, one per side. There are no requests yet.'
+            : `Every completed request produces two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
       guards: 'left something out',
-      action: { kind: 'exchanges', label: 'See in Exchanges' }
+      action: { kind: 'exchanges', label: 'See in Requests' }
     }
   ]
 }

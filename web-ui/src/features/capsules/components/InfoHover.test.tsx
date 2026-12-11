@@ -17,14 +17,14 @@ describe('InfoHover — the reusable (i) info glyph', () => {
   })
 
   it('wires aria-describedby from the glyph to a node carrying the honest sentence', () => {
-    render(<InfoHover describes="the chip" label="their signed half of this exchange, held here and recomputed" />)
+    render(<InfoHover describes="the chip" label="their signed half of this request, held here and recomputed" />)
     const glyph = screen.getByRole('button', { name: 'About the chip' })
     const descriptionId = glyph.getAttribute('aria-describedby')
     expect(descriptionId).toBeTruthy()
     const description = document.getElementById(descriptionId as string)
     expect(description).not.toBeNull()
     // The sentence is present in the DOM regardless of the tooltip open state.
-    expect(description).toHaveTextContent('their signed half of this exchange, held here and recomputed')
+    expect(description).toHaveTextContent('their signed half of this request, held here and recomputed')
   })
 
   it('moves the EXACT copy passed in, never rewriting it', () => {

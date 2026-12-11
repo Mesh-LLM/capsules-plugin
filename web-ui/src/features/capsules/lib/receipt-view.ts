@@ -104,7 +104,7 @@ export function viewOfResult(result: ReceiptResult, bundleText: string): Receipt
  *  viewer's provider module draws a served, failed or no-response exchange
  *  (capsule-viewer#465), so this is the fallback for anything else. */
 export const NOT_DRAWN_LINES: readonly string[] = [
-  'No receipt is drawn for this exchange here.',
+  'No receipt is drawn for this request here.',
   'This page checked the bundle: it is unchanged. Save bundle keeps it, with any payment record it holds.'
 ]
 

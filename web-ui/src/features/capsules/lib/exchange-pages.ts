@@ -222,7 +222,7 @@ export function fullRangeLabel(allRows: readonly ExchangeLedgerRow[]): string | 
  * fabricated range suffix.
  */
 export function windowBannerHeadline(rowsOnPage: number, totalRows: number, rangeLabel: string | null): string {
-  const noun = totalRows === 1 ? 'exchange' : 'exchanges'
+  const noun = totalRows === 1 ? 'request' : 'requests'
   const base = `Showing ${rowsOnPage} of ${totalRows.toLocaleString('en-US')} ${noun}`
   return rangeLabel ? `${base} · ${rangeLabel}` : base
 }

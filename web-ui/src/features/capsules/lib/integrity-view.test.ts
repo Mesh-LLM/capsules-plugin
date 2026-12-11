@@ -71,8 +71,8 @@ describe('buildSetupSteps — three steps named after the attack they guard agai
     const some = buildSetupSteps({ checkpoint_count: 0 }, null, { total: 4, received: 3 })[2]
     expect(some.status).toBe('3 of 4 received')
     expect(some.done).toBe(false)
-    expect(some.body).toBe('Every exchange produces two signed records, one per side. You hold both for 3 of 4.')
-    expect(some.action).toEqual({ kind: 'exchanges', label: 'See in Exchanges' })
+    expect(some.body).toBe('Every completed request produces two signed records, one per side. You hold both for 3 of 4.')
+    expect(some.action).toEqual({ kind: 'exchanges', label: 'See in Requests' })
     expect(`${some.title} ${some.status} ${some.body}`).not.toMatch(/\bask\b/i)
 
     const all = buildSetupSteps({ checkpoint_count: 0 }, null, { total: 4, received: 4 })[2]

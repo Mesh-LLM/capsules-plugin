@@ -66,14 +66,14 @@ export function pageRole(roleTags: readonly string[]): PageRole | null {
 
 /** Peers table column headers. */
 export const PEER_COLUMN_TOOLTIPS = {
-  exchanges: 'Distinct exchanges with this peer. Your record and theirs of the same exchange count once.',
+  exchanges: 'Distinct requests with this peer. Your record and theirs of the same request count once.',
   rewrote:
-    'Whether the records you hold of this peer are sealed: signed when the exchange happened, so a later edit would show.',
+    'Whether the records you hold of this peer are sealed: signed when the request happened, so a later edit would show.',
   leftOut:
-    'How many of their signed records name the same request, answer and model as yours, out of all your exchanges with them. A record that differs is counted as differing.',
+    'How many of their signed records name the same request, answer and model as yours, out of all your requests with them. A record that differs is counted as differing.',
   swapped:
     'What a referee you asked ruled about this peer’s answers, out of how many were checked. Not tested means you asked no referee.',
-  period: 'The date of your latest exchange with this peer.'
+  period: 'The date of your latest request with this peer.'
 } as const
 
 /** The sentence above the Peers table: a count, then why the names are not evidence. */
@@ -102,7 +102,7 @@ export const PEER_DRAWER = {
   swappedNone: 'You haven’t asked a referee to compare this peer’s answers, so nothing is checked.',
   swappedSealed: 'The ruling is a record sealed on this node.',
   routing: 'Routing: unchanged. This page shows records, nothing more.',
-  openExchanges: 'Open in Exchanges',
+  openExchanges: 'Open in Requests',
   askHistory: 'Ask a peer for their history',
   openVerdict: 'Open the verdict'
 } as const
@@ -114,7 +114,7 @@ export const PEER_NEEDS_A_LOOK_LABEL = 'Needs a look'
 export const PEER_ATTENTION = {
   disagreements: {
     label: (n: number) => `${n} disagreement${n === 1 ? '' : 's'}`,
-    tooltip: (n: number) => `${n} exchange${n === 1 ? '' : 's'} where your record and theirs disagree.`
+    tooltip: (n: number) => `${n} request${n === 1 ? '' : 's'} where your record and theirs disagree.`
   },
   differingAnswers: {
     label: (n: number) => `${n} differing answer${n === 1 ? '' : 's'}`,
@@ -164,14 +164,14 @@ export const ROW_STATE_TOOLTIPS = {
     confirmedWords(
       weights,
       (same) =>
-        `They sent their own signed record of this exchange, from the node that served you, and it checks out on this machine. It names ${same} as yours.`
+        `They sent their own signed record of this request, from the node that served you, and it checks out on this machine. It names ${same} as yours.`
     ),
   contradicted:
-    'You both have signed records of this exchange and they disagree: the request, the answer, the model or who served it differs, or their record doesn’t match its own id. Use Compare to see where.',
+    'You both have signed records of this request and they disagree: the request, the answer, the model or who served it differs, or their record doesn’t match its own id. Use Compare to see where.',
   open_refused:
     'They declined to share their record and signed the refusal. The refusal is the evidence; nothing of theirs is compared.',
   open_absent:
-    'They say they have no record of this exchange. That is their statement; there is nothing of theirs to check.',
+    'They say they have no record of this request. That is their statement; there is nothing of theirs to check.',
   open_asked: 'You asked for their record and no verified reply has arrived yet.',
   open_not_held:
     `Their record hasn’t arrived, or what arrived couldn’t be confirmed as theirs from the node that served you. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`,
@@ -191,7 +191,7 @@ export const ROW_STATE_TOOLTIPS_SERVED = {
     confirmedWords(
       weights,
       (same) =>
-        `The node you served signed its own record of this exchange with the key it announced. It names you as the node that served it, checks out on this machine, and names ${same} as yours.`
+        `The node you served signed its own record of this request with the key it announced. It names you as the node that served it, checks out on this machine, and names ${same} as yours.`
     ),
   open_not_given:
     `Their record hasn’t arrived, and nothing that arrived names it by its id. It arrives on its own only if their node sends records (on by default, unless its operator turned it off); otherwise, ask for it on this row, where ${KEY_NEEDED}.`,
@@ -266,22 +266,22 @@ export const LOCAL_ONLY_TOOLTIP =
 
 /** The FAILED badge's (i): the exchange did not complete. */
 export const FAILED_TOOLTIP =
-  'This exchange failed. Failed exchanges are not shared between the two sides, so nothing of theirs will be matched to it, and it is not counted as open.'
+  'This request failed. Failed requests are not shared between the two sides, so nothing of theirs will be matched to it, and it is not counted as open.'
 
 /** The OPEN badge's (i) on a row served for pay whose payer is not recorded:
  *  it has no ask target, so it stays open unless the payer's record arrives. */
 export const SERVED_FOR_PAY_NO_PAYER_TOOLTIP =
-  'Open, and it may stay open: another node paid for this exchange, but this node didn’t record which one, so it can’t ask for their record. It closes only if the payer sends theirs.'
+  'Open, and it may stay open: another node paid for this request, but this node didn’t record which one, so it can’t ask for their record. It closes only if the payer sends theirs.'
 
 /** The Exchanges tab's opening line: what a row is, and what Confirmed
  *  means (Steven's acceptance for the plain-verdict pass; copy reviewed). */
 export const EXCHANGES_INTRO =
-  'Each exchange leaves two signed records, one per side. Confirmed means both say the same thing.'
+  'Each completed request leaves two signed records, one per side. Confirmed means both say the same thing.'
 
 /** Each row's plain verdict, on its face; the longer sentences behind its
  *  (i). A Disagree row keeps its own wording (`rightCellText`). */
 export const ROW_VERDICT = {
-  confirmed: (peer: string) => `✓ You and ${peer} recorded the same exchange`,
+  confirmed: (peer: string) => `✓ You and ${peer} recorded this request the same way`,
   waiting: 'Waiting for their record',
   declined: 'They declined'
 } as const
@@ -338,9 +338,9 @@ export const WITNESS_OFF = 'witness off — your choice'
 export const INTEGRITY_TILE_TOOLTIPS = {
   sealed:
     'Records this node sealed into its log, not counting padding. Sealed means a record can’t change unnoticed; it doesn’t make the contents true.',
-  confirmedByOtherSide: 'Exchanges saved on this node that the other side confirmed with their own signed record, checked on this machine.',
+  confirmedByOtherSide: 'Requests saved on this node that the other side confirmed with their own signed record, checked on this machine.',
   contradicted:
-    'Exchanges where your record and theirs disagree: a different request, answer, model or server, or their record not matching its own id.'
+    'Requests where your record and theirs disagree: a different request, answer, model or server, or their record not matching its own id.'
 } as const
 
 /** The Exchanges header's one setup button: it opens Integrity and does
@@ -433,7 +433,7 @@ export const REFEREE_VERDICTS_ABOUT_THEM = {
  *  instead of offering a button that could not act. */
 /** The row's "see in Logs": opening Logs at one exchange needs a host hook
  *  this page doesn't have, so the row says so instead of a dead link. */
-export const SEE_IN_LOGS_NOT_ON_THIS_PAGE = 'this page can’t open Logs at this exchange yet'
+export const SEE_IN_LOGS_NOT_ON_THIS_PAGE = 'this page can’t open Logs at this request yet'
 
 export const ROUTING_NOT_ON_THIS_PAGE = {
   sectionTitle: 'Routing to this peer',
@@ -442,38 +442,38 @@ export const ROUTING_NOT_ON_THIS_PAGE = {
 
 /** Payments on an exchange row: the `paid` chip and its settlement state.
  *  Only this node's records exist, so every sentence is about your side. */
-export const SETTLEMENT_TERMS_TOOLTIP = 'You accepted the terms for this exchange, and no invoice was recorded for it.'
+export const SETTLEMENT_TERMS_TOOLTIP = 'You accepted the terms for this request, and no invoice was recorded for it.'
 
 export const SETTLEMENT_PAID_TOOLTIP =
-  'This exchange was invoiced, and this node recorded each payment step it saw. The wallet keeps the money; these are the records.'
+  'This request was invoiced, and this node recorded each payment step it saw. The wallet keeps the money; these are the records.'
 
 export const SETTLEMENT_STATE_TOOLTIPS = {
   settled:
-    'Every invoice you saw for this exchange was reported paid by your wallet, under the same payment reference.',
+    'Every invoice you saw for this request was reported paid by your wallet, under the same payment reference.',
   settled_without_reference:
-    'Your wallet reported each invoice’s part of this exchange paid, but at least one report carried no payment reference to match on.',
+    'Your wallet reported each invoice’s part of this request paid, but at least one report carried no payment reference to match on.',
   no_settlement_seen: 'At least one invoice has no payment reported by your wallet. Your records alone can’t say why.',
   outcome_not_reported:
-    'An invoice was issued, your wallet reported no payment for it, and no final amount was recorded. The host reports no outcome here: the payment may be uncertain (its result unknown after a lost wallet reply), it may have failed, or the exchange was interrupted or is still running. These records can’t say which.',
+    'An invoice was issued, your wallet reported no payment for it, and no final amount was recorded. The host reports no outcome here: the payment may be uncertain (its result unknown after a lost wallet reply), it may have failed, or the request was interrupted or is still running. These records can’t say which.',
   terms_only: 'You accepted the terms, and no invoice was recorded.',
-  unmatched_settlement: 'Your wallet reported a payment that no invoice for this exchange names.'
+  unmatched_settlement: 'Your wallet reported a payment that no invoice for this request names.'
 } as const
 
 /** An exchange this node served for pay: its own records as the provider. */
 export const SETTLEMENT_PROVIDER_PAID_TOOLTIP =
-  'You served this exchange for pay. These are the payment steps this node recorded as the provider; the requester’s own record isn’t shared with this node.'
+  'You served this request for pay. These are the payment steps this node recorded as the provider; the requester’s own record isn’t shared with this node.'
 
 export const SETTLEMENT_PROVIDER_STATE_TOOLTIPS = {
-  settled: 'Every invoice you issued for this exchange was reported received by your wallet.',
+  settled: 'Every invoice you issued for this request was reported received by your wallet.',
   outcome_not_reported:
-    'You issued an invoice and your wallet reported no payment for it. The host reports no outcome here: the payment may be uncertain, it may have failed, or the exchange was interrupted or is still running. These records can’t say which.',
+    'You issued an invoice and your wallet reported no payment for it. The host reports no outcome here: the payment may be uncertain, it may have failed, or the request was interrupted or is still running. These records can’t say which.',
   terms_only: 'Terms were accepted, and no invoice was recorded.',
-  unmatched_settlement: 'Your wallet reported a payment that no invoice of yours for this exchange names.'
+  unmatched_settlement: 'Your wallet reported a payment that no invoice of yours for this request names.'
 } as const
 
 /** Said once beside the payment counts: what leaves no payment record at all. */
 export const SETTLEMENT_REFUSED_NOTE =
-  'A paid request refused before any payment (for example, a payment protocol version the other node doesn’t speak) leaves no payment records here: it shows as an exchange with its error and no payment chip. The host doesn’t report the reason.'
+  'A paid request refused before any payment (for example, a payment protocol version the other node doesn’t speak) leaves no payment records here: it shows as a request with its error and no payment chip. The host doesn’t report the reason.'
 
 export const SETTLEMENT_PROVIDER_BOOK_TOOLTIP =
   'The provider’s own record of this payment isn’t shared with this node, so only your side is shown.'
@@ -494,14 +494,14 @@ export const SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS = {
 
 /** The Peers row's payments line. */
 export const PEER_PAYMENTS_TOOLTIP =
-  'Counts of your paid exchanges with this peer, from your own records. The provider’s own book isn’t shared with this node.'
+  'Counts of your paid requests with this peer, from your own records. The provider’s own book isn’t shared with this node.'
 
 /** Integrity's Close card: agreed periods, then the counts that are in none. */
 export const CLOSE_CARD_TOOLTIP =
   'A period both sides have closed: one side seals a Close with its counts for the period, and the other side acknowledges it. None yet on this node.'
 
 export const CLOSE_CARD_COUNTS_TOOLTIP =
-  'Counts over the exchanges shown here, none of them in an agreed period: how many are saved as confirmed, and how many were paid and settled by your wallet.'
+  'Counts over the requests shown here, none of them in an agreed period: how many are saved as confirmed, and how many were paid and settled by your wallet.'
 
 /** Where a check result in the checks panel came from, in words. */
 export const CHECK_SOURCE_WORDS = { here: 'checked here', node: 'node says' } as const
@@ -512,7 +512,7 @@ export const CHECK_SOURCE_LEGEND =
  *  is, how long, and that it is not shared. */
 export function exchangeTextKeptNotice(days: number): string {
   const unit = days === 1 ? 'day' : 'days'
-  return `This node keeps the text of exchanges on its own disk (deleted after ${days} ${unit}). Nothing is shared.`
+  return `This node keeps the text of requests on its own disk (deleted after ${days} ${unit}). Nothing is shared.`
 }
 
 /** Said on the page while keeping is off but kept text is still on disk:
@@ -530,30 +530,30 @@ export const EXCHANGE_TEXT_DELETE_NOW = 'Delete now'
  *  works it out from its own records (docs/AGREEMENTS.md). */
 export const AGREEMENT_COVERAGE_TOOLTIPS = {
   covered:
-    'This exchange cites the service evidence agreement and is inside its window, its exchange count and its spend cap, by this node’s own records.',
-  outside_window: 'This exchange cites the agreement, but its time is outside the agreement’s window.',
+    'This request cites the service evidence agreement and is inside its window, its request count and its spend cap, by this node’s own records.',
+  outside_window: 'This request cites the agreement, but its time is outside the agreement’s window.',
   over_count:
-    'This exchange cites the agreement, but counting it, more exchanges cite the agreement than the agreement allows.',
+    'This request cites the agreement, but counting it, more requests cite the agreement than the agreement allows.',
   over_cap:
-    'This exchange cites the agreement, but the spend this node observed up to it is over the spend cap. The exchange itself did not fail.',
+    'This request cites the agreement, but the spend this node observed up to it is over the spend cap. The request itself did not fail.',
   cap_not_evaluable:
     'A payment under the agreement has no observation on this node yet, so the spend shown is a lower bound and the cap can’t be checked.',
-  set_up_after: 'This exchange cites no agreement: the first agreement with this peer was set up after it.',
-  not_cited: 'An agreement with this peer covers this exchange’s time, but the exchange does not cite it.',
-  no_agreement: 'No service evidence agreement with this peer covers this exchange.',
-  not_evaluated: 'This exchange cites an agreement this node does not keep, so its coverage isn’t worked out here.'
+  set_up_after: 'This request cites no agreement: the first agreement with this peer was set up after it.',
+  not_cited: 'An agreement with this peer covers this request’s time, but the request does not cite it.',
+  no_agreement: 'No service evidence agreement with this peer covers this request.',
+  not_evaluated: 'This request cites an agreement this node does not keep, so its coverage isn’t worked out here.'
 } as const
 
 /** The interop profile's finding on when the agreement was accepted. */
 export const AGREEMENT_FINDING_TOOLTIPS = {
   accepted_before_action:
-    'The requester’s signed receipt shows the agreement was accepted before the provider’s record of this exchange.',
+    'The requester’s signed receipt shows the agreement was accepted before the provider’s record of this request.',
   accepted_execution_cites:
     'The provider’s record cites the accepted agreement, but the times held can’t show which came first: they are kept to the minute.',
-  accepted_not_cited: 'The agreement was accepted, but the provider’s record of this exchange does not cite it.',
-  not_accepted: 'No accepted agreement that this node could check covers this exchange.',
-  accepted_after_action: 'The agreement was accepted after the provider’s record of this exchange.',
-  not_evaluated: 'Not checked yet: this node does not hold the provider’s record of this exchange.',
+  accepted_not_cited: 'The agreement was accepted, but the provider’s record of this request does not cite it.',
+  not_accepted: 'No accepted agreement that this node could check covers this request.',
+  accepted_after_action: 'The agreement was accepted after the provider’s record of this request.',
+  not_evaluated: 'Not checked yet: this node does not hold the provider’s record of this request.',
   evaluation_failed: 'Not checked: this node could not complete the check on the records it holds.'
 } as const
 

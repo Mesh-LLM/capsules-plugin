@@ -109,7 +109,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   const leftOut: AttackCard = {
     id: 'left_out',
     title: 'Left something out',
-    summary: 'A peer’s story of an exchange differs from yours, or skips it.',
+    summary: 'A peer’s story of a request differs from yours, or skips it.',
     badge:
       differ > 0
         ? `${differ} of ${withCounterparty} differ`
@@ -124,7 +124,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         tone: received === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
       },
       {
-        label: 'Confirmed exchanges',
+        label: 'Confirmed requests',
         value: `${closed}/${withCounterparty}`,
         tone: closed === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
       },

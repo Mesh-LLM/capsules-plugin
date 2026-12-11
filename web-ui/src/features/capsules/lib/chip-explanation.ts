@@ -60,12 +60,12 @@ const STATIC: Record<string, StaticExplanation> = {
     howToSupply: 'Needs two checkpoints, the second building on the first (see Integrity).'
   },
   capture_coverage: {
-    meaning: 'States the rule this node uses to decide which exchanges get captured at all.',
-    doesNotEstablish: 'That every exchange the rule covers was captured without gaps.',
+    meaning: 'States the rule this node uses to decide which requests get captured at all.',
+    doesNotEstablish: 'That every request the rule covers was captured without gaps.',
     howToSupply: 'This is a standing policy statement, not a per-record fact to request.'
   },
   outcome_corroboration: {
-    meaning: 'The other side’s own signed record of this exchange agrees with yours.',
+    meaning: 'The other side’s own signed record of this request agrees with yours.',
     doesNotEstablish: 'That either side’s account of the outcome is itself accurate.',
     howToSupply: 'Ask the other side for their record.'
   },

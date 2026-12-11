@@ -13,6 +13,7 @@ import { StatusBadge, type StatusBadgeTone } from '@/components/ui/StatusBadge'
 import { cn } from '@/lib/cn'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { SeeInLogsLink } from '@/features/capsules/components/ExchangeIdCell'
+import { rowNoun } from '@/features/capsules/lib/settlement-view'
 import { AgreementStrip } from '@/features/capsules/components/AgreementStrip'
 import { agreementView } from '@/features/capsules/lib/agreement-view'
 import { ExchangeRowChips } from '@/features/capsules/components/ExchangeRowChips'
@@ -102,7 +103,7 @@ const NO_OTHER_SIDE_TEXT = 'Local — no other side'
 const NO_OTHER_SIDE_LABEL = 'No other side'
 const FAILED_LABEL = 'Failed'
 const NO_KEY_STATUS_LABEL = 'Asked, reply not checked'
-const FAILED_FACE_TEXT = `The ${dealingSay('noun.deal.lower')} failed`
+const FAILED_FACE_TEXT = 'The request failed'
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
 
@@ -349,6 +350,7 @@ export function ExchangeStreamRow({
   const latestAsk = askOutcome?.latest ?? null
   const notOnMesh = latestAsk?.kind === 'no_reply' && latestAsk.plain === true && latestAsk.detail === NOT_ON_MESH
   const failed = row.roleTag === 'FAILED'
+  const noun = rowNoun(row.raw, failed)
   // The latest ask found no key for the other node: the waiting texts stop
   // inviting another ask, and the reason is said once.
   const noKey = latestAsk?.kind === 'no_reply' && latestAsk.detail === NO_KEY_DETAIL && isWaitingForTheirRecord(state.kind)
@@ -593,7 +595,7 @@ export function ExchangeStreamRow({
                   </span>
                 ))
               : null}
-            <CopyableId label={dealingSay('noun.deal.lower')} value={row.exchangeKey} />
+            <CopyableId label={noun.lower} value={row.exchangeKey} />
             <SeeInLogsLink exchangeKey={row.exchangeKey} />
             <span className="text-fg-faint">·</span>
             {(row.raw.mine.capsule_id ?? row.raw.mine.text) ? (
@@ -626,7 +628,7 @@ export function ExchangeStreamRow({
       ) : null}
       <div
         aria-current={highlighted ? 'true' : undefined}
-        aria-label={`${dealingSay('noun.deal')} ${row.exchangeKey}`}
+        aria-label={`${noun.title} ${row.exchangeKey}`}
         className={cn(
           'flex flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
           rail.hasRail ? 'border-accent/50' : 'border-transparent',

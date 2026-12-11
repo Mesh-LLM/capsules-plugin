@@ -3,6 +3,7 @@
 // (`capsule_panes_settlement.rs`). Everything here reads those records; it
 // never adds amounts up, never shows a balance, and never says "unpaid" for an
 // exchange that simply has no payment records.
+import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import type {
   PaneCRow,
   PayerBook,
@@ -96,16 +97,30 @@ function walletPayments(settlement: PayerBook): number[] {
     .map((entry) => entry.amount_msat as number)
 }
 
+/** What a row is called: "Payment" only when a wallet reported money moving
+ *  for it (paid, or received as the provider); an invoice or accepted terms
+ *  alone is no payment. Everything else, a failed row included, is a
+ *  "Request" (Sherlock2, #504). */
+export function rowNoun(
+  row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null },
+  failed: boolean
+): { title: string; lower: string } {
+  const paid = !failed && [row.settlement, row.provider_settlement].some((book) => book != null && walletPayments(book).length > 0)
+  return paid
+    ? { title: dealingSay('noun.payment'), lower: dealingSay('noun.payment.lower') }
+    : { title: 'Request', lower: 'request' }
+}
+
 /** "1,000 msat, then 24 msat": the wallet's own payments in a book. */
 export function walletPaymentsText(settlement: PayerBook): string | null {
   const paid = walletPayments(settlement)
   return paid.length > 0 ? paid.map(msatText).join(', then ') : null
 }
 
-/** "your wallet paid for this deal: 1,000 msat, then 24 msat". */
+/** "your wallet made this payment: 1,000 msat, then 24 msat". */
 function walletPaidText(settlement: PayerBook): string | null {
   const paid = walletPaymentsText(settlement)
-  return paid ? `your wallet paid for this deal: ${paid}` : null
+  return paid ? dealingSay('wallet_paid.payment', { amounts: paid }) : null
 }
 
 export const DEPOSIT_KEPT_TEXT =
@@ -416,5 +431,5 @@ export function providerSettlementText(count: number | undefined): string | null
 export function unjoinedSettlementText(ids: readonly string[] | undefined, missingExchangeId = 0): string | null {
   const count = (ids?.length ?? 0) + missingExchangeId
   if (count === 0) return null
-  return `${count} payment record${count === 1 ? '' : 's'} not matched to an exchange here.`
+  return `${count} payment record${count === 1 ? '' : 's'} not matched to a request here.`
 }

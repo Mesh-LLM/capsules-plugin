@@ -14,8 +14,8 @@ const COVERAGE_LABEL: Record<CoverageKey, string> = {
   over_count: 'not covered: over count',
   over_cap: 'not covered: over cap',
   cap_not_evaluable: 'cap not evaluable',
-  set_up_after: 'not covered: agreement set up after this exchange',
-  not_cited: 'agreement present; exchange does not cite it',
+  set_up_after: 'not covered: agreement set up after this request',
+  not_cited: 'agreement present; request does not cite it',
   no_agreement: 'no agreement',
   not_evaluated: 'agreement cited; not evaluated on this node'
 }
@@ -33,11 +33,11 @@ const COVERAGE_TONE: Record<CoverageKey, Tone> = {
 }
 
 const FINDING_LABEL: Record<FindingKey, string> = {
-  accepted_before_action: 'accepted before the exchange',
+  accepted_before_action: 'accepted before the request',
   accepted_execution_cites: 'agreement present; ordering not established',
   accepted_not_cited: 'accepted; not cited by the provider',
   not_accepted: 'not accepted',
-  accepted_after_action: 'accepted after the exchange',
+  accepted_after_action: 'accepted after the request',
   not_evaluated: 'ordering not checked',
   evaluation_failed: 'ordering not checked'
 }
@@ -106,7 +106,7 @@ export function agreementView(
   }
   const count =
     agreement.count && agreement.count.max_exchanges !== null
-      ? `exchange ${agreement.count.position} of ${agreement.count.max_exchanges}`
+      ? `request ${agreement.count.position} of ${agreement.count.max_exchanges}`
       : null
   const spend =
     agreement.spend && !servedForPay

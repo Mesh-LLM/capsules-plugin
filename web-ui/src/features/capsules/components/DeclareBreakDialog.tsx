@@ -15,7 +15,7 @@ export function DeclareBreakDialog({ onConfirm, onCancel }: DeclareBreakDialogPr
     <div className="mt-2 rounded border border-border/60 bg-card p-3 text-xs text-fg-dim">
       <p className="mb-2 font-medium text-foreground">Declaring this break has two consequences:</p>
       <ol className="mb-3 ml-3 flex list-decimal flex-col gap-1">
-        <li>This exchange will be marked as broken in your local record.</li>
+        <li>This request will be marked as broken in your local record.</li>
         <li>Other nodes you exchange with will be able to see that you declared a break here.</li>
       </ol>
       <div className="mb-3 flex items-center gap-2">

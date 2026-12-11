@@ -29,7 +29,7 @@ export type RowCombinationInput = {
 /** #388: the records have loaded and this one isn't among them: why, and
  *  what the operator can do. */
 export const OWN_RECORD_MISSING =
-  'Your record of this exchange isn’t among the records this node returned, so nothing about your side is checked here. Reload the page; if it stays, save the evidence file and check this node’s storage.'
+  'Your record of this request isn’t among the records this node returned, so nothing about your side is checked here. Reload the page; if it stays, save the evidence file and check this node’s storage.'
 
 /** Whether a row's own record is missing from the node's records (#388), not
  *  just newer than the last fetch of them: the rows and the records refetch
@@ -95,6 +95,6 @@ export function rowCombinationText(input: RowCombinationInput): string {
     case 'open_refused':
       return 'They declined to share their record and signed the refusal; the refusal is on your record.'
     case 'open_absent':
-      return 'They say they have no record of this exchange. That is their statement, not something checked here.'
+      return 'They say they have no record of this request. That is their statement, not something checked here.'
   }
 }

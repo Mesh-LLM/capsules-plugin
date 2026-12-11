@@ -95,7 +95,7 @@ export function theirContentText(state: TheirContentState): string {
     case 'not_visible_holds':
       return 'Their content — not visible to you. The requester holds it.'
     case 'recorded_absence':
-      return `They state they hold no payload for this exchange — signed ${dateOrFallback(state.date)}.`
+      return `They state they hold no payload for this request — signed ${dateOrFallback(state.date)}.`
     case 'not_asked':
       // With push the default, "not asked" is no longer why the comparison
       // didn't happen -- nothing arrived or we didn't fetch. "Not compared"

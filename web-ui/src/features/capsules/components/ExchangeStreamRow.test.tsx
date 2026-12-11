@@ -420,7 +420,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     // The plain verdict names the node our record names; the longer
     // sentence sits behind its (i).
     expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(
-      `✓ You and ${FIXTURE_PROVIDER_NODE.slice(0, 10)} recorded the same exchange`
+      `✓ You and ${FIXTURE_PROVIDER_NODE.slice(0, 10)} recorded this request the same way`
     )
     expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent('✓ They recorded the same request and answer. Model weights not compared: neither record names them.')
     // Collapsed: no engineer cells on the face -- the two toggles, the
@@ -442,7 +442,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     expect(within(head).getByText('response =')).toBeInTheDocument()
     const firstCell = head.querySelector('[data-closed-property-cell]') as HTMLElement
     expect(firstCell).toHaveAttribute('data-closed-property-cell', 'their_id')
-    // Opening Logs at this exchange needs a host hook, so the
+    // Opening Logs at this request needs a host hook, so the
     // expansion says so in plain text, never a dead link.
     expect(within(head).getByText(SEE_IN_LOGS_NOT_ON_THIS_PAGE)).toBeInTheDocument()
     expect(within(head).queryByRole('button', { name: /see in Logs/ })).not.toBeInTheDocument()
@@ -479,7 +479,7 @@ describe('ExchangeStreamRow — the states render distinct text/status/action', 
     // The (i), wired to the fuller CLOSED story.
     const glyph = screen.getByRole('button', { name: 'About the Confirmed state' })
     const description = document.getElementById(glyph.getAttribute('aria-describedby') as string)
-    expect(description).toHaveTextContent('They sent their own signed record of this exchange')
+    expect(description).toHaveTextContent('They sent their own signed record of this request')
     expect(description).toHaveTextContent('same request and answer as yours. Model weights not compared: neither record names them.')
   })
 
@@ -572,7 +572,7 @@ describe('ExchangeStreamRow — counterparty field', () => {
     )
     const short = FIXTURE_PROVIDER_NODE.slice(0, 10)
     expect(document.querySelector('[data-event-line]')).toHaveTextContent(`You asked ${short}`)
-    expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(`✓ You and ${short} recorded the same exchange`)
+    expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(`✓ You and ${short} recorded this request the same way`)
     expect(screen.queryByText(/63fd6be86e/)).not.toBeInTheDocument()
   })
 
@@ -591,7 +591,7 @@ describe('ExchangeStreamRow — counterparty field', () => {
     render(<ExchangeStreamRow {...toggleProps()} localRecord={null} peerName={peerName} rail={NO_RAIL} row={row} />)
     expect(document.querySelector('[data-event-line]')).toHaveTextContent(`You asked Ethans-Mac-Mini (${asked})`)
     expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(
-      `✓ You and Ethans-Mac-Mini (${asked}) recorded the same exchange`
+      `✓ You and Ethans-Mac-Mini (${asked}) recorded this request the same way`
     )
     expect(screen.queryByText(/Other-Host|e7c7916261/)).not.toBeInTheDocument()
   })
@@ -637,18 +637,18 @@ describe('ExchangeStreamRow — a failed exchange (evidencebook#205)', () => {
         row={makeRow('open_not_asked', { counterparty: null, roleTag: 'FAILED' })}
       />
     )
-    expect(screen.getByText('Deal failed')).toBeInTheDocument()
+    expect(screen.getByText('Request failed')).toBeInTheDocument()
     expect(screen.queryByText('You asked')).not.toBeInTheDocument()
     expect(screen.queryByText('You served')).not.toBeInTheDocument()
     // Its own state: not the served-with-no-other-side one, and no ask is offered.
-    expect(screen.getByText('The deal failed')).toBeInTheDocument()
+    expect(screen.getByText('The request failed')).toBeInTheDocument()
     expect(screen.queryByText('No other side')).not.toBeInTheDocument()
     expect(screen.queryByText('Local — no other side')).not.toBeInTheDocument()
     for (const name of ['Ask for their record']) {
       const button = screen.getByRole('button', { name })
       expect(button).toBeDisabled()
       expect(button.closest('[data-census-chip]')).toHaveTextContent(
-        'The exchange failed. Failed exchanges are not shared, so there is nothing of theirs to ask for.'
+        'The request failed. Failed requests are not shared, so there is nothing of theirs to ask for.'
       )
     }
   })
@@ -885,7 +885,7 @@ describe('ExchangeStreamRow — the trust line reads the record the row was judg
     const { container } = render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(container.querySelector('[data-trust="as_offered"]')).toHaveAttribute(
       'data-trust-answer',
-      'trust.as_offered.met.one'
+      'trust.as_offered.advertised.met.one'
     )
   })
 })
@@ -901,14 +901,14 @@ describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
     render(
       <ExchangeStreamRow highlighted  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
     )
-    const rowEl = screen.getByLabelText(`Deal ${makeRow('closed').exchangeKey}`)
+    const rowEl = screen.getByLabelText(`Request ${makeRow('closed').exchangeKey}`)
     expect(rowEl).toHaveAttribute('aria-current', 'true')
     expect(rowEl).toHaveAttribute('data-highlighted', 'true')
   })
 
   it('a non-highlighted, non-focused row carries neither flag', () => {
     render(<ExchangeStreamRow  {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />)
-    const rowEl = screen.getByLabelText(`Deal ${makeRow('closed').exchangeKey}`)
+    const rowEl = screen.getByLabelText(`Request ${makeRow('closed').exchangeKey}`)
     expect(rowEl).not.toHaveAttribute('aria-current')
     expect(rowEl).not.toHaveAttribute('data-highlighted')
     expect(rowEl).not.toHaveAttribute('data-focused')
@@ -1065,7 +1065,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
     expect(screen.getByText(/Summarise this thread/)).toBeInTheDocument()
     expect(screen.getByText(/They streamed back/)).toBeInTheDocument()
     expect(screen.getByText(/The thread covers three/)).toBeInTheDocument()
-    expect(screen.getByText('They state they hold no payload for this exchange — signed 4 Sep.')).toBeInTheDocument()
+    expect(screen.getByText('They state they hold no payload for this request — signed 4 Sep.')).toBeInTheDocument()
   })
 
   it('Case B (they asked, you served): the left renders the fixed fact-you-know string; the right renders "not visible to you"', () => {
@@ -1103,7 +1103,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
           your: { kind: 'populated', date: null },
           their: { kind: 'recorded_absence', date: '4 Sep' }
         },
-        text: 'They state they hold no payload for this exchange — signed 4 Sep.'
+        text: 'They state they hold no payload for this request — signed 4 Sep.'
       },
       {
         contentToggleState: { your: { kind: 'populated', date: null }, their: { kind: 'not_asked', date: null } },
@@ -1281,7 +1281,7 @@ describe('ExchangeStreamRow — the referee', () => {
     expect(screen.getByText('referee answer')).toBeInTheDocument()
   })
 
-  it('shows a verdict delivered about this exchange on its row', () => {
+  it('shows a verdict delivered about this request on its row', () => {
     const judged = makeRow('open_not_asked')
     render(
       <ExchangeStreamRow
@@ -1564,7 +1564,7 @@ describe('ExchangeStreamRow — whether the record an ask brought was saved on t
   it('not saved (held empty or missing): still Confirmed on the face, and its (i) says a reload won’t keep it', () => {
     render(<ExchangeStreamRow {...toggleProps()} askOutcome={askedRecord(false)} rail={NO_RAIL} row={makeRow('open_not_given')} />)
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
-    expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent('recorded the same exchange')
+    expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent('recorded this request the same way')
     expect(document.querySelector('[data-verdict-detail]')).toHaveTextContent(CONFIRMED_NOT_KEPT)
     expect(screen.queryByText(SAVED_BECAUSE_YOU_ASKED)).not.toBeInTheDocument()
   })

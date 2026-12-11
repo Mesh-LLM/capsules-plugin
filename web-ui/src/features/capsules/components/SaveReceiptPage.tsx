@@ -13,7 +13,7 @@ import { NO_PAID_DEAL_WHY, UNNAMED_DEAL_WHY, receiptPage, type ReceiptSource } f
 
 /** The sentence under the button: what the page is, for whom. */
 export const RECEIPT_PAGE_SENTENCE =
-  'A page for anyone: this node’s receipt for this exchange. It checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged. Not included: the text, or proof the answer was right.'
+  'A page for anyone: this node’s receipt for this request. It checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged. Not included: the text, or proof the answer was right.'
 
 /** An invoice was issued on this row, on either side: the exchange has a
  *  deal even when the row cannot name it. */

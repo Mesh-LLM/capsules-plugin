@@ -34,7 +34,7 @@ describe('PeerTableRow — dealt-with peers', () => {
     renderInTable(<PeerTableRow meshStatus={null} view={view} />)
 
     expect(screen.getByText('24')).toBeInTheDocument()
-    // 16 of the 24 exchanges have a pushed half that closed through the gate.
+    // 16 of the 24 requests have a pushed half that closed through the gate.
     expect(screen.getByText('Sealed')).toBeInTheDocument()
     expect(screen.getByText('16/24 matched')).toBeInTheDocument()
     // No referee was asked on this node's exchange rows: not tested, never guessed.

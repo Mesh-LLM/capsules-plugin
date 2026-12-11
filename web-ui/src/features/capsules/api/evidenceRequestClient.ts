@@ -174,7 +174,7 @@ export async function announcedKeyFor(peerId: string): Promise<string | null> {
 export async function askForRecord(peerId: string, subject: AskSubject): Promise<EvidenceAskReply> {
   const { nonce, digests } = subject
   if (nonce === null) {
-    return digests ? ask(peerId, askByDigestsRequest(digests)) : { kind: 'no_answer', message: 'nothing names the exchange' }
+    return digests ? ask(peerId, askByDigestsRequest(digests)) : { kind: 'no_answer', message: 'nothing names the request' }
   }
   const byNonce = await ask(peerId, askByNonceRequest(nonce))
   const noRecord =

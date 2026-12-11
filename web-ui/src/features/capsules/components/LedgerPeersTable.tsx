@@ -50,7 +50,7 @@ import type { Peer } from '@/features/app-tabs/types'
 // Plain-language column names (UX §2). One label drives both the header and
 // the Columns dropdown -- never "Period"/"Window" (bookkeeping vocabulary).
 const COLUMN_LABELS: Record<PeerTableColumnKey, string> = {
-  exchanges: 'Exchanges',
+  exchanges: 'Requests',
   rewrote: 'Rewrote the record',
   leftOut: 'Left something out',
   swapped: 'Swapped the model',
@@ -113,7 +113,7 @@ export type LedgerPeersTableProps = {
   dealtWithRawRows: readonly PaneBRow[]
   advertisedUnusedRawPeers: readonly Peer[]
   meshStatus: PeerMeshStatusIndex
-  /** Where the drawer's "Open in Exchanges" and "Open the verdict" go. */
+  /** Where the drawer's "Open in Requests" and "Open the verdict" go. */
   onOpenExchanges?: () => void
   /** Asks a peer's node for its history; with none the drawer draws no ask. */
   onAskHistory?: (nodeId: string) => Promise<HistoryOutcome>
@@ -325,7 +325,7 @@ export function LedgerPeersTable({
           {visibleDealtWith.length === 0 ? (
             <TableRow className="border-border-soft">
               <TableCell className="h-16 text-center text-xs text-fg-dim" colSpan={columnCount}>
-                {narrowed ? 'No exchanges match this filter.' : 'None yet.'}
+                {narrowed ? 'No requests match this filter.' : 'None yet.'}
               </TableCell>
             </TableRow>
           ) : (

@@ -210,12 +210,12 @@ describe('providerSettlementText', () => {
 
 describe('unjoinedSettlementText', () => {
   it('counts records no row carries instead of dropping them', () => {
-    expect(unjoinedSettlementText(['x'])).toBe('1 payment record not matched to an exchange here.')
-    expect(unjoinedSettlementText(['x', 'y'])).toBe('2 payment records not matched to an exchange here.')
+    expect(unjoinedSettlementText(['x'])).toBe('1 payment record not matched to a request here.')
+    expect(unjoinedSettlementText(['x', 'y'])).toBe('2 payment records not matched to a request here.')
     expect(unjoinedSettlementText([])).toBeNull()
     expect(unjoinedSettlementText(undefined)).toBeNull()
-    expect(unjoinedSettlementText([], 1)).toBe('1 payment record not matched to an exchange here.')
-    expect(unjoinedSettlementText(['x'], 2)).toBe('3 payment records not matched to an exchange here.')
+    expect(unjoinedSettlementText([], 1)).toBe('1 payment record not matched to a request here.')
+    expect(unjoinedSettlementText(['x'], 2)).toBe('3 payment records not matched to a request here.')
   })
 })
 
@@ -247,7 +247,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 579 msat')
   })
 
-  // #410 (Sherlock2's ruling): what the wallet paid for this exchange first,
+  // #410 (Sherlock2's ruling): what the wallet paid for this request first,
   // then the metered bill, each named and never summed; deposits for the
   // seller's other models are other books, never on this row.
   const deposit = (amount: number) => ({ ...settled_entry(), amount_msat: amount })
@@ -263,7 +263,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
 
   it('#410: the lab case reads wallet paid, then the metered bill, then who keeps the unused deposit; no difference printed', () => {
     const view = settlementRowView(lab())
-    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat')
+    expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat')
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 34 msat')
     expect(view?.depositKept).toBe(DEPOSIT_KEPT_TEXT)
     expect(`${view?.walletPaid} ${view?.finalAmount} ${view?.depositKept}`).not.toMatch(/966/)
@@ -279,7 +279,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
         { capsule_id: 'p2', timestamp: null, phase: 'output_settlement_observed', source: 'wallet_reported', segment: 1, payment_hash: 'bb', amount_msat: 24 }
       ]
     })
-    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat, then 24 msat')
+    expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat, then 24 msat')
     expect(view?.walletPaid).not.toMatch(/1,024/)
     expect(view?.depositKept).toBeNull()
   })

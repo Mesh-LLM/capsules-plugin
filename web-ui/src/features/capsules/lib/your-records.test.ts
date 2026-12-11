@@ -236,7 +236,7 @@ describe('exchangeTextNotice', () => {
 
   it('says plainly that this node keeps exchange text, where, for how long, and that nothing is shared', () => {
     expect(exchangeTextNotice({ ...base, exchange_text: { kept: true, retention_days: 30 } })).toEqual({
-      text: 'This node keeps the text of exchanges on its own disk (deleted after 30 days). Nothing is shared.',
+      text: 'This node keeps the text of requests on its own disk (deleted after 30 days). Nothing is shared.',
       offerDelete: false
     })
     expect(exchangeTextNotice({ ...base, exchange_text: { kept: true, retention_days: 1 } })?.text).toContain(
