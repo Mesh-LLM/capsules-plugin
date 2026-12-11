@@ -21,7 +21,7 @@
 ### Changed
 
 - **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The `policy` member of the signed policy file, which the commitment pins by `lcap.policy_digest`, now says for each kind of requester what this node answers, in place of one key per sharing switch, so the digest moves once at the upgrade. A peer on a plugin that does not read the new shape still verifies the commitment, but can no longer tell that a refusal withheld an answer the policy gives anyone. The plugin also answers an unsigned asker what the policy lists under `identified`, which is wider than the policy says.
-- **`share_history_segments = "peers"` is narrowed to `counterparties`.** Records now go only to a counterparty, on the evidence request, the direct record fetch, the bundle and Terms Pack answers. A node set to `peers` logs it, and `doctor` says the setting was narrowed. A node not set to `peers` answers as before.
+- **`share_history_segments = "peers"` is narrowed to `counterparties`.** Records now go only to a counterparty, on the evidence request, the direct record fetch, the bundle and Terms Pack answers. A node set to `peers` logs it, and `doctor` says the setting was narrowed. A node not set to `peers` answers as before. This narrowing waits for Steven's ruling before a release carries it (Mesh-LLM/capsules-plugin#532).
 
 - **The rate ceiling is set in pay-lightning (Refs Mesh-LLM/capsules-plugin#396).** `INSTALL.md` no longer tells an operator to set rate caps in a `CAPSULES_ADMISSION_PROFILE` file, which on a host that sends no prices refuses every mesh peer, and `doctor`'s price-rule warning calls such a cap a second ceiling that checks nothing. The price rule is unchanged.
 

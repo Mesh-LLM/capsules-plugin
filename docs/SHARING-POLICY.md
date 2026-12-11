@@ -31,7 +31,9 @@ referee (`adjudicate_differing_twins`) is off by default too.
 `share_history_segments` also accepts `peers`, which until this version gave
 records to any node a signature proves. No disclosure pack may state that, so
 it is now narrowed: `peers` is read as `counterparties`, a log line says so,
-and `doctor` says the setting was narrowed.
+and `doctor` says the setting was narrowed. This narrowing is on `main` only:
+it waits for Steven's ruling before a release carries it
+([#532](https://github.com/Mesh-LLM/capsules-plugin/issues/532)).
 
 `share_history_segments` also accepts `prospective`, its default before 0.1.5.
 It is deprecated: it always served exactly whom `counterparties` serves, so it
