@@ -592,10 +592,16 @@ mod tests {
                 "/settlement/terms_ref",
                 "/settlement/observed_at",
                 "/model_attestation/compute_attestation/store_nonce",
-                "/model_attestation/compute_attestation/runtime",
                 "/model_attestation/compute_attestation/x-mesh-poc-v1/evidence_refs/binary_attestation",
             ] {
                 blank(record, pointer);
+            }
+            // Which members of the runtime block exist depends on the
+            // platform; its name does not.
+            if let Some(runtime) =
+                record.pointer_mut("/model_attestation/compute_attestation/runtime")
+            {
+                *runtime = json!({"name": runtime["name"]});
             }
         }
         for pointer in [

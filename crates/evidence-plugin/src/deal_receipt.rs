@@ -686,7 +686,7 @@ pub fn cli(args: &[String]) -> i32 {
     {
         Ok(text) => text
             .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|l| crate::producer::jcs::decode_record(l.as_bytes()).ok())
             .filter_map(|v| {
                 let id = v.get("capsule_id").and_then(Value::as_str)?;
                 let at = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
@@ -866,6 +866,17 @@ pub(crate) mod tests {
         .unwrap()
         .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(bundle["records"][0]["capsule_id"], json!(marked));
+        // To the flat files an earlier release reads, and back onto a shelf.
+        drop(state);
+        let lock = crate::data_dir::lock(dir.path()).unwrap();
+        crate::flat_export::export(dir.path()).unwrap();
+        drop(lock);
+        let state = CapsuleState::open(dir.path(), "node").unwrap();
+        assert!(crate::chain_store::is_store_layout(state.ledger_dir()));
+        assert!(crate::chain_store::holds_record(
+            state.ledger_dir(),
+            &marked
+        ));
     }
 
     /// A bundle that may leave the owner's hands, or go to a peer, carries

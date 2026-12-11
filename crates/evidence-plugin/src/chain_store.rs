@@ -1705,8 +1705,8 @@ fn copy_flat(
         );
     }
     for (n, (moved, flat)) in moved.iter().zip(&flat).enumerate() {
-        let moved: Value = serde_json::from_slice(moved)?;
-        let flat: Value = serde_json::from_slice(flat)?;
+        let moved = crate::producer::jcs::decode_record(moved)?;
+        let flat = crate::producer::jcs::decode_record(flat)?;
         if moved != flat {
             anyhow::bail!(
                 "line {} ({}) does not read back as the flat line",

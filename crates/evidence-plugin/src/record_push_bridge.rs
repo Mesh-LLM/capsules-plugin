@@ -1960,13 +1960,16 @@ pub(crate) mod tests {
             not_yet: Some(not_yet.clone()),
         };
         let own = tokio::time::timeout(Duration::from_secs(600), async {
-            let receiving = {
+            let mut receiving = {
                 let mine = mine.clone();
                 tokio::spawn(async move {
                     seal_citing_record_waiting(&mine, peer, &bytes, "push", None, wait).await
                 })
             };
-            not_yet.notified().await;
+            tokio::select! {
+                () = not_yet.notified() => {}
+                ended = &mut receiving => panic!("ended before a look found nothing: {ended:?}"),
+            }
             let own = half(&mine, "nonce-late", "e-mine", peer);
             receiving.await.unwrap().unwrap();
             own

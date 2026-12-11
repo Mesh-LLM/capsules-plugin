@@ -59,4 +59,18 @@ done
 
 # One selecting path among others is enough.
 expect true README.md web-ui/src/page.tsx
+
+# A file moved out of a selecting path selects: git would otherwise name only
+# where it went.
+git reset -q --hard "$base"
+mkdir -p crates/evidence-plugin/tests
+printf 'one\ntwo\nthree\n' > crates/evidence-plugin/tests/moved.rs
+git add -- crates/evidence-plugin/tests/moved.rs
+git commit -qm before
+before=$(git rev-parse HEAD)
+mkdir -p docs
+git mv crates/evidence-plugin/tests/moved.rs docs/moved.rs
+git commit -qm move
+got=$(bash "$here/e2e-scope.sh" "$before")
+[ "$got" = true ] || fail "a file moved out of the tests: want true, got $got"
 echo "e2e-scope.test: ok"

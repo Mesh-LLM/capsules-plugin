@@ -1713,7 +1713,7 @@ impl SettledIndex {
 /// One chain line as a record: `Err` when it does not parse, `Ok(None)` for
 /// a padding record, which parses but is no record.
 pub(crate) fn parse_record_line(line: &str) -> Result<Option<Value>, ()> {
-    let value = serde_json::from_str::<Value>(line).map_err(|_| ())?;
+    let value = crate::producer::jcs::decode_record(line.as_bytes()).map_err(|_| ())?;
     Ok((!is_padding_record(&value)).then_some(value))
 }
 

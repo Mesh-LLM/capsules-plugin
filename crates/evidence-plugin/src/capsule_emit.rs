@@ -4822,8 +4822,21 @@ pub(crate) mod tests {
             .iter()
             .map(|r| &r["capsule_id"])
             .collect();
-        assert_eq!(carried.len(), 2, "{carried:?}");
-        assert!(carried.iter().all(|id| **id != foreign["capsule_id"]));
+        assert_eq!(
+            carried,
+            [&Value::from(ids[0].as_str()), &Value::from(ids[1].as_str())]
+        );
+        // Both still name the counterparty record, which is not among them.
+        for record in bundle["records"].as_array().unwrap() {
+            assert!(
+                record["references"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["digest"] == foreign_id),
+                "{record}"
+            );
+        }
         assert!(bundle["disclosures"]
             .as_object()
             .is_none_or(|d| d.is_empty()));
