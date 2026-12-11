@@ -353,7 +353,10 @@ export function ExchangeStreamRow({
   // inviting another ask, and the reason is said once.
   const noKey = latestAsk?.kind === 'no_reply' && latestAsk.detail === NO_KEY_DETAIL && isWaitingForTheirRecord(state.kind)
   const unsealedFailures = row.raw.unsealed_failures ?? null
-  const faceText = failed
+  // No key for them: the reason is the visible line, said once.
+  const faceText = noKey
+    ? NO_KEY_WAITING
+    : failed
     ? unsealedFailures
       ? `${unsealedFailures} more ${unsealedFailures === 1 ? 'failure' : 'failures'} from this peer in that hour ${unsealedFailures === 1 ? 'was' : 'were'} not recorded (limit 20 per hour)`
       : FAILED_FACE_TEXT
@@ -372,7 +375,12 @@ export function ExchangeStreamRow({
   // Their signed refusal, when an ask brought it, says the decline with its
   // time and reason; the state's own "They declined…" would say it twice.
   const refusalFromAsk = state.kind === 'open_refused' && askNote !== null
-  const verdictDetail = [refusalFromAsk ? null : noKey ? cellText.replace(' No verified reply yet.', '') : cellText, savedByAsk, askNote ? askNote.text : null, retryNote]
+  // With no key the face says why, so only the ask's time is left to say.
+  const verdictDetail = (
+    noKey
+      ? [latestAsk ? `Asked ${formatExchangeTimestamp(latestAsk.at)}.` : null, retryNote]
+      : [refusalFromAsk ? null : cellText, savedByAsk, askNote ? askNote.text : null, retryNote]
+  )
     .filter((text): text is string => text !== null)
     .map(sentence)
     .filter((text) => text !== sentence(faceText))
@@ -605,13 +613,14 @@ export function ExchangeStreamRow({
             otherRow={otherRow}
             row={row}
             theirsRecompute={theirsRecompute}
+            weights={state.kind === 'closed' ? state.weights : undefined}
           />
       </>
     )
   }
 
   return (
-    <div className="flex flex-col" id={exchangeRowDomId(row.exchangeKey)}>
+    <div className="flex scroll-mt-14 flex-col" id={exchangeRowDomId(row.exchangeKey)}>
       {rail.isSegmentStart && row.sessionId ? (
         <p className="pl-3 pt-2 type-caption font-mono text-fg-faint">session {row.sessionId}</p>
       ) : null}
@@ -636,7 +645,9 @@ export function ExchangeStreamRow({
                 <p className="font-mono text-[11px] text-fg-faint" data-bracket-strip="true">
                   {strip}
                 </p>
-                <InfoHover census="row:combination" describes="this row as a whole" label={noKey && !ownRecordFails ? NO_KEY_WAITING : combination} side="left" />
+                {noKey && !ownRecordFails ? null : (
+                  <InfoHover census="row:combination" describes="this row as a whole" label={combination} side="left" />
+                )}
               </span>
               <span className="inline-flex items-center gap-1" data-row-tone={tone}>
                 {/* L-A/L-B: only CONTRADICTED gets the alarm dot; the tone
@@ -652,14 +663,14 @@ export function ExchangeStreamRow({
                       : rowStatusLabel(state, row.raw.theirs.in_their_log)}
                 </StatusBadge>
                 {/* Terse state on the face; the fuller story behind the (i). */}
-                <InfoHover
+                {noKey ? null : <InfoHover
                   census={failed ? 'row_state:failed' : localOnly ? 'row_state:local' : `row_state:${state.kind}`}
                   describes={
                     failed
                       ? `the ${FAILED_LABEL} state`
                       : localOnly
                         ? `the ${NO_OTHER_SIDE_LABEL} state`
-                        : `the ${noKey ? NO_KEY_STATUS_LABEL : rightCellStatusLabel(state)} state`
+                        : `the ${rightCellStatusLabel(state)} state`
                   }
                   label={
                     failed
@@ -668,12 +679,10 @@ export function ExchangeStreamRow({
                       ? LOCAL_ONLY_TOOLTIP
                       : servedForPay && gatedByCounterparty
                         ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
-                        : noKey
-                        ? NO_KEY_WAITING
                         : rightCellDetail(state, row.roleTag)
                   }
                   side="left"
-                />
+                />}
               </span>
             </div>
             <p className="inline-flex flex-wrap items-center gap-1 text-xs text-foreground" data-right-cell-text="true">

@@ -1946,16 +1946,18 @@ describe('ExchangeStreamRow — an ask that found no key for the other node (#50
         row={makeRow('open_not_given')}
       />
     )
-    const detail = document.querySelector('[data-verdict-detail]')
-    expect(detail).toHaveTextContent(NO_KEY_DETAIL)
+    // The reason is on the face, no hover needed.
+    expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(NO_KEY_WAITING)
     // A reply did come back: the row never says it didn't.
-    expect(screen.getByRole('button', { name: 'About the Asked, reply not checked state' })).toBeInTheDocument()
-    expect(document.body.textContent).not.toMatch(/asked, no reply/i)
+    expect(screen.getByText('Asked, reply not checked')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/asked, no reply|waiting for their record|verified reply|hasn’t arrived/i)
     expect(document.querySelector('[data-bracket-strip]')).toHaveTextContent('Theirs ○ asked, reply not checked')
-    expect(detail?.textContent?.match(/verified reply/gi)).toHaveLength(1)
+    // Said once: the badge and strip carry no second copy behind a hover.
+    expect(screen.queryByRole('button', { name: /this row as a whole|reply not checked state/ })).not.toBeInTheDocument()
+    await user.hover(screen.getByRole('button', { name: /this verdict/ }))
+    expect(document.body.textContent).toContain(`Asked ${formatExchangeTimestamp('2026-09-28T23:00:00Z')}.`)
+    expect(document.body.textContent?.split(NO_KEY_DETAIL)).toHaveLength(2)
     expect(document.body.textContent).not.toContain('ask for it on this row')
-    await user.hover(screen.getByRole('button', { name: /this row as a whole/ }))
-    expect(document.body.textContent).toContain(NO_KEY_WAITING)
   })
 
   it('keeps the storage warning in the row (i) when your own copy fails its checks', async () => {

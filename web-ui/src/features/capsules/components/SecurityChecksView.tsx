@@ -20,6 +20,8 @@ import { StatusBadge, type StatusBadgeTone } from '@/components/ui/StatusBadge'
 import { cn } from '@/lib/cn'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import type { WeightsStanding } from '@/features/capsules/lib/tooltip-copy'
+import { weightsClaims } from '@/features/capsules/lib/exchange-row-state'
 import { checkRowDomId } from '@/features/capsules/lib/exchange-pages'
 import type { PeerRecomputeState, RecomputedIdentity } from '@/features/capsules/lib/recompute-identity'
 import { toneForState } from '@/features/capsules/lib/assurance-tone'
@@ -262,7 +264,15 @@ function CheckGroupSection({
   )
 }
 
+/** The one weights digest a record names; `undefined` for none or two. */
+function soleWeights(record: unknown): string | undefined {
+  const claims = [...weightsClaims(record as Record<string, unknown> | null | undefined)]
+  return claims.length === 1 ? claims[0] : undefined
+}
+
 export type SecurityChecksViewProps = {
+  /** A confirmed row's weights standing, the one its verdict words use. */
+  weights?: WeightsStanding
   row: ExchangeLedgerRow
   identity: RecomputedIdentity
   localRecord: CapsuleRecord | null
@@ -300,7 +310,8 @@ export function SecurityChecksView({
   theirsRecompute = NOT_FETCHED_DEFAULT,
   highlightedPropertyKey = null,
   checksRows: suppliedChecksRows,
-  otherRow = null
+  otherRow = null,
+  weights
 }: SecurityChecksViewProps) {
   const [rawMode, setRawMode] = useState(false)
   const [recordOpen, setRecordOpen] = useState(false)
@@ -317,7 +328,11 @@ export function SecurityChecksView({
   const groups = buildCheckGroups({ row: row.raw, otherRow: otherRow?.raw,
     counterparty: row.counterparty,
     otherCounterparty: otherRow?.counterparty,
-    checks: checksRows, commits: commitsToRows })
+    checks: checksRows, commits: commitsToRows, weights,
+    weightsDigests: {
+      yours: soleWeights(localRecord ?? row.raw.mine.record),
+      theirs: soleWeights(theirsRecompute.status === 'found' ? theirsRecompute.peerRecord : null)
+    } })
   const headline = summarizeMarks(countMarks(groups.flatMap((group) => group.lines)), true)
 
   const isOpen = (group: CheckGroup) => chosen[group.key] ?? group.lines.some((line) => line.mark === 'failed')
