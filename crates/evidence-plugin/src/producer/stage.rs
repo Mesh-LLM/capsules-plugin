@@ -34,8 +34,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::producer::capsule::{
-    capsule_reference, finish_seal, seal_body, seal_local_record, CapsuleInput, ChainLink,
-    SealError, CHAIN_RELATION_FOLLOWS, CITATION_PURPOSE_COUNTERPARTY_HALF, REFERENCE_DIGEST_ALG,
+    citation, finish_seal, seal_body, seal_local_record, CapsuleInput, ChainLink, SealError,
+    CHAIN_RELATION_FOLLOWS, CITATION_PURPOSE_COUNTERPARTY_HALF, REFERENCE_DIGEST_ALG,
     REFERENCE_TYPE_CAPSULE,
 };
 
@@ -662,9 +662,10 @@ pub fn seal_stage_record(
     let references = match (block.side, stage_record_id) {
         (Side::Stage, Some(_)) => return Err(block_err("a stage record cites nothing")),
         (Side::Stage, None) | (Side::Coordinator, None) => None,
-        (Side::Coordinator, Some(id)) if is_lower_hex(id, 64) => Some(json!([capsule_reference(
+        (Side::Coordinator, Some(id)) if is_lower_hex(id, 64) => Some(json!([citation(
             id,
-            CITATION_PURPOSE_COUNTERPARTY_HALF
+            CITATION_PURPOSE_COUNTERPARTY_HALF,
+            chain_head
         )])),
         (Side::Coordinator, Some(_)) => {
             return Err(block_err(

@@ -543,13 +543,70 @@ async fn send_evidence_request_as(
     asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
     this_node: Option<&str>,
 ) -> Result<Answered, SendError> {
-    let Some(v1) = under_v1(request) else {
-        return send_once(context, peer_id, request, asks, this_node).await;
+    let v1 = under_v1(request);
+    let request = v1.as_ref().unwrap_or(request);
+    // Before the request is signed, so its default deadline starts after.
+    let fetched = match asks {
+        Some(capsules) if crate::peer_commitments::could_read_a_decline(request) => {
+            fetched_for_ask(context, &one_form(peer_id), capsules).await
+        }
+        _ => None,
     };
-    let answered = send_once(context, peer_id, &v1, asks, this_node).await?;
-    match fallback_to_v0(&v1, &answered.answer) {
-        Some(v0) => send_once(context, peer_id, &v0, asks, this_node).await,
+    let answered = send_once(context, peer_id, request, asks, this_node, fetched).await?;
+    match v1
+        .as_ref()
+        .and_then(|v1| fallback_to_v0(v1, &answered.answer))
+    {
+        Some(v0) => send_once(context, peer_id, &v0, asks, this_node, None).await,
         None => Ok(answered),
+    }
+}
+
+/// The peer's commitment, fetched now for the ask about to be sent, as its
+/// record keeps it (`peer_commitments::pinned_fetched`). `None` when it
+/// cannot be had within one wait: the ask goes anyway, under the commitment
+/// already held.
+async fn fetched_for_ask(
+    context: &mut PluginContext<'_>,
+    peer_id: &str,
+    capsules: &crate::capsule_emit::CapsuleState,
+) -> Option<serde_json::Value> {
+    let data_dir = capsules.ledger_dir().parent()?.to_path_buf();
+    let held_before = crate::peer_commitments::held_checkpoint(&data_dir, peer_id);
+    let fetch = crate::commitment_bridge::handle_fetch(
+        crate::commitment_bridge::MeshCommitmentFetchArgs {
+            peer_id: peer_id.to_string(),
+        },
+        context,
+        Some(data_dir),
+    );
+    let fetched = tokio::time::timeout(Duration::from_millis(requester_idle_timeout_ms()), fetch)
+        .await
+        .map_err(|_| "no answer in time".to_string())
+        .and_then(|fetched| fetched.map_err(|error| error.to_string()));
+    match fetched {
+        Ok(pair) if pair["problems"].as_array().is_some_and(Vec::is_empty) => {
+            crate::peer_commitments::pinned_fetched(&pair, peer_id, held_before)
+        }
+        Ok(pair) => {
+            tracing::warn!(peer_id, %pair, "the commitment fetched for an ask did not check");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(peer_id, error, "no commitment could be fetched for an ask");
+            None
+        }
+    }
+}
+
+/// The host reads a hex id in either case; a node's own id is lowercase. One
+/// form, for the stream and for the audience a request is signed for.
+fn one_form(peer_id: &str) -> String {
+    let peer_id = peer_id.trim();
+    if peer_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        peer_id.to_ascii_lowercase()
+    } else {
+        peer_id.to_string()
     }
 }
 
@@ -622,15 +679,9 @@ async fn send_once(
     request: &serde_json::Value,
     asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
     this_node: Option<&str>,
+    fetched: Option<serde_json::Value>,
 ) -> Result<Answered, SendError> {
-    // The host reads a hex id in either case; a node's own id is lowercase.
-    // One form, for the stream and for the audience it is signed for.
-    let peer_id = peer_id.trim();
-    let peer_id = if peer_id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        peer_id.to_ascii_lowercase()
-    } else {
-        peer_id.to_string()
-    };
+    let peer_id = one_form(peer_id);
     let mut request = request.clone();
     let channel = if crate::referee::service::is_adjudicate_request(&request) {
         crate::requester_auth::Channel::RefereeAdjudicate
@@ -643,10 +694,12 @@ async fn send_once(
     let wait = Duration::from_millis(requester_idle_timeout_ms());
     let asked = match asks {
         Some(capsules) if channel == crate::requester_auth::Channel::EvidenceRequest => {
-            let commitment = capsules
-                .ledger_dir()
-                .parent()
-                .and_then(|data_dir| crate::peer_commitments::pinned(data_dir, &peer_id));
+            let commitment = fetched.or_else(|| {
+                capsules
+                    .ledger_dir()
+                    .parent()
+                    .and_then(|data_dir| crate::peer_commitments::pinned(data_dir, &peer_id))
+            });
             let asked = crate::ask_book::record_request(
                 capsules,
                 &request,

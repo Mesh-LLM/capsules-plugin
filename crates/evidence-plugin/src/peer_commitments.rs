@@ -14,6 +14,14 @@
 //! in the `evidence_request` record (`crate::ask_book`), so a later fetch
 //! never changes what the ask is judged against.
 //!
+//! **A `policy_declined`** says nothing about why, so the profile reads it as
+//! policy only with the checkpoint the request pins, held when the node
+//! asked and of the log in the commitment fetched for this ask (§6). For an
+//! ask that could be read so ([`could_read_a_decline`]), the sender fetches
+//! the peer's commitment first, and the record also keeps `log_id` and
+//! `checkpoints` ([`pinned_fetched`]). Without that fetch it keeps neither,
+//! and such a refusal reads `NOT_CHECKED`.
+//!
 //! **The check** ([`policy_check`]) of a signed refusal is the disclosure
 //! pack profile's (evidencebook `docs/disclosure-pack-profile-v0.md`), run
 //! by `evidencebook::policy_check` over both shapes of a policy member: the
@@ -26,6 +34,8 @@
 
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use cll::checkpoint::verify_checkpoint_cose_offline;
 use evidencebook::policy_check::{PolicyCheckInput, PolicyEvidence, RetainedPolicy};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -77,11 +87,22 @@ pub fn hold(data_dir: &Path, peer_id: &str, frame: &Value) -> std::io::Result<()
 /// `{digest, policy_digest, policy, subjects}`. `None` when none is held, or
 /// the held one no longer checks or names another node.
 pub fn pinned(data_dir: &Path, peer_id: &str) -> Option<Value> {
+    pin(&held(data_dir, peer_id)?)
+}
+
+/// The commitment held for `peer_id`, when it still checks and names it.
+fn held(data_dir: &Path, peer_id: &str) -> Option<Signed> {
     let bytes = std::fs::read(path(data_dir, peer_id)?).ok()?;
-    let signed = Signed::from_wire(&serde_json::from_slice(&bytes).ok()?).ok()?;
-    if !commitment::verify(&signed).is_empty() || signed.commitment["node_id"] != peer_id {
-        return None;
-    }
+    checked(&serde_json::from_slice(&bytes).ok()?, peer_id)
+}
+
+fn checked(frame: &Value, peer_id: &str) -> Option<Signed> {
+    let signed = Signed::from_wire(frame).ok()?;
+    (commitment::verify(&signed).is_empty() && signed.commitment["node_id"] == peer_id)
+        .then_some(signed)
+}
+
+fn pin(signed: &Signed) -> Option<Value> {
     let policy = retained_member(&signed.policy)?;
     Some(json!({
         "digest": hex::encode(Sha256::digest(evidence_request::jcs::to_string(&signed.commitment).ok()?)),
@@ -89,6 +110,66 @@ pub fn pinned(data_dir: &Path, peer_id: &str) -> Option<Value> {
         "policy": policy,
         "subjects": signed.commitment.pointer("/answers/subjects")?,
     }))
+}
+
+/// [`pinned`] from `frame`, a commitment fetched from `peer_id` for this
+/// ask. When its checkpoint verifies under its own key, the record also
+/// keeps `log_id`, that checkpoint's log, and `checkpoints`, each `{
+/// checkpoint, log_id, key_id}`: that one and `held_before`
+/// ([`held_checkpoint`], read before the fetch) when the same key signed it.
+pub fn pinned_fetched(frame: &Value, peer_id: &str, held_before: Option<Value>) -> Option<Value> {
+    let signed = checked(frame, peer_id)?;
+    let mut pinned = pin(&signed)?;
+    if let Some(fresh) = carried_checkpoint(&signed) {
+        pinned["log_id"] = fresh["log_id"].clone();
+        let earlier = held_before.filter(|c| c["key_id"] == fresh["key_id"] && *c != fresh);
+        pinned["checkpoints"] = std::iter::once(fresh).chain(earlier).collect();
+    }
+    Some(pinned)
+}
+
+/// The checkpoint of the commitment held for `peer_id`, as
+/// [`pinned_fetched`] keeps one.
+pub fn held_checkpoint(data_dir: &Path, peer_id: &str) -> Option<Value> {
+    carried_checkpoint(&held(data_dir, peer_id)?)
+}
+
+/// The checkpoint `signed` carries, as `{checkpoint, log_id, key_id}`
+/// (`checkpoint` is the digest a request pins). `None` unless its statement
+/// verifies under the commitment's own key: `commitment::verify` checks only
+/// the statement's digest.
+fn carried_checkpoint(signed: &Signed) -> Option<Value> {
+    let statement = base64::engine::general_purpose::STANDARD
+        .decode(signed.commitment.pointer("/checkpoint/bytes")?.as_str()?)
+        .ok()?;
+    let verified = verify_checkpoint_cose_offline(&statement);
+    let checkpoint = verified.decoded.filter(|_| verified.ok)?;
+    (signed.commitment["key_id"] == checkpoint.key_id.as_str()).then(|| {
+        json!({
+            "checkpoint": hex::encode(Sha256::digest(&statement)),
+            "log_id": checkpoint.to_checkpoint_record().log_id,
+            "key_id": checkpoint.key_id,
+        })
+    })
+}
+
+/// Whether a `policy_declined` of `request` could be read as policy (profile
+/// §6): asked under `evidence-interop/1`, pinned to a checkpoint, for
+/// `checkpoints` or a history card over them. Only then is the commitment
+/// fetched for the ask.
+pub fn could_read_a_decline(request: &Value) -> bool {
+    let Some(subject) = request["subject"].as_object() else {
+        return false;
+    };
+    request["profile"] == evidence_request::envelope::PROFILE_V1
+        && request["coverage"]["expected_pin"].is_string()
+        && match request["derivation"].as_str() {
+            None => subject.contains_key("checkpoints"),
+            Some("history_card/1" | "history_card/2") => {
+                subject.contains_key("checkpoints") || subject.contains_key("full_history")
+            }
+            Some(_) => false,
+        }
 }
 
 /// The policy member an ask retains from the policy `file`'s bytes. A file
@@ -137,6 +218,7 @@ pub fn policy_check(
                 .filter_map(|s| s.as_str().map(str::to_string))
                 .collect(),
             policy: pinned["policy"].to_string().into_bytes(),
+            log_id: pinned["log_id"].as_str().unwrap_or_default().to_string(),
         }),
         request_digest: evidence_request::digest::request_digest(&request),
         request,
@@ -149,6 +231,30 @@ pub fn policy_check(
     sealed["policy_digest"] = pinned["policy_digest"].clone();
     sealed["checker"] = json!(CHECKER);
     sealed
+}
+
+/// The sealed `why` of [`reread_kept`].
+const NO_CHECKPOINT_KEPT: &str =
+    "the ask kept no checkpoint evidence, without which a policy_declined is not read as policy";
+
+/// Correct a check kept before the profile narrowed how a `policy_declined`
+/// is read: a reply read before an upgrade is sealed after it with the
+/// result it was kept with. A `MISMATCH` of one whose ask kept no `log_id`
+/// is `NOT_CHECKED`. It is not run again: a resumed reply no longer knows the
+/// id the ask was sent as, so the check could read the asker as a lower tier.
+pub fn reread_kept(verification: &mut Value, commitment: Option<&Value>) {
+    let declined = verification["reason"] == "policy_declined";
+    let kept_log = commitment.is_some_and(|c| c["log_id"].is_string());
+    let Some(check) = verification.get_mut("policy_check") else {
+        return;
+    };
+    if declined && !kept_log && check["status"] == "MISMATCH" {
+        check["status"] = json!("NOT_CHECKED");
+        check["why"] = json!(NO_CHECKPOINT_KEPT);
+        if let Some(check) = check.as_object_mut() {
+            check.remove("finding");
+        }
+    }
 }
 
 #[cfg(test)]

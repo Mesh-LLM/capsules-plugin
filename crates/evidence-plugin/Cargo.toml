@@ -191,14 +191,15 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # The node's shelf (`shelf`, evidencebook#254 §7): the chain is one host log
 # on it. 0.0.12 is the first release with it, on checkpointed-local-log 0.4.0.
 # Pinned exactly: the shelf's file is a cross-language contract. Pinned to
-# evidencebook main at 9485345e until the next release carries it; then back
-# to a version. That revision re-exports capsule-evidence's store at eb3cc558,
-# which has `policy_check` (evidencebook#1138, the check of a signed refusal,
-# `peer_commitments`) and hyphens in derivation field paths (evidencebook#1540).
+# evidencebook main at c78943ed until the next release carries it; then back
+# to a version. That revision re-exports capsule-evidence's store at 9f5cd6ce,
+# whose `policy_check` (evidencebook#1138, the check of a signed refusal,
+# `peer_commitments`) reads a `policy_declined` as policy only with the pinned
+# checkpoint the asker held (evidencebook#1529, #1559).
 # The x-deal profiles are their own crate there (`evidencebook-deal`), taken at
 # the same revision.
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f", version = "=0.0.26", features = ["shelf"] }
-evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "9485345ee3c5a51ec2e6fcdd27846cd6a0d6e71f", features = ["shelf"] }
+evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38", version = "=0.0.26", features = ["shelf"] }
+evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "c78943ed5b45fdda86bcbdc7cbb24ff8d040bd38", features = ["shelf"] }
 # Admission's price rule (#105) is decided by capsule-engine's guard with its
 # asg/inference terms pack (capsule-engine#265, `rust/capsule-engine`), the
 # evaluator Muse's Go guard shares vectors with, so the plugin runs no second
@@ -299,5 +300,5 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64a
 # (Mesh-LLM/capsules-plugin#458). Until capsule-emit and capsule-emit-artifact
 # release with record classes; then drop these two lines and raise the version
 # requirements.
-capsule-emit = { git = "https://github.com/action-state-group/capsule-evidence", rev = "eb3cc558581f242768a1aabc84fe2de5df0ca9f7" }
-capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "eb3cc558581f242768a1aabc84fe2de5df0ca9f7" }
+capsule-emit = { git = "https://github.com/action-state-group/capsule-evidence", rev = "9f5cd6ce9748426d310aab2b22fb92a858a3921f" }
+capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "9f5cd6ce9748426d310aab2b22fb92a858a3921f" }
