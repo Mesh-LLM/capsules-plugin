@@ -27,9 +27,9 @@ scripts/check-touched.sh
 It scans for keys, then runs the lint, format, type check and tests of what
 changed since `origin/main` (or since the commit in `ASG_CHECK_BASE`); a change
 to text only takes seconds. `--plan` prints what it would run. The pull
-request's CI runs the rest: every test on every platform, the mutants, the
-package and, for the paths it selects, the two-node e2e (`.asg-local-check`
-names each job).
+request's CI runs the rest: every test on Linux and macOS, the chain store,
+lock and ask-book tests on Windows, the mutants, the package and, for the paths
+it selects, the two-node e2e (`.asg-local-check` names each job).
 
 To run everything locally, e2e included:
 

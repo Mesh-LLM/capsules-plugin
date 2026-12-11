@@ -8,11 +8,16 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-touched-test.XXXXXX")
+# Absolute, since the test changes directory and TMPDIR may be relative.
+work=$(cd "$work" && pwd)
 trap 'rm -rf "$work"' EXIT
+export TMPDIR=$work
 fail() { echo "check-touched.test: FAIL: $*" >&2; exit 1; }
 
-# A git hook's or caller's repository settings must not reach the throwaway one.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE ASG_CHECK_BASE
+# A git hook's or caller's repository settings (GIT_DIR, GIT_COMMON_DIR and the
+# rest) must not reach the throwaway one: it writes refs.
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars) ASG_CHECK_BASE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
