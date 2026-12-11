@@ -94,12 +94,12 @@ Once, on Linux:
 - The release packaging, run twice on one build for the tarball and each
   Windows ZIP target; the matching archives must be byte-identical.
 - The neutrality check (`.github/workflows/neutrality.yml`): the repository
-  carries none of a reserved vocabulary, supplied as a repository secret. On a
-  pull request, a failing run says only that it failed, with no term, file or
-  line. Push and manual runs print details only for the ref they scan, so for a
-  pull request a maintainer who holds the term list runs `main`'s scanner on a
-  checkout of its head with the list in `NEUTRALITY_TERMS` and
-  `NEUTRALITY_REVEAL=true`. The scanner's own tests
+  carries none of a reserved vocabulary, supplied as a repository secret. CI
+  logs are public, so on every event a failing run says only that it failed,
+  with no term, file or line. For the details, a maintainer who holds the term
+  list runs `main`'s scanner locally on a checkout of the commit that failed,
+  with the list in `NEUTRALITY_TERMS` and `NEUTRALITY_REVEAL=true`, and does
+  not paste the output anywhere public. The scanner's own tests
   (`node --test scripts/*.test.mjs`) run on every pull request in `ci.yml`. The check runs on `workflow_run` of the `dco`
   workflow so that fork pull requests get the secret; that is safe only because
   the workflow never runs, builds or installs anything from the pull request (it

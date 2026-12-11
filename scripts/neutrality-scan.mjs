@@ -16,12 +16,12 @@
 // Fails closed: with the secret missing, empty or unusable the check exits 2,
 // never 0.
 //
-// Output is redacted by default. Unless NEUTRALITY_REVEAL=true (set only for
-// trusted runs), a failing run prints one constant verdict: no term, no path,
-// no line, no count. On a fork pull request the scanned files are the
-// submitter's own, so a file:line list would let a stranger submit one
-// candidate word per line and read the reserved list back from the line
-// numbers in the public log. A constant verdict leaves one bit per run.
+// Output is redacted by default. Unless NEUTRALITY_REVEAL=true (set only for a
+// local run, never in CI), a failing run prints one constant verdict: no term,
+// no path, no line, no count. CI logs are public. On a fork pull request the
+// scanned files are also the submitter's own, so a file:line list would let a
+// stranger submit one candidate word per line and read the reserved list back
+// from the line numbers. A constant verdict leaves one bit per run.
 //
 // Only regular files inside the scanned tree are read: a path whose own name
 // or any parent directory is a symlink, or that resolves outside the tree, is
@@ -216,7 +216,7 @@ function selfTest() {
   console.log('neutrality self-test: OK (span-based allow phrases; constant verdict unless revealed)')
 }
 
-/** Only the exact value 'true', which the workflow sets for trusted runs. */
+/** Only the exact value 'true', which a maintainer sets for a local run. */
 export function revealRequested(value) {
   return value === 'true'
 }
@@ -228,7 +228,7 @@ export function revealRequested(value) {
 export function report(offenders, reveal) {
   if (!reveal) {
     return [
-      'neutrality: content check failed. Details are withheld on pull request runs; ' +
+      'neutrality: content check failed. Details are withheld from CI logs; ' +
         'CONTRIBUTING.md says how a maintainer sees them.',
     ]
   }

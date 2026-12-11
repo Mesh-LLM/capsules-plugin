@@ -26,11 +26,11 @@
 # HANDED THE SECRET TO ANYONE WHO OPENS A PULL REQUEST. Put such a step in a
 # `pull_request` workflow instead.
 #
-# A run for a pull request prints one constant verdict: no term, file, line or
-# count. Printing the term would let a stranger read the list back one term at
-# a time from the public log, and file:line would do the same through line
-# numbers (one candidate per line). Push and manual runs print the details, of
-# the ref they scan.
+# Every run, whatever its event, prints one constant verdict: no term, file,
+# line or count. These logs are public. Printing the term would publish it, and
+# on a pull request run file:line would let a stranger read the list back
+# through line numbers (one candidate per line). A maintainer who holds the
+# list runs the scanner locally for the details (CONTRIBUTING.md).
 #
 # THE RESULT is the commit status `neutrality` on the pull request's head. It
 # is `success` only when the scan of exactly that commit passed. A head with no
@@ -112,7 +112,7 @@ jobs:
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
           HEAD_SHA: ${{ steps.head.outputs.sha }}
-          NEUTRALITY_REVEAL: ${{ github.event_name != 'workflow_run' }}
+          NEUTRALITY_REVEAL: "false"
         run: |
           root=.
           if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The neutrality check no longer prints matched terms into CI logs (security).** Push and manual runs printed each matched term and its file and line into this public repository's logs. Every event now prints one constant verdict; CONTRIBUTING.md says how a maintainer sees the details.
+
 ### Added
 
 - **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration in whole minutes and seconds from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
