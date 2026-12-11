@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -94,6 +94,27 @@ test('an untrusted run prints one constant verdict: no term, path, line or count
   const second = cli(other, { NEUTRALITY_TERMS: TERMS })
   assert.equal(second.status, 1)
   assert.equal(second.stdout + second.stderr, out)
+})
+
+test('the CI setting prints only the constant verdict, on every event', () => {
+  const dir = join(import.meta.dirname, '..', '.github', 'workflows')
+  const workflow = readFileSync(join(dir, 'neutrality.yml'), 'utf8')
+  // Every non-comment line naming the variable, so no other spelling can override it.
+  const settings = workflow
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.includes('NEUTRALITY_REVEAL') && !line.startsWith('#'))
+  // One literal string, no expression: the same on push, dispatch and workflow_run.
+  assert.deepEqual(settings, ['NEUTRALITY_REVEAL: "false"'])
+  const { repo } = fixture()
+  const result = cli(repo, { NEUTRALITY_TERMS: TERMS, NEUTRALITY_REVEAL: 'false' })
+  assert.equal(result.status, 1)
+  assert.equal(result.stdout, '')
+  assert.equal(
+    result.stderr,
+    'neutrality: content check failed. Details are withheld from CI logs; ' +
+      'CONTRIBUTING.md says how a maintainer sees them.\n',
+  )
 })
 
 test('a trusted run names the plain file and the term, and never a symlinked one', () => {
