@@ -846,9 +846,9 @@ mod refusal_check {
     use crate::requester_auth::{self, Channel};
 
     const ME: &str = "node-asking";
-    /// A peer whose key is announced to this node. Its own id, so no other
-    /// test's peer gains a key.
-    const KNOWN_PEER: &str = "peer-with-an-announced-key";
+    /// The peer asked. No key is announced for it here: a refusal reaches
+    /// the book already verified, and names its own signer.
+    const KNOWN_PEER: &str = "peer-that-signs-its-refusals";
 
     fn peer_key() -> ed25519_dalek::SigningKey {
         ed25519_dalek::SigningKey::from_bytes(&[41; 32])
@@ -958,10 +958,6 @@ mod refusal_check {
     /// Record `request` as asked of [`KNOWN_PEER`], then its signed refusal
     /// for `reason`; the sealed `policy_check`.
     fn refused(capsules: &CapsuleState, request: &Value, reason: &str) -> Value {
-        crate::peer_keys::announced::announce_for_test(
-            KNOWN_PEER,
-            &hex::encode(peer_key().verifying_key().to_bytes()),
-        );
         host_reported_this_node(capsules);
         let asked =
             record_request(capsules, request, KNOWN_PEER, Some(commitment()), ASKED_AT).unwrap();
@@ -1045,8 +1041,9 @@ mod refusal_check {
     #[test]
     fn a_requester_id_is_read_trimmed_and_blank_states_none() {
         let (capsules, _dir) = state();
+        let mine = hold_half(&capsules, &peer_key(), ME, "a");
         for stated in [format!(" {ME} "), " ".to_string()] {
-            let mut request = history_ask();
+            let mut request = ask_about(json!({"record": mine}));
             request["requester_id"] = json!(stated);
             let request = signed(&capsules, request);
             let check = refused(&capsules, &request, "derivation_unsupported");
@@ -1065,6 +1062,18 @@ mod refusal_check {
         let request = signed(&capsules, request);
         let check = refused(&capsules, &request, "derivation_unsupported");
         assert_eq!(check["status"], "MATCH", "{check}");
+    }
+
+    /// A signed request stays an identified asker's whatever id it states, so
+    /// an id this node has wrong never reads it as a stranger's.
+    #[test]
+    fn a_signed_request_is_identified_whatever_id_it_states() {
+        let (capsules, _dir) = state();
+        let mut request = history_ask();
+        request["requester_id"] = json!("an-id-this-node-no-longer-has");
+        let request = signed(&capsules, request);
+        let check = refused(&capsules, &request, "derivation_unsupported");
+        assert_eq!(check["status"], "MISMATCH", "{check}");
     }
 
     #[test]
@@ -1093,10 +1102,6 @@ mod refusal_check {
     #[test]
     fn a_restart_seals_the_check_made_when_the_reply_arrived() {
         let (capsules, _dir) = state();
-        crate::peer_keys::announced::announce_for_test(
-            KNOWN_PEER,
-            &hex::encode(peer_key().verifying_key().to_bytes()),
-        );
         host_reported_this_node(&capsules);
         let mine = hold_half(&capsules, &peer_key(), ME, "a");
         let request = signed(&capsules, ask_about(json!({"record": mine})));

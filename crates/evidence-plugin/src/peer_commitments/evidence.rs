@@ -2,13 +2,13 @@
 //! (disclosure pack profile v0 §6: a tier is never taken from a label).
 //!
 //! - It asked as an authenticated requester when the request it sealed
-//!   carries its own signature, addressed to the responder, and names no
-//!   other node as `requester_id`.
+//!   carries its own signature, addressed to the responder.
 //! - It is the counterparty of a record when it holds that record, the key
 //!   that signed the refusal signed it too, and the record itself names this
 //!   node on the other side. This node's id is the one its host reported
-//!   (`self_peer`), never the request's. Who pushed the record and what the
-//!   citing record calls the sender are not read.
+//!   (`self_peer`), and a request naming another `requester_id` gets no such
+//!   proof. Who pushed the record and what the citing record calls the
+//!   sender are not read.
 //!
 //! The records an exchange or correlation subject names are never listed:
 //! the asker cannot know every record the responder holds under that key, so
@@ -27,21 +27,17 @@ use crate::self_peer;
 /// responder_ref, ...}`), refused by `reply`.
 pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> PolicyEvidence {
     let request = &statement["request"];
-    let responder = statement["responder_ref"].as_str();
-    let this_node = this_node(capsules);
+    let authenticated = statement["responder_ref"]
+        .as_str()
+        .is_some_and(|responder| signed_by_this_node(capsules, request, responder));
     // Read as a responder reads it: trimmed, and blank states nothing.
     let claimed = request["requester_id"]
         .as_str()
         .map(str::trim)
         .filter(|id| !id.is_empty());
-    let authenticated = responder
-        .is_some_and(|responder| signed_by_this_node(capsules, request, responder))
-        && (claimed.is_none() || claimed == this_node.as_deref());
-    let records = match (
-        responder.and_then(|responder| refusal_signer(responder, request, reply)),
-        &this_node,
-    ) {
-        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, this_node),
+    let this_node = this_node(capsules).filter(|id| claimed.is_none_or(|c| c == id));
+    let records = match (refusal_signer(request, reply), this_node) {
+        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, &this_node),
         _ => Vec::new(),
     };
     PolicyEvidence {
@@ -63,19 +59,18 @@ fn this_node(capsules: &CapsuleState) -> Option<String> {
     self_peer::resolve(configured.as_deref(), learned)
 }
 
-/// `responder`'s announced key, when it is the key that signed `reply` as a
-/// refusal of `request`. The announced keys may have changed since the reply
-/// was first checked, and another key's records prove nothing about this
-/// refusal.
-fn refusal_signer(responder: &str, request: &Value, reply: &[u8]) -> Option<String> {
-    let registry = crate::peer_keys::registry();
-    let key_id = crate::peer_keys::announced_key_in(registry.as_deref(), responder)?;
-    let key = crate::mesh_evidence_bridge::verifying_key(&key_id)?;
+/// The key that signed `reply` as a refusal of `request`: the one it names.
+/// The caller reached here with a reply already verified under the
+/// responder's announced key, which is not looked up again: it may have
+/// changed since.
+fn refusal_signer(request: &Value, reply: &[u8]) -> Option<String> {
+    let answer: Value = serde_json::from_slice(reply).ok()?;
+    let key_id = answer["key_id"].as_str()?;
+    let key = crate::mesh_evidence_bridge::verifying_key(key_id)?;
     let sent = evidence_request::jcs::to_string(request).ok()?;
     let digest = evidence_request::digest::request_digest(sent.as_bytes());
-    let answer: Value = serde_json::from_slice(reply).ok()?;
     evidence_request::refusal::verify_for(&answer, &key, &digest).ok()?;
-    Some(key_id)
+    Some(key_id.to_string())
 }
 
 /// The definition `request` asks under, when it is one built into this node.
