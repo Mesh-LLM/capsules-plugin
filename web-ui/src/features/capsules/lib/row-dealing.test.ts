@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import { rowAmountText, rowTrust, type RowTrustInput } from '@/features/capsules/lib/row-dealing'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
 
@@ -85,10 +84,17 @@ describe('the verdict’s amount', () => {
 
 describe("the advertisement check's words on a row (#504)", () => {
   it.each([
-    ['trust.as_offered.advertised.met.one', undefined, 'Record matches the advertisement'],
-    ['trust.as_offered.advertised.not_met.one', { k: '1' }, '1 record doesn’t match its advertisement'],
-    ['trust.as_offered.advertised.absent', undefined, 'Not compared with an advertisement']
-  ])('%s', (key, values, words) => {
-    expect(dealingSay(key, values).replace("'", '’')).toBe(words)
+    ['match', offered('model-a'), 'Record matches the advertisement'],
+    ['mismatch', offered('model-b'), '1 record doesn’t match its advertisement'],
+    ['nothing to compare', null, 'Not compared with an advertisement']
+  ])('%s', (_name, ownRecord, words) => {
+    const answer = rowTrust({
+      checks: [],
+      checkpointCovered: null,
+      state: { kind: 'open_not_asked', date: null },
+      ownRecord: ownRecord as unknown as RowTrustInput['ownRecord'],
+      theirRecord: null
+    })[2]
+    expect(answer.text.replace("'", '’')).toBe(words)
   })
 })
