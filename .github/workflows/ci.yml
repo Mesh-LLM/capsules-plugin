@@ -2,8 +2,9 @@
 # Tier 1: runs on every pull request and every push to main, in under ten
 # minutes. See CONTRIBUTING.md for what each tier covers.
 #
-# Each job runs a step of scripts/check.sh, the pre-push check, so a local
-# `scripts/check.sh` runs what these jobs run.
+# Each job runs a step of scripts/check.sh, so a local `scripts/check.sh` runs
+# what these jobs run. The pre-push check, scripts/check-touched.sh, runs only
+# what a change touches and leaves the rest to these jobs.
 #
 # Every action is pinned to a full commit SHA (the tag it was taken from is in
 # the trailing comment). The workflow token is read-only and no job here gets a

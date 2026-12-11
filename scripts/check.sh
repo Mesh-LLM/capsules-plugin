@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The pre-push check: every step the pull request's CI jobs run, on this
-# machine. The jobs in .github/workflows/ci.yml and e2e.yml call these same
-# steps, so a local pass covers what the pull request's run checks, and a push
-# never waits on GitHub to find out.
+# Every step the pull request's CI jobs run, on this machine. The jobs in
+# .github/workflows/ci.yml and e2e.yml call these same steps. The pre-push
+# check is scripts/check-touched.sh, which runs only what a change touches;
+# this is its --full.
 #
 #   scripts/check.sh             every step below, timed
 #   scripts/check.sh STEP [ARG]  one step, as a CI job runs it
@@ -17,8 +17,10 @@
 #                 MUTANT_JOBS (default 8) at once, each in its own target
 #                 directory cloned from the main one
 #   web-ui        typecheck, unit tests, the bundle build
-#   repo          no keys, vector checksums, the scanner's and the scripts'
-#                 own tests
+#   repo          no keys, the toolchain pins, vector checksums, the scanner's
+#                 and the scripts' own tests
+#   pins          the workflows' toolchain pins match rust-toolchain.toml
+#   vectors       the pinned vectors match their checksums
 #   package       the reproducible package, .tar.gz and .zip, each built twice
 #   e2e           scripts/e2e.sh: the two-node run with the pinned mesh-llm
 #
@@ -118,10 +120,9 @@ step_web_ui() (
   test "$(ls ../bundle)" = "register-mesh-plugin-ui.js"
 )
 
-step_repo() {
-  scripts/no-keys.sh
-  # The workflows pin the toolchain rust-toolchain.toml pins for local runs:
-  # a newer local compiler adds lints CI does not have, and the reverse.
+# The workflows pin the toolchain rust-toolchain.toml pins for local runs:
+# a newer local compiler adds lints CI does not have, and the reverse.
+step_pins() {
   local pinned wf
   pinned=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
   [ -n "$pinned" ] || { echo "check: rust-toolchain.toml names no channel" >&2; return 1; }
@@ -131,7 +132,14 @@ step_repo() {
       return 1
     fi
   done
-  (cd vectors && sha256 -c --quiet SHA256SUMS)
+}
+
+step_vectors() { (cd vectors && sha256 -c --quiet SHA256SUMS); }
+
+step_repo() {
+  scripts/no-keys.sh
+  step_pins
+  step_vectors
   node scripts/neutrality-scan.mjs --self-test
   # The test files are named: a bare directory argument is read as a module
   # path by some Node versions (24 fails with "Cannot find module"), and as a
@@ -140,6 +148,7 @@ step_repo() {
   bash scripts/mutant-shards.test.sh
   bash scripts/e2e-cleanup.test.sh
   bash scripts/package-cleanup.test.sh
+  bash scripts/check-touched.test.sh
 }
 
 # The folder the package step builds in, and who removes it. Set once the
@@ -201,7 +210,7 @@ if [ $# -gt 0 ]; then
   step=$1
   shift
   case "$step" in
-    rust|mutants|web-ui|repo|package|e2e) "step_${step//-/_}" "$@" ;;
+    rust|mutants|web-ui|repo|pins|vectors|package|e2e) "step_${step//-/_}" "$@" ;;
     *) echo "check: unknown step $step" >&2; exit 2 ;;
   esac
   exit

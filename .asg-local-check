@@ -1,1 +1,18 @@
-scripts/check.sh
+# scripts/check-touched.sh runs the key scan, then the lint, format, type check
+# and tests of what changed since ASG_CHECK_BASE (default: the merge base with
+# origin/main). What it leaves out runs in these pull_request jobs:
+#   every unit and integration test, Linux and macOS   ci.yml: rust
+#   Windows chain store and lock tests                 ci.yml: rust-windows
+#   the mutants                                        ci.yml: mutants
+#   every web UI test, the bundle build, three hosts   ci.yml: web-ui
+#   every repository check and script test             ci.yml: checks
+#   the reproducible package                           ci.yml: package
+#   the two-node run, for the paths scripts/e2e-scope.sh
+#   selects or the run-e2e label                       e2e.yml: two-node
+# The neutrality scan needs a repository secret and runs only in CI
+# (neutrality.yml).
+#
+# --full is the whole of scripts/check.sh. It runs the two-node e2e on fixed
+# ports: run it as `asg-local-check --e2e scripts/check-touched.sh --full`.
+scripts/check-touched.sh
+scripts/check-touched.sh --full
