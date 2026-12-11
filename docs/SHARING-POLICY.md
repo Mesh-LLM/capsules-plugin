@@ -463,9 +463,10 @@ shapes are the ones evidence-network/loop's step 3 checks
 (`steps/03-advertise.md` there).
 
 The policy's `policy` member is a `disclosure-pack/0` document
-([the profile](https://github.com/action-state-group/evidencebook/blob/main/docs/profiles/disclosure-pack-0.md)):
+([the profile](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md)):
 for each kind of requester, what this node answers. With the defaults, under a
-key that does not serve the Service History, it is exactly
+key that does not serve the Service History, and while the full history card and
+checkpoint list each fit one answer (below), it is exactly
 [`policies/disclosure-default.json`](../policies/disclosure-default.json):
 
 ```json
@@ -561,7 +562,7 @@ The same holds for the unranged `checkpoints` (ER -03 §8.1.3): its full answer 
 a little smaller than the card's, so it crosses later (between 360 and 370
 checkpoints in the plugin's test corpus). Past that size the
 node drops `checkpoints` from `tiers.stranger.answers`, `answers.derivations` and
-`answers.subjects`, and keeps `checkpoint_range` and the cards; a range of
+`answers.subjects`, and keeps `checkpoint_range` and `history_card/2`; a range of
 checkpoints, named as its own subject form, is answered whatever the size of the
 whole list. The digest moves once at each of the two crossings, and once at the
 upgrade that adds `checkpoint_range` to the default list. It also moves at the
@@ -574,10 +575,10 @@ test requires the default settings to give this file, so the file and the code
 cannot differ. The digest changes when the member says something different.
 
 A version of the policy sealed before this one keeps the earlier shape, one key
-per switch, and still governs the pushes of the records sealed under it. An
-older plugin cannot read a version sealed in the new shape: after a downgrade, a
-record sealed under such a version is decided on the earlier version it can
-read and the current settings.
+per switch, and still governs the pushes of the records sealed under it. A
+version sealed from now on repeats `share_record_at_completion` beside the
+member's own keys, where an older plugin looks for it, so a downgrade decides
+those pushes the same way.
 
 - **The digest.** The commitment's `lcap.policy_digest` is the SHA-256 of the
   signed policy file's bytes (its RFC 8785 form), not of the pinned file. The

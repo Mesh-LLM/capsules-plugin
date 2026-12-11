@@ -17,7 +17,6 @@ enum Seal {
     Served(&'static str),
     Padding,
     /// A deal, whose report never leaves the node.
-    Deal,
     /// A checkpoint over everything sealed so far.
     Cut,
 }
@@ -55,7 +54,6 @@ impl Node {
                 Seal::Padding => {
                     state.pad_one().unwrap();
                 }
-                Seal::Deal => crate::deal_receipt::tests::seal_deal(state, &"e".repeat(64), true),
                 Seal::Cut => crate::deal_receipt::tests::cut(state),
             }
         }
@@ -295,13 +293,11 @@ fn a_pinned_or_fresher_anchor_extends_the_interval_and_another_party_refuses_it(
 #[test]
 fn a_record_that_never_leaves_refuses_the_whole_answer_under_every_setting() {
     use Seal::*;
-    let node = Node::new(&[
-        Served("node-b"),
-        Served("node-a"),
-        Deal,
-        Served("node-a"),
-        Cut,
-    ]);
+    let mut node = Node::new(&[Served("node-b"), Served("node-a")]);
+    // A deal of node-a's own exchange, so node-a may have every record of the
+    // interval but the one that never leaves.
+    crate::deal_receipt::tests::seal_deal(&node.state, &node.id(1), true);
+    node.seal(&[Served("node-a"), Cut]);
     let sent = signed("node-a", for_record(&node, 1, json!({"min_freshness": 1})));
     for setting in ["counterparties", "off"] {
         assert_eq!(

@@ -141,6 +141,22 @@ fn an_earlier_versions_switch_still_governs_after_an_upgrade() {
     assert!(decide(&capsules, &later, true));
 }
 
+/// A plugin from before the pack reads the switch at the top of the sealed
+/// `policy`, so a downgrade decides a newer version's halves the same way.
+#[test]
+fn an_earlier_plugin_finds_the_switch_in_a_version_sealed_now() {
+    for value in ["off", "counterparty"] {
+        let (capsules, _dir) = state();
+        seal_policy(&capsules, T, &policy(value)).unwrap();
+        let records = crate::evidence_panes::read_capsule_records(capsules.ledger_dir());
+        let sealed = records.iter().find(|r| version_of(r).is_some()).unwrap();
+        let header = crate::ask_book::entry_block(sealed).unwrap();
+        let member = &header["statement"]["policy"];
+        assert_eq!(member["share_record_at_completion"], json!(value));
+        assert_eq!(member["profile"], json!("disclosure-pack/0"));
+    }
+}
+
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {

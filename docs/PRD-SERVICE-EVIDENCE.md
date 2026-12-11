@@ -225,9 +225,7 @@ settlement legs, verdict bodies and any TEE quote sidecar.
   final disclosure decision**, and that binding is recorded with the request
   digest.
 - **R-13** Until R-12 is met, the responder refuses protected subjects to any
-  asker whose identity rests only on `requester_id`. Today the gate trusts the stated id
-  (`may_serve_all` in `evidence_answer.rs`; SHARING-POLICY, "This trusts the id
-  the request states").
+  asker whose identity rests only on `requester_id`.
 - **R-14 Spoofed requester refused before lookup.** A request whose claimed
   principal does not match the authenticated transport principal is refused
   `not_authorized`, signed, **before** any index resolution, extending the

@@ -52,12 +52,8 @@ pub(crate) fn version_of(record: &Value) -> Option<Version> {
         return None;
     }
     let statement = header.get("statement")?;
-    // A `disclosure-pack/0` member keeps the switch in `settings`; a version
-    // sealed before the member took that shape has it at the top.
-    let policy = statement.get("policy")?;
-    let at_completion = policy
-        .get("settings")
-        .unwrap_or(policy)
+    let at_completion = statement
+        .get("policy")?
         .get(share_policy::RECORD_AT_COMPLETION_KEY)?
         .as_str()?;
     Some(Version {
@@ -139,7 +135,13 @@ pub fn seal_policy(
     if latest(capsules)?.is_some_and(|v| v.policy_digest == digest) {
         return Ok(None);
     }
-    let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": policy.body()});
+    // The sealed copy repeats this switch at the top, where `version_of`
+    // reads it, in an earlier plugin too: one that missed it would skip the
+    // version after a downgrade and could push a record sealed with sharing
+    // off.
+    let mut member = policy.body();
+    member[share_policy::RECORD_AT_COMPLETION_KEY] = json!(policy.record_at_completion_value());
+    let statement = json!({"kind": "adopted", "policy_digest": digest, "policy": member});
     let id = crate::ask_book::record_policy(capsules, now, statement)?;
     tracing::info!(
         record_id = %id,

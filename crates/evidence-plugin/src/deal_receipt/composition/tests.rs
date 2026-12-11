@@ -998,8 +998,8 @@ fn the_composition_record_never_leaves_the_node_by_any_answer_or_fetch() {
     assert!(crate::evidence_log::never_leaves(&record));
     // Every serving path reads that predicate: the index's leaf flag (the
     // evidence answers and their sharing gate) and the ledger fetch. Not
-    // even to a proven peer.
-    let peer = ["node-b".to_string()];
+    // even to the other side of the deal it is about.
+    let peer = ["node-a".to_string()];
     let (flag, served) = evidence_log::with_index(node.state.ledger_dir(), &node.key(), |index| {
         let leaf = index.leaf_index_of(&id).unwrap();
         (

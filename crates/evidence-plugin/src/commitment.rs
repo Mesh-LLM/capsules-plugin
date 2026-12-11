@@ -9,9 +9,9 @@
 //! `disclosure-policy/0`, whose `policy` member is a `disclosure-pack/0`
 //! (evidencebook `docs/disclosure-pack-profile-v0.md`), as
 //! evidence-network/loop checks them (`steps/03-advertise.md`,
-//! `scripts/check_commitment.py`): the members below and no others, each signed with this node's key by Ed25519 over the
-//! RFC 8785 (JCS) form of the object without `sig`, `sig.value` unpadded
-//! base64url. `lcap.policy_digest` is the SHA-256 of the signed policy
+//! `scripts/check_commitment.py`): the members below and no others, each
+//! signed with this node's key by Ed25519 over the RFC 8785 (JCS) form of the
+//! object without `sig`, `sig.value` unpadded base64url. `lcap.policy_digest` is the SHA-256 of the signed policy
 //! file's bytes, which are that file's JCS form, so the same settings and key
 //! always give the same digest.
 //!
@@ -257,6 +257,8 @@ impl Policy {
     /// The policy `var` gives, each switch read by its own reader.
     pub fn from_settings(var: impl Fn(&str) -> Option<String>) -> Self {
         let raw = |env: &str| var(env);
+        // Read once: the console can change a setting between two reads.
+        let history_segments = raw(share_policy::ENV_HISTORY_SEGMENTS);
         Self {
             history_card_1: true,
             checkpoints: true,
@@ -264,11 +266,9 @@ impl Policy {
             record_at_completion: !share_policy::record_at_completion_is_off_for(
                 raw(share_policy::ENV_RECORD_AT_COMPLETION).as_deref(),
             ),
-            history_segments: share_policy::history_segments_for(
-                raw(share_policy::ENV_HISTORY_SEGMENTS).as_deref(),
-            ),
+            history_segments: share_policy::history_segments_for(history_segments.as_deref()),
             history_segments_narrowed: share_policy::history_segments_is_narrowed_for(
-                raw(share_policy::ENV_HISTORY_SEGMENTS).as_deref(),
+                history_segments.as_deref(),
             ),
             share_standard_history: share_policy::shares_standard_history_for(
                 raw(share_policy::ENV_STANDARD_HISTORY).as_deref(),
