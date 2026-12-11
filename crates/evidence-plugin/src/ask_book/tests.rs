@@ -931,6 +931,30 @@ mod refusal_check {
         id
     }
 
+    fn host_reported_this_node(capsules: &CapsuleState) {
+        let data_dir = capsules.ledger_dir().parent().unwrap();
+        std::fs::write(
+            data_dir.join(crate::self_peer::FILE_NAME),
+            format!("{ME}\n"),
+        )
+        .unwrap();
+    }
+
+    /// The bytes of `key`'s signed refusal of `request` for `reason`.
+    fn signed_refusal(key: &ed25519_dalek::SigningKey, request: &Value, reason: &str) -> Vec<u8> {
+        use evidence_request::registry::Reason;
+        let reason = match reason {
+            "derivation_unsupported" => Reason::DerivationUnsupported,
+            "no_such_subject" => Reason::NoSuchSubject,
+            other => panic!("no test reason {other}"),
+        };
+        let sent = evidence_request::jcs::to_string(request).unwrap();
+        let digest = evidence_request::digest::request_digest(sent.as_bytes());
+        let refusal =
+            evidence_request::refusal::sign(&digest, reason, "2026-10-29T12:00:01Z", key).unwrap();
+        serde_json::to_vec(&refusal.to_json()).unwrap()
+    }
+
     /// Record `request` as asked of [`KNOWN_PEER`], then its signed refusal
     /// for `reason`; the sealed `policy_check`.
     fn refused(capsules: &CapsuleState, request: &Value, reason: &str) -> Value {
@@ -938,15 +962,25 @@ mod refusal_check {
             KNOWN_PEER,
             &hex::encode(peer_key().verifying_key().to_bytes()),
         );
+        host_reported_this_node(capsules);
         let asked =
             record_request(capsules, request, KNOWN_PEER, Some(commitment()), ASKED_AT).unwrap();
-        let answer = reply(&json!({"reason": reason}));
+        let answer = signed_refusal(&peer_key(), request, reason);
+        let verification = crate::evidence_answer::verify_response(
+            evidence_request::jcs::to_string(request)
+                .unwrap()
+                .as_bytes(),
+            &serde_json::from_slice(&answer).unwrap(),
+            &peer_key().verifying_key(),
+            &Default::default(),
+        );
+        assert_eq!(verification, json!({"state": "refusal", "reason": reason}));
         let (response, verification) = record_response(
             capsules,
             &asked.record_id,
             &digest_of(request),
             &answer,
-            &json!({"state": "refusal", "reason": reason}),
+            &verification,
             "2026-10-29T12:00:02Z",
         )
         .unwrap();
@@ -1006,6 +1040,98 @@ mod refusal_check {
             let check = refused(&capsules, &ask(&mine), reason);
             assert_eq!(check["status"], "MISMATCH", "{reason}: {check}");
         }
+    }
+
+    /// The request's `requester_id` is the caller's word: naming another node
+    /// there gives this node none of that node's records.
+    #[test]
+    fn a_request_naming_another_node_proves_nothing() {
+        let (capsules, _dir) = state();
+        let theirs = hold_half(&capsules, &peer_key(), "somebody-else", "a");
+        let mut request = ask_about(json!({"record": theirs}));
+        request["requester_id"] = json!("somebody-else");
+        let request = signed(&capsules, request);
+        let check = refused(&capsules, &request, "derivation_unsupported");
+        assert_eq!(check["status"], "MATCH", "{check}");
+    }
+
+    #[test]
+    fn a_torn_line_among_the_held_records_hides_none_after_it() {
+        use std::io::Write;
+        let (capsules, _dir) = state();
+        std::fs::create_dir_all(capsules.ledger_dir()).unwrap();
+        let path = capsules
+            .ledger_dir()
+            .join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        // A write cut inside a multi-byte character.
+        file.write_all(b"{\"note\":\"\xe2\x82\n").unwrap();
+        let mine = hold_half(&capsules, &peer_key(), ME, "a");
+        let request = signed(&capsules, ask_about(json!({"record": mine})));
+        let check = refused(&capsules, &request, "no_such_subject");
+        assert_eq!(check["status"], "MISMATCH", "{check}");
+    }
+
+    /// A reply made durable before a crash is sealed with the check made when
+    /// it arrived, whatever this node holds at the restart.
+    #[test]
+    fn a_restart_seals_the_check_made_when_the_reply_arrived() {
+        let (capsules, _dir) = state();
+        crate::peer_keys::announced::announce_for_test(
+            KNOWN_PEER,
+            &hex::encode(peer_key().verifying_key().to_bytes()),
+        );
+        host_reported_this_node(&capsules);
+        let mine = hold_half(&capsules, &peer_key(), ME, "a");
+        let request = signed(&capsules, ask_about(json!({"record": mine})));
+        let asked = record_request(
+            &capsules,
+            &request,
+            KNOWN_PEER,
+            Some(commitment()),
+            ASKED_AT,
+        )
+        .unwrap();
+        let bytes = signed_refusal(&peer_key(), &request, "no_such_subject");
+        let statement = json!(header_of(&capsules, &asked.record_id))["statement"].clone();
+        let verification = with_policy_check(
+            &capsules,
+            &statement,
+            &bytes,
+            &json!({"state": "refusal", "reason": "no_such_subject"}),
+        );
+        assert_eq!(verification["policy_check"]["status"], "MISMATCH");
+        crate::record_push_receive::append(
+            capsules.ledger_dir(),
+            REPLY_INTENTS_FILENAME,
+            &json!({
+                "request_record_id": asked.record_id,
+                "request_digest": digest_of(&request),
+                "response_digest": hex::encode(Sha256::digest(&bytes)),
+                "reply": String::from_utf8_lossy(&bytes),
+                "verification": verification,
+                "received_at": "2026-10-29T12:00:02Z",
+            }),
+        )
+        .unwrap();
+        std::fs::remove_file(
+            capsules
+                .ledger_dir()
+                .join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME),
+        )
+        .unwrap();
+
+        assert_eq!(resume_asks(&capsules, "2026-10-29T12:05:00Z").0, 1);
+        let sealed = records(&capsules)
+            .into_iter()
+            .find(|(_, h)| h["record_type"] == "evidence_response")
+            .unwrap()
+            .1;
+        assert_eq!(sealed["statement"]["verification"], verification);
     }
 
     /// The asker cannot know every record the peer holds under an exchange or

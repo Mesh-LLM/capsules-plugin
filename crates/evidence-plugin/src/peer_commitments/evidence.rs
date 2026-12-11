@@ -2,17 +2,17 @@
 //! (disclosure pack profile v0 §6: a tier is never taken from a label).
 //!
 //! - It asked as an authenticated requester when the request it sealed
-//!   carries its own signature, addressed to the responder.
-//! - It is the counterparty of a record when it holds that record, the
-//!   responder signed it, and the record itself names this node on the other
-//!   side. Who pushed it and what the citing record calls the sender are not
-//!   read.
+//!   carries its own signature, addressed to the responder, and names no
+//!   other node as `requester_id`.
+//! - It is the counterparty of a record when it holds that record, the key
+//!   that signed the refusal signed it too, and the record itself names this
+//!   node on the other side. This node's id is the one its host reported
+//!   (`self_peer`), never the request's. Who pushed the record and what the
+//!   citing record calls the sender are not read.
 //!
 //! The records an exchange or correlation subject names are never listed:
 //! the asker cannot know every record the responder holds under that key, so
 //! it cannot show it is the counterparty of all of them.
-
-use std::io::BufRead;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use evidence_request::request::Derivation;
@@ -21,21 +21,23 @@ use serde_json::Value;
 
 use crate::capsule_emit::CapsuleState;
 use crate::requester_auth::{self, Channel, Form};
+use crate::self_peer;
 
 /// The evidence for the ask sealed as `statement` (`{request,
-/// responder_ref, ...}`). `responder_key` is the responder's announced key;
-/// without it no record proves anything.
-pub fn gather(
-    capsules: &CapsuleState,
-    statement: &Value,
-    responder_key: Option<&str>,
-) -> PolicyEvidence {
+/// responder_ref, ...}`), refused by `reply`.
+pub fn gather(capsules: &CapsuleState, statement: &Value, reply: &[u8]) -> PolicyEvidence {
     let request = &statement["request"];
-    let authenticated = statement["responder_ref"]
-        .as_str()
-        .is_some_and(|responder| signed_by_this_node(capsules, request, responder));
-    let records = match (responder_key, request["requester_id"].as_str()) {
-        (Some(key), Some(this_node)) if authenticated => proofs(capsules, key, this_node),
+    let responder = statement["responder_ref"].as_str();
+    let this_node = this_node(capsules);
+    let claimed = request["requester_id"].as_str();
+    let authenticated = responder
+        .is_some_and(|responder| signed_by_this_node(capsules, request, responder))
+        && (claimed.is_none() || claimed == this_node.as_deref());
+    let records = match (
+        responder.and_then(|responder| refusal_signer(responder, request, reply)),
+        &this_node,
+    ) {
+        (Some(key), Some(this_node)) if authenticated => proofs(capsules, &key, this_node),
         _ => Vec::new(),
     };
     PolicyEvidence {
@@ -43,6 +45,33 @@ pub fn gather(
         subject_records: Vec::new(),
         records,
     }
+}
+
+/// This node's mesh id, as its host reported it (or the operator set it).
+fn this_node(capsules: &CapsuleState) -> Option<String> {
+    let learned = capsules
+        .ledger_dir()
+        .parent()
+        .and_then(|data_dir| std::fs::read_to_string(data_dir.join(self_peer::FILE_NAME)).ok())
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty());
+    let configured = crate::settings::var(self_peer::ENV_OVERRIDE).ok();
+    self_peer::resolve(configured.as_deref(), learned)
+}
+
+/// `responder`'s announced key, when it is the key that signed `reply` as a
+/// refusal of `request`. The announced keys may have changed since the reply
+/// was first checked, and another key's records prove nothing about this
+/// refusal.
+fn refusal_signer(responder: &str, request: &Value, reply: &[u8]) -> Option<String> {
+    let registry = crate::peer_keys::registry();
+    let key_id = crate::peer_keys::announced_key_in(registry.as_deref(), responder)?;
+    let key = crate::mesh_evidence_bridge::verifying_key(&key_id)?;
+    let sent = evidence_request::jcs::to_string(request).ok()?;
+    let digest = evidence_request::digest::request_digest(sent.as_bytes());
+    let answer: Value = serde_json::from_slice(reply).ok()?;
+    evidence_request::refusal::verify_for(&answer, &key, &digest).ok()?;
+    Some(key_id)
 }
 
 /// The definition `request` asks under, when it is one built into this node.
@@ -91,16 +120,15 @@ fn signed_by_this_node(capsules: &CapsuleState, request: &Value, responder: &str
 /// Each held record `responder_key` signed that names `this_node` as its
 /// counterparty.
 fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<PolicyRecordProof> {
-    let path = capsules
-        .ledger_dir()
-        .join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME);
-    let Ok(file) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    std::io::BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+    let held = crate::record_push_receive::json_lines(
+        capsules.ledger_dir(),
+        crate::record_push_receive::RECEIVED_CAPSULES_FILENAME,
+    );
+    let held = held.unwrap_or_else(|error| {
+        tracing::warn!(%error, "the held records could not be read: none proves a counterparty");
+        Vec::new()
+    });
+    held.into_iter()
         .filter_map(|held| {
             if held["key_id"].as_str() != Some(responder_key)
                 || crate::evidence_panes::full_counterparty_node_id(&held).as_deref()

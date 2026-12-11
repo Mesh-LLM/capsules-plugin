@@ -376,11 +376,15 @@ pub fn record_response(
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
     // A signed refusal is checked once, here, from what this node holds as
     // the reply arrives, so a restart seals the same result.
-    let request = AskBook::open(capsules, now)
-        .header(request_record_id)
-        .and_then(|h| h.get("statement"))
-        .cloned();
-    let verification = match &request {
+    let statement = (verification["state"] == "refusal")
+        .then(|| {
+            AskBook::open(capsules, now)
+                .header(request_record_id)
+                .and_then(|h| h.get("statement"))
+                .cloned()
+        })
+        .flatten();
+    let verification = match &statement {
         Some(statement) => with_policy_check(capsules, statement, reply, verification),
         None => verification.clone(),
     };
@@ -423,16 +427,12 @@ fn with_policy_check(
     if verification["state"] != "refusal" || verification.get("policy_check").is_some() {
         return verification;
     }
-    let registry = crate::peer_keys::registry();
-    let responder_key = statement["responder_ref"]
-        .as_str()
-        .and_then(|peer| crate::peer_keys::announced_key_in(registry.as_deref(), peer));
     let request = &statement["request"];
     verification["policy_check"] = crate::peer_commitments::policy_check(
         statement.get("commitment"),
         request,
         verification["reason"].as_str().unwrap_or_default(),
-        crate::peer_commitments::evidence::gather(capsules, statement, responder_key.as_deref()),
+        crate::peer_commitments::evidence::gather(capsules, statement, reply),
         crate::peer_commitments::evidence::known_definitions(request),
         &hex::encode(Sha256::digest(reply)),
     );

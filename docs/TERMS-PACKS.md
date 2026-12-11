@@ -33,8 +33,8 @@ Read `fields` before you add the file: it is everything a requester the pack
 names is shown of each record. `statement` is your node's signed record
 (without its `signature` and `key_id`, which no proof covers), so
 `statement.timestamp` shows that one member of it and `statement` alone shows
-the whole record. A path name is letters, digits and `_`, and may hold `-`
-after its first character, so
+the whole record. Each name in a path starts with a letter or `_` and goes on
+with letters, digits, `_` or `-`, so
 `statement.model_attestation.compute_attestation.x-mesh-poc-v1.exchange_id`
 shows that one member. A node on an earlier version does not serve a pack that
 has a `-` in a path.
