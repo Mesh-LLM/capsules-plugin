@@ -692,7 +692,7 @@ mod through_the_adapter {
     /// A reply read before the upgrade is sealed with the check it was kept
     /// with, but not as a mismatch the profile no longer reads.
     #[test]
-    fn a_kept_mismatch_of_a_decline_with_no_checkpoint_evidence_resumes_not_checked() {
+    fn a_kept_mismatch_of_a_decline_with_no_checkpoint_evidence_is_recorded_not_checked() {
         let dir = tempfile::tempdir().unwrap();
         hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
         let old = pinned(dir.path(), NODE).unwrap();
@@ -720,6 +720,48 @@ mod through_the_adapter {
             let mut verification = json!({"reason": reason, "policy_check": kept});
             reread_kept(&mut verification, commitment);
             assert_eq!(verification["policy_check"], kept, "{reason}");
+        }
+    }
+
+    /// A held commitment kept because the fetch failed may be out of date,
+    /// so a decline is not read as keeping it either.
+    #[test]
+    fn a_decline_after_a_failed_fetch_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        hold(dir.path(), NODE, &built(&defaults()).to_wire()).unwrap();
+        let pin = anchor(&fetched()).to_string();
+        let mut held = pinned(dir.path(), NODE).unwrap();
+        held["subjects"] = json!(["full_history"]);
+        let mut unfetched = super::super::pinned_unfetched(dir.path(), NODE).unwrap();
+        unfetched["subjects"] = held["subjects"].clone();
+        let request = json!({"profile": "evidence-interop/1", "subject": {"checkpoints": null},
+                             "coverage": {"expected_pin": pin}});
+        let check = sealed(held, &request, Reason::PolicyDeclined);
+        assert_eq!(check["status"], "MATCH", "{check}");
+        let check = sealed(unfetched, &request, Reason::PolicyDeclined);
+        assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    }
+
+    /// Only a request the library reads a decline of costs the peer a fetch.
+    #[test]
+    fn no_commitment_is_fetched_for_a_request_no_decline_could_be_read_from() {
+        let pin = "a".repeat(64);
+        let asked = |coverage: Value| {
+            json!({"profile": "evidence-interop/1", "subject": {"checkpoints": null},
+                   "coverage": coverage})
+        };
+        assert!(super::super::could_read_a_decline(&asked(
+            json!({"expected_pin": pin})
+        )));
+        for coverage in [
+            json!({"expected_pin": pin, "min_freshness": 1}),
+            json!({"expected_pin": "not a digest"}),
+            json!({"min_freshness": 1}),
+        ] {
+            assert!(
+                !super::super::could_read_a_decline(&asked(coverage.clone())),
+                "{coverage}"
+            );
         }
     }
 

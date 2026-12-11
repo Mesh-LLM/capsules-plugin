@@ -48,6 +48,8 @@ struct Harness {
     stream: LocalStream,
     next_request_id: u64,
     data_dir: std::path::PathBuf,
+    /// The channel of each stream `call_tool` was asked to open, in order.
+    channels: Vec<String>,
     /// The plugin's stderr, line by line, when it is captured.
     log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -133,6 +135,7 @@ impl Harness {
             stream,
             next_request_id: 1,
             data_dir,
+            channels: Vec::new(),
             log,
         }
     }
@@ -318,6 +321,7 @@ impl Harness {
                         request.channel
                     );
                     assert_eq!(peer_id, request.target_peer_id.as_str());
+                    self.channels.push(request.channel.clone());
                     let peer = peers.next().expect("one stream per peer");
                     write_envelope(
                         &mut self.stream,
@@ -1068,6 +1072,11 @@ async fn a_pinned_ask_fetches_the_commitment_and_a_decline_is_a_mismatch() {
     read_by(asked).await;
 
     assert_eq!(
+        harness.channels,
+        [COMMITMENT_CHANNEL, EVIDENCE_REQUEST_CHANNEL]
+    );
+
+    assert_eq!(
         reply["verification"]["policy_check"]["status"], "MISMATCH",
         "{reply}"
     );
@@ -1109,6 +1118,15 @@ async fn the_v0_retry_fetches_no_second_commitment() {
 
     let reply = ask_the_committed_peer(&mut harness, &[&commitment, &first, &second]).await;
     read_by(asked).await;
+
+    assert_eq!(
+        harness.channels,
+        [
+            COMMITMENT_CHANNEL,
+            EVIDENCE_REQUEST_CHANNEL,
+            EVIDENCE_REQUEST_CHANNEL
+        ]
+    );
 
     assert_eq!(
         reply["verification"]["policy_check"]["status"], "NOT_CHECKED",

@@ -548,7 +548,7 @@ async fn send_evidence_request_as(
     // Before the request is signed, so its default deadline starts after.
     let fetched = match asks {
         Some(capsules) if crate::peer_commitments::could_read_a_decline(request) => {
-            fetched_for_ask(context, &one_form(peer_id), capsules).await
+            fetched_for_ask(context, &one_form(peer_id), capsules, fetch_wait(request)).await
         }
         _ => None,
     };
@@ -562,14 +562,31 @@ async fn send_evidence_request_as(
     }
 }
 
+/// How long the fetch before an ask may take: one wait, and at most half of
+/// what is left to a deadline the caller set, so the ask still arrives in time.
+fn fetch_wait(request: &serde_json::Value) -> Duration {
+    let wait = Duration::from_millis(requester_idle_timeout_ms());
+    let deadline = request["deadline"]
+        .as_str()
+        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok());
+    match deadline {
+        Some(deadline) => {
+            let left = deadline.with_timezone(&chrono::Utc) - chrono::Utc::now();
+            wait.min(left.to_std().unwrap_or_default() / 2)
+        }
+        None => wait,
+    }
+}
+
 /// The peer's commitment, fetched now for the ask about to be sent, as its
-/// record keeps it (`peer_commitments::pinned_fetched`). `None` when it
-/// cannot be had within one wait: the ask goes anyway, under the commitment
-/// already held.
+/// record keeps it (`peer_commitments::pinned_fetched`). When it cannot be
+/// had within `wait` the ask goes anyway, under the commitment already held,
+/// marked so (`peer_commitments::pinned_unfetched`).
 async fn fetched_for_ask(
     context: &mut PluginContext<'_>,
     peer_id: &str,
     capsules: &crate::capsule_emit::CapsuleState,
+    wait: Duration,
 ) -> Option<serde_json::Value> {
     let data_dir = capsules.ledger_dir().parent()?.to_path_buf();
     let held_before = crate::peer_commitments::held_checkpoint(&data_dir, peer_id);
@@ -578,25 +595,30 @@ async fn fetched_for_ask(
             peer_id: peer_id.to_string(),
         },
         context,
-        Some(data_dir),
+        Some(data_dir.clone()),
     );
-    let fetched = tokio::time::timeout(Duration::from_millis(requester_idle_timeout_ms()), fetch)
+    let fetched = tokio::time::timeout(wait, fetch)
         .await
         .map_err(|_| "no answer in time".to_string())
         .and_then(|fetched| fetched.map_err(|error| error.to_string()));
     match fetched {
         Ok(pair) if pair["problems"].as_array().is_some_and(Vec::is_empty) => {
-            crate::peer_commitments::pinned_fetched(&pair, peer_id, held_before)
+            if let Some(pinned) =
+                crate::peer_commitments::pinned_fetched(&pair, peer_id, held_before)
+            {
+                return Some(pinned);
+            }
         }
+        // The problems only: the reply itself is the peer's, and large.
         Ok(pair) => {
-            tracing::warn!(peer_id, %pair, "the commitment fetched for an ask did not check");
-            None
+            let problems = &pair["problems"];
+            tracing::warn!(peer_id, %problems, "the commitment fetched for an ask did not check");
         }
         Err(error) => {
             tracing::warn!(peer_id, error, "no commitment could be fetched for an ask");
-            None
         }
     }
+    crate::peer_commitments::pinned_unfetched(&data_dir, peer_id)
 }
 
 /// The host reads a hex id in either case; a node's own id is lowercase. One
@@ -1392,6 +1414,19 @@ pub(crate) fn record_requested_adjudication(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fetch_before_an_ask_leaves_time_before_its_deadline() {
+        let whole = Duration::from_millis(super::requester_idle_timeout_ms());
+        assert_eq!(super::fetch_wait(&serde_json::json!({})), whole);
+        let deadline = chrono::Utc::now() + chrono::Duration::seconds(4);
+        let near = serde_json::json!({
+            "deadline": deadline.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+        });
+        assert!(super::fetch_wait(&near) <= Duration::from_secs(2));
+        let past = serde_json::json!({"deadline": "2020-01-01T00:00:00Z"});
+        assert_eq!(super::fetch_wait(&past), Duration::ZERO);
+    }
+
     use super::*;
 
     #[test]

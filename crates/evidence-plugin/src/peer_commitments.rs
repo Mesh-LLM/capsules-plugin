@@ -36,6 +36,8 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use cll::checkpoint::verify_checkpoint_cose_offline;
+use evidence_request::registry::{DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
+use evidence_request::request::{parse_json, Coverage, Derivation, Subject};
 use evidencebook::policy_check::{PolicyCheckInput, PolicyEvidence, RetainedPolicy};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -158,17 +160,22 @@ fn carried_checkpoint(signed: &Signed) -> Option<Value> {
 /// `checkpoints` or a history card over them. Only then is the commitment
 /// fetched for the ask.
 pub fn could_read_a_decline(request: &Value) -> bool {
-    let Some(subject) = request["subject"].as_object() else {
+    if request["profile"] != evidence_request::envelope::PROFILE_V1 {
+        return false;
+    }
+    let Some(request) = serde_json::to_vec(request)
+        .ok()
+        .and_then(|bytes| parse_json(&bytes).ok())
+    else {
         return false;
     };
-    request["profile"] == evidence_request::envelope::PROFILE_V1
-        && request["coverage"]["expected_pin"].is_string()
-        && match request["derivation"].as_str() {
-            None => subject.contains_key("checkpoints"),
-            Some("history_card/1" | "history_card/2") => {
-                subject.contains_key("checkpoints") || subject.contains_key("full_history")
+    matches!(request.coverage, Coverage::ExpectedPin(_))
+        && match (&request.derivation, &request.subject) {
+            (None, Subject::Checkpoints) => true,
+            (Some(Derivation::Token(token)), Subject::Checkpoints | Subject::FullHistory) => {
+                token == DERIVATION_HISTORY_CARD || token == DERIVATION_HISTORY_CARD_2
             }
-            Some(_) => false,
+            _ => false,
         }
 }
 
@@ -228,9 +235,37 @@ pub fn policy_check(
         refusal_digest: response_digest.to_string(),
     };
     let mut sealed = json!(evidencebook::policy_check::policy_check(&input));
+    if pinned[FETCH_FAILED] == true && reason == "policy_declined" {
+        not_read(&mut sealed, NOT_FETCHED);
+    }
     sealed["policy_digest"] = pinned["policy_digest"].clone();
     sealed["checker"] = json!(CHECKER);
     sealed
+}
+
+/// Marks a held commitment retained because the one fetched for the ask
+/// could not be had. It may be out of date, so no `policy_declined` is read
+/// against it.
+const FETCH_FAILED: &str = "fetch_failed";
+
+/// The sealed `why` under [`FETCH_FAILED`].
+const NOT_FETCHED: &str =
+    "the commitment could not be fetched for this ask, without which a policy_declined is not read";
+
+/// The held commitment, as an ask retains it when the fetch for it failed.
+pub fn pinned_unfetched(data_dir: &Path, peer_id: &str) -> Option<Value> {
+    let mut pinned = pinned(data_dir, peer_id)?;
+    pinned[FETCH_FAILED] = json!(true);
+    Some(pinned)
+}
+
+/// Make `check` a `NOT_CHECKED` saying `why`, with no finding.
+fn not_read(check: &mut Value, why: &str) {
+    check["status"] = json!("NOT_CHECKED");
+    check["why"] = json!(why);
+    if let Some(check) = check.as_object_mut() {
+        check.remove("finding");
+    }
 }
 
 /// The sealed `why` of [`reread_kept`].
@@ -249,11 +284,7 @@ pub fn reread_kept(verification: &mut Value, commitment: Option<&Value>) {
         return;
     };
     if declined && !kept_log && check["status"] == "MISMATCH" {
-        check["status"] = json!("NOT_CHECKED");
-        check["why"] = json!(NO_CHECKPOINT_KEPT);
-        if let Some(check) = check.as_object_mut() {
-            check.remove("finding");
-        }
+        not_read(check, NO_CHECKPOINT_KEPT);
     }
 }
 

@@ -613,9 +613,11 @@ fn old_owner_record(head: &str, key: &ed25519_dalek::SigningKey) -> (Value, Vec<
         body.remove(member);
     }
     body["disposition"]["approver"] = Value::String("owner".into());
-    let mut capsule = capsule_emit_lib::capsule::finish_seal(body).unwrap();
+    // By hand: capsule-emit refuses to seal a record that fails Class 1.
+    let mut capsule = Value::Object(body);
+    let id = crate::producer::jcs::compute_capsule_id(&capsule).unwrap();
+    capsule["capsule_id"] = Value::String(id.clone());
     attach_producer_envelope(&mut capsule, key).unwrap();
-    let id = capsule["capsule_id"].as_str().unwrap().to_string();
     let statement = crate::producer::cose::build_signed_statement(
         &crate::producer::cose::SignedStatementInput {
             payload: &payload_bytes(&capsule),

@@ -421,6 +421,47 @@ fn a_signed_refusal_is_checked_against_the_commitment_the_ask_recorded() {
     assert_eq!(header["statement"]["verification"], verification);
 }
 
+/// A reply read before an upgrade keeps the result it was read with. A
+/// `MISMATCH` of a `policy_declined` whose ask kept no checkpoint evidence is
+/// recorded at start as `NOT_CHECKED`.
+#[test]
+fn a_kept_mismatch_of_a_decline_is_recorded_at_start_as_not_checked() {
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let old_commitment = json!({
+        "digest": "c".repeat(64),
+        "policy_digest": "p".repeat(64),
+        "policy": {"stranger_safe": ["checkpoints"]},
+        "subjects": ["checkpoints"],
+    });
+    let asked = record_request(&capsules, &sent, PEER, Some(old_commitment), ASKED_AT).unwrap();
+    let bytes = reply(&json!({"reason": "policy_declined"}));
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": asked.record_id,
+            "request_digest": digest_of(&sent),
+            "response_digest": hex::encode(Sha256::digest(&bytes)),
+            "reply": String::from_utf8_lossy(&bytes),
+            "verification": {"state": "refusal", "reason": "policy_declined",
+                             "policy_check": {"status": "MISMATCH", "why": "old",
+                                              "finding": {"finding": "policy_mismatch"}}},
+            "received_at": "2026-10-29T12:00:02Z",
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(resume_asks(&capsules, "2026-10-29T12:05:00Z").0, 1);
+    let (_, response) = records(&capsules)
+        .into_iter()
+        .find(|(_, h)| h["record_type"] == "evidence_response")
+        .expect("the response is recorded");
+    let check = &response["statement"]["verification"]["policy_check"];
+    assert_eq!(check["status"], "NOT_CHECKED", "{check}");
+    assert_eq!(check.get("finding"), None);
+}
+
 #[test]
 fn the_ask_record_takes_the_books_shape_with_the_commitment_held() {
     let (capsules, _dir) = state();
