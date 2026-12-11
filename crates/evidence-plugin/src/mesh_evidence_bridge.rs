@@ -548,7 +548,7 @@ async fn send_evidence_request_as(
     // Before the request is signed, so its default deadline starts after.
     let fetched = match asks {
         Some(capsules) if crate::peer_commitments::could_read_a_decline(request) => {
-            fetched_for_ask(context, &one_form(peer_id), capsules, fetch_wait(request)).await
+            Some(fetched_for_ask(context, &one_form(peer_id), capsules, fetch_wait(request)).await)
         }
         _ => None,
     };
@@ -611,8 +611,13 @@ async fn fetched_for_ask(
         }
         // The problems only: the reply itself is the peer's, and large.
         Ok(pair) => {
-            let problems = &pair["problems"];
-            tracing::warn!(peer_id, %problems, "the commitment fetched for an ask did not check");
+            // Cut short: a problem can quote a member name of any length.
+            let problems: String = pair["problems"].to_string().chars().take(200).collect();
+            tracing::warn!(
+                peer_id,
+                problems,
+                "the commitment fetched for an ask did not check"
+            );
         }
         Err(error) => {
             tracing::warn!(peer_id, error, "no commitment could be fetched for an ask");
@@ -701,7 +706,9 @@ async fn send_once(
     request: &serde_json::Value,
     asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
     this_node: Option<&str>,
-    fetched: Option<serde_json::Value>,
+    // `Some` when a fetch was made for this ask: what its record retains,
+    // even if nothing. A commitment held since then was not fetched for it.
+    fetched: Option<Option<serde_json::Value>>,
 ) -> Result<Answered, SendError> {
     let peer_id = one_form(peer_id);
     let mut request = request.clone();
@@ -716,7 +723,7 @@ async fn send_once(
     let wait = Duration::from_millis(requester_idle_timeout_ms());
     let asked = match asks {
         Some(capsules) if channel == crate::requester_auth::Channel::EvidenceRequest => {
-            let commitment = fetched.or_else(|| {
+            let commitment = fetched.unwrap_or_else(|| {
                 capsules
                     .ledger_dir()
                     .parent()
