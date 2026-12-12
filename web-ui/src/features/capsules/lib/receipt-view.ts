@@ -198,3 +198,8 @@ export function receiptLines(
   const result = resultOf(view)
   return result ? receiptPageLines(result, options) : null
 }
+
+/** What a paid row's receipt check says when this node holds no payment record
+ *  to draw a receipt from: the payment is the wallet's, not a missing proof
+ *  of it (#387). */
+export const PAID_NO_RECEIPT_LINE = 'Your wallet made this payment. No receipt can be drawn for it here:'

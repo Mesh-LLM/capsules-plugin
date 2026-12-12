@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { fetchReceipt } from '@/features/capsules/api/receiptClient'
 import { saveTextFile } from '@/features/capsules/lib/exchange-export'
+import { walletMoved } from '@/features/capsules/lib/settlement-view'
 import {
+  PAID_NO_RECEIPT_LINE,
   RECEIPT_NOT_YET,
   receiptLabel,
   receiptLines,
@@ -46,7 +48,10 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
   }
 
   const view = state.phase === 'done' ? state.view : null
-  const label = view ? receiptLabel(view) : null
+  // A row the wallet reports a payment for never reads "no record" (#387):
+  // the payment is a fact the row already shows, so say what is held instead.
+  const paidWithoutRecord = view?.kind === 'no_record' && walletMoved(row)
+  const label = view && !paidWithoutRecord ? receiptLabel(view) : null
   // The viewer's lines for the view (capsule-viewer's receipt words): for a
   // checked receipt the label line is drawn apart, then the rest.
   const lines = view ? receiptLines(view) : null
@@ -80,7 +85,12 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
             {lines?.lines.slice(1).join(' ')}
           </span>
         ) : null}
-        {view?.kind === 'no_record' ? (
+        {view?.kind === 'no_record' && paidWithoutRecord ? (
+          <span className="text-fg-dim" data-receipt-case="paid-no-record">
+            {PAID_NO_RECEIPT_LINE} {rowReason(view.why)}
+          </span>
+        ) : null}
+        {view?.kind === 'no_record' && !paidWithoutRecord ? (
           <span className="text-fg-dim">{rowReason(view.why)}</span>
         ) : null}
         {view?.kind === 'no_receipt_yet' ? (
