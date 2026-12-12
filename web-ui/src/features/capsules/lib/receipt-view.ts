@@ -104,11 +104,11 @@ export function viewOfResult(result: ReceiptResult, bundleText: string): Receipt
  *  viewer's provider module draws a served, failed or no-response exchange
  *  (capsule-viewer#465), so this is the fallback for anything else. */
 export const NOT_DRAWN_LINES: readonly string[] = [
-  'No receipt is drawn for this request here.',
+  'There is no receipt for this request here.',
   'This page checked the bundle: it is unchanged. Save bundle keeps it, with any payment record it holds.'
 ]
 /** The saved receipt page keeps its own first line. */
-export const NOT_DRAWN_PAGE_LINES: readonly string[] = ['No receipt is drawn for this exchange here.', NOT_DRAWN_LINES[1]]
+export const NOT_DRAWN_PAGE_LINES: readonly string[] = ['There is no receipt for this request here.', NOT_DRAWN_LINES[1]]
 
 /** The route's refusals that call a row an exchange or a deal, as the row
  *  says them (#504). The route's own words are what is matched and saved. */

@@ -298,7 +298,8 @@ export function providerSettlementView(
   requester: string | null | undefined
 ): ProviderSettlementView | null {
   if (!book) return null
-  const asked = book.state === 'terms_only' ? 'terms accepted by' : walletPayments(book).length > 0 ? 'paid by' : 'invoiced to'
+  const asked =
+    book.state === 'terms_only' ? 'terms accepted by' : walletPayments(book).length > 0 ? 'paid by' : 'invoiced to'
   const unnamed = asked === 'paid by' ? 'payer not recorded' : 'requester not recorded'
   const whoPaid = requester ? `${asked} ${shortId(requester)}` : unnamed
   const delivered =
@@ -374,9 +375,7 @@ function walletNote(entry: SettlementEntry, perspective: 'payer' | 'provider'): 
   const parts: string[] = []
   if (typeof entry.credited_msat === 'number') parts.push(`credited ${entry.credited_msat} msat`)
   if (typeof entry.fee_msat === 'number')
-    parts.push(
-      perspective === 'provider' ? `${entry.fee_msat} msat deducted` : `${entry.fee_msat} msat to route it`
-    )
+    parts.push(perspective === 'provider' ? `${entry.fee_msat} msat deducted` : `${entry.fee_msat} msat to route it`)
   if (typeof entry.tokens === 'number') parts.push(`${entry.tokens} tokens`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
@@ -438,6 +437,8 @@ export type SettlementCloseCounts = {
   settled: number
   /** Rows that read "settled · your wallet · no reference". */
   settledWithoutReference: number
+  /** Paid books the wallet reported at least one payment on, settled or not: a deposit paid and the final invoice still open counts. */
+  walletPaid: number
   /** Served rows the wallet received a payment on, each request once (#386). */
   received: number
   /** What the wallet credited across those rows, msat. */
@@ -458,6 +459,7 @@ export function settlementCloseCounts(
   let paid = 0
   let settled = 0
   let settledWithoutReference = 0
+  let walletPaid = 0
   let received = 0
   let earnedMsat = 0
   const counted = new Set<string>()
@@ -479,10 +481,11 @@ export function settlementCloseCounts(
     if (counted.has(book)) continue
     counted.add(book)
     paid += 1
+    if (walletPayments(row.settlement as PayerBook).length > 0) walletPaid += 1
     if (view.stateKey === 'settled') settled += 1
     if (view.stateKey === 'settled_without_reference') settledWithoutReference += 1
   }
-  return { exchanges: rows.length, closed, paid, settled, settledWithoutReference, received, earnedMsat }
+  return { exchanges: rows.length, closed, paid, settled, settledWithoutReference, walletPaid, received, earnedMsat }
 }
 
 /** The Close card's payment line, in the rows' own words. Payments off says
@@ -497,8 +500,7 @@ export function settlementCloseLine(counts: SettlementCloseCounts, payments: Pay
   // A node that only served: what its wallet received, as the rows say it.
   if (counts.paid === 0) return `${receivedText(counts.received)} · ${msatText(counts.earnedMsat)}`
   // A payment with no reference to match on was still made by the wallet.
-  const walletPaid = counts.settled + counts.settledWithoutReference
-  const parts = [`${counts.paid} invoiced`, `${walletPaid} paid by your wallet`]
+  const parts = [`${counts.paid} invoiced`, `${counts.walletPaid} paid by your wallet`]
   if (counts.settledWithoutReference > 0) parts.push(`${counts.settledWithoutReference} settled · no reference`)
   if (counts.received > 0) parts.push(receivedText(counts.received), msatText(counts.earnedMsat))
   else parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)

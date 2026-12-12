@@ -49,7 +49,7 @@ describe('an invoice with no wallet payment never reads as paid', () => {
     expect(providerSettlementView(walletPaid, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^paid by /)
     expect(providerSettlementView(invoicedOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^invoiced to /)
     expect(providerSettlementView(termsOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^terms accepted by /)
-    const counts = { exchanges: 2, closed: 0, paid: 2, settled: 1, settledWithoutReference: 0, received: 0, earnedMsat: 0 }
+    const counts = { exchanges: 2, closed: 0, paid: 2, settled: 1, settledWithoutReference: 0, walletPaid: 1, received: 0, earnedMsat: 0 }
     expect(settlementCloseLine(counts, 'on')).toMatch(/^2 invoiced · 1 paid by your wallet · /)
   })
 })

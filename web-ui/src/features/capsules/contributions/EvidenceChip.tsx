@@ -24,16 +24,15 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
       .then(async (result) => {
         // The row's own money, when this node has any for it; a failure here
         // leaves the plain line.
-        const row =
-          result.found && result.exchange_key
-            ? (await fetchRows(host)).find(
-                (candidate) =>
-                  candidate.exchange_key === result.exchange_key &&
-                  // Requests with the same digests share a key: the record this node
-                  // sealed for the one asked about picks the row.
-                  (!result.capsule_id || candidate.mine?.capsule_id === result.capsule_id)
-              )
-            : undefined
+        // Requests with the same digests share a key, and the page suffixes
+        // the later ones: the record this node sealed for the one asked about
+        // picks the row, and the link goes to that row's own key.
+        const rows = result.found && result.exchange_key ? await fetchRows(host) : []
+        const row = result.found
+          ? ((result.capsule_id
+              ? rows.find((candidate) => candidate.mine?.capsule_id === result.capsule_id)
+              : undefined) ?? rows.find((candidate) => candidate.exchange_key === result.exchange_key))
+          : undefined
         return live && setState({ kind: 'done', result, row })
       })
       .catch(() => live && setState({ kind: 'none' }))
@@ -43,7 +42,9 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
   }, [host, path])
 
   if (state.kind !== 'done') return null
-  const to = recordPath(state.result)
+  const to = recordPath(
+    state.result.found && state.row ? { ...state.result, exchange_key: state.row.exchange_key } : state.result
+  )
   // A miss is not shown: a miss does not mean this node sealed nothing. For an
   // exchange this node served itself, the host gives the plugin no client
   // nonce and a different exchange id from the one the chat and Logs views

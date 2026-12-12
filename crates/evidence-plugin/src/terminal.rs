@@ -449,8 +449,13 @@ pub fn paid_lines(rows: &[Value]) -> Vec<Line> {
                 model: model_of(row),
                 tokens: tokens_of(row),
                 msat,
-                both_agree: row.pointer("/digest_match/state").and_then(Value::as_str)
-                    == Some("verified")
+                // Only a request this node made: on a served row the page
+                // also checks the record is signed by the key the requester
+                // announced, which this command cannot do, so it never says
+                // "yes" there.
+                both_agree: row.pointer("/mine/role").and_then(Value::as_str) != Some("served")
+                    && row.pointer("/digest_match/state").and_then(Value::as_str)
+                        == Some("verified")
                     && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent")
                     && row.pointer("/theirs/signature_ok") == Some(&json!(true)),
                 over_cap: spend_over_cap(row),
@@ -714,7 +719,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
             .map_err(|e| format!("{e:?}"))
     } else {
-        Err("no receipt can be drawn for this request: no payment record names it".into())
+        Err("there is no receipt for this request: no payment record names it".into())
     };
     match bundle {
         Ok(bundle) => {
@@ -723,6 +728,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("receipt-bundle.json"));
             // Never over an existing file: a second receipt must not erase the first.
+            // Only a file this call created is removed when its write fails.
             let written = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -730,6 +736,9 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
                 .and_then(|mut file| {
                     use std::io::Write;
                     file.write_all(bundle.to_string().as_bytes())
+                        .inspect_err(|_| {
+                            let _ = std::fs::remove_file(&path);
+                        })
                 });
             match written {
                 Ok(()) => {
@@ -984,6 +993,10 @@ mod tests {
         assert!(paid_lines(&[row.clone()])[0].both_agree);
         row["theirs"]["signature_ok"] = json!(false);
         assert!(!paid_lines(&[row.clone()])[0].both_agree);
+        // A served row is never "yes": the requester's key is not checked here.
+        let mut served = payer_row();
+        served["mine"]["role"] = json!("served");
+        assert!(!paid_lines(&[served])[0].both_agree);
         row["theirs"] = json!({"state": "absent"});
         assert!(!paid_lines(&[row])[0].both_agree);
     }

@@ -78,9 +78,13 @@ describe('the chat reply line', () => {
         entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 9000, segment: 0 }]
       }
     }
-    const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [other, paid] } })
+    const { host: h } = host({
+      'http/lookup': found,
+      'http/panes/pane-c': { rows: [other, { ...paid, exchange_key: 'digest:ab#2' }] }
+    })
     render(<EvidenceChip host={h} subject={subject} />)
     expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
+    expect(screen.getByTestId('evidence-chip')).toHaveAttribute('href', expect.stringContaining('digest%3Aab%232'))
   })
 
   it('never shows a signing key as the node it paid', async () => {
