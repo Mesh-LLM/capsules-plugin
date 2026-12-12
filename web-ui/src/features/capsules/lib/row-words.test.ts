@@ -73,7 +73,7 @@ describe('what the provider earned (#386)', () => {
       'your wallet made this payment: 1,000 msat'
     )
     expect(rowAmountText({ settlement: null, providerSettlement: providerSide, counterparty: 'node:aa11' })).toContain(
-      'your wallet received: 990 msat'
+      'Received by your wallet: 990 msat'
     )
   })
 
@@ -84,7 +84,7 @@ describe('what the provider earned (#386)', () => {
     expect(counts.received).toBe(1)
     expect(counts.earnedMsat).toBe(990)
     const line = settlementCloseLine(counts, undefined)
-    expect(line).toBe('1 received by your wallet · earned 990 msat')
+    expect(line).toBe('1 payment received by your wallet · 990 msat')
     expect(line).not.toMatch(/not known/)
   })
 

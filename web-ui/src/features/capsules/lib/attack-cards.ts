@@ -99,7 +99,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         ? 'not checked'
         : covered === records
           ? `${covered}/${records} unchanged`
-          : `${covered} of ${records} in a checkpoint so far`,
+          : `${covered} of ${records} covered by a checkpoint so far`,
     tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'muted',
     rows: [
       { label: 'Sealed when it happened', value: `${records}` },

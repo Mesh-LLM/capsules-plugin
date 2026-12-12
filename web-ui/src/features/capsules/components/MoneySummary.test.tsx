@@ -24,11 +24,11 @@ const paidRow = {
 } as unknown as ExchangeLedgerRow
 
 describe('what the Requests tab opens with', () => {
-  it('leads with spent totals and a loud cap notice', () => {
+  it('leads with paid totals and a loud cap notice', () => {
     render(<MoneySummary now={new Date('2026-12-10T18:00:00Z')} rows={[paidRow]} />)
-    expect(screen.getByText('Spent today:')).toBeInTheDocument()
+    expect(screen.getByText('Paid today:')).toBeInTheDocument()
     expect(screen.getAllByText('3.1 sats · 3,100 msat').length).toBeGreaterThan(0)
-    expect(screen.getByRole('alert')).toHaveTextContent('26,100 msat spent against a 3,000 msat cap')
+    expect(screen.getByRole('alert')).toHaveTextContent('Spent 26,100 msat against a 3,000 msat cap')
   })
 
   it('draws nothing for a node with no payment', () => {

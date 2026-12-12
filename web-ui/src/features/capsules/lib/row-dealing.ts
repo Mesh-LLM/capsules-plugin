@@ -107,7 +107,7 @@ export function rowAmountText(input: {
     const received = walletReceivedText(input.providerSettlement as PayerBook)
     parts.push(
       served.stateKey === 'settled' && received ? null : served.label,
-      received ? `your wallet received: ${received}` : null,
+      received ? `Received by your wallet: ${received}` : null,
       served.termsNote
     )
   }

@@ -470,16 +470,20 @@ export function settlementCloseCounts(
 
 /** The Close card's payment line, in the rows' own words. Payments off says
  *  so; unknown says so; neither ever reads as "0 settled". */
+function receivedText(n: number): string {
+  return `${n} ${n === 1 ? 'payment' : 'payments'} received by your wallet`
+}
+
 export function settlementCloseLine(counts: SettlementCloseCounts, payments: PaymentsPresence | undefined): string {
   if (payments === 'off' && counts.paid === 0 && counts.received === 0) return 'Payments: off on this node.'
   if (payments !== 'on' && counts.paid === 0 && counts.received === 0) return 'Payments: not known for this node.'
   // A node that only served: what its wallet received, as the rows say it.
-  if (counts.paid === 0) return `${counts.received} received by your wallet · earned ${msatText(counts.earnedMsat)}`
+  if (counts.paid === 0) return `${receivedText(counts.received)} · ${msatText(counts.earnedMsat)}`
   // A payment with no reference to match on was still made by the wallet.
   const walletPaid = counts.settled + counts.settledWithoutReference
   const parts = [`${counts.paid} invoiced`, `${walletPaid} paid by your wallet`]
   if (counts.settledWithoutReference > 0) parts.push(`${counts.settledWithoutReference} settled · no reference`)
-  if (counts.received > 0) parts.push(`${counts.received} received by your wallet`, `earned ${msatText(counts.earnedMsat)}`)
+  if (counts.received > 0) parts.push(receivedText(counts.received), msatText(counts.earnedMsat))
   else parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
   return parts.join(' · ')
 }

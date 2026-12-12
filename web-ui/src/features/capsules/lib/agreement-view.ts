@@ -65,7 +65,7 @@ function msat(n: number): string {
 /** The warning for an agreement whose cumulative spend passed its cap: both
  *  numbers, and that the cap is the agent's own statement, not enforced here. */
 export function overCapText(spend: { observed_msat: number; lower_bound: boolean; spend_cap_msat: number }): string {
-  return `Over the spend cap: ${spend.lower_bound ? 'at least ' : ''}${msat(spend.observed_msat)} spent against a ${msat(spend.spend_cap_msat)} cap. The cap was exceeded; this plugin does not enforce it.`
+  return `${spend.lower_bound ? 'Spent at least' : 'Spent'} ${msat(spend.observed_msat)} against a ${msat(spend.spend_cap_msat)} cap. This plugin does not stop spending at the cap.`
 }
 
 /** The coverage results that are about the spend cap. */

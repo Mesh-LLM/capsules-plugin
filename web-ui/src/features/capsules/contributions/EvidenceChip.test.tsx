@@ -36,7 +36,7 @@ describe('the chat reply line', () => {
   it('says the amount paid and to whom, opened alone', async () => {
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [paid] } })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · see the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
     expect(screen.queryByTestId('evidence-chip-over-cap')).not.toBeInTheDocument()
   })
 
@@ -50,19 +50,19 @@ describe('the chat reply line', () => {
   it('keeps the plain sealed line for a found row with no payment', async () => {
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [{ exchange_key: 'digest:ab' }] } })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Sealed on this node · see the record')).toBeInTheDocument()
+    expect(await screen.findByText('Sealed on this node · Open the record')).toBeInTheDocument()
   })
 
   it('keeps the plain sealed line when the rows cannot be read', async () => {
     const { host: h } = host({ 'http/lookup': found })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Sealed on this node · see the record')).toBeInTheDocument()
+    expect(await screen.findByText('Sealed on this node · Open the record')).toBeInTheDocument()
   })
 
   it('a Logs request names the counterparty the same way as the chat line', async () => {
     const { host: h } = host({ 'http/lookup?exchange_id': found, 'http/panes/pane-c': { rows: [paid] } })
     render(<EvidenceChip host={h} subject={{ slot: 'logs_request', requestId: 'r', exchangeId: 'ex-1' } as never} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · see the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
   })
 
   it('shows nothing for a lookup miss', async () => {
@@ -84,7 +84,7 @@ describe('the chat reply line', () => {
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [over] } })
     render(<EvidenceChip host={h} subject={subject} />)
     expect(await screen.findByTestId('evidence-chip-over-cap')).toHaveTextContent(
-      'Over the spend cap: 26,100 msat spent against a 3,000 msat cap. The cap was exceeded; this plugin does not enforce it.'
+      'Spent 26,100 msat against a 3,000 msat cap. This plugin does not stop spending at the cap.'
     )
   })
 })

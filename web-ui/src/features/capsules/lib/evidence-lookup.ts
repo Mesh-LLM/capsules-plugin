@@ -33,7 +33,7 @@ export function recordPath(result: LookupResult): string | null {
   return `/plugins/${PLUGIN_NAME}/evidence?focusExchangeKey=${encodeURIComponent(result.exchange_key)}`
 }
 
-export const SEALED_LINE = 'Sealed on this node · see the record'
+export const SEALED_LINE = 'Sealed on this node · Open the record'
 
 /** What the chat line says about the row it found: the amount and whom, with
  *  the over-cap warning when this agreement's spend passed its cap (#389). A
@@ -57,7 +57,7 @@ export function chatLine(
       ? overCapText(spend)
       : null
   return {
-    text: `${money.kind === 'paid' ? 'Paid' : 'Received'} ${money.text}${who} · see the record`,
+    text: `${money.kind === 'paid' ? 'Paid' : 'Received'} ${money.text}${who} · Open the record`,
     warning
   }
 }

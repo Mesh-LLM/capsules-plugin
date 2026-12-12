@@ -30,7 +30,7 @@ commands:
   ops                 list the plugin's operations, one line each
   list                paid requests: time, counterparty, model, tokens, amount,
                       whether both sides agree, over-cap flag
-  summary             what this node's wallet spent and earned, and any spend
+  summary             what this node's wallet paid and received, and any spend
                       over an agreement's cap
   show <id>           one request, by its request id, client nonce, exchange
                       key, capsule id or payment hash
@@ -501,7 +501,7 @@ pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
                 "observed_msat": observed,
                 "lower_bound": lower,
                 "spend_cap_msat": cap,
-                "note": "The cap was exceeded; this plugin does not enforce it.",
+                "note": "this plugin does not enforce it.",
             })
         })
         .collect();
@@ -520,13 +520,13 @@ fn summary_text(summary: &Value) -> String {
         .as_str()
         .map_or("all time".to_string(), |d| format!("since {d}"));
     let mut out = format!(
-        "Spent ({since}): {}\nEarned ({since}): {}\n",
+        "Paid ({since}): {}\nReceived ({since}): {}\n",
         amount_text(summary["spent_msat"].as_u64().unwrap_or(0)),
         amount_text(summary["earned_msat"].as_u64().unwrap_or(0)),
     );
     for over in summary["over_cap"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "OVER THE SPEND CAP: {}{} spent against a {} cap. {}\n",
+            "OVER THE SPEND CAP: {}{} spent against a {} cap; {}\n",
             if over["lower_bound"] == json!(true) {
                 "at least "
             } else {
@@ -614,7 +614,7 @@ fn show_text(row: &Value) -> String {
             amount_text(l.msat),
             if l.both_agree { "yes" } else { "no" },
         )),
-        None => out.push_str("  no payment: no wallet reported money moving for this request\n"),
+        None => out.push_str("  no payment: your wallet reported no payment for this request\n"),
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out

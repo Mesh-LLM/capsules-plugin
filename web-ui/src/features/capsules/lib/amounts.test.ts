@@ -75,7 +75,7 @@ describe('the cap warning', () => {
     ]
     const notices = overCapNotices(rows)
     expect(notices).toEqual([
-      'Over the spend cap: 1,000 msat spent against a 900 msat cap. The cap was exceeded; this plugin does not enforce it.'
+      'Spent 1,000 msat against a 900 msat cap. This plugin does not stop spending at the cap.'
     ])
   })
 
@@ -86,7 +86,7 @@ describe('the cap warning', () => {
 
   it('appears on the row as its own warning, apart from the neutral statuses', () => {
     const view = agreementView(agreement('A', 26100, 3000) as never, true)
-    expect(view?.overCap).toContain('26,100 msat spent against a 3,000 msat cap')
+    expect(view?.overCap).toContain('Spent 26,100 msat against a 3,000 msat cap')
     expect(agreementView(agreement('A', 26100, 3000) as never, true, true)?.overCap).toBeNull()
     expect(agreementView(agreement('A', 10, 3000, false) as never, true)?.overCap).toBeNull()
   })

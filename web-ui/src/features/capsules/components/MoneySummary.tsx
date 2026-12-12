@@ -1,5 +1,5 @@
-// What the Requests tab opens with (#389): what this node's wallet spent and
-// earned today and this week, and a notice for every agreement whose spend
+// What the Requests tab opens with (#389): what this node's wallet paid and
+// received today and this week, and a notice for every agreement whose spend
 // passed its own cap. Nothing is drawn for a node with no payment.
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import { amountText, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
@@ -7,10 +7,10 @@ import { amountText, overCapNotices, periodTotals } from '@/features/capsules/li
 export function MoneySummary({ rows, now = new Date() }: { rows: readonly ExchangeLedgerRow[]; now?: Date }) {
   const totals = periodTotals(rows, now)
   const lines: [string, number][] = [
-    ['Spent today', totals.spentToday],
-    ['Spent this week', totals.spentWeek],
-    ['Earned today', totals.earnedToday],
-    ['Earned this week', totals.earnedWeek]
+    ['Paid today', totals.spentToday],
+    ['Paid this week', totals.spentWeek],
+    ['Received today', totals.earnedToday],
+    ['Received this week', totals.earnedWeek]
   ]
   const shown = lines.filter(([, msat]) => msat > 0)
   const notices = overCapNotices(rows)
