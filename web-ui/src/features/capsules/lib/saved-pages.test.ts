@@ -329,7 +329,7 @@ describe('the receipt page, opened offline', () => {
     // The viewer's receipt is drawn under the lines, its L0 region first.
     const top = doc.querySelector('#result .receipt [data-region="L0"]')?.textContent ?? ''
     expect(top).toContain(
-      "Checked in this browser by the page's verifier (agent-action-capsule): graph closure (verified), interval coverage (not checked), per record membership (verified)."
+      "Checked in this browser by the page's verifier (agent-action-capsule): Every record these records point to is included (verified), No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
     // A page for anyone: the viewer's "page" carrier, not the owner's copy

@@ -120,12 +120,12 @@ export function walletReceivedText(book: PayerBook): string | null {
 
 /** The total the provider's wallet credited for one book. */
 export function walletReceivedMsat(book: PayerBook): number {
-  return walletReceivedPayments(book).reduce((sum, n) => sum + n, 0)
+  return walletReceivedPayments(book).reduce((acc, n) => acc + n, 0)
 }
 
 /** The total this node's wallet paid in one book (#389). */
 export function walletPaidMsat(book: PayerBook): number {
-  return walletPayments(book).reduce((sum, n) => sum + n, 0)
+  return walletPayments(book).reduce((acc, n) => acc + n, 0)
 }
 
 /** One request's book, counted once however many rows the host attaches it to:
