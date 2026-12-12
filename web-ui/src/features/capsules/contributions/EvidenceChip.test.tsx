@@ -1,6 +1,6 @@
 // The chat line, opened alone with no page providers (#389): what it says for
 // a paid row, a row with no payment, a lookup miss and an over-cap agreement.
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EvidenceChip } from '@/features/capsules/contributions/EvidenceChip'
 import type { MeshPluginUiHost } from '@/plugin-host/host-contract'
@@ -57,8 +57,8 @@ describe('the chat reply line', () => {
     expect(await screen.findByText('Sealed on this node · Open the record')).toBeInTheDocument()
   })
 
-  it('keeps the plain sealed line when the rows cannot be read', async () => {
-    const { host: h } = host({ 'http/lookup': found })
+  it('keeps the plain sealed line when the rows cannot be read and no record id was given', async () => {
+    const { host: h } = host({ 'http/lookup': { ...found, capsule_id: null } })
     render(<EvidenceChip host={h} subject={subject} />)
     expect(await screen.findByText('Sealed on this node · Open the record')).toBeInTheDocument()
   })
@@ -95,6 +95,41 @@ describe('the chat reply line', () => {
     const { container } = render(<EvidenceChip host={h} subject={subject} />)
     await waitFor(() => expect(h.network.fetchPlugin).toHaveBeenCalledTimes(3))
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows nothing when the forced re-read after a miss fails', async () => {
+    const earlier = { ...paid, mine: { capsule_id: 'first' } }
+    let reads = 0
+    let failed = false
+    const fetchPlugin = vi.fn(async (path: string) => {
+      if (path.startsWith('http/lookup')) {
+        return { ok: true, status: 200, json: async () => ({ ...found, capsule_id: 'second' }) } as Response
+      }
+      reads += 1
+      if (reads === 1) return { ok: true, status: 200, json: async () => ({ rows: [earlier] }) } as Response
+      failed = true
+      return { ok: false, status: 500, json: async () => ({}) } as Response
+    })
+    const h = { network: { fetchPlugin }, navigation: { navigateTo: vi.fn() } } as unknown as MeshPluginUiHost
+    const { container } = render(<EvidenceChip host={h} subject={subject} />)
+    await waitFor(() => expect(failed).toBe(true))
+    // Let the failed read's rejection and the state update land.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(reads).toBe(2)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('links the row of the record asked about once the forced re-read finds it', async () => {
+    const earlier = { ...paid, mine: { capsule_id: 'first' } }
+    const later = { ...paid, exchange_key: 'digest:ab#2', mine: { capsule_id: 'c' } }
+    let reads = 0
+    const fetchPlugin = vi.fn(async (path: string) => {
+      const body = path.startsWith('http/lookup') ? found : { rows: ++reads === 1 ? [earlier] : [earlier, later] }
+      return { ok: true, status: 200, json: async () => body } as Response
+    })
+    const h = { network: { fetchPlugin }, navigation: { navigateTo: vi.fn() } } as unknown as MeshPluginUiHost
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByTestId('evidence-chip')).toHaveAttribute('href', expect.stringContaining('digest%3Aab%232'))
   })
 
   it('never shows a signing key as the node it paid', async () => {

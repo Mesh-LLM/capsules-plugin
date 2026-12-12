@@ -2479,3 +2479,60 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
   })
 })
 
+
+// Money the wallet holds that no request lists (#540): a deposit of a request
+// the failure-record cap skipped has no row anywhere.
+describe('LedgerPageContent — received money no request lists', () => {
+  const unlisted = () => ({
+    rows: [],
+    row_count: 0,
+    default_sort: '',
+    filters: [],
+    next_after_seq: null,
+    archived_segments: [],
+    settlement_provider_unlisted: [
+      {
+        observed_by: 'provider',
+        state: 'settled',
+        terms_digests: [],
+        exchange_ids: ['ex-skipped'],
+        entries: [
+          {
+            capsule_id: 's1',
+            timestamp: new Date().toISOString(),
+            phase: 'input_settlement_observed',
+            source: 'wallet_reported',
+            segment: 0,
+            payment_hash: 'aa',
+            amount_msat: 1000
+          }
+        ]
+      }
+    ]
+  })
+
+  it('is on the Requests tab with no request at all', async () => {
+    const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneCList).mockResolvedValue(unlisted() as never)
+    const user = userEvent.setup()
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole('tab', { name: /requests/i }))
+
+    const summary = await screen.findByTestId('money-summary')
+    expect(within(summary).getByText('Received today:')).toBeInTheDocument()
+    expect(within(summary).getByText('Includes 1,000 msat received that no request lists.')).toBeInTheDocument()
+    expect(screen.getByText('No requests yet')).toBeInTheDocument()
+  })
+
+  it.each([undefined, 'on', 'off'] as const)('is the only money line on the Close card, payments %s', async (payments) => {
+    const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneCList).mockResolvedValue({ ...unlisted(), payments } as never)
+    const user = userEvent.setup()
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole('tab', { name: /integrity/i }))
+
+    const card = await screen.findByTestId('close-card')
+    expect(await within(card).findByText('1,000 msat received that no request lists.')).toBeInTheDocument()
+    expect(card.textContent).not.toMatch(/Payments:|received by your wallet/)
+  })
+})

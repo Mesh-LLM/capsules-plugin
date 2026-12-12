@@ -12,7 +12,7 @@ const paidRow = {
     settlement: {
       state: 'settled',
       terms_digests: [],
-      entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 3100, segment: 0 }]
+      entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 3100, segment: 0, timestamp: '2026-12-10T15:00:00Z' }]
     },
     agreement: {
       coverage: 'over_cap',

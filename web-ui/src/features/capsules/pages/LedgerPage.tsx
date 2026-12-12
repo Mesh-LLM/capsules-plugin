@@ -175,6 +175,8 @@ import type { PaneCRow, PaymentsPresence } from '@/features/capsules/api/sidecar
 import { NOT_ADJUDICATED_LINES } from '@/features/capsules/lib/referee-row'
 import {
   settlementCloseCounts,
+  unlistedReceivedMsat,
+  unlistedReceivedText,
   settlementCloseLine,
   type SettlementCloseCounts,
   unjoinedSettlementText,
@@ -825,6 +827,7 @@ function ExchangesSection({
   if (!query.data || query.data.row_count === 0) {
     return (
       <div className="flex flex-col gap-2">
+        <MoneySummary rows={[]} unlisted={query.data?.settlement_provider_unlisted} />
         <EmptyState
           description="Once you ask another node for an answer, or serve one to a peer, each request appears here as a two-sided record — your sealed record and theirs, as they send it."
           hint={
@@ -879,7 +882,7 @@ function ExchangesSection({
 
   return (
     <div className="flex flex-col gap-2">
-      <MoneySummary rows={allRows} />
+      <MoneySummary rows={allRows} unlisted={query.data?.settlement_provider_unlisted} />
       {/* L3.1 — Exchanges section headline */}
       <p className="text-sm text-fg-dim">
         {EXCHANGES_INTRO}
@@ -1319,12 +1322,17 @@ function SetupChecklist({
 function CloseCard({
   counts,
   payments,
+  unlistedMsat,
   unjoined
 }: {
   counts: SettlementCloseCounts
   payments: PaymentsPresence | undefined
+  unlistedMsat: number
   unjoined: string | null
 }) {
+  // With no per-request payment, "not known", "off" and "0 payments received"
+  // would each read as false beside the money received below.
+  const onlyUnlisted = unlistedMsat > 0 && counts.paid === 0 && counts.received === 0
   return (
     <div
       className="panel-shell flex flex-col gap-1 rounded-[var(--radius-lg)] border border-border bg-panel px-[var(--panel-x)] py-[var(--panel-y)]"
@@ -1348,9 +1356,16 @@ function CloseCard({
       <p className="type-caption text-fg-dim" data-close-inference="true">
         So far: {counts.exchanges} requests · {counts.closed} saved as confirmed
       </p>
-      <p className="type-caption text-fg-dim" data-close-settlement="true">
-        {settlementCloseLine(counts, payments)}
-      </p>
+      {onlyUnlisted ? null : (
+        <p className="type-caption text-fg-dim" data-close-settlement="true">
+          {settlementCloseLine(counts, payments)}
+        </p>
+      )}
+      {unlistedMsat > 0 ? (
+        <p className="type-caption text-fg-dim" data-close-unlisted="true">
+          {unlistedReceivedText(unlistedMsat)}
+        </p>
+      ) : null}
       {unjoined ? <p className="type-caption text-fg-faint">{unjoined}</p> : null}
       {payments === 'on' ? (
         <p className="type-caption text-fg-faint" data-close-refused-note="true">
@@ -1564,7 +1579,12 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
             tone="bad"
             value={tileCount(contradictedCount, exchangeTotal)}
           />
-          <CloseCard counts={closeCounts} payments={paneCQuery.data?.payments} unjoined={unjoinedPayments} />
+          <CloseCard
+            counts={closeCounts}
+            payments={paneCQuery.data?.payments}
+            unlistedMsat={unlistedReceivedMsat(paneCQuery.data?.settlement_provider_unlisted)}
+            unjoined={unjoinedPayments}
+          />
         </div>
 
         {paneCQuery.isSuccess && paneCRows.length > 0 ? <TwoSidedWeeksCard rows={paneCRows} /> : null}

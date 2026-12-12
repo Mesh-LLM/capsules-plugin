@@ -692,6 +692,8 @@ export type PaneCListJson = {
   settlement_provider_records?: number
   /** Provider exchange ids no row carries. */
   settlement_provider_unjoined?: string[]
+  /** The provider books of those ids: money the wallet holds that no request lists. */
+  settlement_provider_unlisted?: PayerBook[]
 }
 
 export type PaneCDrilldownJson =
