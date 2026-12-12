@@ -2722,16 +2722,14 @@ async fn main() -> anyhow::Result<()> {
                                     if terminal::payment_line(&legs_event, None).is_some() {
                                         let ledger = capsules.ledger_dir().to_path_buf();
                                         let event = legs_event.clone();
-                                        if let Ok(line) = tokio::task::spawn_blocking(move || {
+                                        if let Ok(Some(line)) = tokio::task::spawn_blocking(move || {
                                             let records = evidence_panes::read_capsule_records(&ledger);
                                             let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
                                             terminal::payment_line(&event, who.as_deref())
                                         })
                                         .await
                                         {
-                                            if let Some(line) = line {
-                                                tracing::info!("{line}");
-                                            }
+                                            tracing::info!("{line}");
                                         }
                                     }
                                 }
