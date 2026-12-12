@@ -2524,15 +2524,15 @@ describe('LedgerPageContent — received money no request lists', () => {
     expect(screen.getByText('No requests yet')).toBeInTheDocument()
   })
 
-  it('is on the Close card, on its own line beside the per-request count', async () => {
+  it.each([undefined, 'on', 'off'] as const)('is the only money line on the Close card, payments %s', async (payments) => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
-    vi.mocked(fetchPaneCList).mockResolvedValue(unlisted() as never)
+    vi.mocked(fetchPaneCList).mockResolvedValue({ ...unlisted(), payments } as never)
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /integrity/i }))
 
     const card = await screen.findByTestId('close-card')
     expect(await within(card).findByText('1,000 msat received that no request lists.')).toBeInTheDocument()
-    expect(card.textContent).not.toMatch(/Payments:/)
+    expect(card.textContent).not.toMatch(/Payments:|received by your wallet/)
   })
 })

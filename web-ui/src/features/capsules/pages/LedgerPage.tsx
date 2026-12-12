@@ -1330,8 +1330,9 @@ function CloseCard({
   unlistedMsat: number
   unjoined: string | null
 }) {
-  // "Payments: not known" or "off" would be false beside money received.
-  const onlyUnlisted = unlistedMsat > 0 && payments !== 'on' && counts.paid === 0 && counts.received === 0
+  // With no per-request payment, "not known", "off" and "0 payments received"
+  // would each read as false beside the money received below.
+  const onlyUnlisted = unlistedMsat > 0 && counts.paid === 0 && counts.received === 0
   return (
     <div
       className="panel-shell flex flex-col gap-1 rounded-[var(--radius-lg)] border border-border bg-panel px-[var(--panel-x)] py-[var(--panel-y)]"
