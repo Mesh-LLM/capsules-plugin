@@ -925,6 +925,21 @@ fn written_json(path: &Path, kind: &str) -> Value {
     }
 }
 
+/// What the terminal says after a write (Sherlock2's wording, 2026-12-12).
+fn written_text(path: &Path, kind: &str) -> String {
+    let path = path.display();
+    match kind {
+        "bundle" => format!("Wrote the receipt bundle to {path}"),
+        "receipt" => format!("Wrote the receipt page to {path}"),
+        "no_receipt_yet" => format!(
+            "Wrote a page to {path} that says there is no receipt yet. The node has not signed a checkpoint that covers this payment; run this again later."
+        ),
+        _ => format!(
+            "Wrote a page to {path} that says there is no receipt: no payment record names this request."
+        ),
+    }
+}
+
 /// `receipt <id>`: write the same receipt page the web view saves
 /// (`receipt_page`), or with `--bundle` the bundle's JSON alone.
 fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
@@ -972,15 +987,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             if options.json {
                 println!("{}", written_json(&path, kind));
             } else {
-                match kind {
-                    "bundle" => println!("Wrote the receipt bundle to {}", path.display()),
-                    "receipt" => println!("Wrote the receipt page to {}", path.display()),
-                    note => println!(
-                        "Wrote a page to {} that says there is no receipt ({}); the reason is on the page. A payment no signed checkpoint covers yet gets its receipt once the node signs one: run this again later.",
-                        path.display(),
-                        note.replace('_', " ")
-                    ),
-                }
+                println!("{}", written_text(&path, kind));
             }
             0
         }
@@ -1651,6 +1658,15 @@ mod tests {
         assert!(args(&["id", "--out", "--bundle"]).is_err());
         assert!(args(&["id", "--data-dir", "--json"]).is_err());
         assert!(args(&["id", "--out", "page.html"]).is_ok());
+    }
+
+    #[test]
+    fn the_closing_line_advises_a_retry_only_where_a_retry_can_help() {
+        let p = Path::new("p.html");
+        assert!(written_text(p, "no_receipt_yet").contains("run this again later"));
+        let none = written_text(p, "no_record");
+        assert!(!none.contains("again later") && !none.contains("no_record"));
+        assert!(none.contains("no payment record names this request"));
     }
 
     #[test]

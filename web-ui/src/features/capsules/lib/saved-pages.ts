@@ -257,7 +257,7 @@ const RECEIPT_SHELL = {
   'receipt-note': {
     title: 'Receipt for one exchange',
     kind: 'receipt-note',
-    inside: 'Written by this dashboard when you saved the page. It is not from the node, and it holds no evidence.'
+    inside: 'Written when this page was saved, not by the node. It holds no evidence.'
   }
 } as const
 
