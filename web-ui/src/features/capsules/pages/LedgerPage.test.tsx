@@ -187,7 +187,8 @@ describe('LedgerPageContent', () => {
   it('"Clean up records" opens the three-choice dialog, and Close shuts it without acting', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
-    await user.click(screen.getByRole('button', { name: 'Clean up records' }))
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Clean up records' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Start a new log')).toBeInTheDocument()
     const closeButtons = within(dialog).getAllByRole('button', { name: /^close$/i })

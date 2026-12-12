@@ -8,7 +8,13 @@
 // internal item IDs, or any branded service name. Comments are exempt.
 import { Fragment, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, FolderOpen, Search as SearchIcon, Trash2, Users } from 'lucide-react'
+import { ArrowLeftRight, FolderOpen, MoreHorizontal, Search as SearchIcon, Trash2, Users } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/DropdownMenu'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -1794,16 +1800,27 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
                   Your records
                 </Button>
               </HoverChip>
-              <Button
-                className="ui-control-destructive h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-                onClick={() => setCleanUpOpen(true)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <Trash2 aria-hidden="true" className="size-3.5" />
-                Clean up records
-              </Button>
+              {/* The destructive action is not the page's first control (#391):
+                  it sits in an overflow menu. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label="More actions"
+                    className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <MoreHorizontal aria-hidden="true" className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => setCleanUpOpen(true)} tone="destructive">
+                    <Trash2 aria-hidden="true" className="size-3.5" />
+                    Clean up records
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           }
         />
