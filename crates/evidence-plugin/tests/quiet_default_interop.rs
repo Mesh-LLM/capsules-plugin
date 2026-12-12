@@ -352,9 +352,53 @@ impl Host {
         }
     }
 
+    /// Call the tool `name` and return the message of the refusal it answers with.
+    async fn call_tool_refused(&mut self, name: &str, arguments: serde_json::Value) -> String {
+        let id = self.next;
+        self.send(Payload::RpcRequest(proto::RpcRequest {
+            method: "tools/call".to_string(),
+            params_json: serde_json::json!({"name": name, "arguments": arguments}).to_string(),
+            invocation_id: None,
+        }))
+        .await;
+        loop {
+            let envelope = self.recv(SETTLE).await.expect("a reply to the tool call");
+            if envelope.request_id != id {
+                continue;
+            }
+            match envelope.payload {
+                Some(Payload::ErrorResponse(error)) => return error.message,
+                other => panic!("{name} was not refused: {other:?}"),
+            }
+        }
+    }
+
     async fn stop(mut self) {
         let _ = self.child.kill().await;
     }
+}
+
+/// The operations that change or remove records refuse without
+/// `{"confirm": true}`, through the registered handler (not only the helper),
+/// and say what to send (#394).
+#[tokio::test]
+async fn a_destructive_operation_is_refused_without_the_confirmation() {
+    use serde_json::json;
+    let mut host = Host::spawn(NEVER).await;
+    for name in [
+        "evidence_delete_stored_text",
+        "evidence_rebuild_index",
+        "evidence_start_new_history",
+    ] {
+        for arguments in [json!({}), json!({"confirm": false})] {
+            let message = host.call_tool_refused(name, arguments.clone()).await;
+            assert!(
+                message.contains("{\"confirm\": true}") && message.contains("Nothing was changed"),
+                "{name} {arguments} does not say how to confirm: {message}"
+            );
+        }
+    }
+    host.stop().await;
 }
 
 #[tokio::test]

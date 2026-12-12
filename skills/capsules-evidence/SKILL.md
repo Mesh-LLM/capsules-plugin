@@ -9,6 +9,10 @@ Use these when asked what this node paid or received, whether a request was paid
 
 A row is a "payment" only when the wallet moved money; otherwise it is a "request".
 
+## Running it
+
+`capsules` is the plugin's own executable, in the directory mesh-llm installed the plugin into (`mesh-llm plugins list` shows the plugin). Run it by that full path, or put the directory on `PATH`; the examples below write `capsules`.
+
 ## Commands
 
 Run `capsules --help` for the full text. Add `--json` for stable JSON.

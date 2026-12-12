@@ -41,7 +41,9 @@ options:
   --json              stable JSON on stdout instead of text
   --data-dir DIR      read this data directory (default: the plugin's own)
   --since YYYY-MM-DD  summary: only requests from that day on
-  --out FILE          receipt: where to write the bundle (default receipt-bundle.json)
+  --out FILE          receipt: where to write the bundle (default receipt-bundle.json;
+                      an existing file is never overwritten)
+  --port N            doctor: the local node's API port (default 3131)
 
 examples:
   capsules list
@@ -61,6 +63,7 @@ struct Options {
     since: Option<String>,
     out: Option<PathBuf>,
     id: Option<String>,
+    port: Option<u16>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -69,7 +72,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => options.json = true,
-            "--data-dir" | "--since" | "--out" => {
+            "--data-dir" | "--since" | "--out" | "--port" => {
                 let value = rest
                     .next()
                     .filter(|v| !v.is_empty())
@@ -78,6 +81,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     "--data-dir" => options.data_dir = Some(PathBuf::from(value)),
                     "--since" if value.len() == 10 => options.since = Some(value.clone()),
                     "--since" => return Err("--since takes YYYY-MM-DD".into()),
+                    "--port" => {
+                        options.port =
+                            Some(value.parse().map_err(|_| "--port takes a port number")?)
+                    }
                     _ => options.out = Some(PathBuf::from(value)),
                 }
             }
@@ -106,6 +113,10 @@ pub fn cli(args: &[String], operations: &dyn Fn() -> Vec<(String, String)>) -> i
         return 0;
     };
     if matches!(command, "help" | "--help" | "-h") {
+        print!("{HELP}");
+        return 0;
+    }
+    if args[1..].iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return 0;
     }
@@ -164,13 +175,45 @@ fn data_dir_of(options: &Options) -> Result<PathBuf, String> {
 
 /// The Exchanges pane's rows, read from the ledger without the writer lock.
 fn rows_of(ledger_dir: &Path) -> Result<Vec<Value>, String> {
+    // The panes read an unreadable ledger as an empty one; a person asking
+    // what was paid must be told instead.
+    crate::chain_store::chain_text(ledger_dir).map_err(|e| {
+        format!(
+            "the ledger at {} is not readable: {e}",
+            ledger_dir.display()
+        )
+    })?;
     let payload = crate::evidence_routes::pane_json(ledger_dir, "pane-c", None)
         .map_err(|e| format!("the ledger is not readable: {e}"))?;
-    Ok(payload
+    let mut rows = payload
         .get("rows")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default())
+        .unwrap_or_default();
+    // The pane embeds this node's own record only on a paired row: read the
+    // others by their capsule id, so a one-sided request still has its model,
+    // tokens and client nonce.
+    let records: std::collections::HashMap<String, Value> =
+        crate::evidence_panes::read_capsule_records(ledger_dir)
+            .into_iter()
+            .filter_map(|r| Some((r.get("capsule_id")?.as_str()?.to_string(), r)))
+            .collect();
+    for row in &mut rows {
+        if row.pointer("/mine/record").is_some_and(|r| !r.is_null()) {
+            continue;
+        }
+        let found = row
+            .pointer("/mine/capsule_id")
+            .and_then(Value::as_str)
+            .and_then(|id| records.get(id))
+            .cloned();
+        if let (Some(record), Some(mine)) =
+            (found, row.get_mut("mine").and_then(Value::as_object_mut))
+        {
+            mine.insert("record".into(), record);
+        }
+    }
+    Ok(rows)
 }
 
 fn ledger_command(command: &str, options: &Options) -> i32 {
@@ -242,6 +285,21 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
 }
 
 // ---- rows -------------------------------------------------------------
+
+/// Whether the requester's own agreement spend passed its cap, judged from
+/// the figures: a request-count limit reached first (`over_count`) does not
+/// hide it.
+fn spend_over_cap(row: &Value) -> bool {
+    let agreement = &row["agreement"];
+    if agreement["side"] == json!("provider") {
+        return false;
+    }
+    let spend = &agreement["spend"];
+    matches!(
+        (spend["observed_msat"].as_u64(), spend["spend_cap_msat"].as_u64()),
+        (Some(observed), Some(cap)) if observed > cap
+    )
+}
 
 /// One paid request, as `list` shows it.
 #[derive(Debug, PartialEq)]
@@ -323,13 +381,19 @@ fn book_key(book: &Value, row: &Value) -> String {
     }
 }
 
+/// A node by its short id; a signing key keeps its `key:` label, never
+/// passed off as a node id (the pane keys a peer row by key first).
 fn short(id: &str) -> String {
-    let bare = id.rsplit(':').next().unwrap_or(id);
+    let (kind, bare) = id.split_once(':').unwrap_or(("", id));
     if bare.len() >= 10 && bare.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bare[..10].to_ascii_lowercase()
-    } else {
-        id.to_string()
+        let head = bare[..10].to_ascii_lowercase();
+        return if kind == "key" {
+            format!("key:{head}")
+        } else {
+            head
+        };
     }
+    id.to_string()
 }
 
 fn poc(row: &Value) -> Option<&Value> {
@@ -385,11 +449,11 @@ pub fn paid_lines(rows: &[Value]) -> Vec<Line> {
                 model: model_of(row),
                 tokens: tokens_of(row),
                 msat,
-                both_agree: row["digest_match"] == json!(true)
-                    && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent"),
-                over_cap: row.pointer("/agreement/coverage").and_then(Value::as_str)
-                    == Some("over_cap")
-                    && row.pointer("/agreement/side").and_then(Value::as_str) != Some("provider"),
+                both_agree: row.pointer("/digest_match/state").and_then(Value::as_str)
+                    == Some("verified")
+                    && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent")
+                    && row.pointer("/theirs/signature_ok") == Some(&json!(true)),
+                over_cap: spend_over_cap(row),
             });
         }
     }
@@ -474,7 +538,7 @@ pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
     let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
     for row in &kept {
         let agreement = &row["agreement"];
-        if agreement["coverage"] != json!("over_cap") || agreement["side"] == json!("provider") {
+        if !spend_over_cap(row) {
             continue;
         }
         let Some(spend) = agreement.get("spend") else {
@@ -658,7 +722,16 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
                 .out
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("receipt-bundle.json"));
-            match std::fs::write(&path, bundle.to_string()) {
+            // Never over an existing file: a second receipt must not erase the first.
+            let written = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .and_then(|mut file| {
+                    use std::io::Write;
+                    file.write_all(bundle.to_string().as_bytes())
+                });
+            match written {
                 Ok(()) => {
                     if options.json {
                         println!("{}", json!({"written": path.display().to_string()}));
@@ -705,6 +778,12 @@ fn doctor(options: &Options) -> i32 {
             "--input",
             "{}",
         ])
+        .args(
+            options
+                .port
+                .iter()
+                .flat_map(|port| ["--port".to_string(), port.to_string()]),
+        )
         .stdin(std::process::Stdio::null())
         .output();
     let output = match output {
@@ -824,7 +903,7 @@ mod tests {
     fn payer_row() -> Value {
         json!({
             "exchange_key": "digest:aa", "role_tag": "ASKED", "timestamp": "2026-12-10T15:00:00Z",
-            "counterparty": "node:c5e7af08d8aabbcc", "digest_match": true, "theirs": {"state": "verified"},
+            "counterparty": "node:c5e7af08d8aabbcc", "digest_match": {"state": "verified"}, "theirs": {"state": "present-unverified", "signature_ok": true},
             "mine": {"capsule_id": "cap1", "record": {"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
                 "client_nonce": "nonce-1",
                 "serving_provenance": {"model_canonical_ref": "qwen", "usage": {"prompt_tokens": 12, "completion_tokens": 30}}
@@ -879,6 +958,34 @@ mod tests {
         let later = summarise(&[payer_row(), provider_row()], Some("2026-12-11"));
         assert_eq!(later["spent_msat"], json!(0));
         assert!(summary_text(&all).contains("OVER THE SPEND CAP"));
+    }
+
+    #[test]
+    fn a_request_count_limit_never_hides_a_spend_over_its_cap() {
+        let mut row = payer_row();
+        row["agreement"]["coverage"] = json!("over_count");
+        assert!(spend_over_cap(&row));
+        row["agreement"]["spend"]["observed_msat"] = json!(3000);
+        assert!(!spend_over_cap(&row), "at the cap is not over it");
+        let provider = json!({"agreement": {"side": "provider", "spend": {"observed_msat": 9, "spend_cap_msat": 1}}});
+        assert!(!spend_over_cap(&provider));
+    }
+
+    #[test]
+    fn a_signing_key_is_never_shown_as_a_node_id() {
+        assert_eq!(short("node:C5E7AF08D8AABBCC"), "c5e7af08d8");
+        assert_eq!(short("key:c5e7af08d8aabbcc"), "key:c5e7af08d8");
+        assert_eq!(short("endpoint:abc"), "endpoint:abc");
+    }
+
+    #[test]
+    fn both_sides_agree_needs_their_signed_record_and_matching_digests() {
+        let mut row = payer_row();
+        assert!(paid_lines(&[row.clone()])[0].both_agree);
+        row["theirs"]["signature_ok"] = json!(false);
+        assert!(!paid_lines(&[row.clone()])[0].both_agree);
+        row["theirs"] = json!({"state": "absent"});
+        assert!(!paid_lines(&[row])[0].both_agree);
     }
 
     #[test]

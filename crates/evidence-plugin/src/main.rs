@@ -2205,6 +2205,7 @@ fn help_text() -> String {
          evidence_delete_stored_text, evidence_rebuild_index and evidence_start_new_history change\n\
          this node's records and run only with the input {{\"confirm\": true}}.\n\n\
          Commands (read-only unless noted):\n  \
+         ops, list, summary, show, receipt, doctor (`capsules <command> --help` for the options),\n  \
          ledger-check, chain-lines, deal-receipts, chain-checkpoints, export-flat,\n  \
          --print-package-manifest, --print-join-quickstart, --help\n"
     )
@@ -2214,8 +2215,13 @@ fn help_text() -> String {
 /// over a throwaway directory so nothing of the node's is opened.
 fn declared_operations() -> Vec<(String, String)> {
     use mesh_llm_plugin::Plugin;
-    let dir = std::env::temp_dir().join(format!("capsules-ops-{}", std::process::id()));
-    if std::fs::create_dir_all(&dir).is_err() {
+    // Created, never reused: the directory is removed again below, so it
+    // must be one this run made.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("capsules-ops-{}-{nanos}", std::process::id()));
+    if std::fs::create_dir(&dir).is_err() {
         return Vec::new();
     }
     let Ok(state) = CapsuleState::open(&dir, "terminal-ops") else {
@@ -2330,6 +2336,15 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--print-join-quickstart") {
         print!("{}", doctor::quickstart(PLUGIN_ID));
         return Ok(());
+    }
+    // Run by hand with a command nothing above knows: say so rather than
+    // start the plugin (the host starts it with no arguments).
+    if !args.is_empty() && std::env::var_os("MESH_LLM_PLUGIN_ENDPOINT").is_none() {
+        eprintln!(
+            "capsules: unknown command {}; try `capsules --help`",
+            args[0]
+        );
+        std::process::exit(2);
     }
 
     tracing_subscriber::fmt()
@@ -2702,10 +2717,22 @@ async fn main() -> anyhow::Result<()> {
                                     tracing::info!(capsule_id = %sealed.capsule_id, "sealed settlement record");
                                     // One readable line per payment, naming
                                     // whom and how much (#393).
-                                    let records = evidence_panes::read_capsule_records(capsules.ledger_dir());
-                                    let who = terminal::counterparty_of(&records, &legs_event.exchange_id, legs_event.role);
-                                    if let Some(line) = terminal::payment_line(&legs_event, who.as_deref()) {
-                                        tracing::info!("{line}");
+                                    // Only a wallet-reported payment reads the ledger for
+                                    // the counterparty, and not on the async worker.
+                                    if terminal::payment_line(&legs_event, None).is_some() {
+                                        let ledger = capsules.ledger_dir().to_path_buf();
+                                        let event = legs_event.clone();
+                                        if let Ok(line) = tokio::task::spawn_blocking(move || {
+                                            let records = evidence_panes::read_capsule_records(&ledger);
+                                            let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
+                                            terminal::payment_line(&event, who.as_deref())
+                                        })
+                                        .await
+                                        {
+                                            if let Some(line) = line {
+                                                tracing::info!("{line}");
+                                            }
+                                        }
                                     }
                                 }
                                 Ok(Ok(None)) => {

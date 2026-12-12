@@ -9,9 +9,10 @@
 //! host calls it on the routing node just before it dispatches to the backend
 //! it selected. The host acts on the answer only when the operator's grant for
 //! this plugin allows admission; without the grant, or on a host older than
-//! the lifecycle, nothing here runs. A NO is the host's deny: from mesh-llm
-//! v0.79.0 it skips to the next candidate (mesh-llm#2925); an older host
-//! refuses the request with a 403 (`plugin_policy_denied`).
+//! the lifecycle, nothing here runs. A NO is the host's deny: in
+//! mesh-llm 0.79.0 and later it skips to the next candidate (mesh-llm#2925),
+//! and the request gets a 403 (`plugin_policy_denied`) only when every
+//! candidate says no.
 //!
 //! The policy is local state only, read once at start: `CAPSULES_ADMISSION_ALLOW`
 //! and `CAPSULES_ADMISSION_DENY` (comma-separated 64-hex mesh node ids) and
