@@ -666,9 +666,9 @@ grant: without it, each pending audit is recorded `unverified` after 12 minutes.
 that no longer reports the nonce and the twin bracket on the `openai.exchange.v1` envelope
 (Mesh-LLM/mesh-llm#3066); on the current host the envelope still carries them.
 
-For a service evidence agreement to cover the exchange the hook admits, grant `deadline_ms` of
-2000 or more and set `CAPSULES_AGREEMENT_HOOK_WAIT_MS` below the shared deadline (next paragraph),
-with room for the decision. The plugin caps the hold at 1750 ms, counted from the hook call
+For a service evidence agreement to cover the exchange the hook admits, set
+`CAPSULES_AGREEMENT_HOOK_WAIT_MS` below the shared deadline (next paragraph), with room for the
+decision; a `deadline_ms` of 2000 or more leaves room for the full 1750 ms. The plugin caps the hold at 1750 ms, counted from the hook call
 (`docs/AGREEMENTS.md`). It declares 30000, the largest value mesh-llm accepts, so your grant is what
 bounds the hook.
 
