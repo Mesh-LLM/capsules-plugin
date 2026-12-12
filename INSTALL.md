@@ -690,8 +690,8 @@ still runs at 2000 and the other plugin is still cut off. The admission itself t
 either way; with `failure_policy = "required"`, the larger grant only lets a hung hook hold a
 request for up to 30 s before it is refused.
 
-A NO refuses the request with 403 `plugin_policy_denied`; trying the next peer instead waits on
-Mesh-LLM/mesh-llm#2061. With `failure_policy = "required"`, a hook that errors or misses
+A NO makes mesh-llm skip to the next peer from v0.79.0 (Mesh-LLM/mesh-llm#2925); a host older
+than that refuses the request with 403 `plugin_policy_denied`. With `failure_policy = "required"`, a hook that errors or misses
 `deadline_ms` also refuses the request (503). With the default, `best_effort`, mesh-llm routes
 the request anyway. The same holds while the plugin is stopped or not loaded: with `required`,
 mesh-llm refuses every request (503) until the plugin is back; with `best_effort`, it routes to
