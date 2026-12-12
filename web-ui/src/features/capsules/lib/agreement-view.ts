@@ -68,6 +68,16 @@ export function overCapText(spend: { observed_msat: number; lower_bound: boolean
   return `${spend.lower_bound ? 'Spent at least' : 'Spent'} ${msat(spend.observed_msat)} against a ${msat(spend.spend_cap_msat)} cap. This plugin does not stop spending at the cap.`
 }
 
+/** Whether the requester's own spend passed its cap, judged from the figures:
+ *  a request-count limit reached first (`over_count`) does not hide it. A
+ *  provider's row is not a spend. */
+export function spendPassedCap(agreement: {
+  side?: string
+  spend?: { observed_msat: number; spend_cap_msat: number } | null
+}): boolean {
+  return !!agreement.spend && agreement.side !== 'provider' && agreement.spend.observed_msat > agreement.spend.spend_cap_msat
+}
+
 /** The coverage results that are about the spend cap. */
 const CAP_COVERAGE: ReadonlySet<string> = new Set(['over_cap', 'cap_not_evaluable'])
 
@@ -123,7 +133,7 @@ export function agreementView(
       ? `${agreement.spend.lower_bound ? 'at least ' : ''}${msat(agreement.spend.observed_msat)} of a ${msat(agreement.spend.spend_cap_msat)} cap`
       : null
   const capHidden = servedForPay && CAP_COVERAGE.has(agreement.coverage)
-  const overCap = agreement.spend && !servedForPay && agreement.coverage === 'over_cap' ? overCapText(agreement.spend) : null
+  const overCap = agreement.spend && !servedForPay && spendPassedCap(agreement) ? overCapText(agreement.spend) : null
   return {
     coverageKey,
     label: capHidden ? null : known ? COVERAGE_LABEL[coverageKey as CoverageKey] : agreement.coverage,

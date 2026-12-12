@@ -17,7 +17,9 @@ import {
   receiptLines,
   receiptRequest,
   receiptView,
-  type ReceiptView, rowReason } from '@/features/capsules/lib/receipt-view'
+  type ReceiptView,
+  rowReason
+} from '@/features/capsules/lib/receipt-view'
 
 type State = { phase: 'idle' } | { phase: 'checking' } | { phase: 'done'; view: ReceiptView }
 
@@ -83,14 +85,10 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
             Receipt: {label}
           </span>
         ) : null}
-        {view?.kind === 'checked' ? (
-          <span className="text-fg-dim">
-            {lines?.lines.slice(1).join(' ')}
-          </span>
-        ) : null}
+        {view?.kind === 'checked' ? <span className="text-fg-dim">{lines?.lines.slice(1).join(' ')}</span> : null}
         {paidWithoutRecord && (view?.kind === 'no_record' || view?.kind === 'no_receipt_yet') ? (
           <span className="text-fg-dim" data-receipt-case="paid-no-record">
-            {paidNoReceiptLine(request.side)} {rowReason(view.why)}
+            {paidNoReceiptLine(request.side, view.why === NO_PAYMENT_NOTED_WHY ? null : rowReason(view.why))}
           </span>
         ) : null}
         {view?.kind === 'no_record' && !paidWithoutRecord ? (

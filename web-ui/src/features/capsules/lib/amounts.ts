@@ -3,8 +3,13 @@
 // for today and this week. Pure, so the rules are tested without the page.
 import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
 import { localDayKey } from '@/features/capsules/lib/local-time'
-import { overCapText } from '@/features/capsules/lib/agreement-view'
-import { bookKey, walletPaidMsat, walletReceivedMsat } from '@/features/capsules/lib/settlement-view'
+import { overCapText, spendPassedCap } from '@/features/capsules/lib/agreement-view'
+import {
+  bookKey,
+  walletPaidMsat,
+  walletPaymentsTimed,
+  walletReceivedMsat
+} from '@/features/capsules/lib/settlement-view'
 
 type Books = { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }
 
@@ -56,29 +61,30 @@ export function periodTotals(
   const totals: PeriodTotals = { spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0 }
   const counted = new Set<string>()
   for (const row of rows) {
-    if (!row.timestamp) continue
-    const at = new Date(row.timestamp)
-    if (Number.isNaN(at.getTime())) continue
-    const key = localDayKey(at, timeZone)
-    if (key > today || key < weekStart) continue
-    const sides: ['settlement' | 'provider_settlement', 'spent' | 'earned'][] = [
-      ['settlement', 'spent'],
-      ['provider_settlement', 'earned']
+    const sides: ['settlement' | 'provider_settlement', 'paid' | 'received'][] = [
+      ['settlement', 'paid'],
+      ['provider_settlement', 'received']
     ]
     for (const [field, side] of sides) {
       const book = row.raw[field]
       if (!book) continue
-      const once = `${side}:${bookKey(book, row.raw)}`
-      if (counted.has(once)) continue
-      const msat = side === 'spent' ? walletPaidMsat(book) : walletReceivedMsat(book)
-      if (msat <= 0) continue
-      counted.add(once)
-      if (side === 'spent') {
-        totals.spentWeek += msat
-        if (key === today) totals.spentToday += msat
-      } else {
-        totals.earnedWeek += msat
-        if (key === today) totals.earnedToday += msat
+      // Each payment is dated by its own record, falling back to the row's
+      // time, and counted once however many rows carry its book.
+      for (const payment of walletPaymentsTimed(book, side)) {
+        const once = `${side}:${bookKey(book, row.raw)}:${payment.key}`
+        if (counted.has(once)) continue
+        const at = new Date(payment.at ?? row.timestamp ?? '')
+        if (Number.isNaN(at.getTime())) continue
+        const key = localDayKey(at, timeZone)
+        if (key > today || key < weekStart) continue
+        counted.add(once)
+        if (side === 'paid') {
+          totals.spentWeek += payment.msat
+          if (key === today) totals.spentToday += payment.msat
+        } else {
+          totals.earnedWeek += payment.msat
+          if (key === today) totals.earnedToday += payment.msat
+        }
       }
     }
   }
@@ -92,7 +98,7 @@ export function overCapNotices(rows: readonly { raw: PaneCRow }[]): string[] {
   const byAgreement = new Map<string, { observed: number; lower: boolean; cap: number }>()
   for (const { raw } of rows) {
     const agreement = raw.agreement
-    if (!agreement || agreement.coverage !== 'over_cap' || !agreement.spend || agreement.side === 'provider') continue
+    if (!agreement || !agreement.spend || !spendPassedCap(agreement)) continue
     const key = agreement.acceptance_digest ?? `cap:${agreement.spend.spend_cap_msat}`
     const seen = byAgreement.get(key)
     if (!seen || agreement.spend.observed_msat > seen.observed) {

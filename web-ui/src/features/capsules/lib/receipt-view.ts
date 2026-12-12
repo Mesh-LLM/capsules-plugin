@@ -202,8 +202,9 @@ export function receiptLines(
 /** What a paid row's receipt check says when this node holds no payment
  *  record to draw a receipt from: the payment is the wallet's, not a missing
  *  proof of it (#387, #386). The provider's wallet received it. */
-export function paidNoReceiptLine(side: 'payer' | 'provider'): string {
-  return `${side === 'payer' ? 'Your wallet made this payment.' : 'Your wallet received this payment.'} There is no receipt for it here:`
+export function paidNoReceiptLine(side: 'payer' | 'provider', reason: string | null): string {
+  const said = side === 'payer' ? 'Your wallet made this payment.' : 'Your wallet received this payment.'
+  return `${said} There is no receipt for it here${reason ? `: ${reason}` : '.'}`
 }
 
 /** The provider route's refusal when no received payment is noted for the

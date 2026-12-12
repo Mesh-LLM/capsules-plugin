@@ -1,3 +1,4 @@
+import { InfoHover } from '@/features/capsules/components/InfoHover'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/cn'
 import type { AttackCard, AttackTone } from '@/features/capsules/lib/attack-cards'
@@ -37,11 +38,9 @@ export function AttackCards({
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="type-panel-title text-foreground">{card.title}</h3>
-            <span
-              className={cn('rounded-full border px-2 py-0.5 text-xs', TONE_BADGE[card.tone])}
-              title={card.badgeNote}
-            >
-              {card.badge}
+            <span className="inline-flex items-center gap-1">
+              <span className={cn('rounded-full border px-2 py-0.5 text-xs', TONE_BADGE[card.tone])}>{card.badge}</span>
+              {card.badgeNote ? <InfoHover describes={card.badge} label={card.badgeNote} /> : null}
             </span>
           </div>
           <p className="text-sm text-fg-dim">{card.summary}</p>

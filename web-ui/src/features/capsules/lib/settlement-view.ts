@@ -123,6 +123,23 @@ export function walletReceivedMsat(book: PayerBook): number {
   return walletReceivedPayments(book).reduce((acc, n) => acc + n, 0)
 }
 
+/** Each wallet-reported payment of one book with the time its own record
+ *  carries (`null` when it carries none), the amount credited on a provider
+ *  book and paid on a payer book: so a deposit and a final payment on two
+ *  days are two payments on two days. */
+export function walletPaymentsTimed(
+  book: PayerBook,
+  side: 'paid' | 'received'
+): { key: string; at: string | null; msat: number }[] {
+  return book.entries.flatMap((entry, index) => {
+    if (entry.source !== 'wallet_reported' || !entry.phase.endsWith('_settlement_observed')) return []
+    const msat =
+      side === 'received' && typeof entry.credited_msat === 'number' ? entry.credited_msat : entry.amount_msat
+    if (typeof msat !== 'number') return []
+    return [{ key: entry.capsule_id ?? entry.payment_hash ?? `entry:${index}`, at: entry.timestamp, msat }]
+  })
+}
+
 /** The total this node's wallet paid in one book (#389). */
 export function walletPaidMsat(book: PayerBook): number {
   return walletPayments(book).reduce((acc, n) => acc + n, 0)

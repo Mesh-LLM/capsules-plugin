@@ -26,7 +26,13 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
         // leaves the plain line.
         const row =
           result.found && result.exchange_key
-            ? (await fetchRows(host)).find((candidate) => candidate.exchange_key === result.exchange_key)
+            ? (await fetchRows(host)).find(
+                (candidate) =>
+                  candidate.exchange_key === result.exchange_key &&
+                  // Requests with the same digests share a key: the record this node
+                  // sealed for the one asked about picks the row.
+                  (!result.capsule_id || candidate.mine?.capsule_id === result.capsule_id)
+              )
             : undefined
         return live && setState({ kind: 'done', result, row })
       })

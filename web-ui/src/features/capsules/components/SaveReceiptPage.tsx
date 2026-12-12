@@ -9,8 +9,14 @@ import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { fetchReceipt } from '@/features/capsules/api/receiptClient'
 import { walletMoved } from '@/features/capsules/lib/settlement-view'
 import { saveTextFile } from '@/features/capsules/lib/exchange-export'
-import { receiptRequest, refusalView } from '@/features/capsules/lib/receipt-view'
-import { NO_PAID_DEAL_WHY, UNNAMED_DEAL_WHY, UNNAMED_INVOICE_WHY, receiptPage, type ReceiptSource } from '@/features/capsules/lib/saved-pages'
+import { NO_PAYMENT_NOTED_WHY, receiptRequest, refusalView } from '@/features/capsules/lib/receipt-view'
+import {
+  NO_PAID_DEAL_WHY,
+  UNNAMED_DEAL_WHY,
+  UNNAMED_INVOICE_WHY,
+  receiptPage,
+  type ReceiptSource
+} from '@/features/capsules/lib/saved-pages'
 
 /** The sentence under the button: what the page is, for whom. */
 export const RECEIPT_PAGE_SENTENCE =
@@ -31,6 +37,9 @@ async function receiptSource(row: PaneCRow): Promise<ReceiptSource> {
   const fetched = await fetchReceipt(request)
   if (fetched.kind === 'unavailable') throw new Error(fetched.message)
   if (fetched.kind === 'bundle') return fetched
+  // The wallet reported the payment this route says no record of: say the
+  // deal's receipt is not named here, never that nothing was received.
+  if (walletMoved(row) && fetched.why === NO_PAYMENT_NOTED_WHY) return { kind: 'no_receipt_yet', why: UNNAMED_DEAL_WHY }
   return refusalView(fetched.why)
 }
 
