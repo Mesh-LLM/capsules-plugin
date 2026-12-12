@@ -667,8 +667,26 @@ that no longer reports the nonce and the twin bracket on the `openai.exchange.v1
 (Mesh-LLM/mesh-llm#3066); on the current host the envelope still carries them.
 
 For a service evidence agreement to cover the exchange the hook admits, raise `deadline_ms`
-(the plugin declares at most 2000) and set `CAPSULES_AGREEMENT_HOOK_WAIT_MS` below it, with
-room for the decision itself (`docs/AGREEMENTS.md`).
+(the shared deadline described below, 2000 or more, leaves room for the full 1750 ms hold) and set `CAPSULES_AGREEMENT_HOOK_WAIT_MS` below that shared deadline, with room for the decision
+itself; the plugin caps the hold at 1750 and counts it from when the hook was called
+(`docs/AGREEMENTS.md`). The plugin declares 30000, the
+largest value mesh-llm accepts, so your grant is what bounds the hook.
+
+**Another plugin on the same endpoints.** Each plugin's effective `deadline_ms` is the smaller of
+its grant and what the plugin declares, and mesh-llm gives every hook one shared deadline: the
+smallest effective `deadline_ms` among the plugins on the phase. A short deadline on any one
+plugin therefore limits all of them. (The request's first phase, `request_received`, is also capped
+by the smallest grant for the endpoint, whatever phases that grant lists.) On a node that also runs a payment plugin such as pay-lightning, which waits up
+to 28 s at `backend_selected` for the seller, a `deadline_ms = 250` grant here makes paid requests
+fail with 503 after about 250 ms and can leave the buyer and seller stuck until a restart
+(Mesh-LLM/capsules-plugin#536). The two `deadline_ms = 250` examples above are for a node that runs
+no other exchange plugin. On a node that does, make every plugin's effective `deadline_ms` at least
+what the slowest one needs: grant `deadline_ms = 30000` (the largest mesh-llm accepts) in every
+grant this plugin has, and check the other plugin's own grant and declaration. This plugin declares
+30000 only from the build with this fix; an older build declares 2000, so upgrade first. A node
+already running both plugins with `deadline_ms = 250` needs the upgrade and the changed saved config,
+then a restart of mesh-llm. The admission itself takes milliseconds either way; the larger grant
+only lets a hook that hangs hold a request longer.
 
 A NO refuses the request with 403 `plugin_policy_denied`; trying the next peer instead waits on
 Mesh-LLM/mesh-llm#2061. With `failure_policy = "required"`, a hook that errors or misses

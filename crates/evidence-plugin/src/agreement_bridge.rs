@@ -79,22 +79,26 @@ fn responder_timeout() -> Duration {
     env_millis("CAPSULES_AGREEMENT_RESPONDER_TIMEOUT_MS", 10_000)
 }
 
-/// Room the hold leaves under the declared deadline for the decision itself.
-const HOLD_MARGIN_MS: u64 = 250;
+/// The longest a request may be held for its session set-up, whatever the
+/// operator sets: the hold must stay under the grant's `deadline_ms`, which
+/// the plugin cannot see, and 1750 leaves 250 ms for the decision under the
+/// 2000 an operator grants for agreements (`docs/AGREEMENTS.md`). It is not
+/// derived from the declared hook deadline, which is the host's maximum.
+pub const HOLD_CAP_MS: u64 = 1_750;
+
+/// The hold for what the operator `requested`, never above [`HOLD_CAP_MS`].
+fn capped_hold(requested: Duration) -> Duration {
+    requested.min(Duration::from_millis(HOLD_CAP_MS))
+}
 
 /// How long after the admission hook is called a request may be held for
 /// its session set-up. Off (0) unless the operator sets it, since the plugin
 /// cannot see the grant's `deadline_ms`, which it must stay below; at most
-/// [`HOLD_MARGIN_MS`] under [`crate::admission::HOOK_DEADLINE_MS`], what the
-/// hook declares. Read once, at the first call (`main.rs` makes it at
+/// [`HOLD_CAP_MS`]. Read once, at the first call (`main.rs` makes it at
 /// start), so the hook never reads a setting while it holds a request.
 pub fn hook_wait() -> Duration {
     static WAIT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *WAIT.get_or_init(|| {
-        env_millis("CAPSULES_AGREEMENT_HOOK_WAIT_MS", 0).min(Duration::from_millis(
-            crate::admission::HOOK_DEADLINE_MS - HOLD_MARGIN_MS,
-        ))
-    })
+    *WAIT.get_or_init(|| capped_hold(env_millis("CAPSULES_AGREEMENT_HOOK_WAIT_MS", 0)))
 }
 
 /// The bounded wait for one frame's round trip, connect included (R9).
@@ -966,6 +970,22 @@ mod tests {
     #[test]
     fn the_admission_hold_is_off_by_default() {
         assert_eq!(hook_wait(), Duration::ZERO);
+    }
+
+    /// The hold stays under 2000 ms whatever the operator sets, though the
+    /// declared hook deadline is the host maximum (#536).
+    #[test]
+    fn the_admission_hold_is_capped_apart_from_the_declared_deadline() {
+        assert_eq!(capped_hold(Duration::ZERO), Duration::ZERO);
+        assert_eq!(
+            capped_hold(Duration::from_millis(1_000)),
+            Duration::from_millis(1_000)
+        );
+        assert_eq!(
+            capped_hold(Duration::from_secs(60)),
+            Duration::from_millis(1_750)
+        );
+        const { assert!(HOLD_CAP_MS < crate::admission::HOOK_DEADLINE_MS) };
     }
 
     /// A node keeps a session with a peer, in either role, only once one is

@@ -323,11 +323,17 @@ pub fn salt(signing_key: &ed25519_dalek::SigningKey) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// The longest the hook may take, as declared: room for a service evidence
-/// agreement's set-up when the operator grants it and sets
-/// `CAPSULES_AGREEMENT_HOOK_WAIT_MS` (`agreement_bridge`). The host applies
-/// the smaller of this and the grant's `deadline_ms`.
-pub const HOOK_DEADLINE_MS: u64 = 2_000;
+/// The longest the hook may take, as declared: the host's maximum
+/// (`deadline_ms` is at most 30 000 in mesh-llm's grant schema). mesh-llm
+/// gives every hook of a phase one shared deadline, the smallest effective
+/// `deadline_ms` among all subscribed plugins, and a plugin's effective value
+/// is the smaller of its declaration and the operator's grant. A lower
+/// declaration here would therefore cut off a slower plugin on the same
+/// `backend_selected` phase (pay-lightning waits up to 28 s there, #536), so
+/// this declares the ceiling and leaves the operator's grant the bound. The
+/// admission itself takes milliseconds; the service evidence agreement hold
+/// stays under its own cap (`agreement_bridge::HOLD_CAP_MS`).
+pub const HOOK_DEADLINE_MS: u64 = 30_000;
 
 /// The hook the plugin declares: admission on `backend_selected`, the
 /// lifecycle's other two phases for `exchange_ctx`, no bodies. Not required, so a host without the lifecycle still
