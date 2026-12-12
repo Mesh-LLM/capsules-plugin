@@ -4286,12 +4286,13 @@ mod failed_exchange_tests {
     /// listed by no request (#540).
     #[tokio::test]
     async fn a_deposit_of_a_request_the_cap_skipped_is_still_received() {
-        use std::sync::atomic::AtomicI64;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let clock = Arc::new(AtomicI64::new(10_000));
         let mut node = Node::new();
         node.splits.failures = Arc::new(failure_window::FailureWindow::with_clock(
             1,
             100,
-            Arc::new(AtomicI64::new(10_000)),
+            clock.clone(),
         ));
         for id in ["ex-sealed", "ex-skipped"] {
             let mut event = failed_event("raw_proxy", Some(402), "payment_required");
@@ -4334,6 +4335,20 @@ mod failed_exchange_tests {
         let since = |day| terminal::summarise(&rows, &unlisted, Some(day))["earned_msat"].clone();
         assert_eq!(since("2000-01-01"), json!(1000));
         assert_eq!(since("2999-01-01"), json!(0));
+
+        // The request's record is sealed after all (the peer's next window):
+        // the same money is now that row's, counted once and no longer
+        // unlisted.
+        clock.fetch_add(100, Ordering::SeqCst);
+        let mut event = failed_event("raw_proxy", Some(402), "payment_required");
+        event["exchange_id"] = json!("ex-skipped");
+        event["requested_by_node_id"] = json!(ASKER);
+        node.observe(&event).await;
+        let (rows, unlisted) = terminal::rows_of(node.capsules.ledger_dir()).unwrap();
+        assert!(unlisted.is_empty(), "{unlisted:?}");
+        let summary = terminal::summarise(&rows, &unlisted, None);
+        assert_eq!(summary["earned_msat"], json!(1000));
+        assert_eq!(summary["earned_unlisted_msat"], json!(0));
     }
 
     /// The failure that opens a new window seals the summary of the one it

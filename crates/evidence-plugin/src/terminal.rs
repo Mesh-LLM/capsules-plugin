@@ -40,7 +40,8 @@ commands:
 options:
   --json              stable JSON on stdout instead of text
   --data-dir DIR      read this data directory (default: the plugin's own)
-  --since YYYY-MM-DD  summary: only requests from that day on
+  --since YYYY-MM-DD  summary: money paid or received from that UTC day on
+                      (the spend-cap warning goes by request day)
   --out FILE          receipt: where to write the bundle (default receipt-bundle.json;
                       an existing file is never overwritten)
   --port N            doctor: the local node's API port (default 3131)
