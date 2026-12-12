@@ -154,6 +154,21 @@ describe('ReceiptPanel', () => {
     expect(screen.queryByText('Receipt: no record')).not.toBeInTheDocument()
   })
 
+  it('a provider row the wallet received on never says no payment was noted (#386)', async () => {
+    routeAnswers({ state: 'refused', why: 'this node noted no payment received for that exchange' })
+    const received = {
+      ...providerRow,
+      provider_settlement: {
+        ...providerRow.provider_settlement,
+        entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, credited_msat: 990, segment: 0 }]
+      }
+    } as unknown as PaneCRow
+    render(<ReceiptPanel row={received} />)
+    await check()
+    expect(await screen.findByText(/Your wallet received this payment\. No receipt can be drawn for it here:/)).toBeInTheDocument()
+    expect(screen.queryByText(/no receipt yet/i)).not.toBeInTheDocument()
+  })
+
   it('keeps "no record" where an invoice was seen but the wallet reported no payment', async () => {
     routeAnswers({ state: 'refused', why: 'this node holds no deal for that exchange' })
     const invoiced = {

@@ -4,9 +4,16 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import type { PayerBook } from '@/features/capsules/api/sidecarTypes'
+import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
 import { rowReason } from '@/features/capsules/lib/receipt-view'
-import { providerSettlementView, rowNoun, settlementCloseLine, settlementRowView } from '@/features/capsules/lib/settlement-view'
+import { rowAmountText } from '@/features/capsules/lib/row-dealing'
+import {
+  providerSettlementView,
+  rowNoun,
+  settlementCloseCounts,
+  settlementCloseLine,
+  settlementRowView
+} from '@/features/capsules/lib/settlement-view'
 
 const book = (state: string, entries: object[]) =>
   ({ state, entries, terms_digests: [], matched_by_segment_only: false }) as unknown as PayerBook
@@ -42,8 +49,50 @@ describe('an invoice with no wallet payment never reads as paid', () => {
     expect(providerSettlementView(walletPaid, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^paid by /)
     expect(providerSettlementView(invoicedOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^invoiced to /)
     expect(providerSettlementView(termsOnly, 'node:aa11bb22cc33dd44')?.whoPaid).toMatch(/^terms accepted by /)
-    const counts = { exchanges: 2, closed: 0, paid: 2, settled: 1, settledWithoutReference: 0 }
+    const counts = { exchanges: 2, closed: 0, paid: 2, settled: 1, settledWithoutReference: 0, received: 0, earnedMsat: 0 }
     expect(settlementCloseLine(counts, 'on')).toMatch(/^2 invoiced · 1 paid by your wallet · /)
+  })
+})
+
+// The same 1,000 msat payment, as each side's wallet reports it (#386): the
+// payer's wallet paid 1,000, the provider's wallet credited 990 after a
+// 10 msat routing fee.
+const payerSide = book('settled', [
+  { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0 }
+])
+const providerSide = {
+  ...book('settled', [
+    { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, credited_msat: 990, fee_msat: 10, segment: 0 }
+  ]),
+  exchange_ids: ['ex-1']
+} as unknown as PayerBook
+
+describe('what the provider earned (#386)', () => {
+  it('reads payer and provider amounts for one request side by side, each correct', () => {
+    expect(rowAmountText({ settlement: payerSide, providerSettlement: null, counterparty: null })).toContain(
+      'your wallet made this payment: 1,000 msat'
+    )
+    expect(rowAmountText({ settlement: null, providerSettlement: providerSide, counterparty: 'node:aa11' })).toContain(
+      'your wallet received: 990 msat'
+    )
+  })
+
+  it('totals what the wallet credited, each request once, and never says payments are not known', () => {
+    const row = { exchange_key: 'k1', provider_settlement: providerSide } as unknown as PaneCRow
+    const twin = { exchange_key: 'k2', provider_settlement: providerSide } as unknown as PaneCRow
+    const counts = settlementCloseCounts([row, twin], () => false)
+    expect(counts.received).toBe(1)
+    expect(counts.earnedMsat).toBe(990)
+    const line = settlementCloseLine(counts, undefined)
+    expect(line).toBe('1 received by your wallet · earned 990 msat')
+    expect(line).not.toMatch(/not known/)
+  })
+
+  it('an invoice the wallet has not paid is not earnings', () => {
+    const row = { exchange_key: 'k3', provider_settlement: invoicedOnly } as unknown as PaneCRow
+    const counts = settlementCloseCounts([row], () => false)
+    expect(counts.received).toBe(0)
+    expect(counts.earnedMsat).toBe(0)
   })
 })
 

@@ -155,7 +155,7 @@ describe('Close card counts', () => {
   it('counts inference CLOSED through the gate it is given, and settled from each row', () => {
     const rows = [paneRow('a', book('settled')), paneRow('b', book('no_settlement_seen')), paneRow('c', null)]
     const counts = settlementCloseCounts(rows, (row) => row.exchange_key === 'a')
-    expect(counts).toEqual({ exchanges: 3, closed: 1, paid: 2, settled: 1, settledWithoutReference: 0 })
+    expect(counts).toEqual({ exchanges: 3, closed: 1, paid: 2, settled: 1, settledWithoutReference: 0, received: 0, earnedMsat: 0 })
     expect(settlementCloseLine(counts, 'on')).toBe('2 invoiced · 1 paid by your wallet · provider’s book: not available')
   })
 

@@ -9,7 +9,7 @@ import { reconcileAdvertisedVsServed } from '@/features/capsules/lib/advertiseme
 import { markOfCell } from '@/features/capsules/lib/check-groups'
 import type { RightCellState } from '@/features/capsules/lib/exchange-row-state'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
-import { providerSettlementView, settlementRowView, walletPaymentsText } from '@/features/capsules/lib/settlement-view'
+import { providerSettlementView, settlementRowView, walletReceivedText } from '@/features/capsules/lib/settlement-view'
 import { pocBlock } from '@/features/capsules/lib/serving-provenance'
 
 /** The row's own words beside the pack's (no pack word is repeated here). */
@@ -104,7 +104,7 @@ export function rowAmountText(input: {
   if (paid) parts.push(paid.stateKey === 'settled' && paid.walletPaid ? null : paid.label, paid.walletPaid, paid.finalAmount, paid.termsNote)
   const served = providerSettlementView(input.providerSettlement, input.counterparty)
   if (served) {
-    const received = walletPaymentsText(input.providerSettlement as PayerBook)
+    const received = walletReceivedText(input.providerSettlement as PayerBook)
     parts.push(
       served.stateKey === 'settled' && received ? null : served.label,
       received ? `your wallet received: ${received}` : null,
