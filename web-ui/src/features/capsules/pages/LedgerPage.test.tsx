@@ -1372,6 +1372,43 @@ const BOUND_OWNER_STATUS_PAYLOAD = {
 }
 
 describe('LedgerPageContent — Integrity Close card', () => {
+  it('says "1 request" for one request, not "1 requests"', async () => {
+    const { fetchPaneA, fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{ capsule_id: 'r1', kind: 'exchange' }],
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { checkpoint_count: 0 }
+    } as never)
+    vi.mocked(fetchPaneCList).mockResolvedValue({
+      rows: [
+        {
+          exchange_key: 'e1',
+          role_tag: 'ASKED',
+          header_state: 'ok',
+          properties: null,
+          has_issue: false,
+          mine: { state: 'present', capsule_id: null },
+          theirs: { state: 'absent', capsule_id: null },
+          unilateral: true,
+          timestamp: null
+        }
+      ],
+      row_count: 1,
+      default_sort: '',
+      filters: [],
+      next_after_seq: null,
+      archived_segments: [],
+      payments: 'on'
+    } as never)
+    const user = userEvent.setup()
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole('tab', { name: /integrity/i }))
+    const card = await screen.findByTestId('close-card')
+    expect(within(card).getByText(/So far: 1 request · 0 saved as confirmed/)).toBeInTheDocument()
+    expect(card.textContent).not.toMatch(/1 requests/)
+  })
+
   it('says no agreed period yet, then counts inference and payment apart -- counts only, never an amount', async () => {
     const { fetchPaneA, fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
     vi.mocked(fetchPaneA).mockResolvedValue({
