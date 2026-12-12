@@ -410,7 +410,10 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
         .as_ref()
         .and_then(|m| m.openai_exchange_hook.as_deref())
         .expect("the plugin declares the lifecycle hook");
-    assert_eq!(hook.deadline_ms, 2_000, "room for the hold: {hook:?}");
+    assert_eq!(
+        hook.deadline_ms, 30_000,
+        "the host maximum, so this hook never lowers the phase for another plugin: {hook:?}"
+    );
     let handler = hook.handler.clone();
 
     let started = Instant::now();

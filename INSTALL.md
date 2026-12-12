@@ -631,7 +631,7 @@ under the plugin's `[[plugin]]` entry:
 endpoints = ["chat_completions", "completions", "responses"]
 phases = ["backend_selected"]
 admission = true
-deadline_ms = 250
+deadline_ms = 250  # only if no other exchange plugin runs on this node; see "Another plugin on the same endpoints"
 max_body_bytes = 1048576
 max_queue_bytes = 4194304
 max_in_flight = 32
@@ -649,7 +649,7 @@ phases = ["request_received", "backend_selected", "exchange_finished"]
 admission = true
 metadata = true
 headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
-deadline_ms = 250
+deadline_ms = 250  # only if no other exchange plugin runs on this node; see "Another plugin on the same endpoints"
 max_body_bytes = 1048576
 max_queue_bytes = 4194304
 max_in_flight = 32
@@ -666,9 +666,29 @@ grant: without it, each pending audit is recorded `unverified` after 12 minutes.
 that no longer reports the nonce and the twin bracket on the `openai.exchange.v1` envelope
 (Mesh-LLM/mesh-llm#3066); on the current host the envelope still carries them.
 
-For a service evidence agreement to cover the exchange the hook admits, raise `deadline_ms`
-(the plugin declares at most 2000) and set `CAPSULES_AGREEMENT_HOOK_WAIT_MS` below it, with
-room for the decision itself (`docs/AGREEMENTS.md`).
+For a service evidence agreement to cover the exchange the hook admits, set
+`CAPSULES_AGREEMENT_HOOK_WAIT_MS` below the shared deadline (next paragraph), with room for the
+decision; a `deadline_ms` of 2000 or more leaves room for the full 1750 ms. The plugin caps the hold at 1750 ms, counted from the hook call
+(`docs/AGREEMENTS.md`). It declares 30000, the largest value mesh-llm accepts, so your grant is what
+bounds the hook.
+
+**Another plugin on the same endpoints.** Each plugin's effective `deadline_ms` is the smaller of
+its grant and what the plugin declares, and mesh-llm gives every hook one shared deadline: the
+smallest effective `deadline_ms` among the plugins on the phase. A short deadline on any one
+plugin therefore limits all of them. (The request's first phase, `request_received`, is also capped
+by the smallest grant for the endpoint, whatever phases that grant lists.) On a node that also runs
+a payment plugin such as pay-lightning, which waits up to 28 s at `backend_selected` for the
+seller, a `deadline_ms = 250` grant here makes paid requests fail with 503 after about 250 ms and
+can leave the buyer and seller stuck until a restart (Mesh-LLM/capsules-plugin#536). The two
+`deadline_ms = 250` examples above are for a node that runs no other exchange plugin.
+
+On a node that does, make every plugin's effective `deadline_ms` at least what the slowest one
+needs, and check the other plugin's own grant and declaration. For this plugin: upgrade it, change
+every saved grant it has to `deadline_ms = 30000` (the largest mesh-llm accepts), then restart
+mesh-llm. The order matters: a build from before this fix declares 2000, so a 30000 grant on it
+still runs at 2000 and the other plugin is still cut off. The admission itself takes milliseconds
+either way; with `failure_policy = "required"`, the larger grant only lets a hung hook hold a
+request for up to 30 s before it is refused.
 
 A NO refuses the request with 403 `plugin_policy_denied`; trying the next peer instead waits on
 Mesh-LLM/mesh-llm#2061. With `failure_policy = "required"`, a hook that errors or misses

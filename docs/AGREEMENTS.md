@@ -20,7 +20,7 @@ nothing is proposed and nothing changes.
 | `CAPSULES_AGREEMENT_WINDOW_SECONDS` | Optional: how long a session lasts, from its proposal. Default 3600; 60 to 86400. |
 | `CAPSULES_AGREEMENT_TIMEOUT_MS` | Optional: how long the requester waits for each round trip with the provider, connecting included. Default 8000. |
 | `CAPSULES_AGREEMENT_RESPONDER_TIMEOUT_MS` | Optional: how long a provider waits at each step of an inbound agreement stream. Default 10000. |
-| `CAPSULES_AGREEMENT_HOOK_WAIT_MS` | Optional: with the admission hook granted, how long a request may be held for its session to be set up, counted from when the hook is called. Off (0) by default. Set it below the grant's `deadline_ms`; at most 1750, under the 2000 the plugin declares. |
+| `CAPSULES_AGREEMENT_HOOK_WAIT_MS` | Optional: with the admission hook granted, how long a request may be held for its session to be set up, counted from when the hook is called. Off (0) by default. Set it below the shared `backend_selected` deadline (the smallest effective `deadline_ms` among all plugins on the phase, see INSTALL.md), with room for the decision itself; a shared deadline of 2000 or more leaves room for the full 1750; the plugin caps the hold at 1750 whatever it is set to. The plugin declares 30000, the host maximum, so the grant is what bounds the hook (see INSTALL.md, a node that also runs another exchange plugin). |
 
 The spend cap is the requester's own statement of what it expects to spend,
 an agent-origin assertion. It is not a signed authorization by a person, and
