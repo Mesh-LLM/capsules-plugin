@@ -57,9 +57,14 @@ describe('the shared receipt cases', () => {
     // The node is asked only when the row names a record.
     expect(fetchSpy).toHaveBeenCalledTimes(c.asks ? 1 : 0)
     if (c.asks) {
-      const url = String((fetchSpy.mock.calls[0] as unknown[])[0])
-      expect(url).toContain(c.asks.route)
-      expect(url).toContain(c.asks.id)
+      // The route, the parameter name and the decoded id, exactly.
+      // (`URL` is stubbed in this test, so the request is split by hand.)
+      const [route, query = ''] = String((fetchSpy.mock.calls[0] as unknown[])[0]).split('?')
+      const params = [...new URLSearchParams(query).entries()]
+      const param = c.asks.route.endsWith('deal-receipt-bundle') ? 'capsule_id' : 'exchange_id'
+      // The host's plugin API prefix, then exactly the route.
+      expect(route).toBe(`/api/plugins/capsules/${c.asks.route}`)
+      expect(params).toEqual([[param, c.asks.id]])
     }
     const embedded = Buffer.from(embeddedBundle(await blob!.text())).toString('utf8')
     if (c.expect.kind === 'bundle') expect(embedded).toBe(BUNDLE)
