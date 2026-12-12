@@ -2349,16 +2349,18 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
     ).toBeInTheDocument()
   })
 
-  it('names the other node by its hostname, then its short id', async () => {
+  it('names the other node by its short id alone, its hostname a note on the title (#390)', async () => {
     const { useStatusQuery } = await import('@/features/network/api/use-status-query')
     vi.mocked(useStatusQuery).mockReturnValue({
       data: { ...BOUND_OWNER_STATUS_PAYLOAD, peers: [{ id: 'cccccccccc', hostname: 'Ethans-Mac-Mini.local' }] }
     } as never)
     await oneAskableRow()
     await openExchanges()
-    // The event line names the node our record names, its full id as the title.
-    const named = screen.getByText('Ethans-Mac-Mini (cccccccccc)')
-    expect(named).toHaveAttribute('title', PEER)
+    // The event line names the node our record names by its short id; the
+    // host name and the full id are in the title, each labelled.
+    const named = screen.getByText('cccccccccc')
+    expect(named).toHaveAttribute('title', `Host name (as that node reports it): Ethans-Mac-Mini · Node id: ${PEER}`)
+    expect(screen.queryByText(/Ethans-Mac-Mini \(/)).not.toBeInTheDocument()
   })
 
   it('a verified history result is remembered per peer, and shown after a reload with when it was checked', async () => {

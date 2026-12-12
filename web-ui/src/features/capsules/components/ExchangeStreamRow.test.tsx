@@ -605,9 +605,9 @@ describe('ExchangeStreamRow — counterparty field', () => {
     const peerName = (id: string) =>
       peerNameWith(id, new Map([[asked, 'Ethans-Mac-Mini'], ['e7c7916261', 'Other-Host']]))
     render(<ExchangeStreamRow {...toggleProps()} localRecord={null} peerName={peerName} rail={NO_RAIL} row={row} />)
-    expect(document.querySelector('[data-event-line]')).toHaveTextContent(`You asked Ethans-Mac-Mini (${asked})`)
+    expect(document.querySelector('[data-event-line]')).toHaveTextContent(`You asked ${asked}`)
     expect(document.querySelector('[data-row-verdict-text]')).toHaveTextContent(
-      `✓ You and Ethans-Mac-Mini (${asked}) recorded this request the same way`
+      `✓ You and ${asked} recorded this request the same way`
     )
     expect(screen.queryByText(/Other-Host|e7c7916261/)).not.toBeInTheDocument()
   })
@@ -625,7 +625,7 @@ describe('ExchangeStreamRow — counterparty field', () => {
         row={row}
       />
     )
-    expect(document.querySelector('[data-event-line]')).toHaveTextContent('You asked Ethans-Mac-Mini (e7c7916261)')
+    expect(document.querySelector('[data-event-line]')).toHaveTextContent('You asked e7c7916261')
   })
 
   it('ADVERSARIAL: reads "other side not recorded" — never "unknown peer", never "peer identity not resolved yet" — when unattributed', () => {

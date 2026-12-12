@@ -38,6 +38,7 @@ import {
   type PeerTableRowView
 } from '@/features/capsules/lib/peer-row-view'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
+import type { PeerNamer } from '@/features/capsules/lib/peer-names'
 import type { SplitPeer } from '@/features/capsules/lib/split-stage'
 import {
   PEER_NEEDS_A_LOOK_LABEL,
@@ -122,7 +123,7 @@ export type LedgerPeersTableProps = {
   throughSplit?: readonly SplitPeer[]
   /** How the page names a peer (`peer-names.ts` `usePeerNames`). Defaults to
    *  the id as given. */
-  peerName?: (id: string) => string
+  peerName?: PeerNamer
 }
 
 export function LedgerPeersTable({
@@ -353,7 +354,7 @@ export function LedgerPeersTable({
               <TableRow className="border-border-soft" key={peer.nodeId}>
                 <TableCell className="font-mono text-xs text-foreground" colSpan={columnCount}>
                   <span className="inline-flex items-center gap-2">
-                    <span title={peer.nodeId}>{peerName(peer.nodeId)}</span>
+                    <span title={peerName.note?.(peer.nodeId) ?? peer.nodeId}>{peerName(peer.nodeId)}</span>
                     <span className="text-fg-dim">
                       the coordinator says it ran part of {peer.splits} request{peer.splits === 1 ? '' : 's'} you sent it
                     </span>

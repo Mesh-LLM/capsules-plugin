@@ -59,6 +59,12 @@ describe('the chat reply line', () => {
     expect(await screen.findByText('Sealed on this node · see the record')).toBeInTheDocument()
   })
 
+  it('a Logs request names the counterparty the same way as the chat line', async () => {
+    const { host: h } = host({ 'http/lookup?exchange_id': found, 'http/panes/pane-c': { rows: [paid] } })
+    render(<EvidenceChip host={h} subject={{ slot: 'logs_request', requestId: 'r', exchangeId: 'ex-1' } as never} />)
+    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · see the record')).toBeInTheDocument()
+  })
+
   it('shows nothing for a lookup miss', async () => {
     const { host: h } = host({ 'http/lookup': { found: false } })
     const { container } = render(<EvidenceChip host={h} subject={subject} />)

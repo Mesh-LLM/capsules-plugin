@@ -1,5 +1,6 @@
-// Names before hex: a peer is shown by the hostname its node reports, then
-// its short id, e.g. "Ethans-Mac-Mini (e7c7916261)". The names come from the
+// One label per peer everywhere (#390): its short id, e.g. "e7c7916261". The
+// hostname its node reports is self-reported and long, so it is a note beside
+// the label (a tooltip), never the label. The notes come from the
 // console's own `GET /api/status` (`peers[]`: `id` is the node's 10-hex short
 // id, `hostname` what that node says it is called), read through the same
 // cached `useStatusQuery` the Peers tab and the owner link already use, so
@@ -54,22 +55,33 @@ export function peerNameIndex(status: { peers?: readonly StatusPeer[] | null } |
   return index
 }
 
-/** How the page names a peer: "hostname (short id)", the short id alone when
- *  the node reports no hostname, and the id as given when it isn't a node id
- *  (a fixture's label). A shorter hex prefix (the Network feature's 8-char
- *  short id) is named only when exactly one known node starts with it. */
+/** How the page names a peer: its short id, the same in every tab, the row,
+ *  the receipt panel and the chat line. An id that isn't a node id (a
+ *  fixture's label) is given as it is. A shorter hex prefix (the Network
+ *  feature's 8-char short id) is resolved to the one known node that starts
+ *  with it. */
 export function peerName(id: string, index: PeerNameIndex): string {
   const short = peerShortId(id)
-  if (short) {
-    const hostname = index.get(short)
-    return hostname ? `${hostname} (${short})` : short
-  }
+  if (short) return short
   const bare = bareId(id)
   if (/^[0-9a-f]{6,}$/.test(bare)) {
     const matches = [...index.keys()].filter((key) => key.startsWith(bare))
-    if (matches.length === 1) return `${index.get(matches[0])} (${matches[0]})`
+    if (matches.length === 1) return matches[0]
   }
   return id
+}
+
+/** What the peer's other names are, labelled by what each one is, for the
+ *  tooltip beside the short id; `undefined` when there is none to add. */
+export function peerNote(id: string, index: PeerNameIndex): string | undefined {
+  const label = peerName(id, index)
+  const hostname = index.get(label)
+  const node = bareId(id)
+  const parts = [
+    hostname ? `Host name (as that node reports it): ${hostname}` : null,
+    node !== label && /^[0-9a-f]+$/.test(node) ? `Node id: ${node}` : null
+  ].filter((part): part is string => part !== null)
+  return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
 /** The ONE node a row names, for its event line and its verdict alike.
@@ -94,12 +106,19 @@ export function resolveRowPeer(input: {
   return input.askPeer ?? counterparty
 }
 
+/** A namer for the page, with the note a tooltip carries. */
+export type PeerNamer = ((id: string) => string) & { note?: (id: string) => string | undefined }
+
 /** The page's peer namer, live from the node's status (cached and shared
  *  with every other status read). Off the live node (fixtures) it names by
  *  short id alone. */
-export function usePeerNames(): (id: string) => string {
+export function usePeerNames(): PeerNamer {
   const { mode } = useDataMode()
   const status = useStatusQuery({ enabled: mode === 'live' })
   const index = useMemo(() => (mode === 'live' ? peerNameIndex(status.data) : NO_PEER_NAMES), [mode, status.data])
-  return useMemo(() => (id: string) => peerName(id, index), [index])
+  return useMemo(() => {
+    const name: PeerNamer = (id: string) => peerName(id, index)
+    name.note = (id: string) => peerNote(id, index)
+    return name
+  }, [index])
 }

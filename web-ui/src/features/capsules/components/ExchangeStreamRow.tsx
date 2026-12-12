@@ -74,7 +74,7 @@ import { useClipboardCopy } from '@/lib/useClipboardCopy'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
 import { rowCombinationText } from '@/features/capsules/lib/row-combination'
-import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer } from '@/features/capsules/lib/peer-names'
+import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer, type PeerNamer } from '@/features/capsules/lib/peer-names'
 import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
 import { headlineAmount } from '@/features/capsules/lib/amounts'
 import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
@@ -263,7 +263,7 @@ export type ExchangeStreamRowProps = {
   onAskForHistory?: (row: ExchangeLedgerRow, peerId: string) => void
   /** How the page names a peer (`peer-names.ts` `usePeerNames`): hostname,
    *  then short id. Defaults to the short id alone. */
-  peerName?: (id: string) => string
+  peerName?: PeerNamer
   /** No witness is set on this node: no "witnessed" chip in the checks. */
   witnessOff?: boolean
   /** The node Pane B joins to this row's `key:` counterparty
@@ -775,7 +775,7 @@ export function ExchangeStreamRow({
             <p className="text-xs text-foreground" data-event-line="true">
               <span className="font-medium">{roleText(row.roleTag)}</span>{' '}
               {otherSide ? (
-                <span className="font-mono" title={otherSide}>
+                <span className="font-mono" title={peerName.note?.(otherSide) ?? otherSide}>
                   {otherSideName}
                 </span>
               ) : (
