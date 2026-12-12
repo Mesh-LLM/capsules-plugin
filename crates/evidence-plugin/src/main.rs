@@ -2061,7 +2061,7 @@ fn with_owner_maintenance(
     maintenance: Arc<owner_maintenance::Maintenance>,
 ) -> DeclarativePluginBuilder {
     use mesh_llm_plugin::PluginError;
-    use owner_maintenance::{NoArgs, StartNewHistoryArgs};
+    use owner_maintenance::{ConfirmArgs, NoArgs, StartNewHistoryArgs};
 
     async fn blocking<T, F>(f: F) -> mesh_llm_plugin::PluginResult<T>
     where
@@ -2088,31 +2088,43 @@ fn with_owner_maintenance(
     let m = maintenance.clone();
     builder = builder.mcp_item(
         mcp::tool(owner_maintenance::DELETE_STORED_TEXT_OPERATION)
-            .description("Delete stored prompt and answer text. Records keep their digests and stay valid; a record of the deletion is sealed.")
-            .input::<NoArgs>()
+            .description("DESTRUCTIVE, needs {\"confirm\": true}. Delete stored prompt and answer text. Records keep their digests and stay valid; a record of the deletion is sealed.")
+            .input::<ConfirmArgs>()
             .handle(
-                move |_args: NoArgs, _context| {
+                move |args: ConfirmArgs, _context| {
                     let m = m.clone();
-                    Box::pin(blocking(move || m.delete_stored_text()))
+                    Box::pin(blocking(move || {
+                        owner_maintenance::require_confirm(
+                            owner_maintenance::DELETE_STORED_TEXT_OPERATION,
+                            args.confirm,
+                        )?;
+                        m.delete_stored_text()
+                    }))
                 },
             ),
     );
     let m = maintenance.clone();
     builder = builder.mcp_item(
         mcp::tool(owner_maintenance::REBUILD_INDEX_OPERATION)
-            .description("Re-read and re-check every record from disk and rebuild the index. Nothing is lost; a record of the rebuild is sealed.")
-            .input::<NoArgs>()
+            .description("DESTRUCTIVE, needs {\"confirm\": true}. Re-read and re-check every record from disk and rebuild the index. Nothing is lost; a record of the rebuild is sealed.")
+            .input::<ConfirmArgs>()
             .handle(
-                move |_args: NoArgs, _context| {
+                move |args: ConfirmArgs, _context| {
                     let m = m.clone();
-                    Box::pin(blocking(move || m.rebuild_index()))
+                    Box::pin(blocking(move || {
+                        owner_maintenance::require_confirm(
+                            owner_maintenance::REBUILD_INDEX_OPERATION,
+                            args.confirm,
+                        )?;
+                        m.rebuild_index()
+                    }))
                 },
             ),
     );
     let m = maintenance;
     builder = builder.mcp_item(
         mcp::tool(owner_maintenance::START_NEW_HISTORY_OPERATION)
-            .description("Seal a closing record and start a new history the next time this node starts. The current records are kept whole in an archive.")
+            .description("DESTRUCTIVE, needs {\"confirm\": true}. Seal a closing record and start a new history the next time this node starts. The current records are kept whole in an archive.")
             .input::<StartNewHistoryArgs>()
             .handle(
                 move |args: StartNewHistoryArgs, _context| {
@@ -2174,6 +2186,29 @@ fn plugin_builder(admission: Option<&str>) -> DeclarativePluginBuilder {
     }
 }
 
+/// Whether this run is a person asking for help: `--help`, `-h` or `help` as
+/// the first argument, or no argument at all when no host started it.
+fn help_wanted(args: &[String], started_by_host: bool) -> bool {
+    match args.first().map(String::as_str) {
+        Some("--help" | "-h" | "help") => true,
+        None => !started_by_host,
+        Some(_) => false,
+    }
+}
+
+fn help_text() -> String {
+    format!(
+        "{PLUGIN_ID} {PLUGIN_VERSION}\n\n\
+         This is a mesh-llm plugin: mesh-llm starts it, and it does nothing when run by hand.\n\
+         Call its operations with `mesh-llm plugins call {PLUGIN_ID} <operation> --input '<json>'`.\n\
+         evidence_delete_stored_text, evidence_rebuild_index and evidence_start_new_history change\n\
+         this node's records and run only with the input {{\"confirm\": true}}.\n\n\
+         Commands (read-only unless noted):\n  \
+         ledger-check, chain-lines, deal-receipts, chain-checkpoints, export-flat,\n  \
+         --print-package-manifest, --print-join-quickstart, --help\n"
+    )
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // The process-level TLS provider, before any client is built: reqwest
@@ -2184,6 +2219,14 @@ async fn main() -> anyhow::Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("a TLS crypto provider was already installed"))?;
+    // Run by hand (no arguments and no host endpoint, or --help): say what this
+    // program is and exit 0 before anything is opened or written. The host
+    // starts it with `MESH_LLM_PLUGIN_ENDPOINT` set and no arguments.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if help_wanted(&args, std::env::var_os("MESH_LLM_PLUGIN_ENDPOINT").is_some()) {
+        print!("{}", help_text());
+        return Ok(());
+    }
     // Packaging time: print the `plugin-manifest.json` the installer reads
     // (config schema + web UI block) and exit, before any listener, ledger,
     // or key is touched.
@@ -2812,6 +2855,24 @@ where
         tracing::info!("requests this node sends are now signed");
     }
     announced
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::help_wanted;
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn help_is_for_a_person_not_for_the_host() {
+        assert!(help_wanted(&a(&["--help"]), true));
+        assert!(help_wanted(&a(&["-h"]), false));
+        assert!(help_wanted(&a(&[]), false), "run by hand with nothing");
+        assert!(!help_wanted(&a(&[]), true), "the host starts it with no arguments");
+        assert!(!help_wanted(&a(&["ledger-check", "x"]), false));
+    }
 }
 
 #[cfg(test)]

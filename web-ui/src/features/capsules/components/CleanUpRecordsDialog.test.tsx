@@ -86,6 +86,20 @@ describe('CleanUpRecordsDialog', () => {
     )
   })
 
+  it.each([
+    ['Delete stored text', null, 'evidence_delete_stored_text'],
+    ['Rebuild index', /Rebuild the index/, 'evidence_rebuild_index']
+  ])('%s sends the confirmation the node now requires (#394)', async (button, radio, operation) => {
+    const fetchSpy = stubTool(200, { deleted_count: 0, records_checked: 0, sealed: null })
+    const user = userEvent.setup()
+    const dialog = open()
+    if (radio) await user.click(within(dialog).getByRole('radio', { name: radio }))
+    await user.click(within(dialog).getByRole('button', { name: button }))
+    const [url, init] = fetchSpy.mock.calls[0]
+    expect(String(url)).toMatch(new RegExp(`/tools/${operation}$`))
+    expect(JSON.parse(String(init?.body))).toEqual({ confirm: true })
+  })
+
   it('a new log runs only once the box is ticked', async () => {
     const fetchSpy = stubTool(200, {
       staged: true,
