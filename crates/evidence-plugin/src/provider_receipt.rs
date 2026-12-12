@@ -47,7 +47,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    fn why(&self) -> &'static str {
+    pub(crate) fn why(&self) -> &'static str {
         match self {
             Refusal::NoPayment => "this node noted no payment received for that exchange",
             Refusal::NoExchange => "this node holds no single served record for that exchange",
@@ -309,17 +309,17 @@ fn last_record(ledger_dir: &Path, node_key_id: &str, exchange: &Value) -> Option
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::capsule_emit::CapsuleState;
     use crate::deal_receipt::tests::cut;
     use crate::settlement_legs::tests::{dirs, two_nodes, WALLET};
 
-    const HOST_EXCHANGE: &str = "p-ex";
+    pub(crate) const HOST_EXCHANGE: &str = "p-ex";
 
     /// A provider that served an exchange for the host id `p-ex` and received
     /// its two payments (the legs `two_nodes` seals on node b).
-    fn provider(dir: &Path) -> (CapsuleState, String) {
+    pub(crate) fn provider(dir: &Path) -> (CapsuleState, String) {
         let (a, _) = (tempfile::tempdir().unwrap(), ());
         two_nodes(a.path(), dir, WALLET);
         let state = CapsuleState::open(dir, "provider-node").unwrap();

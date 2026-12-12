@@ -62,7 +62,7 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    fn why(&self) -> String {
+    pub(crate) fn why(&self) -> String {
         match self {
             Refusal::NoDeal => "this node holds no deal for that exchange".into(),
             Refusal::NotReported => "the deal has no report yet".into(),
@@ -763,7 +763,7 @@ pub(crate) mod tests {
         c.to_string().repeat(64)
     }
 
-    fn exchange_capsule() -> String {
+    pub(crate) fn exchange_capsule() -> String {
         hex64('e')
     }
 
@@ -795,7 +795,7 @@ pub(crate) mod tests {
     }
 
     /// A node that has sealed a paid exchange's deal.
-    fn node(delivered: bool) -> (tempfile::TempDir, CapsuleState) {
+    pub(crate) fn node(delivered: bool) -> (tempfile::TempDir, CapsuleState) {
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "deal-receipt-test").unwrap();
         seal_deal(&state, &exchange_capsule(), delivered);

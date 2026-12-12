@@ -1,0 +1,534 @@
+[
+  {
+    "name": "a payer row with a bundle gets the receipt page",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "bundle"
+    },
+    "expect": {
+      "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "a provider row naming one exchange with a bundle gets the receipt page",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "bundle"
+    },
+    "expect": {
+      "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "a failed provider row naming one exchange asks the provider route",
+    "row": {
+      "role_tag": "FAILED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "bundle"
+    },
+    "expect": {
+      "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "a payer row with no deal is no record",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "this node holds no deal for that exchange"
+    },
+    "expect": {
+      "kind": "no_record",
+      "why": "this node holds no deal for that exchange"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "a provider row with no served record is no record",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "this node holds no single served record for that exchange"
+    },
+    "expect": {
+      "kind": "no_record",
+      "why": "this node holds no single served record for that exchange"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "a deal with no report yet is no receipt yet",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "the deal has no report yet"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "the deal has no report yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "a payer deal with no covering checkpoint says so in the payer's words",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "no signed checkpoint covers the deal yet"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "no signed checkpoint covers the deal yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "a provider's records with no covering checkpoint say so in the provider's words",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "no signed checkpoint covers the records yet"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "no signed checkpoint covers the records yet"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "a deal payload not kept is no receipt yet",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "the payload of deal record cd is not kept"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "the payload of deal record cd is not kept"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "no payment noted, no wallet payment: the node's words",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "this node noted no payment received for that exchange"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this node noted no payment received for that exchange"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "no payment noted although the wallet reported one: the deal is not named here",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [
+          {
+            "source": "wallet_reported",
+            "phase": "final_settlement_observed",
+            "amount_msat": 1990
+          }
+        ],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "this node noted no payment received for that exchange"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this request was paid, but this node cannot yet name the one payment record it belongs to"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
+    }
+  },
+  {
+    "name": "a refusal other than no payment keeps its words when the wallet moved",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [
+          {
+            "source": "wallet_reported",
+            "phase": "final_settlement_observed",
+            "amount_msat": 1990
+          }
+        ]
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "the deal has no report yet"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "the deal has no report yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  },
+  {
+    "name": "a row with no invoice is no record and asks nothing",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_record",
+      "why": "this request was not paid, so this node sealed no payment record for it"
+    },
+    "asks": null
+  },
+  {
+    "name": "a payer row with terms only is no record and asks nothing",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "terms_only",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_record",
+      "why": "this request was not paid, so this node sealed no payment record for it"
+    },
+    "asks": null
+  },
+  {
+    "name": "a provider row with terms only is no record and asks nothing",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "terms_only",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_record",
+      "why": "this request was not paid, so this node sealed no payment record for it"
+    },
+    "asks": null
+  },
+  {
+    "name": "a provider book over two exchanges, invoiced: no receipt yet",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this request was invoiced, but this node cannot yet name the one record it belongs to"
+    },
+    "asks": null
+  },
+  {
+    "name": "a provider book over two exchanges with a wallet payment: the deal cannot be named",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [
+          {
+            "source": "wallet_reported",
+            "phase": "final_settlement_observed",
+            "amount_msat": 1990
+          }
+        ],
+        "exchange_ids": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this request was paid, but this node cannot yet name the one payment record it belongs to"
+    },
+    "asks": null
+  },
+  {
+    "name": "a provider row with no exchange id, invoiced: no receipt yet",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": [],
+        "exchange_ids": []
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this request was invoiced, but this node cannot yet name the one record it belongs to"
+    },
+    "asks": null
+  },
+  {
+    "name": "a padding record in the interval is no receipt yet, in the node's words",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "the ledger holds a padding record in the interval; this plugin does not yet put padding in an Evidence Bundle (non_record_leaves, Bundle -02), so the receipt waits until the verifiers can check it"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "the ledger holds a padding record in the interval; this plugin does not yet put padding in an Evidence Bundle (non_record_leaves, Bundle -02), so the receipt waits until the verifiers can check it"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
+    }
+  }
+]

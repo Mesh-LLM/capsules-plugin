@@ -64,6 +64,7 @@ mod policy_seal;
 #[allow(dead_code)]
 mod producer;
 mod provider_receipt;
+mod receipt_page;
 mod record_push_bridge;
 #[cfg(test)]
 mod record_push_parity;
