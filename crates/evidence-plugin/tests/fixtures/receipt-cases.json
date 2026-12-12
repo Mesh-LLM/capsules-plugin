@@ -19,6 +19,10 @@
     },
     "expect": {
       "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -44,6 +48,10 @@
     },
     "expect": {
       "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -69,6 +77,10 @@
     },
     "expect": {
       "kind": "bundle"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -93,6 +105,10 @@
     "expect": {
       "kind": "no_record",
       "why": "this node holds no deal for that exchange"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -120,6 +136,10 @@
     "expect": {
       "kind": "no_record",
       "why": "this node holds no single served record for that exchange"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -144,6 +164,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "the deal has no report yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -168,6 +192,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "no signed checkpoint covers the deal yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -195,6 +223,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "no signed checkpoint covers the records yet"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -219,6 +251,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "the payload of deal record cd is not kept"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -246,6 +282,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "this node noted no payment received for that exchange"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -279,6 +319,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "this request was paid, but this node cannot yet name the one payment record it belongs to"
+    },
+    "asks": {
+      "route": "http/provider-receipt-bundle",
+      "id": "p-ex"
     }
   },
   {
@@ -309,6 +353,10 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "the deal has no report yet"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   },
   {
@@ -324,7 +372,8 @@
     "expect": {
       "kind": "no_record",
       "why": "this request was not paid, so this node sealed no payment record for it"
-    }
+    },
+    "asks": null
   },
   {
     "name": "a payer row with terms only is no record and asks nothing",
@@ -345,7 +394,8 @@
     "expect": {
       "kind": "no_record",
       "why": "this request was not paid, so this node sealed no payment record for it"
-    }
+    },
+    "asks": null
   },
   {
     "name": "a provider row with terms only is no record and asks nothing",
@@ -369,7 +419,8 @@
     "expect": {
       "kind": "no_record",
       "why": "this request was not paid, so this node sealed no payment record for it"
-    }
+    },
+    "asks": null
   },
   {
     "name": "a provider book over two exchanges, invoiced: no receipt yet",
@@ -394,7 +445,8 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "this request was invoiced, but this node cannot yet name the one record it belongs to"
-    }
+    },
+    "asks": null
   },
   {
     "name": "a provider book over two exchanges with a wallet payment: the deal cannot be named",
@@ -425,7 +477,8 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "this request was paid, but this node cannot yet name the one payment record it belongs to"
-    }
+    },
+    "asks": null
   },
   {
     "name": "a provider row with no exchange id, invoiced: no receipt yet",
@@ -447,6 +500,35 @@
     "expect": {
       "kind": "no_receipt_yet",
       "why": "this request was invoiced, but this node cannot yet name the one record it belongs to"
+    },
+    "asks": null
+  },
+  {
+    "name": "a padding record in the interval is no receipt yet, in the node's words",
+    "row": {
+      "role_tag": "ASKED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": "abababababababababababababababababababababababababababababababab"
+      },
+      "settlement": {
+        "observed_by": "payer",
+        "state": "settled",
+        "terms_digests": [],
+        "entries": []
+      }
+    },
+    "answer": {
+      "state": "refused",
+      "why": "the ledger holds a padding record in the interval; this plugin does not yet put padding in an Evidence Bundle (non_record_leaves, Bundle -02), so the receipt waits until the verifiers can check it"
+    },
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "the ledger holds a padding record in the interval; this plugin does not yet put padding in an Evidence Bundle (non_record_leaves, Bundle -02), so the receipt waits until the verifiers can check it"
+    },
+    "asks": {
+      "route": "http/deal-receipt-bundle",
+      "id": "abababababababababababababababababababababababababababababababab"
     }
   }
 ]

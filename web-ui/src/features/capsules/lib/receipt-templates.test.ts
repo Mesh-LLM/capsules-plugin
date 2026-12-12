@@ -83,3 +83,14 @@ describe('the golden receipt pages', () => {
     })
   }
 })
+
+describe('the receipt file name', () => {
+  it('replaces each UTF-16 unit outside A-Za-z0-9_- and keeps 64 (the Rust command does the same)', () => {
+    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'ex-😀-12', GOLDEN.savedAt).fileName).toBe(
+      'mesh-receipt-ex----12-20261029T180000.html'
+    )
+    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'a'.repeat(70), GOLDEN.savedAt).fileName).toBe(
+      `mesh-receipt-${'a'.repeat(64)}-20261029T180000.html`
+    )
+  })
+})

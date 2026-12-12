@@ -81,7 +81,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--data-dir" | "--since" | "--out" | "--port" => {
                 let value = rest
                     .next()
-                    .filter(|v| !v.is_empty())
+                    .filter(|v| !v.is_empty() && !v.starts_with("--"))
                     .ok_or_else(|| format!("{arg} needs a value"))?;
                 match arg.as_str() {
                     "--data-dir" => options.data_dir = Some(PathBuf::from(value)),
@@ -878,14 +878,15 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         })
 }
 
-/// What the node's ledger says for the receipt `target` names: the bundle, or
-/// the node's own refusal. Unlike the web view's route, this reads the ledger
-/// without the writer lock and cuts no checkpoint, so a payment no signed
-/// checkpoint covers yet is a refusal here, in the node's words.
+/// What the node answers for the receipt `target` names, through the same
+/// `answer()` the web view's routes call (so the same id checks apply): the
+/// bundle's JSON text, or the node's own refusal. Unlike those routes, this
+/// reads the ledger without the writer lock and cuts no checkpoint, so a
+/// payment no signed checkpoint covers yet is a refusal here, in the node's words.
 fn receipt_answer(
     target: &ReceiptTarget<'_>,
     data_dir: &Path,
-) -> Result<Result<Value, String>, String> {
+) -> Result<Result<String, String>, String> {
     let ledger_dir = data_dir.join("ledger");
     let key_id = std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
         .map_err(|e| e.to_string())
@@ -894,23 +895,33 @@ fn receipt_answer(
         })
         .map(|key| crate::commitment::key_id(&key))
         .map_err(|why| format!("the node's key is not readable: {why}"))?;
-    match target {
+    let answer = match target {
         ReceiptTarget::Payer(capsule) => {
-            match crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule) {
-                Ok(bundle) => Ok(Ok(bundle)),
-                Err(crate::deal_receipt::Error::Refused(refusal)) => Ok(Err(refusal.why())),
-                Err(crate::deal_receipt::Error::Failed(why)) => Err(why),
-            }
+            crate::deal_receipt::answer(&ledger_dir, &key_id, &json!(capsule))
         }
         ReceiptTarget::Provider(exchange) => {
-            match crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange) {
-                Ok(bundle) => Ok(Ok(bundle)),
-                Err(crate::provider_receipt::Failure::Refused(refusal)) => {
-                    Ok(Err(refusal.why().to_string()))
-                }
-                Err(crate::provider_receipt::Failure::Failed(why)) => Err(why),
-            }
+            crate::provider_receipt::answer(&ledger_dir, &key_id, &json!(exchange))
         }
+    }?;
+    match (
+        answer["state"].as_str(),
+        answer["bundle"].as_str(),
+        answer["why"].as_str(),
+    ) {
+        (Some("bundle"), Some(bundle), _) => Ok(Ok(bundle.to_string())),
+        (Some("refused"), _, Some(why)) => Ok(Err(why.to_string())),
+        _ => Err("the node answered something this command does not know".into()),
+    }
+}
+
+/// The `--json` line after a write: `--bundle` keeps its earlier shape
+/// (`{"written": path}`); a page also says which page it is.
+fn written_json(path: &Path, kind: &str) -> Value {
+    let written = path.display().to_string();
+    if kind == "bundle" {
+        json!({"written": written})
+    } else {
+        json!({"written": written, "kind": kind})
     }
 }
 
@@ -926,7 +937,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         };
         match receipt_answer(target, data_dir) {
             Ok(Ok(bundle)) => (
-                bundle.to_string().into_bytes(),
+                bundle.into_bytes(),
                 "receipt-bundle.json".to_string(),
                 "bundle",
             ),
@@ -935,7 +946,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     } else {
         let answer = match &target {
             Ok(target) => match receipt_answer(target, data_dir) {
-                Ok(Ok(bundle)) => Some(crate::receipt_page::Answer::Bundle(bundle.to_string())),
+                Ok(Ok(bundle)) => Some(crate::receipt_page::Answer::Bundle(bundle)),
                 Ok(Err(why)) => Some(crate::receipt_page::Answer::Refused(why)),
                 Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
             },
@@ -959,10 +970,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     match write_new(&path, &bytes) {
         Ok(()) => {
             if options.json {
-                println!(
-                    "{}",
-                    json!({"written": path.display().to_string(), "kind": kind})
-                );
+                println!("{}", written_json(&path, kind));
             } else {
                 match kind {
                     "bundle" => println!("Wrote the receipt bundle to {}", path.display()),
@@ -1572,7 +1580,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_receipt_cases_ask_the_node_only_for_a_row_that_names_a_record() {
+    fn the_shared_receipt_cases_ask_the_node_for_the_route_and_id_the_web_view_does() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/receipt-cases.json"
@@ -1580,13 +1588,81 @@ mod tests {
         let cases: Vec<Value> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         for case in cases {
-            assert_eq!(
-                receipt_target(&case["row"]).is_ok(),
-                !case["answer"].is_null(),
-                "{}",
-                case["name"]
-            );
+            let asked = match receipt_target(&case["row"]) {
+                Ok(ReceiptTarget::Payer(id)) => Some(("http/deal-receipt-bundle", id.to_string())),
+                Ok(ReceiptTarget::Provider(id)) => {
+                    Some(("http/provider-receipt-bundle", id.to_string()))
+                }
+                Err(_) => None,
+            };
+            let want = case["asks"]["route"]
+                .as_str()
+                .map(|route| (route, case["asks"]["id"].as_str().unwrap().to_string()));
+            assert_eq!(asked, want, "{}", case["name"]);
         }
+    }
+
+    /// A provider's own ledger through the command, and an id the route
+    /// itself would refuse.
+    #[test]
+    fn a_providers_receipt_is_the_page_of_its_bundle_and_a_refused_id_writes_nothing() {
+        use base64::Engine;
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _exchange) = crate::provider_receipt::tests::provider(dir.path());
+        crate::deal_receipt::tests::cut(&state);
+        let id = crate::provider_receipt::tests::HOST_EXCHANGE;
+        let row = json!({"exchange_key": "digest:bb", "role_tag": "SERVED", "mine": {"state": "ok", "capsule_id": null},
+            "provider_settlement": {"state": "settled", "entries": [], "exchange_ids": [id]}});
+        let out = dir.path().join("p.html");
+        assert_eq!(
+            receipt(&row, dir.path(), &receipt_options(Some(&out), false)),
+            0
+        );
+        let html = std::fs::read_to_string(&out).unwrap();
+        let b64 = html
+            .split("data-encoding=\"base64\">")
+            .nth(1)
+            .and_then(|r| r.split("</script>").next())
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        let key_id = crate::commitment::key_id(state.signing_key());
+        let want = crate::provider_receipt::bundle(&dir.path().join("ledger"), &key_id, id)
+            .unwrap()
+            .to_string();
+        assert_eq!(String::from_utf8(bytes).unwrap(), want);
+        assert!(html.contains("data-kind=\"receipt\""));
+
+        // The route refuses an id over 256 bytes; so does the command.
+        let long = json!({"exchange_key": "k", "role_tag": "SERVED", "mine": {"state": "ok", "capsule_id": null},
+            "provider_settlement": {"state": "settled", "entries": [], "exchange_ids": ["x".repeat(300)]}});
+        let refused = dir.path().join("refused.html");
+        assert_eq!(
+            receipt(&long, dir.path(), &receipt_options(Some(&refused), false)),
+            EXIT_FAILED
+        );
+        assert!(!refused.exists());
+    }
+
+    #[test]
+    fn an_option_value_never_swallows_the_next_option() {
+        let args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(args(&["id", "--out", "--bundle"]).is_err());
+        assert!(args(&["id", "--data-dir", "--json"]).is_err());
+        assert!(args(&["id", "--out", "page.html"]).is_ok());
+    }
+
+    #[test]
+    fn the_bundle_flag_keeps_its_json_shape() {
+        assert_eq!(
+            written_json(Path::new("b.json"), "bundle"),
+            json!({"written": "b.json"})
+        );
+        assert_eq!(
+            written_json(Path::new("p.html"), "receipt"),
+            json!({"written": "p.html", "kind": "receipt"})
+        );
     }
 
     #[test]

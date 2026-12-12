@@ -17,6 +17,8 @@ type Case = {
   row: unknown
   answer: { state: 'bundle' } | { state: 'refused'; why: string } | null
   expect: { kind: 'bundle' | 'no_record' | 'no_receipt_yet'; why?: string }
+  /** The route and id the node is asked for; null when the row names none. */
+  asks: { route: string; id: string } | null
 }
 const cases = JSON.parse(
   readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/receipt-cases.json'), 'utf8')
@@ -53,7 +55,12 @@ describe('the shared receipt cases', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save receipt page' }))
     await waitFor(() => expect(blob).toBeDefined())
     // The node is asked only when the row names a record.
-    expect(fetchSpy).toHaveBeenCalledTimes(c.answer ? 1 : 0)
+    expect(fetchSpy).toHaveBeenCalledTimes(c.asks ? 1 : 0)
+    if (c.asks) {
+      const url = String((fetchSpy.mock.calls[0] as unknown[])[0])
+      expect(url).toContain(c.asks.route)
+      expect(url).toContain(c.asks.id)
+    }
     const embedded = Buffer.from(embeddedBundle(await blob!.text())).toString('utf8')
     if (c.expect.kind === 'bundle') expect(embedded).toBe(BUNDLE)
     else expect(JSON.parse(embedded)).toEqual({ source: 'dashboard', case: c.expect.kind, why: c.expect.why })

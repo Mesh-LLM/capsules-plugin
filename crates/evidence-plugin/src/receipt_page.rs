@@ -164,13 +164,15 @@ fn format_utc(saved_at: &str) -> String {
 /// The page for `source`, named and worded as the web view's `receiptPage`
 /// does. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
 pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
+    // JavaScript's `replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)` works on
+    // UTF-16 code units: a character outside the BMP is two dashes.
     let key: String = exchange_key
         .chars()
-        .map(|c| {
+        .flat_map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
+                vec![c]
             } else {
-                '-'
+                vec!['-'; c.len_utf16()]
             }
         })
         .take(64)
@@ -272,6 +274,19 @@ mod tests {
     }
 
     #[test]
+    fn the_file_name_is_the_web_views_by_utf16_unit() {
+        let name = |key: &str| page(&Source::Bundle("{}".into()), key, SAVED).file_name;
+        assert_eq!(
+            name("ex-\u{1F600}-12"),
+            "mesh-receipt-ex----12-20261029T180000.html"
+        );
+        assert_eq!(
+            name(&"a".repeat(70)),
+            format!("mesh-receipt-{}-20261029T180000.html", "a".repeat(64))
+        );
+    }
+
+    #[test]
     fn the_page_carries_the_bundle_bytes_unchanged() {
         let text = "{\"a\":1}\n\u{e9}";
         let html = page(&Source::Bundle(text.into()), KEY, SAVED).html;
@@ -347,6 +362,8 @@ mod tests {
             crate::deal_receipt::Refusal::NoDeal.why(),
             crate::deal_receipt::Refusal::NotReported.why(),
             crate::deal_receipt::Refusal::NotCheckpointed.why(),
+            crate::deal_receipt::Refusal::PaddingInInterval.why(),
+            crate::deal_receipt::Refusal::PayloadMissing("cd".into()).why(),
             crate::provider_receipt::Refusal::NoPayment
                 .why()
                 .to_string(),

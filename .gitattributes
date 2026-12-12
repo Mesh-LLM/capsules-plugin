@@ -1,0 +1,7 @@
+# Byte-exact fixtures: a CRLF checkout would change the saved receipt pages'
+# templates, goldens and the bundle whose SHA-256 the golden holds.
+crates/evidence-plugin/src/receipt-page.template.html text eol=lf
+crates/evidence-plugin/src/receipt-note-page.template.html text eol=lf
+crates/evidence-plugin/tests/fixtures/receipt-pages/* text eol=lf
+crates/evidence-plugin/tests/fixtures/receipt-cases.json text eol=lf
+web-ui/src/features/capsules/lib/receipt-fixtures/*.json text eol=lf
