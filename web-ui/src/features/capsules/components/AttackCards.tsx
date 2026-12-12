@@ -37,7 +37,12 @@ export function AttackCards({
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="type-panel-title text-foreground">{card.title}</h3>
-            <span className={cn('rounded-full border px-2 py-0.5 text-xs', TONE_BADGE[card.tone])}>{card.badge}</span>
+            <span
+              className={cn('rounded-full border px-2 py-0.5 text-xs', TONE_BADGE[card.tone])}
+              title={card.badgeNote}
+            >
+              {card.badge}
+            </span>
           </div>
           <p className="text-sm text-fg-dim">{card.summary}</p>
           <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint">Would show up as</p>

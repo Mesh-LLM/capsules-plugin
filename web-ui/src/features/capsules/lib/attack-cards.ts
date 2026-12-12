@@ -17,6 +17,8 @@ export type AttackCard = {
   title: string
   summary: string
   badge: string
+  /** A tooltip for the badge, when it says only part of the story. */
+  badgeNote?: string
   tone: AttackTone
   rows: readonly AttackRow[]
   /** The link under the rows, and where it goes. */
@@ -100,6 +102,10 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         : covered === records
           ? `${covered}/${records} unchanged`
           : `${covered} of ${records} covered by a checkpoint so far`,
+    badgeNote:
+      covered !== null && records > 0 && covered < records
+        ? 'The rest wait for the next checkpoint.'
+        : undefined,
     tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'muted',
     rows: [
       { label: 'Sealed when it happened', value: `${records}` },
