@@ -794,20 +794,6 @@ fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
     }
 }
 
-pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
-    match lookup(rows, id) {
-        Found::One(row) => Some(row),
-        _ => None,
-    }
-}
-
-/// Whether an id names more than one request (so "not found" is the wrong
-/// answer for it).
-#[cfg(test)]
-fn is_ambiguous(rows: &[Value], id: &str) -> bool {
-    matches!(lookup(rows, id), Found::Ambiguous)
-}
-
 fn show_text(row: &Value) -> String {
     let lines = paid_lines(std::slice::from_ref(row));
     let mut out = format!(
@@ -1079,6 +1065,17 @@ fn _keep(_: Map<String, Value>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+        match lookup(rows, id) {
+            Found::One(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    fn is_ambiguous(rows: &[Value], id: &str) -> bool {
+        matches!(lookup(rows, id), Found::Ambiguous)
+    }
 
     fn wallet(amount: u64, credited: Option<u64>) -> Value {
         let mut entry = json!({"source": "wallet_reported", "phase": "input_settlement_observed", "amount_msat": amount, "payment_hash": "ph1", "timestamp": "2026-12-10T15:00:00Z"});
