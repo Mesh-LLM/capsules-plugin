@@ -2223,7 +2223,10 @@ async fn main() -> anyhow::Result<()> {
     // program is and exit 0 before anything is opened or written. The host
     // starts it with `MESH_LLM_PLUGIN_ENDPOINT` set and no arguments.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if help_wanted(&args, std::env::var_os("MESH_LLM_PLUGIN_ENDPOINT").is_some()) {
+    if help_wanted(
+        &args,
+        std::env::var_os("MESH_LLM_PLUGIN_ENDPOINT").is_some(),
+    ) {
         print!("{}", help_text());
         return Ok(());
     }
@@ -2870,7 +2873,10 @@ mod help_tests {
         assert!(help_wanted(&a(&["--help"]), true));
         assert!(help_wanted(&a(&["-h"]), false));
         assert!(help_wanted(&a(&[]), false), "run by hand with nothing");
-        assert!(!help_wanted(&a(&[]), true), "the host starts it with no arguments");
+        assert!(
+            !help_wanted(&a(&[]), true),
+            "the host starts it with no arguments"
+        );
         assert!(!help_wanted(&a(&["ledger-check", "x"]), false));
     }
 }

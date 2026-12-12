@@ -1303,9 +1303,16 @@ mod tests {
 
     #[test]
     fn the_destructive_operations_refuse_without_confirm_and_say_what_they_would_do() {
-        for op in [DELETE_STORED_TEXT_OPERATION, REBUILD_INDEX_OPERATION, START_NEW_HISTORY_OPERATION] {
+        for op in [
+            DELETE_STORED_TEXT_OPERATION,
+            REBUILD_INDEX_OPERATION,
+            START_NEW_HISTORY_OPERATION,
+        ] {
             let err = require_confirm(op, false).unwrap_err().to_string();
-            assert!(err.contains(op) && err.contains("would") && err.contains("\"confirm\": true"), "{err}");
+            assert!(
+                err.contains(op) && err.contains("would") && err.contains("\"confirm\": true"),
+                "{err}"
+            );
             assert!(require_confirm(op, true).is_ok());
         }
         let none: ConfirmArgs = serde_json::from_str("{}").unwrap();
