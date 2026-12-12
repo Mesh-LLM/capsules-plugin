@@ -73,7 +73,8 @@ only through their `exchange_id` join (`src/evidence_panes/settlement.rs`):
   shape as a row's `provider_settlement`, with its `exchange_ids`): money the wallet holds that no
   request lists (the request's record was never sealed, say past the failure-record cap, or is not
   sealed yet). The page's received totals and `capsules summary` include it, each payment dated by
-  its own record; the Close card names it on a line of its own;
+  its own record; the Close card names it on a line of its own. Only wallet-reported settlements in those books count: a
+  book holding only an invoice adds nothing;
 - each book's `entries` copy the record's own values, and on a settlement the wallet's
   `credited_msat` and `fee_msat` when the host passed them, on `delivered` the `tokens`;
 - the list carries `settlement_unjoined` (exchange ids with settlement records that no row
