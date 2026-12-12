@@ -29,9 +29,9 @@ usage: capsules <command> [options]
 commands:
   ops                 list the plugin's operations, one line each
   list                paid requests: time, counterparty, model, tokens, amount,
-                      whether both sides agree, over-cap flag
-  summary             what this node's wallet paid and received, and any spend
-                      over an agreement's cap
+                      whether both sides agree (yes, no or not checked), over-cap flag
+  summary             what this node's wallet paid and received, and each
+                      agreement's spend against its cap (over it flagged)
   show <id>           one request, by its request id, client nonce, exchange
                       key, capsule id or payment hash
   receipt <id>        write that request's receipt bundle to a file
@@ -53,8 +53,8 @@ examples:
   capsules receipt c6eaad59 --out receipt.json
   capsules doctor --json
 
-exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request.
-With --json an error is {\"error\": {\"code\": \"<failed|usage|not_found>\", \"message\": \"...\"}} on stderr.
+exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request, or an id that names more than one.
+With --json an error is {\"error\": {\"code\": \"<failed|usage|not_found|ambiguous>\", \"message\": \"...\"}} on stderr.
 ";
 
 #[derive(Debug, Default)]
@@ -507,7 +507,10 @@ fn lines_since(rows: &[Value], since: Option<&str>) -> Vec<Line> {
                     && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent")
                     && row.pointer("/theirs/signature_ok") == Some(&json!(true)),
                 agree_checked: row.pointer("/mine/role").and_then(Value::as_str) != Some("served")
-                    && row.pointer("/digest_match/state").is_some_and(|s| !s.is_null()),
+                    && matches!(
+                        row.pointer("/digest_match/state").and_then(Value::as_str),
+                        Some("verified" | "failed")
+                    ),
                 over_cap: spend_over_cap(row),
             });
         }
@@ -550,10 +553,14 @@ fn table(lines: &[Line]) -> String {
     if lines.is_empty() {
         return "No payment on this node yet.\n".into();
     }
-    let mut out = String::from("time                  counterparty  model                tokens        amount                    agree  over cap\n");
+    // The header and the rows share one set of widths.
+    let mut out = format!(
+        "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
+        "time", "counterparty", "model", "tokens", "amount", "agree", "over cap"
+    );
     for l in lines {
         out.push_str(&format!(
-            "{:<21} {:<13} {:<20} {:<13} {:<25} {:<6} {}\n",
+            "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
             l.time.chars().take(20).collect::<String>(),
             l.counterparty,
             l.model.chars().take(20).collect::<String>(),
@@ -612,9 +619,13 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             || format!("cap:{}", spend["spend_cap_msat"]),
             str::to_string,
         );
-        let entry = if spend_over_cap(row) { &mut over } else { &mut within }
-            .entry(key)
-            .or_insert((0, false, 0));
+        let entry = if spend_over_cap(row) {
+            &mut over
+        } else {
+            &mut within
+        }
+        .entry(key)
+        .or_insert((0, false, 0));
         if observed >= entry.0 {
             *entry = (
                 observed,
@@ -634,17 +645,23 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             })
         })
         .collect();
-    let within_cap: Vec<Value> = within
-        .iter()
-        .filter(|(k, _)| !over.contains_key(*k))
-        .map(|(_, (observed, lower, cap))| {
-            json!({
-                "observed_msat": observed,
-                "lower_bound": lower,
-                "spend_cap_msat": cap,
+    // A spend that is only a lower bound (a payment's amount is missing) is
+    // not "within" the cap: the cap cannot be judged yet.
+    let capped = |lower_bound: bool| -> Vec<Value> {
+        within
+            .iter()
+            .filter(|(k, (_, lower, _))| !over.contains_key(*k) && *lower == lower_bound)
+            .map(|(_, (observed, lower, cap))| {
+                json!({
+                    "observed_msat": observed,
+                    "lower_bound": lower,
+                    "spend_cap_msat": cap,
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
+    let within_cap = capped(false);
+    let cap_not_judged = capped(true);
     json!({
         "since": since,
         "spent_msat": spent,
@@ -654,6 +671,8 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
         "requests_received": lines.iter().filter(|l| l.side == "received").count(),
         "over_cap": over_cap,
         "within_cap": within_cap,
+        "cap_not_judged": cap_not_judged,
+        "cap_basis": "agreement_total",
     })
 }
 
@@ -685,14 +704,16 @@ fn summary_text(summary: &Value) -> String {
     }
     for within in summary["within_cap"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "Within the spend cap: {}{} spent against a {} cap\n",
-            if within["lower_bound"] == json!(true) {
-                "at least "
-            } else {
-                ""
-            },
+            "Within the spend cap (agreement total, not limited to the period): {} spent against a {} cap\n",
             amount_text(within["observed_msat"].as_u64().unwrap_or(0)),
             amount_text(within["spend_cap_msat"].as_u64().unwrap_or(0)),
+        ));
+    }
+    for unjudged in summary["cap_not_judged"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "Spend cap not judged yet (a payment's amount is missing): at least {} spent against a {} cap\n",
+            amount_text(unjudged["observed_msat"].as_u64().unwrap_or(0)),
+            amount_text(unjudged["spend_cap_msat"].as_u64().unwrap_or(0)),
         ));
     }
     out
@@ -703,7 +724,12 @@ fn summary_text(summary: &Value) -> String {
 fn ids_of(row: &Value) -> Vec<String> {
     let mut ids = Vec::new();
     let mut push = |v: Option<&Value>| {
-        if let Some(s) = v.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        // "unknown" is what a record carries when it has no exchange id: it
+        // names no request.
+        if let Some(s) = v
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "unknown")
+        {
             ids.push(s.to_string());
         }
     };
@@ -737,40 +763,45 @@ fn ids_of(row: &Value) -> Vec<String> {
     ids
 }
 
+/// What an id names on this node.
+enum Found<'a> {
+    One(&'a Value),
+    /// More than one request: never guess one.
+    Ambiguous,
+    Nothing,
+}
+
 /// The row an id names, by an exact id or an unambiguous prefix of at least
 /// 6 characters. An id that names more than one row names none: `show` must
 /// never answer with the wrong request.
+fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
+    let pick = |matches: &dyn Fn(&str) -> bool| {
+        let mut hits = rows
+            .iter()
+            .filter(|row| ids_of(row).iter().any(|i| matches(i)));
+        match (hits.next(), hits.next()) {
+            (None, _) => Found::Nothing,
+            (Some(row), None) => Found::One(row),
+            _ => Found::Ambiguous,
+        }
+    };
+    match pick(&|i| i == id) {
+        Found::Nothing if id.len() >= 6 => pick(&|i| i.starts_with(id)),
+        found => found,
+    }
+}
+
 pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
-    let mut exact = rows.iter().filter(|row| ids_of(row).iter().any(|i| i == id));
-    if let Some(first) = exact.next() {
-        return exact.next().is_none().then_some(first);
+    match lookup(rows, id) {
+        Found::One(row) => Some(row),
+        _ => None,
     }
-    if id.len() < 6 {
-        return None;
-    }
-    let mut hits = rows
-        .iter()
-        .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)));
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first)
 }
 
 /// Whether an id names more than one request (so "not found" is the wrong
 /// answer for it).
 fn is_ambiguous(rows: &[Value], id: &str) -> bool {
-    let exact = rows
-        .iter()
-        .filter(|row| ids_of(row).iter().any(|i| i == id))
-        .count();
-    if exact > 0 {
-        return exact > 1;
-    }
-    id.len() >= 6
-        && rows
-            .iter()
-            .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)))
-            .count()
-            > 1
+    matches!(lookup(rows, id), Found::Ambiguous)
 }
 
 fn show_text(row: &Value) -> String {
@@ -801,6 +832,38 @@ fn show_text(row: &Value) -> String {
     out
 }
 
+/// Which receipt a row can ask for: the web view's rule (`receiptRequest`).
+/// A payer asks by its own record; a provider only when its payment record
+/// names exactly one exchange.
+#[derive(Debug, PartialEq)]
+enum ReceiptTarget<'a> {
+    Payer(&'a str),
+    Provider(&'a str),
+}
+
+fn receipt_target(row: &Value) -> Result<ReceiptTarget<'_>, String> {
+    if let Some(capsule) = row
+        .pointer("/mine/capsule_id")
+        .and_then(Value::as_str)
+        .filter(|_| row["role_tag"] == json!("ASKED"))
+    {
+        return Ok(ReceiptTarget::Payer(capsule));
+    }
+    let own_half = matches!(row["role_tag"].as_str(), Some("SERVED" | "FAILED"));
+    let book = row.get("provider_settlement").filter(|b| !b.is_null());
+    let ids = book
+        .filter(|b| b["state"] != json!("terms_only"))
+        .and_then(|b| b["exchange_ids"].as_array())
+        .filter(|_| own_half);
+    match ids.map(Vec::as_slice) {
+        Some([only]) if only.as_str().is_some() => {
+            Ok(ReceiptTarget::Provider(only.as_str().unwrap_or_default()))
+        }
+        Some([_, _, ..]) => Err("this node's payment record names more than one exchange for this request, so it cannot name the one receipt".into()),
+        _ => Err("there is no receipt for this request: no payment record names it".into()),
+    }
+}
+
 fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     let ledger_dir = data_dir.join("ledger");
     let key_id = match std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
@@ -818,23 +881,15 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             )
         }
     };
-    let bundle = if let Some(capsule) = row
-        .pointer("/mine/capsule_id")
-        .and_then(Value::as_str)
-        .filter(|_| row["role_tag"] == json!("ASKED"))
-    {
-        crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
-    } else if let Some(exchange) = row
-        .pointer("/provider_settlement/exchange_ids")
-        .and_then(Value::as_array)
-        .filter(|ids| ids.len() == 1)
-        .and_then(|ids| ids[0].as_str())
-        .filter(|_| matches!(row["role_tag"].as_str(), Some("SERVED" | "FAILED")))
-    {
-        crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
-            .map_err(|e| format!("{e:?}"))
-    } else {
-        Err("there is no receipt for this request: no payment record names it".into())
+    let bundle = match receipt_target(row) {
+        Ok(ReceiptTarget::Payer(capsule)) => {
+            crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
+        }
+        Ok(ReceiptTarget::Provider(exchange)) => {
+            crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
+                .map_err(|e| format!("{e:?}"))
+        }
+        Err(why) => Err(why),
     };
     match bundle {
         Ok(bundle) => {
@@ -1007,6 +1062,7 @@ pub fn counterparty_of(records: &[Value], exchange_id: &str, role: Option<Role>)
     };
     poc.pointer(&format!("/serving_provenance/{field}"))
         .and_then(Value::as_str)
+        .filter(|who| !who.is_empty() && *who != "unknown")
         .map(str::to_string)
 }
 
@@ -1181,7 +1237,10 @@ mod tests {
                 "{id}"
             );
         }
-        assert_eq!(find_row(&rows, "ex-2").unwrap()["exchange_key"], json!("digest:bb"));
+        assert_eq!(
+            find_row(&rows, "ex-2").unwrap()["exchange_key"],
+            json!("digest:bb")
+        );
         assert!(find_row(&rows, "nope").is_none());
         assert!(
             find_row(&rows, "cap").is_none(),
@@ -1222,7 +1281,90 @@ mod tests {
         let summary = summarise(&[under], &[], None);
         assert_eq!(summary["over_cap"].as_array().unwrap().len(), 0);
         assert_eq!(summary["within_cap"][0]["spend_cap_msat"], json!(5000));
-        assert!(summary_text(&summary).contains("Within the spend cap: 1 sat · 1,000 msat spent against a 5 sats · 5,000 msat cap"));
+        assert!(summary_text(&summary).contains(
+            "Within the spend cap (agreement total, not limited to the period): 1 sat · 1,000 msat spent against a 5 sats · 5,000 msat cap"
+        ));
+    }
+
+    #[test]
+    fn a_placeholder_exchange_id_names_no_request() {
+        let mut row = payer_row();
+        row["settlement"]["exchange_ids"] = json!(["unknown"]);
+        assert!(find_row(&[row], "unknown").is_none());
+    }
+
+    #[test]
+    fn agreement_is_judged_only_from_a_real_comparison() {
+        for (state, text) in [
+            ("verified", "yes"),
+            ("failed", "no"),
+            ("absent", "not checked"),
+            ("present-unverified", "not checked"),
+        ] {
+            let mut row = payer_row();
+            row["digest_match"] = json!({ "state": state });
+            assert_eq!(paid_lines(&[row])[0].agree_text(), text, "{state}");
+        }
+        let mut row = payer_row();
+        row["digest_match"] = json!({ "state": "absent" });
+        row["exchange_key"] = json!("digest:cc");
+        row["settlement"]["exchange_ids"] = json!(["ex-7"]);
+        row["settlement"]["entries"][0]["payment_hash"] = json!("ph7");
+        let table = table(&paid_lines(&[payer_row(), row]));
+        // The "over cap" column starts at the same place in the header and in
+        // every row, whichever agreement word a row carries.
+        let header = table.lines().next().unwrap();
+        let header_col = header[..header.find("over cap").unwrap()].chars().count();
+        for line in table.lines().skip(1) {
+            assert_eq!(line.chars().nth(header_col - 1), Some(' '), "{line}");
+            assert!(
+                matches!(line.chars().nth(header_col), Some('-' | 'O')),
+                "{line}"
+            );
+        }
+        assert!(table.contains("not checked"));
+    }
+
+    #[test]
+    fn a_lower_bound_spend_is_not_called_within_its_cap() {
+        let mut row = payer_row();
+        row["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+            "spend": {"observed_msat": 1000, "spend_cap_msat": 5000, "lower_bound": true}});
+        let summary = summarise(&[row], &[], None);
+        assert_eq!(summary["within_cap"].as_array().unwrap().len(), 0);
+        assert_eq!(summary["cap_not_judged"][0]["spend_cap_msat"], json!(5000));
+        let text = summary_text(&summary);
+        assert!(text.contains("Spend cap not judged yet"), "{text}");
+        assert!(!text.contains("Within the spend cap"), "{text}");
+        assert_eq!(summary["cap_basis"], json!("agreement_total"));
+    }
+
+    #[test]
+    fn a_placeholder_counterparty_reads_as_not_recorded() {
+        let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+            "serving_provenance": {"exchange_id": "ex-9", "requesting_party": "unknown"}}}}});
+        assert!(counterparty_of(&[record], "ex-9", Some(Role::Provider)).is_none());
+    }
+
+    #[test]
+    fn a_receipt_is_asked_by_the_web_views_rule() {
+        let payer = payer_row();
+        assert_eq!(receipt_target(&payer), Ok(ReceiptTarget::Payer("cap1")));
+        let mut served = provider_row();
+        assert_eq!(receipt_target(&served), Ok(ReceiptTarget::Provider("ex-1")));
+        served["role_tag"] = json!("FAILED");
+        assert_eq!(receipt_target(&served), Ok(ReceiptTarget::Provider("ex-1")));
+        served["provider_settlement"]["exchange_ids"] = json!(["ex-1", "ex-2"]);
+        assert!(receipt_target(&served)
+            .unwrap_err()
+            .contains("more than one exchange"));
+        served["provider_settlement"]["exchange_ids"] = json!([]);
+        assert!(receipt_target(&served)
+            .unwrap_err()
+            .contains("no payment record names it"));
+        let mut terms = provider_row();
+        terms["provider_settlement"]["state"] = json!("terms_only");
+        assert!(receipt_target(&terms).is_err());
     }
 
     #[test]
