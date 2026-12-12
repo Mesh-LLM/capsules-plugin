@@ -17,10 +17,10 @@ A row is a "payment" only when the wallet moved money; otherwise it is a "reques
 
 Run `capsules --help` for the full text. Add `--json` for stable JSON.
 
-- `capsules list` paid requests: time, counterparty (short id), model, tokens, amount, whether both sides agree, over-cap flag.
-- `capsules summary [--since YYYY-MM-DD]` paid and received, and any agreement whose spend passed its cap (this plugin does not enforce the cap).
-- `capsules show <id>` one request. The id may be a request id, client nonce, exchange key, capsule id or payment hash (a prefix of 6+ characters works if unambiguous).
-- `capsules receipt <id> [--out FILE]` writes the receipt bundle; says why when there is none.
+- `capsules list` paid requests: time, counterparty (short id), model, tokens, amount, whether both sides agree (`yes`, `no`, or `not checked` where this command cannot judge, such as a request this node served or one with no record from the other side yet), over-cap flag.
+- `capsules summary [--since YYYY-MM-DD]` paid and received, and each agreement's spend against its cap, those over it flagged, and "not judged yet" where a payment's amount is missing (the figure is the agreement's running total, not limited to `--since`; this plugin does not enforce the cap).
+- `capsules show <id>` one request. The id may be a request id, client nonce, exchange key, capsule id or payment hash (a prefix of 6+ characters works if unambiguous). An id that names two requests is refused as ambiguous (exit 3), never answered with one of them.
+- `capsules receipt <id> [--out FILE]` writes the receipt bundle; says why when there is none, and for a served request only when its payment record names exactly one exchange.
 - `capsules doctor` what is in place and what is not (asks the running node through `mesh-llm plugins call`).
 - `capsules ops` the operations the node exposes.
 

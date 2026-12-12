@@ -29,9 +29,9 @@ usage: capsules <command> [options]
 commands:
   ops                 list the plugin's operations, one line each
   list                paid requests: time, counterparty, model, tokens, amount,
-                      whether both sides agree, over-cap flag
-  summary             what this node's wallet paid and received, and any spend
-                      over an agreement's cap
+                      whether both sides agree (yes, no or not checked), over-cap flag
+  summary             what this node's wallet paid and received, and each
+                      agreement's spend against its cap (over it flagged)
   show <id>           one request, by its request id, client nonce, exchange
                       key, capsule id or payment hash
   receipt <id>        write that request's receipt bundle to a file
@@ -53,8 +53,8 @@ examples:
   capsules receipt c6eaad59 --out receipt.json
   capsules doctor --json
 
-exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request.
-With --json an error is {\"error\": {\"code\": \"<failed|usage|not_found>\", \"message\": \"...\"}} on stderr.
+exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request, or an id that names more than one.
+With --json an error is {\"error\": {\"code\": \"<failed|usage|not_found|ambiguous>\", \"message\": \"...\"}} on stderr.
 ";
 
 #[derive(Debug, Default)]
@@ -272,13 +272,24 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     EXIT_USAGE,
                 );
             };
-            let Some(row) = find_row(&rows, id) else {
-                return fail(
-                    options.json,
-                    "not_found",
-                    &format!("no request on this node matches {id}"),
-                    EXIT_NOT_FOUND,
-                );
+            let row = match lookup(&rows, id) {
+                Found::One(row) => row,
+                Found::Ambiguous => {
+                    return fail(
+                        options.json,
+                        "ambiguous",
+                        &format!("{id} names more than one request on this node; use a longer or different id"),
+                        EXIT_NOT_FOUND,
+                    )
+                }
+                Found::Nothing => {
+                    return fail(
+                        options.json,
+                        "not_found",
+                        &format!("no request on this node matches {id}"),
+                        EXIT_NOT_FOUND,
+                    )
+                }
             };
             if command == "show" {
                 if options.json {
@@ -323,10 +334,21 @@ pub struct Line {
     pub tokens: String,
     pub msat: u64,
     pub both_agree: bool,
+    /// False where this command cannot judge agreement (a served row, or
+    /// no digest comparison recorded): shown as "not checked", never "no".
+    pub agree_checked: bool,
     pub over_cap: bool,
 }
 
 impl Line {
+    fn agree_text(&self) -> &'static str {
+        match (self.agree_checked, self.both_agree) {
+            (false, _) => "not checked",
+            (true, true) => "yes",
+            (true, false) => "no",
+        }
+    }
+
     fn json(&self) -> Value {
         json!({
             "time": self.time,
@@ -337,6 +359,7 @@ impl Line {
             "tokens": self.tokens,
             "amount_msat": self.msat,
             "both_sides_agree": self.both_agree,
+            "agreement_checked": self.agree_checked,
             "over_cap": self.over_cap,
         })
     }
@@ -486,6 +509,11 @@ fn lines_since(rows: &[Value], since: Option<&str>) -> Vec<Line> {
                         == Some("verified")
                     && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent")
                     && row.pointer("/theirs/signature_ok") == Some(&json!(true)),
+                agree_checked: row.pointer("/mine/role").and_then(Value::as_str) != Some("served")
+                    && matches!(
+                        row.pointer("/digest_match/state").and_then(Value::as_str),
+                        Some("verified" | "failed")
+                    ),
                 over_cap: spend_over_cap(row),
             });
         }
@@ -528,10 +556,14 @@ fn table(lines: &[Line]) -> String {
     if lines.is_empty() {
         return "No payment on this node yet.\n".into();
     }
-    let mut out = String::from("time                  counterparty  model                tokens        amount                    agree  over cap\n");
+    // The header and the rows share one set of widths.
+    let mut out = format!(
+        "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
+        "time", "counterparty", "model", "tokens", "amount", "agree", "over cap"
+    );
     for l in lines {
         out.push_str(&format!(
-            "{:<21} {:<13} {:<20} {:<13} {:<25} {:<6} {}\n",
+            "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
             l.time.chars().take(20).collect::<String>(),
             l.counterparty,
             l.model.chars().take(20).collect::<String>(),
@@ -541,7 +573,7 @@ fn table(lines: &[Line]) -> String {
                 if l.side == "paid" { "paid" } else { "received" },
                 amount_text(l.msat)
             ),
-            if l.both_agree { "yes" } else { "no" },
+            l.agree_text(),
             if l.over_cap { "OVER CAP" } else { "-" },
         ));
     }
@@ -575,40 +607,64 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             .filter(|l| l.side == "received")
             .map(|l| l.msat)
             .sum::<u64>();
-    let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
+    // Each agreement's latest snapshot, by its position in the agreement's
+    // own count: the running total only grows, so the latest says whether
+    // the cap was passed, and rows seen in any order agree.
+    struct Snapshot {
+        position: u64,
+        observed: u64,
+        lower_bound: bool,
+        cap: u64,
+    }
+    let mut latest: std::collections::BTreeMap<String, Snapshot> = Default::default();
     for row in &kept {
         let agreement = &row["agreement"];
-        if !spend_over_cap(row) {
+        if agreement["side"] == json!("provider") {
             continue;
         }
         let Some(spend) = agreement.get("spend") else {
             continue;
         };
-        let observed = spend["observed_msat"].as_u64().unwrap_or(0);
         let key = agreement["acceptance_digest"].as_str().map_or_else(
             || format!("cap:{}", spend["spend_cap_msat"]),
             str::to_string,
         );
-        let entry = over.entry(key).or_insert((0, false, 0));
-        if observed >= entry.0 {
-            *entry = (
-                observed,
-                spend["lower_bound"] == json!(true),
-                spend["spend_cap_msat"].as_u64().unwrap_or(0),
-            );
+        let snapshot = Snapshot {
+            position: agreement
+                .pointer("/count/position")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            observed: spend["observed_msat"].as_u64().unwrap_or(0),
+            lower_bound: spend["lower_bound"] == json!(true),
+            cap: spend["spend_cap_msat"].as_u64().unwrap_or(0),
+        };
+        // Same position: keep the one that admits it is a lower bound.
+        let newer = latest.get(&key).is_none_or(|have| {
+            snapshot.position > have.position
+                || (snapshot.position == have.position && snapshot.lower_bound && !have.lower_bound)
+        });
+        if newer {
+            latest.insert(key, snapshot);
         }
     }
-    let over_cap: Vec<Value> = over
-        .values()
-        .map(|(observed, lower, cap)| {
-            json!({
-                "observed_msat": observed,
-                "lower_bound": lower,
-                "spend_cap_msat": cap,
-                "note": "this plugin does not enforce it.",
-            })
-        })
-        .collect();
+    let (mut over_cap, mut within_cap, mut cap_not_judged) = (vec![], vec![], vec![]);
+    for snap in latest.values() {
+        let entry = json!({
+            "observed_msat": snap.observed,
+            "lower_bound": snap.lower_bound,
+            "spend_cap_msat": snap.cap,
+        });
+        if snap.observed > snap.cap {
+            let mut over = entry;
+            over["note"] = json!("this plugin does not enforce it.");
+            over_cap.push(over);
+        } else if snap.lower_bound {
+            // A payment's amount is missing: the cap cannot be judged yet.
+            cap_not_judged.push(entry);
+        } else {
+            within_cap.push(entry);
+        }
+    }
     json!({
         "since": since,
         "spent_msat": spent,
@@ -617,6 +673,9 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
         "requests_paid": lines.iter().filter(|l| l.side == "paid").count(),
         "requests_received": lines.iter().filter(|l| l.side == "received").count(),
         "over_cap": over_cap,
+        "within_cap": within_cap,
+        "cap_not_judged": cap_not_judged,
+        "cap_basis": "agreement_total",
     })
 }
 
@@ -635,7 +694,7 @@ fn summary_text(summary: &Value) -> String {
     }
     for over in summary["over_cap"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "OVER THE SPEND CAP: {}{} spent against a {} cap; {}\n",
+            "OVER THE SPEND CAP (agreement total, not limited to the period): {}{} spent against a {} cap; {}\n",
             if over["lower_bound"] == json!(true) {
                 "at least "
             } else {
@@ -646,6 +705,20 @@ fn summary_text(summary: &Value) -> String {
             over["note"].as_str().unwrap_or(""),
         ));
     }
+    for within in summary["within_cap"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "Within the spend cap (agreement total, not limited to the period): {} spent against a {} cap\n",
+            amount_text(within["observed_msat"].as_u64().unwrap_or(0)),
+            amount_text(within["spend_cap_msat"].as_u64().unwrap_or(0)),
+        ));
+    }
+    for unjudged in summary["cap_not_judged"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "Spend cap not judged yet (agreement total; a payment's amount is missing): at least {} spent against a {} cap\n",
+            amount_text(unjudged["observed_msat"].as_u64().unwrap_or(0)),
+            amount_text(unjudged["spend_cap_msat"].as_u64().unwrap_or(0)),
+        ));
+    }
     out
 }
 
@@ -654,7 +727,12 @@ fn summary_text(summary: &Value) -> String {
 fn ids_of(row: &Value) -> Vec<String> {
     let mut ids = Vec::new();
     let mut push = |v: Option<&Value>| {
-        if let Some(s) = v.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        // "unknown" is what a record carries when it has no exchange id: it
+        // names no request.
+        if let Some(s) = v
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "unknown")
+        {
             ids.push(s.to_string());
         }
     };
@@ -682,23 +760,38 @@ fn ids_of(row: &Value) -> Vec<String> {
             .flatten()
         {
             push(entry.get("payment_hash"));
+            push(entry.get("capsule_id"));
         }
     }
     ids
 }
 
+/// What an id names on this node.
+enum Found<'a> {
+    One(&'a Value),
+    /// More than one request: never guess one.
+    Ambiguous,
+    Nothing,
+}
+
 /// The row an id names, by an exact id or an unambiguous prefix of at least
-/// 6 characters.
-pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
-    let exact = rows.iter().find(|row| ids_of(row).iter().any(|i| i == id));
-    if exact.is_some() || id.len() < 6 {
-        return exact;
+/// 6 characters. An id that names more than one row names none: `show` must
+/// never answer with the wrong request.
+fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
+    let pick = |matches: &dyn Fn(&str) -> bool| {
+        let mut hits = rows
+            .iter()
+            .filter(|row| ids_of(row).iter().any(|i| matches(i)));
+        match (hits.next(), hits.next()) {
+            (None, _) => Found::Nothing,
+            (Some(row), None) => Found::One(row),
+            _ => Found::Ambiguous,
+        }
+    };
+    match pick(&|i| i == id) {
+        Found::Nothing if id.len() >= 6 => pick(&|i| i.starts_with(id)),
+        found => found,
     }
-    let mut hits = rows
-        .iter()
-        .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)));
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first)
 }
 
 fn show_text(row: &Value) -> String {
@@ -721,12 +814,47 @@ fn show_text(row: &Value) -> String {
                 "your wallet received this payment"
             },
             amount_text(l.msat),
-            if l.both_agree { "yes" } else { "no" },
+            l.agree_text(),
         )),
         None => out.push_str("  no payment: your wallet reported no payment for this request\n"),
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out
+}
+
+/// Which receipt a row can ask for: the web view's rule (`receiptRequest`).
+/// A payer asks by its own record; a provider only when its payment record
+/// names exactly one exchange.
+#[derive(Debug, PartialEq)]
+enum ReceiptTarget<'a> {
+    Payer(&'a str),
+    Provider(&'a str),
+}
+
+fn receipt_target(row: &Value) -> Result<ReceiptTarget<'_>, String> {
+    let payer_book = row
+        .get("settlement")
+        .filter(|b| !b.is_null() && b["state"] != json!("terms_only"));
+    if let Some(capsule) = row
+        .pointer("/mine/capsule_id")
+        .and_then(Value::as_str)
+        .filter(|_| row["role_tag"] == json!("ASKED") && payer_book.is_some())
+    {
+        return Ok(ReceiptTarget::Payer(capsule));
+    }
+    let own_half = matches!(row["role_tag"].as_str(), Some("SERVED" | "FAILED"));
+    let book = row.get("provider_settlement").filter(|b| !b.is_null());
+    let ids = book
+        .filter(|b| b["state"] != json!("terms_only"))
+        .and_then(|b| b["exchange_ids"].as_array())
+        .filter(|_| own_half);
+    match ids.map(Vec::as_slice) {
+        Some([only]) if only.as_str().is_some() => {
+            Ok(ReceiptTarget::Provider(only.as_str().unwrap_or_default()))
+        }
+        Some([_, _, ..]) => Err("this node's payment record names more than one exchange for this request, so there is no single receipt to write".into()),
+        _ => Err("there is no receipt for this request: no payment record names it".into()),
+    }
 }
 
 fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
@@ -746,20 +874,15 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             )
         }
     };
-    let bundle = if let Some(capsule) = row
-        .pointer("/mine/capsule_id")
-        .and_then(Value::as_str)
-        .filter(|_| row["role_tag"] == json!("ASKED"))
-    {
-        crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
-    } else if let Some(exchange) = row
-        .pointer("/provider_settlement/exchange_ids/0")
-        .and_then(Value::as_str)
-    {
-        crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
-            .map_err(|e| format!("{e:?}"))
-    } else {
-        Err("there is no receipt for this request: no payment record names it".into())
+    let bundle = match receipt_target(row) {
+        Ok(ReceiptTarget::Payer(capsule)) => {
+            crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
+        }
+        Ok(ReceiptTarget::Provider(exchange)) => {
+            crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
+                .map_err(|e| format!("{e:?}"))
+        }
+        Err(why) => Err(why),
     };
     match bundle {
         Ok(bundle) => {
@@ -906,8 +1029,9 @@ pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -
         _ => ("paid", event.amount_msat, "to"),
     };
     let mut line = format!("{verb} {}", amount_text(msat));
-    if let Some(peer) = counterparty {
-        line.push_str(&format!(" {who} {}", short(peer)));
+    match counterparty {
+        Some(peer) => line.push_str(&format!(" {who} {}", short(peer))),
+        None => line.push_str(&format!(" {who} a node not yet recorded here")),
     }
     line.push_str(&format!(" for request {}", event.exchange_id));
     if let Some(segment) = event.segment.filter(|s| *s > 0) {
@@ -931,6 +1055,7 @@ pub fn counterparty_of(records: &[Value], exchange_id: &str, role: Option<Role>)
     };
     poc.pointer(&format!("/serving_provenance/{field}"))
         .and_then(Value::as_str)
+        .filter(|who| !who.is_empty() && *who != "unknown")
         .map(str::to_string)
 }
 
@@ -940,6 +1065,17 @@ fn _keep(_: Map<String, Value>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+        match lookup(rows, id) {
+            Found::One(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    fn is_ambiguous(rows: &[Value], id: &str) -> bool {
+        matches!(lookup(rows, id), Found::Ambiguous)
+    }
 
     fn wallet(amount: u64, credited: Option<u64>) -> Value {
         let mut entry = json!({"source": "wallet_reported", "phase": "input_settlement_observed", "amount_msat": amount, "payment_hash": "ph1", "timestamp": "2026-12-10T15:00:00Z"});
@@ -1094,7 +1230,10 @@ mod tests {
 
     #[test]
     fn show_resolves_every_kind_of_id_to_the_same_request() {
-        let rows = [payer_row(), provider_row()];
+        let mut other = provider_row();
+        other["provider_settlement"]["exchange_ids"] = json!(["ex-2"]);
+        other["provider_settlement"]["entries"][0]["payment_hash"] = json!("ph2");
+        let rows = [payer_row(), other];
         for id in ["digest:aa", "cap1", "nonce-1", "ex-1", "ph1"] {
             assert_eq!(
                 find_row(&rows, id).unwrap()["exchange_key"],
@@ -1102,11 +1241,166 @@ mod tests {
                 "{id}"
             );
         }
+        assert_eq!(
+            find_row(&rows, "ex-2").unwrap()["exchange_key"],
+            json!("digest:bb")
+        );
         assert!(find_row(&rows, "nope").is_none());
         assert!(
             find_row(&rows, "cap").is_none(),
             "a prefix shorter than 6 never guesses"
         );
+    }
+
+    #[test]
+    fn an_id_naming_two_requests_names_none_and_a_settlement_record_id_resolves() {
+        let rows = [payer_row(), provider_row()];
+        // Both fixture rows carry ex-1 and ph1: never guess one of them.
+        for id in ["ex-1", "ph1"] {
+            assert!(find_row(&rows, id).is_none(), "{id}");
+            assert!(is_ambiguous(&rows, id), "{id}");
+        }
+        assert!(!is_ambiguous(&rows, "nope"));
+        let mut row = payer_row();
+        row["settlement"]["entries"][0]["capsule_id"] = json!("settle-cap-1");
+        assert_eq!(
+            find_row(&[row], "settle-cap-1").unwrap()["exchange_key"],
+            json!("digest:aa")
+        );
+    }
+
+    #[test]
+    fn agreement_not_judged_reads_not_checked_and_summary_shows_a_cap_not_passed() {
+        let mut row = payer_row();
+        row["digest_match"] = json!({});
+        let line = &paid_lines(&[row])[0];
+        assert_eq!(line.agree_text(), "not checked");
+        let mut served = payer_row();
+        served["mine"]["role"] = json!("served");
+        assert_eq!(paid_lines(&[served])[0].agree_text(), "not checked");
+        assert_eq!(paid_lines(&[payer_row()])[0].agree_text(), "yes");
+        let mut under = payer_row();
+        under["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+            "spend": {"observed_msat": 1000, "spend_cap_msat": 5000}});
+        let summary = summarise(&[under], &[], None);
+        assert_eq!(summary["over_cap"].as_array().unwrap().len(), 0);
+        assert_eq!(summary["within_cap"][0]["spend_cap_msat"], json!(5000));
+        assert!(summary_text(&summary).contains(
+            "Within the spend cap (agreement total, not limited to the period): 1 sat · 1,000 msat spent against a 5 sats · 5,000 msat cap"
+        ));
+    }
+
+    #[test]
+    fn a_placeholder_exchange_id_names_no_request() {
+        let mut row = payer_row();
+        row["settlement"]["exchange_ids"] = json!(["unknown"]);
+        assert!(find_row(&[row], "unknown").is_none());
+    }
+
+    #[test]
+    fn agreement_is_judged_only_from_a_real_comparison() {
+        for (state, text) in [
+            ("verified", "yes"),
+            ("failed", "no"),
+            ("absent", "not checked"),
+            ("present-unverified", "not checked"),
+        ] {
+            let mut row = payer_row();
+            row["digest_match"] = json!({ "state": state });
+            assert_eq!(paid_lines(&[row])[0].agree_text(), text, "{state}");
+        }
+        let mut row = payer_row();
+        row["digest_match"] = json!({ "state": "absent" });
+        row["exchange_key"] = json!("digest:cc");
+        row["settlement"]["exchange_ids"] = json!(["ex-7"]);
+        row["settlement"]["entries"][0]["payment_hash"] = json!("ph7");
+        let table = table(&paid_lines(&[payer_row(), row]));
+        // The "over cap" column starts at the same place in the header and in
+        // every row, whichever agreement word a row carries.
+        let header = table.lines().next().unwrap();
+        let header_col = header[..header.find("over cap").unwrap()].chars().count();
+        for line in table.lines().skip(1) {
+            assert_eq!(line.chars().nth(header_col - 1), Some(' '), "{line}");
+            assert!(
+                matches!(line.chars().nth(header_col), Some('-' | 'O')),
+                "{line}"
+            );
+        }
+        assert!(table.contains("not checked"));
+    }
+
+    #[test]
+    fn a_lower_bound_spend_is_not_called_within_its_cap() {
+        let mut row = payer_row();
+        row["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+            "spend": {"observed_msat": 1000, "spend_cap_msat": 5000, "lower_bound": true}});
+        let summary = summarise(&[row], &[], None);
+        assert_eq!(summary["within_cap"].as_array().unwrap().len(), 0);
+        assert_eq!(summary["cap_not_judged"][0]["spend_cap_msat"], json!(5000));
+        let text = summary_text(&summary);
+        assert!(text.contains("Spend cap not judged yet"), "{text}");
+        assert!(!text.contains("Within the spend cap"), "{text}");
+        assert_eq!(summary["cap_basis"], json!("agreement_total"));
+    }
+
+    #[test]
+    fn the_cap_is_judged_from_the_latest_snapshot_whatever_the_row_order() {
+        let snap = |key: &str, position: u64, observed: u64, lower: bool| {
+            let mut row = payer_row();
+            row["exchange_key"] = json!(key);
+            row["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+                "count": {"position": position},
+                "spend": {"observed_msat": observed, "spend_cap_msat": 5000, "lower_bound": lower}});
+            row
+        };
+        // Same agreement: the latest snapshot lost a payment's amount (lower
+        // bound) at the same figure as an earlier one, in either order.
+        let (a1, a2) = (snap("a1", 1, 1000, false), snap("a2", 2, 1000, true));
+        for rows in [[a1.clone(), a2.clone()], [a2, a1]] {
+            let summary = summarise(&rows, &[], None);
+            assert_eq!(summary["within_cap"].as_array().unwrap().len(), 0);
+            assert_eq!(summary["cap_not_judged"].as_array().unwrap().len(), 1);
+        }
+        let over = summarise(
+            &[snap("a3", 3, 6000, false), snap("a1", 1, 1000, false)],
+            &[],
+            None,
+        );
+        assert_eq!(over["over_cap"].as_array().unwrap().len(), 1);
+        assert!(summary_text(&over).contains("OVER THE SPEND CAP (agreement total"));
+    }
+
+    #[test]
+    fn a_placeholder_counterparty_reads_as_not_recorded() {
+        let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+            "serving_provenance": {"exchange_id": "ex-9", "requesting_party": "unknown"}}}}});
+        assert!(counterparty_of(&[record], "ex-9", Some(Role::Provider)).is_none());
+    }
+
+    #[test]
+    fn a_receipt_is_asked_by_the_web_views_rule() {
+        let payer = payer_row();
+        assert_eq!(receipt_target(&payer), Ok(ReceiptTarget::Payer("cap1")));
+        let mut served = provider_row();
+        assert_eq!(receipt_target(&served), Ok(ReceiptTarget::Provider("ex-1")));
+        served["role_tag"] = json!("FAILED");
+        assert_eq!(receipt_target(&served), Ok(ReceiptTarget::Provider("ex-1")));
+        served["provider_settlement"]["exchange_ids"] = json!(["ex-1", "ex-2"]);
+        assert!(receipt_target(&served)
+            .unwrap_err()
+            .contains("more than one exchange"));
+        served["provider_settlement"]["exchange_ids"] = json!([]);
+        assert!(receipt_target(&served)
+            .unwrap_err()
+            .contains("no payment record names it"));
+        let mut payer_terms = payer_row();
+        payer_terms["settlement"]["state"] = json!("terms_only");
+        assert!(receipt_target(&payer_terms).is_err());
+        payer_terms["settlement"] = Value::Null;
+        assert!(receipt_target(&payer_terms).is_err());
+        let mut terms = provider_row();
+        terms["provider_settlement"]["state"] = json!("terms_only");
+        assert!(receipt_target(&terms).is_err());
     }
 
     #[test]
@@ -1140,6 +1434,9 @@ mod tests {
             payment_line(&event, Some("node:c5e7af08d8aa")).unwrap(),
             "received 0.99 sats · 990 msat from c5e7af08d8 for request ex-9 (payment 2)"
         );
+        assert!(payment_line(&event, None)
+            .unwrap()
+            .contains("from a node not yet recorded here for request ex-9"));
         let mut invoice = event.clone();
         invoice.phase = Phase::InputInvoiceIssued;
         assert!(payment_line(&invoice, None).is_none());

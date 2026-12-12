@@ -1242,8 +1242,8 @@ function IntegrityStatCard({ label, value, tone = 'default', alert = false, info
   const valueColor = tone === 'bad' && alert ? 'var(--color-bad)' : 'var(--color-foreground)'
   return (
     <div className="panel-shell min-w-0 rounded-[var(--radius-lg)] border border-border bg-panel px-[var(--panel-x)] py-[var(--panel-y)]">
-      <span className="type-label inline-flex min-w-0 items-center gap-1 text-fg-faint">
-        <span className="truncate">{label}</span>
+      <span className="type-label inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1 text-fg-faint">
+        <span className="min-w-0 whitespace-normal">{label}</span>
         <InfoHover census={`integrity_tile:${label}`} describes={label} label={info} />
       </span>
       <div
@@ -1354,7 +1354,7 @@ function CloseCard({
         />
       </span>
       <p className="type-caption text-fg-dim" data-close-inference="true">
-        So far: {counts.exchanges} requests · {counts.closed} saved as confirmed
+        So far: {counts.exchanges} {counts.exchanges === 1 ? 'request' : 'requests'} · {counts.closed} saved as confirmed
       </p>
       {onlyUnlisted ? null : (
         <p className="type-caption text-fg-dim" data-close-settlement="true">
