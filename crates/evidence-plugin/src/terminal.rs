@@ -272,21 +272,24 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     EXIT_USAGE,
                 );
             };
-            let Some(row) = find_row(&rows, id) else {
-                if is_ambiguous(&rows, id) {
+            let row = match lookup(&rows, id) {
+                Found::One(row) => row,
+                Found::Ambiguous => {
                     return fail(
                         options.json,
                         "ambiguous",
                         &format!("{id} names more than one request on this node; use a longer or different id"),
                         EXIT_NOT_FOUND,
-                    );
+                    )
                 }
-                return fail(
-                    options.json,
-                    "not_found",
-                    &format!("no request on this node matches {id}"),
-                    EXIT_NOT_FOUND,
-                );
+                Found::Nothing => {
+                    return fail(
+                        options.json,
+                        "not_found",
+                        &format!("no request on this node matches {id}"),
+                        EXIT_NOT_FOUND,
+                    )
+                }
             };
             if command == "show" {
                 if options.json {
@@ -604,8 +607,16 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             .filter(|l| l.side == "received")
             .map(|l| l.msat)
             .sum::<u64>();
-    let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
-    let mut within: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
+    // Each agreement's latest snapshot, by its position in the agreement's
+    // own count: the running total only grows, so the latest says whether
+    // the cap was passed, and rows seen in any order agree.
+    struct Snapshot {
+        position: u64,
+        observed: u64,
+        lower_bound: bool,
+        cap: u64,
+    }
+    let mut latest: std::collections::BTreeMap<String, Snapshot> = Default::default();
     for row in &kept {
         let agreement = &row["agreement"];
         if agreement["side"] == json!("provider") {
@@ -614,54 +625,46 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
         let Some(spend) = agreement.get("spend") else {
             continue;
         };
-        let observed = spend["observed_msat"].as_u64().unwrap_or(0);
         let key = agreement["acceptance_digest"].as_str().map_or_else(
             || format!("cap:{}", spend["spend_cap_msat"]),
             str::to_string,
         );
-        let entry = if spend_over_cap(row) {
-            &mut over
-        } else {
-            &mut within
-        }
-        .entry(key)
-        .or_insert((0, false, 0));
-        if observed >= entry.0 {
-            *entry = (
-                observed,
-                spend["lower_bound"] == json!(true),
-                spend["spend_cap_msat"].as_u64().unwrap_or(0),
-            );
+        let snapshot = Snapshot {
+            position: agreement
+                .pointer("/count/position")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            observed: spend["observed_msat"].as_u64().unwrap_or(0),
+            lower_bound: spend["lower_bound"] == json!(true),
+            cap: spend["spend_cap_msat"].as_u64().unwrap_or(0),
+        };
+        // Same position: keep the one that admits it is a lower bound.
+        let newer = latest.get(&key).is_none_or(|have| {
+            snapshot.position > have.position
+                || (snapshot.position == have.position && snapshot.lower_bound && !have.lower_bound)
+        });
+        if newer {
+            latest.insert(key, snapshot);
         }
     }
-    let over_cap: Vec<Value> = over
-        .values()
-        .map(|(observed, lower, cap)| {
-            json!({
-                "observed_msat": observed,
-                "lower_bound": lower,
-                "spend_cap_msat": cap,
-                "note": "this plugin does not enforce it.",
-            })
-        })
-        .collect();
-    // A spend that is only a lower bound (a payment's amount is missing) is
-    // not "within" the cap: the cap cannot be judged yet.
-    let capped = |lower_bound: bool| -> Vec<Value> {
-        within
-            .iter()
-            .filter(|(k, (_, lower, _))| !over.contains_key(*k) && *lower == lower_bound)
-            .map(|(_, (observed, lower, cap))| {
-                json!({
-                    "observed_msat": observed,
-                    "lower_bound": lower,
-                    "spend_cap_msat": cap,
-                })
-            })
-            .collect()
-    };
-    let within_cap = capped(false);
-    let cap_not_judged = capped(true);
+    let (mut over_cap, mut within_cap, mut cap_not_judged) = (vec![], vec![], vec![]);
+    for snap in latest.values() {
+        let entry = json!({
+            "observed_msat": snap.observed,
+            "lower_bound": snap.lower_bound,
+            "spend_cap_msat": snap.cap,
+        });
+        if snap.observed > snap.cap {
+            let mut over = entry;
+            over["note"] = json!("this plugin does not enforce it.");
+            over_cap.push(over);
+        } else if snap.lower_bound {
+            // A payment's amount is missing: the cap cannot be judged yet.
+            cap_not_judged.push(entry);
+        } else {
+            within_cap.push(entry);
+        }
+    }
     json!({
         "since": since,
         "spent_msat": spent,
@@ -691,7 +694,7 @@ fn summary_text(summary: &Value) -> String {
     }
     for over in summary["over_cap"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "OVER THE SPEND CAP: {}{} spent against a {} cap; {}\n",
+            "OVER THE SPEND CAP (agreement total, not limited to the period): {}{} spent against a {} cap; {}\n",
             if over["lower_bound"] == json!(true) {
                 "at least "
             } else {
@@ -711,7 +714,7 @@ fn summary_text(summary: &Value) -> String {
     }
     for unjudged in summary["cap_not_judged"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "Spend cap not judged yet (a payment's amount is missing): at least {} spent against a {} cap\n",
+            "Spend cap not judged yet (agreement total; a payment's amount is missing): at least {} spent against a {} cap\n",
             amount_text(unjudged["observed_msat"].as_u64().unwrap_or(0)),
             amount_text(unjudged["spend_cap_msat"].as_u64().unwrap_or(0)),
         ));
@@ -800,6 +803,7 @@ pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
 
 /// Whether an id names more than one request (so "not found" is the wrong
 /// answer for it).
+#[cfg(test)]
 fn is_ambiguous(rows: &[Value], id: &str) -> bool {
     matches!(lookup(rows, id), Found::Ambiguous)
 }
@@ -842,10 +846,13 @@ enum ReceiptTarget<'a> {
 }
 
 fn receipt_target(row: &Value) -> Result<ReceiptTarget<'_>, String> {
+    let payer_book = row
+        .get("settlement")
+        .filter(|b| !b.is_null() && b["state"] != json!("terms_only"));
     if let Some(capsule) = row
         .pointer("/mine/capsule_id")
         .and_then(Value::as_str)
-        .filter(|_| row["role_tag"] == json!("ASKED"))
+        .filter(|_| row["role_tag"] == json!("ASKED") && payer_book.is_some())
     {
         return Ok(ReceiptTarget::Payer(capsule));
     }
@@ -1340,6 +1347,33 @@ mod tests {
     }
 
     #[test]
+    fn the_cap_is_judged_from_the_latest_snapshot_whatever_the_row_order() {
+        let snap = |key: &str, position: u64, observed: u64, lower: bool| {
+            let mut row = payer_row();
+            row["exchange_key"] = json!(key);
+            row["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+                "count": {"position": position},
+                "spend": {"observed_msat": observed, "spend_cap_msat": 5000, "lower_bound": lower}});
+            row
+        };
+        // Same agreement: the latest snapshot lost a payment's amount (lower
+        // bound) at the same figure as an earlier one, in either order.
+        let (a1, a2) = (snap("a1", 1, 1000, false), snap("a2", 2, 1000, true));
+        for rows in [[a1.clone(), a2.clone()], [a2, a1]] {
+            let summary = summarise(&rows, &[], None);
+            assert_eq!(summary["within_cap"].as_array().unwrap().len(), 0);
+            assert_eq!(summary["cap_not_judged"].as_array().unwrap().len(), 1);
+        }
+        let over = summarise(
+            &[snap("a3", 3, 6000, false), snap("a1", 1, 1000, false)],
+            &[],
+            None,
+        );
+        assert_eq!(over["over_cap"].as_array().unwrap().len(), 1);
+        assert!(summary_text(&over).contains("OVER THE SPEND CAP (agreement total"));
+    }
+
+    #[test]
     fn a_placeholder_counterparty_reads_as_not_recorded() {
         let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
             "serving_provenance": {"exchange_id": "ex-9", "requesting_party": "unknown"}}}}});
@@ -1362,6 +1396,11 @@ mod tests {
         assert!(receipt_target(&served)
             .unwrap_err()
             .contains("no payment record names it"));
+        let mut payer_terms = payer_row();
+        payer_terms["settlement"]["state"] = json!("terms_only");
+        assert!(receipt_target(&payer_terms).is_err());
+        payer_terms["settlement"] = Value::Null;
+        assert!(receipt_target(&payer_terms).is_err());
         let mut terms = provider_row();
         terms["provider_settlement"]["state"] = json!("terms_only");
         assert!(receipt_target(&terms).is_err());
