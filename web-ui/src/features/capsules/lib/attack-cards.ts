@@ -92,14 +92,21 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     title: 'Rewrote the record',
     summary: 'Someone changes what was said after the fact.',
     // A result, not a search (Sherlock2): the records a signed checkpoint covers, out of all sealed.
-    badge: records === 0 || covered === null ? 'not checked' : `${covered}/${records} unchanged`,
-    tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'warn',
+    // Records not yet in a checkpoint are not checked, never "changed": say how
+    // many a checkpoint covers so far, not "unchanged" for the whole count (#519).
+    badge:
+      records === 0 || covered === null
+        ? 'not checked'
+        : covered === records
+          ? `${covered}/${records} unchanged`
+          : `${covered} of ${records} in a checkpoint so far`,
+    tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'muted',
     rows: [
       { label: 'Sealed when it happened', value: `${records}` },
       {
         label: 'In a signed checkpoint',
         value: covered === null ? 'not reported' : `${covered}/${records}`,
-        tone: covered === null ? 'muted' : covered === records ? 'good' : 'warn'
+        tone: covered === null ? 'muted' : covered === records ? 'good' : 'muted'
       },
       { label: 'Held by an outside witness', value: witnessRow.value, tone: witnessRow.tone }
     ],

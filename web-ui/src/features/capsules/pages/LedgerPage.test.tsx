@@ -2363,6 +2363,15 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
     expect(screen.queryByText(/Ethans-Mac-Mini \(/)).not.toBeInTheDocument()
   })
 
+  it('leaves room under the last row for the console footer, which covers 60px at 393px wide (#519)', async () => {
+    await oneAskableRow()
+    await openExchanges()
+    const root = document.querySelector('[data-page-root]')
+    expect(root).not.toBeNull()
+    // pb-20 is 5rem, 80px: more than the footer's 60px.
+    expect(root).toHaveClass('pb-20')
+  })
+
   it('a verified history result is remembered per peer, and shown after a reload with when it was checked', async () => {
     await oneAskableRow()
     const first = await openExchanges()

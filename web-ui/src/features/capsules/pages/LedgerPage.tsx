@@ -1716,7 +1716,10 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
 
   return (
     <TooltipProvider delayDuration={250} skipDelayDuration={120}>
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-[calc(var(--shell-normal)*2)]">
+      <div
+        className="mx-auto flex w-full max-w-[1440px] flex-col gap-[calc(var(--shell-normal)*2)] pb-20"
+        data-page-root="true"
+      >
         <InfoBanner
           description={hero.description}
           status={
