@@ -81,11 +81,14 @@ export function chatLine(
 const listCache = new WeakMap<object, { at: number; rows: Promise<readonly PaneCRow[]> }>()
 const LIST_TTL_MS = 10_000
 
-export function fetchRows(host: {
-  network: { fetchPlugin: (path: string) => Promise<Response> }
-}): Promise<readonly PaneCRow[]> {
+export function fetchRows(
+  host: {
+    network: { fetchPlugin: (path: string) => Promise<Response> }
+  },
+  fresh = false
+): Promise<readonly PaneCRow[]> {
   const cached = listCache.get(host.network)
-  if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached.rows
+  if (!fresh && cached && Date.now() - cached.at < LIST_TTL_MS) return cached.rows
   const rows = host.network
     .fetchPlugin('http/panes/pane-c')
     .then(async (response) => {

@@ -87,6 +87,15 @@ describe('the chat reply line', () => {
     expect(screen.getByTestId('evidence-chip')).toHaveAttribute('href', expect.stringContaining('digest%3Aab%232'))
   })
 
+  it('shows no payment when the record asked about is not in the rows, never the other request’s', async () => {
+    const { host: h } = host({
+      'http/lookup': { ...found, capsule_id: 'second' },
+      'http/panes/pane-c': { rows: [paid] }
+    })
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByText('Sealed on this node · Open the record')).toBeInTheDocument()
+  })
+
   it('never shows a signing key as the node it paid', async () => {
     const keyed = { ...paid, counterparty: 'key:0123456789abcdef' }
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [keyed] } })

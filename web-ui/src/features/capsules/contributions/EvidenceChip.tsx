@@ -27,12 +27,19 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
         // Requests with the same digests share a key, and the page suffixes
         // the later ones: the record this node sealed for the one asked about
         // picks the row, and the link goes to that row's own key.
-        const rows = result.found && result.exchange_key ? await fetchRows(host) : []
-        const row = result.found
-          ? ((result.capsule_id
-              ? rows.find((candidate) => candidate.mine?.capsule_id === result.capsule_id)
-              : undefined) ?? rows.find((candidate) => candidate.exchange_key === result.exchange_key))
-          : undefined
+        // With a capsule id the row must be that record's own: a cached list
+        // that lacks it is read again, and a miss shows the plain line, never
+        // another request's payment.
+        const own = (list: readonly PaneCRow[]) =>
+          result.found && result.capsule_id
+            ? list.find((candidate) => candidate.mine?.capsule_id === result.capsule_id)
+            : undefined
+        let row: PaneCRow | undefined
+        if (result.found && result.exchange_key) {
+          let rows = await fetchRows(host)
+          if (result.capsule_id && !own(rows)) rows = await fetchRows(host, true)
+          row = result.capsule_id ? own(rows) : rows.find((candidate) => candidate.exchange_key === result.exchange_key)
+        }
         return live && setState({ kind: 'done', result, row })
       })
       .catch(() => live && setState({ kind: 'none' }))
