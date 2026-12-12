@@ -71,7 +71,7 @@ export function exceptionsFirstTally(rows: readonly ExchangeLedgerRow[]): Except
  * exception breakdown. */
 export function exceptionsFirstLine(tally: ExceptionsFirstTally, rangeLabel: string | null): string {
   const { total, needingAttention, failed, mismatched, askedUnanswered } = tally
-  const noun = total === 1 ? 'exchange' : 'exchanges'
+  const noun = total === 1 ? 'request' : 'requests'
   const rangeSuffix = rangeLabel ? `, ${rangeLabel}` : ''
   const ownFails = failed === 1 ? 'own record fails its checks' : 'own records fail their checks'
   const breakdown = `${failed} ${ownFails} · ${mismatched} disagree · ${askedUnanswered} asked, no reply`
@@ -80,11 +80,11 @@ export function exceptionsFirstLine(tally: ExceptionsFirstTally, rangeLabel: str
     return `${total} sealed by you${rangeSuffix}.`
   }
 
-  const needNoun = needingAttention === 1 ? 'exchange needs' : 'exchanges need'
+  const needNoun = needingAttention === 1 ? 'request needs' : 'requests need'
   return `${needingAttention} ${needNoun} your attention — ${total} ${noun}${rangeSuffix}. ${breakdown}.`
 }
 
-/** UX §3 "One headline": `5 exchanges, 26 Sep · 3 saved as confirmed
+/** UX §3 "One headline": `5 requests, 26 Sep · 3 saved as confirmed
  *  · 0 disagreements`. Registration is an Integrity fact and is not repeated
  *  here. `disagreements` is the CONTRADICTED count, the same gate the rows use. */
 export function exchangesHeadline(
@@ -93,7 +93,7 @@ export function exchangesHeadline(
   disagreements: number,
   rangeLabel: string | null
 ): string {
-  const noun = total === 1 ? 'exchange' : 'exchanges'
+  const noun = total === 1 ? 'request' : 'requests'
   const rangeSuffix = rangeLabel ? `, ${rangeLabel}` : ''
   const disagreementNoun = disagreements === 1 ? 'disagreement' : 'disagreements'
   return `${total} ${noun}${rangeSuffix} · ${confirmed} saved as confirmed · ${disagreements} ${disagreementNoun}`

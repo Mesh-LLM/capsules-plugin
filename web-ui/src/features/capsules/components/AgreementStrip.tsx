@@ -50,6 +50,15 @@ export function AgreementStrip({
         </HoverChip>
       ) : null}
       {view.count ? <span className="font-mono tabular-nums text-fg-dim">{view.count}</span> : null}
+      {view.overCap ? (
+        <span
+          className="rounded-[var(--radius)] border border-destructive px-1.5 py-0.5 font-semibold text-destructive"
+          data-over-cap="true"
+          role="alert"
+        >
+          {view.overCap}
+        </span>
+      ) : null}
       {view.spend ? (
         <>
           <span className="font-mono tabular-nums text-fg-dim">{view.spend}</span>

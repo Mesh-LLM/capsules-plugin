@@ -255,7 +255,7 @@ export function recordServedBy(record: object | null): string | null {
  *  nothing here says "attested" or "verified". A failed check is shown as
  *  failed, never softened. */
 export const TEE_COPY = {
-  bound: 'Quote signed by a TDX quoting enclave and bound to this exchange (checked here)',
+  bound: 'Quote signed by a TDX quoting enclave and bound to this request (checked here)',
   absent: 'no quote',
   failed: (check: string) => `Quote failed a check (${check.replace(/_/g, ' ')}): not bound`,
   platform: 'Platform status, revocation and measurements not checked here'
@@ -611,7 +611,7 @@ export function buildChecksRows(
       const cell = row.properties?.[key] ?? null
       const singleLine =
         cell && cell.state !== 'NOT_PRESENT'
-          ? (cell.text ?? 'captured by the plugin at this node’s serving boundary (rule: every served exchange)')
+          ? (cell.text ?? 'captured by the plugin at this node’s serving boundary (rule: every served request)')
           : labelForState('NOT_PRESENT')
       return { key, label, group, yours: null, theirs: null, singleLine }
     }

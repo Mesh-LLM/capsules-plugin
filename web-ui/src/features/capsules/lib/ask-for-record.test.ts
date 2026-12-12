@@ -224,7 +224,7 @@ describe('rowAskControls', () => {
     expect(asked.record.disabledReason).toBe('Your record doesn’t name the node that answered, so there is no one to ask.')
     expect(asked.history.disabledReason).toBe(asked.record.disabledReason)
     expect(rowAskControls(input({ target: null, peerId: null, roleTag: 'SERVED' })).record.disabledReason).toBe(
-      'No other node took part in this exchange, so there is no one to ask.'
+      'No other node took part in this request, so there is no one to ask.'
     )
     expect(
       rowAskControls(input({ target: null, peerId: null, roleTag: 'SERVED', servedForPay: true })).history.disabledReason
@@ -239,7 +239,7 @@ describe('rowAskControls', () => {
     ).toBe('Your record doesn’t name the node that answered, so there is no one to ask.')
     // A named node, but nothing to name the exchange by: only the history ask can go.
     const unnamed = rowAskControls(input({ target: null }))
-    expect(unnamed.record.disabledReason).toMatch(/doesn’t name this exchange/)
+    expect(unnamed.record.disabledReason).toMatch(/doesn’t name this request/)
     expect(unnamed.history.disabledReason).toBeNull()
   })
 
@@ -515,7 +515,7 @@ describe('judgeAskReply', () => {
     expect(outcome).toEqual({ kind: 'ambiguous', at: ASKED_AT, count: 2 })
     expect(askReplyNote(outcome)).toEqual({
       verified: false,
-      text: 'Their reply carried 2 records that could be theirs for this exchange; none is shown as theirs'
+      text: 'Their reply carried 2 records that could be theirs for this request; none is shown as theirs'
     })
     expect(stateAfterAsk(waitingRow(), outcome, null)).toEqual({ kind: 'open_asked', date: ASKED_AT })
   })

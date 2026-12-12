@@ -124,7 +124,7 @@ describe('settlement wording gate', () => {
     for (const payments of ['on', 'off', 'unknown', undefined] as const) {
       rendered.push([
         `close:${payments}`,
-        settlementCloseLine({ ...close, paid: 2, settled: 1, settledWithoutReference: 1 }, payments)
+        settlementCloseLine({ ...close, paid: 2, settled: 1, settledWithoutReference: 1, walletPaid: 2 }, payments)
       ])
       rendered.push([`close-empty:${payments}`, settlementCloseLine(close, payments)])
     }

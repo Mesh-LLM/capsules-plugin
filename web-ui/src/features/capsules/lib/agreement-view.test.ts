@@ -25,10 +25,10 @@ describe('agreementView', () => {
       label: 'covered by the agreement',
       tone: 'good',
       side: 'as the requester',
-      count: 'exchange 2 of 5',
+      count: 'request 2 of 5',
       spend: '1,500 msat of a 3,000 msat cap'
     })
-    expect(view?.finding?.label).toBe('accepted before the exchange')
+    expect(view?.finding?.label).toBe('accepted before the request')
   })
 
   it('#388: a row served for pay draws no cap pill, neither the cap result nor the spend; other pills stay', () => {
@@ -37,7 +37,7 @@ describe('agreementView', () => {
     expect(view?.label).toBeNull()
     expect(view?.spend).toBeNull()
     expect(view?.side).toBe('as the provider')
-    expect(view?.count).toBe('exchange 2 of 5')
+    expect(view?.count).toBe('request 2 of 5')
     expect(agreementView({ ...provider, coverage: 'over_cap' }, true, true)?.label).toBeNull()
     // A coverage that isn't about the cap is still said.
     expect(agreementView({ ...provider, coverage: 'outside_window' }, true, true)?.label).toBe('not covered: outside window')
@@ -99,7 +99,7 @@ describe('agreementView', () => {
       expect(view?.tone).not.toBe('good')
     }
     expect(agreementView({ side: 'provider', coverage: 'set_up_after' }, true)?.label).toBe(
-      'not covered: agreement set up after this exchange'
+      'not covered: agreement set up after this request'
     )
   })
 

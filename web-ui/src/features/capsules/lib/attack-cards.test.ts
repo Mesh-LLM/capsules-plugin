@@ -18,7 +18,12 @@ describe('buildAttackCards', () => {
   it('reads "N/M unchanged" and shows what is not checked, never a guess', () => {
     const [rewrote, leftOut, swapped] = buildAttackCards({ records: 13, covered: 13, witness: 'off', rows: [] })
     expect(rewrote).toMatchObject({ title: 'Rewrote the record', badge: '13/13 unchanged', tone: 'good' })
-    expect(buildAttackCards({ records: 13, covered: 9, witness: 'off', rows: [] })[0].badge).toBe('9/13 unchanged')
+    const partial = buildAttackCards({ records: 13, covered: 9, witness: 'off', rows: [] })[0]
+    // The 4 not yet in a checkpoint are unchecked, never read as changed (#519).
+    expect(partial.badge).toBe('9 of 13 covered by a checkpoint so far')
+    expect(partial.badgeNote).toBe('The rest wait for the next checkpoint.')
+    expect(partial.tone).toBe('muted')
+    expect(partial.badge).not.toMatch(/unchanged/)
     expect(rewrote.rows.map((r) => [r.label, r.value])).toEqual([
       ['Sealed when it happened', '13'],
       ['In a signed checkpoint', '13/13'],
@@ -119,7 +124,7 @@ describe('buildAttackCards', () => {
     }
     const [, leftOut] = buildAttackCards({ records: 2, covered: 2, witness: 'off', rows: [confirmed(true), confirmed(false)] })
     expect(leftOut.rows.slice(1, 3).map((r) => [r.label, r.value])).toEqual([
-      ['Confirmed exchanges', '2/2'],
+      ['Confirmed requests', '2/2'],
       ['Confirmed with model weights compared', '1/2']
     ])
   })

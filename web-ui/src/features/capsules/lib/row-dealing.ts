@@ -9,7 +9,7 @@ import { reconcileAdvertisedVsServed } from '@/features/capsules/lib/advertiseme
 import { markOfCell } from '@/features/capsules/lib/check-groups'
 import type { RightCellState } from '@/features/capsules/lib/exchange-row-state'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
-import { providerSettlementView, settlementRowView, walletPaymentsText } from '@/features/capsules/lib/settlement-view'
+import { providerSettlementView, settlementRowView, walletReceivedText } from '@/features/capsules/lib/settlement-view'
 import { pocBlock } from '@/features/capsules/lib/serving-provenance'
 
 /** The row's own words beside the pack's (no pack word is repeated here). */
@@ -58,14 +58,15 @@ function offerResult(record: CapsuleRecord): 'match' | 'mismatch' | null {
   return overall === 'match' || overall === 'mismatch' ? overall : null
 }
 
-/** The offer on Mesh is the advertised model, held against what was served.
- *  Their record counts only once the row is confirmed. */
+/** The offer on Mesh is the node's advertisement, held against what its record
+ *  says served. The row may be free, so it takes the pack's words that name no
+ *  deal. Their record counts only once the row is confirmed. */
 function asOffered({ ownRecord, theirRecord, state }: RowTrustInput): string {
   const result =
     (ownRecord ? offerResult(ownRecord) : null) ??
     (theirRecord && state.kind === 'closed' ? offerResult(theirRecord) : null)
-  if (result === 'match') return 'trust.as_offered.met.one'
-  return result === 'mismatch' ? 'trust.as_offered.not_met.one' : 'trust.as_offered.absent'
+  if (result === 'match') return 'trust.as_offered.advertised.met.one'
+  return result === 'mismatch' ? 'trust.as_offered.advertised.not_met.one' : 'trust.as_offered.advertised.absent'
 }
 
 // A row holds no countersignature evidence, so none is ever claimed.
@@ -84,7 +85,7 @@ export type TrustAnswer = { question: TrustQuestion; key: string; text: string }
 export function rowTrust(input: RowTrustInput): TrustAnswer[] {
   return DEALING_WORDING.trust.map((question) => {
     const key = ANSWERS[question](input)
-    const values = key.startsWith('trust.as_offered.not_met') ? { k: '1' } : undefined
+    const values = key.startsWith('trust.as_offered.advertised.not_met') ? { k: '1' } : undefined
     return { question, key, text: dealingSay(key, values) }
   })
 }
@@ -103,10 +104,10 @@ export function rowAmountText(input: {
   if (paid) parts.push(paid.stateKey === 'settled' && paid.walletPaid ? null : paid.label, paid.walletPaid, paid.finalAmount, paid.termsNote)
   const served = providerSettlementView(input.providerSettlement, input.counterparty)
   if (served) {
-    const received = walletPaymentsText(input.providerSettlement as PayerBook)
+    const received = walletReceivedText(input.providerSettlement as PayerBook)
     parts.push(
       served.stateKey === 'settled' && received ? null : served.label,
-      received ? `your wallet received: ${received}` : null,
+      received ? `Received by your wallet: ${received}` : null,
       served.termsNote
     )
   }

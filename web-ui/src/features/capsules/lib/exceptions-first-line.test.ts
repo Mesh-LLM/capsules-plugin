@@ -156,7 +156,7 @@ describe('exceptionsFirstLine', () => {
       { total: 5, needingAttention: 2, failed: 1, mismatched: 1, askedUnanswered: 0, confirmedByAnyoneElse: 1 },
       '3 Sep – 11 Sep'
     )
-    expect(line.startsWith('2 exchanges need your attention')).toBe(true)
+    expect(line.startsWith('2 requests need your attention')).toBe(true)
     expect(line).not.toMatch(/Nothing needs your attention/)
     expect(line).toMatch(/1 own record fails its checks · 1 disagree · 0 asked, no reply/)
     expect(line).not.toMatch(/confirmed by anyone else/)
@@ -167,7 +167,7 @@ describe('exceptionsFirstLine', () => {
       { total: 3, needingAttention: 1, failed: 1, mismatched: 0, askedUnanswered: 0, confirmedByAnyoneElse: 0 },
       null
     )
-    expect(line.startsWith('1 exchange needs your attention')).toBe(true)
+    expect(line.startsWith('1 request needs your attention')).toBe(true)
   })
 
   it('states the range when available, omits it honestly when not', () => {

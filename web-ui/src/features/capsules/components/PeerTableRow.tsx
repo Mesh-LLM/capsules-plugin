@@ -30,7 +30,7 @@ export type PeerTableRowProps = {
   /** How the page names this peer (`peer-names.ts`): hostname, then short
    *  id. Defaults to the row's own id. */
   name?: string
-  /** Where the drawer's "Open in Exchanges" and "Open the verdict" go. */
+  /** Where the drawer's "Open in Requests" and "Open the verdict" go. */
   onOpenExchanges?: () => void
   /** Asks this peer's node for its history (see `PeerInspector`). */
   onAskHistory?: (nodeId: string) => Promise<HistoryOutcome>

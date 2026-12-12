@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { NO_PEER_NAMES, peerName, peerNameIndex, peerShortId, resolveRowPeer } from '@/features/capsules/lib/peer-names'
+import { NO_PEER_NAMES, peerName, peerNameIndex, peerNote, peerShortId, resolveRowPeer } from '@/features/capsules/lib/peer-names'
 
 const FULL = 'e7c7916261' + 'a'.repeat(54)
 
-describe('peer names: the hostname first, then the short id', () => {
+describe('one label per peer: the short id; the hostname is a note (#390)', () => {
   const index = peerNameIndex({
     peers: [
       { id: 'e7c7916261', hostname: 'Ethans-Mac-Mini.local' },
@@ -13,25 +13,23 @@ describe('peer names: the hostname first, then the short id', () => {
     ]
   })
 
-  it('names a peer by its hostname, without a trailing .local, then its short id', () => {
-    expect(peerName(FULL, index)).toBe('Ethans-Mac-Mini (e7c7916261)')
-    expect(peerName('node:e7c7916261aabbcc', index)).toBe('Ethans-Mac-Mini (e7c7916261)')
-    expect(peerName('E7C7916261', index)).toBe('Ethans-Mac-Mini (e7c7916261)')
-  })
-
-  it('falls back to the short id alone when the node reports no hostname, or none is known', () => {
+  it('names a peer by its short id, whatever form the id came in and whether or not it has a hostname', () => {
+    expect(peerName(FULL, index)).toBe('e7c7916261')
+    expect(peerName('node:e7c7916261aabbcc', index)).toBe('e7c7916261')
+    expect(peerName('E7C7916261', index)).toBe('e7c7916261')
     expect(peerName('node:16b1362a8ebf0011', index)).toBe('16b1362a8e')
     expect(peerName(FULL, NO_PEER_NAMES)).toBe('e7c7916261')
-    // A hostname that only repeats the id is no name.
-    expect(peerName('abcdefabcd', index)).toBe('abcdefabcd')
+    expect(peerName('0123456789' + 'f'.repeat(54), index)).toBe('0123456789')
   })
 
-  it('reads a full node id from status too', () => {
-    expect(peerName('0123456789' + 'f'.repeat(54), index)).toBe('studio (0123456789)')
+  it('puts the hostname and the full node id in a note, each labelled by what it is', () => {
+    expect(peerNote(FULL, index)).toBe(`Host name (as that node reports it): Ethans-Mac-Mini · Node id: ${FULL}`)
+    expect(peerNote('node:16b1362a8ebf0011', index)).toBe('Node id: 16b1362a8ebf0011')
+    expect(peerNote('abcdefabcd', index)).toBeUndefined()
   })
 
-  it('names a shorter hex prefix only when one known node matches it', () => {
-    expect(peerName('e7c79162', index)).toBe('Ethans-Mac-Mini (e7c7916261)')
+  it('resolves a shorter hex prefix only when one known node matches it', () => {
+    expect(peerName('e7c79162', index)).toBe('e7c7916261')
     expect(peerName('ffffffff', index)).toBe('ffffffff')
   })
 
@@ -75,7 +73,7 @@ describe('the one node a row names', () => {
   it('so the two sources that used to differ now name the same, named once', () => {
     const index = new Map([['e7c7916261', 'Ethans-Mac-Mini']])
     const peer = resolveRowPeer({ askPeer: null, counterparty: 'key:63fd6be86ed33725', receivedFrom: NODE })
-    expect(peerName(peer ?? '', index)).toBe('Ethans-Mac-Mini (e7c7916261)')
+    expect(peerName(peer ?? '', index)).toBe('e7c7916261')
   })
 })
 

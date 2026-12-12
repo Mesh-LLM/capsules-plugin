@@ -172,7 +172,7 @@ export type RowAskInput = {
   historyAsk: { kind: string } | null
 }
 
-const FAILED_NO_RECORD_TO_ASK = 'The exchange failed. Failed exchanges are not shared, so there is nothing of theirs to ask for.'
+const FAILED_NO_RECORD_TO_ASK = 'The request failed. Failed requests are not shared, so there is nothing of theirs to ask for.'
 export const ASK_RECORD_LABEL = 'Ask for their record'
 export const ASK_RECORD_AGAIN_LABEL = 'Ask again for their record'
 export const ASK_HISTORY_LABEL = 'Ask for their history'
@@ -184,7 +184,7 @@ function nobodyToAsk(roleTag: string, servedForPay: boolean, otherSideKnown: boo
   if (otherSideKnown) return 'Your record doesn’t name the node that asked, so there is no one to ask.'
   return servedForPay
     ? 'Your record doesn’t name the node that paid, so there is no one to ask.'
-    : 'No other node took part in this exchange, so there is no one to ask.'
+    : 'No other node took part in this request, so there is no one to ask.'
 }
 
 /** The row's two asks, always shown: each one either can be sent now, or says
@@ -204,7 +204,7 @@ export function rowAskControls(input: RowAskInput): { record: RowAskControl; his
         : input.kind === 'contradicted'
           ? 'Their record is already here; Compare shows where it disagrees.'
           : null
-    const unnamed = input.target ? null : 'Your record doesn’t name this exchange in a way they can look up.'
+    const unnamed = input.target ? null : 'Your record doesn’t name this request in a way they can look up.'
     record = {
       label,
       disabledReason:
@@ -486,7 +486,7 @@ export function askReplyNote(
     case 'ambiguous':
       return {
         verified: false,
-        text: `Their reply carried ${outcome.count} records that could be theirs for this exchange; none is shown as theirs`
+        text: `Their reply carried ${outcome.count} records that could be theirs for this request; none is shown as theirs`
       }
   }
 }

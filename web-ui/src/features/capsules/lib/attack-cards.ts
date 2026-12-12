@@ -17,6 +17,8 @@ export type AttackCard = {
   title: string
   summary: string
   badge: string
+  /** A tooltip for the badge, when it says only part of the story. */
+  badgeNote?: string
   tone: AttackTone
   rows: readonly AttackRow[]
   /** The link under the rows, and where it goes. */
@@ -92,14 +94,25 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     title: 'Rewrote the record',
     summary: 'Someone changes what was said after the fact.',
     // A result, not a search (Sherlock2): the records a signed checkpoint covers, out of all sealed.
-    badge: records === 0 || covered === null ? 'not checked' : `${covered}/${records} unchanged`,
-    tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'warn',
+    // Records not yet in a checkpoint are not checked, never "changed": say how
+    // many a checkpoint covers so far, not "unchanged" for the whole count (#519).
+    badge:
+      records === 0 || covered === null
+        ? 'not checked'
+        : covered === records
+          ? `${covered}/${records} unchanged`
+          : `${covered} of ${records} covered by a checkpoint so far`,
+    badgeNote:
+      covered !== null && records > 0 && covered < records
+        ? 'The rest wait for the next checkpoint.'
+        : undefined,
+    tone: records === 0 || covered === null ? 'muted' : covered === records ? 'good' : 'muted',
     rows: [
       { label: 'Sealed when it happened', value: `${records}` },
       {
         label: 'In a signed checkpoint',
         value: covered === null ? 'not reported' : `${covered}/${records}`,
-        tone: covered === null ? 'muted' : covered === records ? 'good' : 'warn'
+        tone: covered === null ? 'muted' : covered === records ? 'good' : 'muted'
       },
       { label: 'Held by an outside witness', value: witnessRow.value, tone: witnessRow.tone }
     ],
@@ -109,7 +122,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   const leftOut: AttackCard = {
     id: 'left_out',
     title: 'Left something out',
-    summary: 'A peer’s story of an exchange differs from yours, or skips it.',
+    summary: 'A peer’s story of a request differs from yours, or skips it.',
     badge:
       differ > 0
         ? `${differ} of ${withCounterparty} differ`
@@ -124,7 +137,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         tone: received === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
       },
       {
-        label: 'Confirmed exchanges',
+        label: 'Confirmed requests',
         value: `${closed}/${withCounterparty}`,
         tone: closed === withCounterparty && withCounterparty > 0 ? 'good' : 'muted'
       },

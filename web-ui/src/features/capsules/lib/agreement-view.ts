@@ -14,8 +14,8 @@ const COVERAGE_LABEL: Record<CoverageKey, string> = {
   over_count: 'not covered: over count',
   over_cap: 'not covered: over cap',
   cap_not_evaluable: 'cap not evaluable',
-  set_up_after: 'not covered: agreement set up after this exchange',
-  not_cited: 'agreement present; exchange does not cite it',
+  set_up_after: 'not covered: agreement set up after this request',
+  not_cited: 'agreement present; request does not cite it',
   no_agreement: 'no agreement',
   not_evaluated: 'agreement cited; not evaluated on this node'
 }
@@ -33,11 +33,11 @@ const COVERAGE_TONE: Record<CoverageKey, Tone> = {
 }
 
 const FINDING_LABEL: Record<FindingKey, string> = {
-  accepted_before_action: 'accepted before the exchange',
+  accepted_before_action: 'accepted before the request',
   accepted_execution_cites: 'agreement present; ordering not established',
   accepted_not_cited: 'accepted; not cited by the provider',
   not_accepted: 'not accepted',
-  accepted_after_action: 'accepted after the exchange',
+  accepted_after_action: 'accepted after the request',
   not_evaluated: 'ordering not checked',
   evaluation_failed: 'ordering not checked'
 }
@@ -53,10 +53,29 @@ export type AgreementView = {
   finding: { key: FindingKey | 'unrecognised'; label: string; tooltip: string } | null
   count: string | null
   spend: string | null
+  /** Said when this agreement's own cumulative spend is over its cap (#389):
+   *  the figures, and that this plugin does not enforce the cap. */
+  overCap: string | null
 }
 
 function msat(n: number): string {
   return `${n.toLocaleString('en-US')} msat`
+}
+
+/** The warning for an agreement whose cumulative spend passed its cap: both
+ *  numbers, and that the cap is the agent's own statement, not enforced here. */
+export function overCapText(spend: { observed_msat: number; lower_bound: boolean; spend_cap_msat: number }): string {
+  return `${spend.lower_bound ? 'Spent at least' : 'Spent'} ${msat(spend.observed_msat)} against a ${msat(spend.spend_cap_msat)} cap. This plugin does not stop spending at the cap.`
+}
+
+/** Whether the requester's own spend passed its cap, judged from the figures:
+ *  a request-count limit reached first (`over_count`) does not hide it. A
+ *  provider's row is not a spend. */
+export function spendPassedCap(agreement: {
+  side?: string
+  spend?: { observed_msat: number; spend_cap_msat: number } | null
+}): boolean {
+  return !!agreement.spend && agreement.side !== 'provider' && agreement.spend.observed_msat > agreement.spend.spend_cap_msat
 }
 
 /** The coverage results that are about the spend cap. */
@@ -83,7 +102,8 @@ export function agreementView(
       side: '',
       finding: null,
       count: null,
-      spend: null
+      spend: null,
+      overCap: null
     }
   }
   const known = Object.hasOwn(COVERAGE_LABEL, agreement.coverage)
@@ -106,13 +126,14 @@ export function agreementView(
   }
   const count =
     agreement.count && agreement.count.max_exchanges !== null
-      ? `exchange ${agreement.count.position} of ${agreement.count.max_exchanges}`
+      ? `request ${agreement.count.position} of ${agreement.count.max_exchanges}`
       : null
   const spend =
     agreement.spend && !servedForPay
       ? `${agreement.spend.lower_bound ? 'at least ' : ''}${msat(agreement.spend.observed_msat)} of a ${msat(agreement.spend.spend_cap_msat)} cap`
       : null
   const capHidden = servedForPay && CAP_COVERAGE.has(agreement.coverage)
+  const overCap = agreement.spend && !servedForPay && spendPassedCap(agreement) ? overCapText(agreement.spend) : null
   return {
     coverageKey,
     label: capHidden ? null : known ? COVERAGE_LABEL[coverageKey as CoverageKey] : agreement.coverage,
@@ -128,6 +149,7 @@ export function agreementView(
     side,
     finding,
     count,
-    spend
+    spend,
+    overCap
   }
 }

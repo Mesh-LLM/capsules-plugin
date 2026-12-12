@@ -324,7 +324,7 @@ describe('SecurityChecksView — capture_coverage: sentence or not present, neve
     renderView()
     await openAllGroups()
     expect(
-      screen.getByText('captured by the plugin at this node’s serving boundary (rule: every served exchange)')
+      screen.getByText('captured by the plugin at this node’s serving boundary (rule: every served request)')
     ).toBeInTheDocument()
   })
 

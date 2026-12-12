@@ -135,6 +135,58 @@ describe('ReceiptPanel', () => {
     expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument()
   })
 
+  it('never says "no record" on a row whose wallet reported the payment (#387)', async () => {
+    routeAnswers({ state: 'refused', why: 'this node holds no deal for that exchange' })
+    const paid = {
+      ...payerRow,
+      settlement: {
+        observed_by: 'payer',
+        state: 'settled',
+        terms_digests: [],
+        entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0 }]
+      }
+    } as unknown as PaneCRow
+    render(<ReceiptPanel row={paid} />)
+    await check()
+    expect(await screen.findByText(/Your wallet made this payment\. There is no receipt for it here/)).toBeInTheDocument()
+    expect(screen.getByText(/this node holds no payment record for that request/)).toBeInTheDocument()
+    expect(screen.queryByText(/no record/i, { selector: '[data-receipt-case]:not([data-receipt-case="paid-no-record"])' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Receipt: no record')).not.toBeInTheDocument()
+  })
+
+  it('a provider row the wallet received on never says no payment was noted (#386)', async () => {
+    routeAnswers({ state: 'refused', why: 'this node noted no payment received for that exchange' })
+    const received = {
+      ...providerRow,
+      provider_settlement: {
+        ...providerRow.provider_settlement,
+        entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, credited_msat: 990, segment: 0 }]
+      }
+    } as unknown as PaneCRow
+    render(<ReceiptPanel row={received} />)
+    await check()
+    expect(await screen.findByText(/Your wallet received this payment\. There is no receipt for it here/)).toBeInTheDocument()
+    expect(screen.queryByText(/noted no payment received/)).toBeNull()
+    expect(screen.queryByText(/no receipt yet/i)).not.toBeInTheDocument()
+  })
+
+  it('keeps "no record" where an invoice was seen but the wallet reported no payment', async () => {
+    routeAnswers({ state: 'refused', why: 'this node holds no deal for that exchange' })
+    const invoiced = {
+      ...payerRow,
+      settlement: {
+        observed_by: 'payer',
+        state: 'outcome_not_reported',
+        terms_digests: [],
+        entries: [{ source: 'host', phase: 'input_invoice_observed', amount_msat: 1000 }]
+      }
+    } as unknown as PaneCRow
+    render(<ReceiptPanel row={invoiced} />)
+    await check()
+    expect(await screen.findByText('Receipt: no record')).toBeInTheDocument()
+    expect(screen.queryByText(/Your wallet made this payment/)).not.toBeInTheDocument()
+  })
+
   it('says it cannot check the receipt in a browser without Ed25519, with no verdict', async () => {
     routeAnswers({ state: 'bundle', bundle: JSON.stringify(producerSelected) })
     withoutEd25519()
@@ -184,7 +236,7 @@ describe('ReceiptPanel states', () => {
     routeAnswers({ state: 'refused', why: 'no signed checkpoint covers the deal yet' })
     render(<ReceiptPanel row={payerRow} />)
     await check()
-    expect(await screen.findByText('no receipt yet: no signed checkpoint covers the deal yet')).toBeInTheDocument()
+    expect(await screen.findByText('no receipt yet: no signed checkpoint covers the payment record yet')).toBeInTheDocument()
     expect(screen.queryByText(/Receipt: no record/)).not.toBeInTheDocument()
     expect(screen.queryByText(/holds no sealed deal/)).not.toBeInTheDocument()
   })
@@ -194,7 +246,7 @@ describe('ReceiptPanel states', () => {
     routeAnswers({ state: 'refused', why })
     render(<ReceiptPanel row={providerRow} />)
     await check()
-    expect(await screen.findByText(why)).toBeInTheDocument()
+    expect(await screen.findByText('this node holds no single served record for that request')).toBeInTheDocument()
     expect(screen.queryByText(/sealed deal/)).not.toBeInTheDocument()
   })
 
@@ -225,7 +277,7 @@ describe('ReceiptPanel states', () => {
     const button = screen.getByRole('button', { name: 'Check receipt' })
     await userEvent.click(button)
     const status = screen.getByRole('status')
-    await waitFor(() => expect(status).toHaveTextContent('no receipt yet: the deal has no report yet'))
+    await waitFor(() => expect(status).toHaveTextContent('no receipt yet: the payment record has no report yet'))
     expect(button).toBeInTheDocument()
   })
 

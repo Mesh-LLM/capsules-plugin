@@ -8,13 +8,17 @@ import { Button } from '@/components/ui/button'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { fetchReceipt } from '@/features/capsules/api/receiptClient'
 import { saveTextFile } from '@/features/capsules/lib/exchange-export'
+import { walletMoved } from '@/features/capsules/lib/settlement-view'
 import {
+  NO_PAYMENT_NOTED_WHY,
   RECEIPT_NOT_YET,
+  paidNoReceiptLine,
   receiptLabel,
   receiptLines,
   receiptRequest,
   receiptView,
-  type ReceiptView
+  type ReceiptView,
+  rowReason
 } from '@/features/capsules/lib/receipt-view'
 
 type State = { phase: 'idle' } | { phase: 'checking' } | { phase: 'done'; view: ReceiptView }
@@ -47,7 +51,12 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
   }
 
   const view = state.phase === 'done' ? state.view : null
-  const label = view ? receiptLabel(view) : null
+  // A row the wallet reports a payment for never reads "no record" (#387):
+  // the payment is a fact the row already shows, so say what is held instead.
+  const paidWithoutRecord =
+    walletMoved(row) &&
+    (view?.kind === 'no_record' || (view?.kind === 'no_receipt_yet' && view.why === NO_PAYMENT_NOTED_WHY))
+  const label = view && !paidWithoutRecord ? receiptLabel(view) : null
   // The viewer's lines for the view (capsule-viewer's receipt words): for a
   // checked receipt the label line is drawn apart, then the rest.
   const lines = view ? receiptLines(view) : null
@@ -76,17 +85,18 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
             Receipt: {label}
           </span>
         ) : null}
-        {view?.kind === 'checked' ? (
-          <span className="text-fg-dim">
-            {lines?.lines.slice(1).join(' ')}
+        {view?.kind === 'checked' ? <span className="text-fg-dim">{lines?.lines.slice(1).join(' ')}</span> : null}
+        {paidWithoutRecord && (view?.kind === 'no_record' || view?.kind === 'no_receipt_yet') ? (
+          <span className="text-fg-dim" data-receipt-case="paid-no-record">
+            {paidNoReceiptLine(request.side, view.why === NO_PAYMENT_NOTED_WHY ? null : rowReason(view.why))}
           </span>
         ) : null}
-        {view?.kind === 'no_record' ? (
-          <span className="text-fg-dim">{view.why}</span>
+        {view?.kind === 'no_record' && !paidWithoutRecord ? (
+          <span className="text-fg-dim">{rowReason(view.why)}</span>
         ) : null}
-        {view?.kind === 'no_receipt_yet' ? (
+        {view?.kind === 'no_receipt_yet' && !paidWithoutRecord ? (
           <span className="text-fg-dim" data-receipt-case="no-receipt-yet">
-            {RECEIPT_NOT_YET} {view.why}
+            {RECEIPT_NOT_YET} {rowReason(view.why)}
           </span>
         ) : null}
         {view?.kind === 'cannot_check' ? (

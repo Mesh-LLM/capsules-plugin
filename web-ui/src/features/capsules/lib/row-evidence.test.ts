@@ -203,7 +203,7 @@ const CASES: Case[] = [
     ask: asks(asked(record('disagrees')), asked(record('other_provider'), T2)),
     state: 'contradicted',
     source: 'asked',
-    retry: /^Asked again .*: their record checks out but doesn’t confirm this exchange: it isn’t from the node that served you\.$/
+    retry: /^Asked again .*: their record checks out but doesn’t confirm this request: it isn’t from the node that served you\.$/
   },
   {
     name: 'a kept contradiction survives a later validly signed other_provider record beside a confirming push',
@@ -211,7 +211,7 @@ const CASES: Case[] = [
     ask: asks(asked(record('disagrees')), asked(record('other_provider'), T2)),
     state: 'contradicted',
     source: 'asked',
-    retry: /^Asked again .*: their record checks out but doesn’t confirm this exchange: it isn’t from the node that served you\.$/
+    retry: /^Asked again .*: their record checks out but doesn’t confirm this request: it isn’t from the node that served you\.$/
   },
   {
     name: 'a kept contradiction survives a later validly signed other_exchange record',
@@ -219,7 +219,7 @@ const CASES: Case[] = [
     ask: asks(asked(record('disagrees')), asked(record('other_exchange'), T2)),
     state: 'contradicted',
     source: 'asked',
-    retry: /^Asked again .*: their record checks out but doesn’t confirm this exchange: it doesn’t name your request and answer\.$/
+    retry: /^Asked again .*: their record checks out but doesn’t confirm this request: it doesn’t name your request and answer\.$/
   },
   {
     name: 'a kept contradiction survives a later validly signed other_exchange record beside a confirming push',
@@ -227,7 +227,7 @@ const CASES: Case[] = [
     ask: asks(asked(record('disagrees')), asked(record('other_exchange'), T2)),
     state: 'contradicted',
     source: 'asked',
-    retry: /^Asked again .*: their record checks out but doesn’t confirm this exchange: it doesn’t name your request and answer\.$/
+    retry: /^Asked again .*: their record checks out but doesn’t confirm this request: it doesn’t name your request and answer\.$/
   },
   // Rule 4: the newest verified claim.
   {
@@ -276,7 +276,7 @@ const CASES: Case[] = [
     name: 'a retry returning a verified record from another provider: refusal stands, line says why',
     ask: asks(refused(), asked(record('other_provider'), T2)),
     state: 'open_refused',
-    retry: /^Asked again .*: their record checks out but doesn’t confirm this exchange: it isn’t from the node that served you\.$/
+    retry: /^Asked again .*: their record checks out but doesn’t confirm this request: it isn’t from the node that served you\.$/
   },
   {
     name: 'an in-flight retry shows no line and keeps the refusal',
@@ -322,7 +322,7 @@ const CASES: Case[] = [
     state: 'open_asked',
     askNote: {
       verified: false,
-      text: /^Their record checks out but doesn’t confirm this exchange: it doesn’t name your request and answer\.$/
+      text: /^Their record checks out but doesn’t confirm this request: it doesn’t name your request and answer\.$/
     },
     retry: null
   },

@@ -46,13 +46,13 @@ describe('the trust line', () => {
   })
 
   it('as offered only from the advertised model held against the served one', () => {
-    expect(answers({})[2]).toBe('as_offered.absent')
-    expect(answers({ ownRecord: offered('model-a') })[2]).toBe('as_offered.met.one')
-    expect(answers({ ownRecord: offered('model-b') })[2]).toBe('as_offered.not_met.one')
+    expect(answers({})[2]).toBe('as_offered.advertised.absent')
+    expect(answers({ ownRecord: offered('model-a') })[2]).toBe('as_offered.advertised.met.one')
+    expect(answers({ ownRecord: offered('model-b') })[2]).toBe('as_offered.advertised.not_met.one')
     // Their record counts only once the row is confirmed.
-    expect(answers({ theirRecord: offered('model-b') })[2]).toBe('as_offered.absent')
+    expect(answers({ theirRecord: offered('model-b') })[2]).toBe('as_offered.advertised.absent')
     expect(answers({ theirRecord: offered('model-b'), state: { kind: 'closed', date: null } })[2]).toBe(
-      'as_offered.not_met.one'
+      'as_offered.advertised.not_met.one'
     )
   })
 
@@ -77,7 +77,24 @@ describe('the verdict’s amount', () => {
       ]
     } as never
     expect(rowAmountText({ settlement, providerSettlement: null, counterparty: null })).toBe(
-      'your wallet paid for this deal: 1,000 msat · metered bill, as you recorded it: 900 msat'
+      'your wallet made this payment: 1,000 msat · metered bill, as you recorded it: 900 msat'
     )
+  })
+})
+
+describe("the advertisement check's words on a row (#504)", () => {
+  it.each([
+    ['match', offered('model-a'), 'Record matches the advertisement'],
+    ['mismatch', offered('model-b'), '1 record doesn’t match its advertisement'],
+    ['nothing to compare', null, 'Not compared with an advertisement']
+  ])('%s', (_name, ownRecord, words) => {
+    const answer = rowTrust({
+      checks: [],
+      checkpointCovered: null,
+      state: { kind: 'open_not_asked', date: null },
+      ownRecord: ownRecord as unknown as RowTrustInput['ownRecord'],
+      theirRecord: null
+    })[2]
+    expect(answer.text.replace("'", '’')).toBe(words)
   })
 })

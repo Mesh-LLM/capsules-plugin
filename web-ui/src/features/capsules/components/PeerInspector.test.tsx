@@ -30,11 +30,11 @@ describe('PeerInspector — three rows and an ids line', () => {
     expect(screen.queryByText(/chain/i)).not.toBeInTheDocument()
   })
 
-  it('Open in Exchanges goes to Exchanges', async () => {
+  it('Open in Requests goes to Exchanges', async () => {
     const user = userEvent.setup()
     const onOpenExchanges = vi.fn()
     render(<PeerInspector meshStatus={null} onClose={() => {}} onOpenExchanges={onOpenExchanges} open row={ROW} />)
-    await user.click(screen.getByRole('button', { name: 'Open in Exchanges' }))
+    await user.click(screen.getByRole('button', { name: 'Open in Requests' }))
     expect(onOpenExchanges).toHaveBeenCalledTimes(1)
   })
 
@@ -78,7 +78,7 @@ describe('PeerInspector — three rows and an ids line', () => {
 
   it('draws no action button at all when nothing can open Exchanges', () => {
     render(<PeerInspector meshStatus={null} onClose={() => {}} open row={ROW} />)
-    expect(screen.queryByRole('button', { name: /Open in Exchanges|Ask a peer|verdict/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Open in Requests|Ask a peer|verdict/ })).not.toBeInTheDocument()
   })
 
   it('a caught swap names the other machine, the referee and the denominator, and offers the verdict', () => {

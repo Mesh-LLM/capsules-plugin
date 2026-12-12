@@ -14,7 +14,7 @@ import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 
 export const EXCHANGE_COLUMN_LABELS = {
   time: 'Time',
-  exchange_id: 'Exchange ID',
+  exchange_id: 'Request ID',
   counterparty: 'Counterparty',
   your_role: 'Your role',
   confirmed: 'Confirmed',

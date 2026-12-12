@@ -10,9 +10,27 @@
 
 - **An opted-in Terms Pack counts as a definition the node holds when a peer's signed refusal is checked (Mesh-LLM/capsules-plugin#526).**
 
+- **An Evidence row says "Payment" only when your wallet paid or received one, and "Request" otherwise (Mesh-LLM/capsules-plugin#504).** The Exchanges tab is now "Requests", no row, tab or tooltip calls a row an exchange or a deal, a paid row's amount reads "your wallet made this payment", and the advertisement check says whether the record matches the advertisement. CSV column headers are unchanged.
+
+- **The History page no longer says anyone is given the Service History under a key that cannot serve it (Mesh-LLM/capsules-plugin#529).**
+
+- **A record that uses a field name the JSON library reserves for itself is now read by the panes, bundles, checkpoints and the ledger move the same way the node sealed it (Mesh-LLM/capsules-plugin#518).**
+
+- **A signed push refusal and a referee verdict write `issued_at` in whole seconds (Mesh-LLM/capsules-plugin#447).**
+
+- **The three records operations that change or remove records need a confirmation, and the plugin binary run by hand prints help (Mesh-LLM/capsules-plugin#394).** `evidence_delete_stored_text`, `evidence_rebuild_index` and `evidence_start_new_history` refuse unless the input carries `{"confirm": true}` and say what they would do; the Evidence page sends it from its confirmed dialog. `capsules --help`, or `capsules` alone outside mesh-llm, prints help and exits 0 without touching any file.
+
+- **A paid row leads with its amount, the Requests tab shows what was paid and received, and a spend over its cap is flagged (Mesh-LLM/capsules-plugin#389, #386, #387).** A paid row shows the amount in sats with msat beside it, the provider's row the amount its wallet credited; the tab opens with paid and received totals for today and the week (each request once) and a notice for each agreement whose spend passed its cap, saying this plugin does not stop spending at the cap; the chat reply line carries the amount, the counterparty and that warning. "Check receipt" no longer answers "no record" for a row whose wallet reported the payment, and the Close card no longer says payments are not known for a node holding provider payment records.
+
+- **A counterparty has one label everywhere, and two small page fixes (Mesh-LLM/capsules-plugin#390, #519).** Peers, the Requests rows, the receipt panel and the chat and Logs lines name a node by its short id; its host name and full id are in the tooltip, each labelled. "Rewrote the record" says how many records a checkpoint covers so far instead of "unchanged", and the page leaves room under its last row for the console footer. "Clean up records" moved from the page header into a More actions menu (Refs #391).
+
 - **The neutrality check no longer prints matched terms into CI logs (security).** Push and manual runs printed each matched term and its file and line into this public repository's logs. Every event now prints one constant verdict; CONTRIBUTING.md says how a maintainer sees the details.
 
 ### Added
+
+- **A receipt audit records three more members, and the audited peer can read a strike or block recorded against it (Mesh-LLM/capsules-plugin#523).** `x-mesh-poc-v1.receipt_audit` keeps `receipt_no_audit_reason`, `receipt_peer_action` and `receipt_block_until_ms`, each omitted when the host sends none.
+
+- **`capsules` reads the Evidence in a terminal, and each payment adds one readable log line (Mesh-LLM/capsules-plugin#393).** `capsules ops`, `list`, `summary`, `show <id>`, `receipt <id>` and `doctor`, each with `--json`, read the node's files without opening its writer; `show` takes a request id, client nonce, exchange key, capsule id or payment hash. A paid request logs "paid 3.1 sats · 3,100 msat to c5e7af08d8 for request ...". The package carries `skills/capsules-evidence/SKILL.md` for agents. The one id both sides share waits on #190.
 
 - **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration in whole minutes and seconds from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
 

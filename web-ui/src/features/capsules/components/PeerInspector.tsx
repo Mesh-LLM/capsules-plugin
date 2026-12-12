@@ -42,7 +42,7 @@ export type PeerInspectorProps = {
   name?: string
   /** The row's three facts (`peerFacts`); read from `row` when not given. */
   facts?: PeerFacts
-  /** Where "Open in Exchanges" and "Open the verdict" go. With none, the
+  /** Where "Open in Requests" and "Open the verdict" go. With none, the
    *  buttons are not drawn rather than drawn dead. */
   onOpenExchanges?: () => void
   /** Asks this node (by node id) for its history card and judges the reply.
@@ -123,7 +123,7 @@ export function PeerInspector({
     ? [
         ids?.nodeId ? `node ${short(ids.nodeId)}` : null,
         meshMetaLine(meshStatus),
-        `${exchanges} ${exchanges === 1 ? 'exchange' : 'exchanges'}`,
+        `${exchanges} ${exchanges === 1 ? 'request' : 'requests'}`,
         periodRangeText(row.last_seen, row.last_seen)
       ]
         .filter((part): part is string => !!part && part !== '—')

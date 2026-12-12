@@ -16,7 +16,7 @@ import meshPayerDeal from '@/features/capsules/lib/receipt-fixtures/mesh-payer-d
 import meshProviderSelected from '@/features/capsules/lib/receipt-fixtures/mesh-provider-selected.bundle.json'
 // A provider paid for an exchange that failed, cut by the same route (#399).
 import meshProviderFailed from '@/features/capsules/lib/receipt-fixtures/mesh-provider-failed.bundle.json'
-import { NOT_DRAWN_LINES } from '@/features/capsules/lib/receipt-view'
+import { NOT_DRAWN_PAGE_LINES } from '@/features/capsules/lib/receipt-view'
 import { embeddedBundle as embedded, openSavedPage as open, savedBytes } from '@/lib/test/open-saved-page'
 
 const fixture = JSON.parse(
@@ -329,7 +329,7 @@ describe('the receipt page, opened offline', () => {
     // The viewer's receipt is drawn under the lines, its L0 region first.
     const top = doc.querySelector('#result .receipt [data-region="L0"]')?.textContent ?? ''
     expect(top).toContain(
-      "Checked in this browser by the page's verifier (agent-action-capsule): graph closure (verified), interval coverage (not checked), per record membership (verified)."
+      "Checked in this browser by the page's verifier (agent-action-capsule): Every record these records point to is included (verified), No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
     // A page for anyone: the viewer's "page" carrier, not the owner's copy
@@ -357,8 +357,8 @@ describe('the receipt page, opened offline', () => {
   ])('draws no receipt for %s no receipt module draws, and says so in the not-drawn lines', async (_name, bundleText) => {
     const { dom, text } = await open(receiptPage({ kind: 'bundle', bundleText }, 'ex-6', SAVED).html)
     const lines = [...dom.window.document.querySelectorAll('#result p')].map((p) => p.textContent)
-    expect(lines).toEqual([...NOT_DRAWN_LINES])
-    expect(dom.window.document.querySelector('#result p.muted')?.textContent).toBe(NOT_DRAWN_LINES[0])
+    expect(lines).toEqual([...NOT_DRAWN_PAGE_LINES])
+    expect(dom.window.document.querySelector('#result p.muted')?.textContent).toBe(NOT_DRAWN_PAGE_LINES[0])
     expect(dom.window.document.querySelector('#result .warn, #result .bad')).toBeNull()
     expect(dom.window.document.querySelector('#result .receipt')).toBeNull()
     expect(text).not.toContain('Receipt:')    // The lines name the page's own button, as the row's do (Sherlock2 on #398).

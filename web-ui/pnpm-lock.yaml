@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@action-state-group/agent-action-capsule':
-        specifier: 0.18.0
-        version: 0.18.0(@action-state-group/cll@0.5.0(@types/node@26.4.1))
+        specifier: 0.19.0
+        version: 0.19.0(@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/capsule-viewer':
-        specifier: 0.35.0
-        version: 0.35.0(@types/node@26.4.1)
+        specifier: 0.36.0
+        version: 0.36.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@action-state-group/cll':
-        specifier: 0.5.0
-        version: 0.5.0(@types/node@26.4.1)
+        specifier: 0.6.0
+        version: 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@noble/curves':
         specifier: 1.9.7
         version: 1.9.7
@@ -120,26 +120,42 @@ importers:
 
 packages:
 
-  '@action-state-group/agent-action-capsule@0.18.0':
-    resolution: {integrity: sha512-SzMCG7nSY+P83acB/BduIljYEZqzzGN/dHYMZXWXKM5nhJ1v+BNjGdCi7N36C/zDjvlQ+IWz9Jy7zzhBXgaPFg==}
+  '@action-state-group/agent-action-capsule@0.19.0':
+    resolution: {integrity: sha512-QcbDedpvvYWUSpE2RVmxHejvQA+DWOxOL4iI2qjx6+LStaZxmve1ab0o2Xt0Exj/JWaNlLro8IArxpcJQ43g4g==}
     engines: {node: '>=20'}
     peerDependencies:
-      '@action-state-group/cll': 0.4.0
+      '@action-state-group/cll': 0.6.0
     peerDependenciesMeta:
       '@action-state-group/cll':
         optional: true
 
-  '@action-state-group/capsule-viewer@0.35.0':
-    resolution: {integrity: sha512-vCgfvn8USgGL2WsJEN9KMRY44it/Aixr4dJ8jN+H8Am94YpO55KSJAMkKmQ8d0/B2x1pz7VXJJSG2Ldm4NR/Ag==}
+  '@action-state-group/capsule-viewer@0.36.0':
+    resolution: {integrity: sha512-ZL/tL+AEQzvo9VXKZ4m57s/W3RA/Ll3jlWkVZMQJTGoN/pQArIkbn0au0mNl0a2YYv6z5V9skJNAqmei9+s+Ng==}
     engines: {node: '>=20'}
 
-  '@action-state-group/cll@0.4.0':
-    resolution: {integrity: sha512-6aSocuF3Ya6JaLdoQdzImaqy095SquibgDp1kbA9RU5YO7OigBw1aGFxSH+JqdQfCpXTcugr+nPDu+R1n0E/jg==}
+  '@action-state-group/cll@0.6.0':
+    resolution: {integrity: sha512-DypsHridX1wPmg3NNdT7JieLvhxEA/aEcxgMDQ2EV3J6/A4J3ipg+COekP9GCEDgPjn8gPsdROXr+uER5fMNQQ==}
     engines: {node: '>=22'}
-
-  '@action-state-group/cll@0.5.0':
-    resolution: {integrity: sha512-vZI+4h6CqnBuvnrXvoB6d1AayMcsxWQoJ5W8Itdg/wU2WEhliW+Au0RmD+0DQNPBua9lmjCheN1Flc4IhMcDcw==}
-    engines: {node: '>=22'}
+    peerDependencies:
+      '@types/better-sqlite3': ^7.6.13
+      '@types/pg': ^8.23.1
+      better-sqlite3: ^13.0.3
+      fs-ext: ^2.1.1
+      mysql2: ^3.24.3
+      pg: ^8.23.1
+    peerDependenciesMeta:
+      '@types/better-sqlite3':
+        optional: true
+      '@types/pg':
+        optional: true
+      better-sqlite3:
+        optional: true
+      fs-ext:
+        optional: true
+      mysql2:
+        optional: true
+      pg:
+        optional: true
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
@@ -1959,46 +1975,35 @@ packages:
 
 snapshots:
 
-  '@action-state-group/agent-action-capsule@0.18.0(@action-state-group/cll@0.4.0(@types/node@26.4.1))':
+  '@action-state-group/agent-action-capsule@0.19.0(@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))':
     optionalDependencies:
-      '@action-state-group/cll': 0.4.0(@types/node@26.4.1)
+      '@action-state-group/cll': 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
 
-  '@action-state-group/agent-action-capsule@0.18.0(@action-state-group/cll@0.5.0(@types/node@26.4.1))':
-    optionalDependencies:
-      '@action-state-group/cll': 0.5.0(@types/node@26.4.1)
-
-  '@action-state-group/capsule-viewer@0.35.0(@types/node@26.4.1)':
+  '@action-state-group/capsule-viewer@0.36.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
-      '@action-state-group/agent-action-capsule': 0.18.0(@action-state-group/cll@0.4.0(@types/node@26.4.1))
-      '@action-state-group/cll': 0.4.0(@types/node@26.4.1)
+      '@action-state-group/agent-action-capsule': 0.19.0(@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
+      '@action-state-group/cll': 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
     transitivePeerDependencies:
-      - '@types/node'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - better-sqlite3
+      - fs-ext
+      - mysql2
+      - pg
 
-  '@action-state-group/cll@0.4.0(@types/node@26.4.1)':
-    dependencies:
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
-      better-sqlite3: 13.0.3
-      cborg: 6.1.2
-      fs-ext: 2.1.1
-      mysql2: 3.24.3(@types/node@26.4.1)
-    transitivePeerDependencies:
-      - '@types/node'
-
-  '@action-state-group/cll@0.5.0(@types/node@26.4.1)':
+  '@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
       '@noble/post-quantum': 0.7.1
+      '@types/node': 26.4.1
+      cborg: 6.1.2
+    optionalDependencies:
       '@types/pg': 8.23.1
       better-sqlite3: 13.0.3
-      cborg: 6.1.2
       fs-ext: 2.1.1
       mysql2: 3.24.3(@types/node@26.4.1)
       pg: 8.23.1
-    transitivePeerDependencies:
-      - '@types/node'
-      - pg-native
 
   '@adobe/css-tools@4.5.0': {}
 
@@ -2793,6 +2798,7 @@ snapshots:
       '@types/node': 26.4.1
       pg-protocol: 1.16.1
       pg-types: 2.2.0
+    optional: true
 
   '@types/prismjs@1.26.6': {}
 
@@ -2848,7 +2854,8 @@ snapshots:
 
   assertion-error@2.0.1: {}
 
-  aws-ssl-profiles@1.1.2: {}
+  aws-ssl-profiles@1.1.2:
+    optional: true
 
   babel-plugin-macros@3.1.0:
     dependencies:
@@ -2859,6 +2866,7 @@ snapshots:
   better-sqlite3@13.0.3:
     dependencies:
       node-addon-api: 8.9.2
+    optional: true
 
   bidi-js@1.1.0:
     dependencies:
@@ -2966,6 +2974,7 @@ snapshots:
   fs-ext@2.1.1:
     dependencies:
       nan: 2.30.0
+    optional: true
 
   fsevents@2.3.3:
     optional: true
@@ -2975,6 +2984,7 @@ snapshots:
   generate-function@2.3.1:
     dependencies:
       is-property: 1.0.2
+    optional: true
 
   get-nonce@1.0.1: {}
 
@@ -3009,6 +3019,7 @@ snapshots:
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
+    optional: true
 
   import-fresh@3.3.1:
     dependencies:
@@ -3036,7 +3047,8 @@ snapshots:
 
   is-potential-custom-element-name@1.0.1: {}
 
-  is-property@1.0.2: {}
+  is-property@1.0.2:
+    optional: true
 
   jiti@2.7.0: {}
 
@@ -3176,11 +3188,13 @@ snapshots:
 
   lines-and-columns@1.2.4: {}
 
-  long@5.3.2: {}
+  long@5.3.2:
+    optional: true
 
   lru-cache@11.5.2: {}
 
-  lru.min@1.1.5: {}
+  lru.min@1.1.5:
+    optional: true
 
   lucide-react@1.40.0(react@19.2.8):
     dependencies:
@@ -3214,16 +3228,20 @@ snapshots:
       lru.min: 1.1.5
       named-placeholders: 1.1.6
       sql-escaper: 1.10.3
+    optional: true
 
   named-placeholders@1.1.6:
     dependencies:
       lru.min: 1.1.5
+    optional: true
 
-  nan@2.30.0: {}
+  nan@2.30.0:
+    optional: true
 
   nanoid@3.3.18: {}
 
-  node-addon-api@8.9.2: {}
+  node-addon-api@8.9.2:
+    optional: true
 
   obug@2.2.1: {}
 
@@ -3259,15 +3277,19 @@ snapshots:
   pg-cloudflare@1.4.1:
     optional: true
 
-  pg-connection-string@2.14.1: {}
+  pg-connection-string@2.14.1:
+    optional: true
 
-  pg-int8@1.0.1: {}
+  pg-int8@1.0.1:
+    optional: true
 
   pg-pool@3.14.0(pg@8.23.1):
     dependencies:
       pg: 8.23.1
+    optional: true
 
-  pg-protocol@1.16.1: {}
+  pg-protocol@1.16.1:
+    optional: true
 
   pg-types@2.2.0:
     dependencies:
@@ -3276,6 +3298,7 @@ snapshots:
       postgres-bytea: 1.0.1
       postgres-date: 1.0.7
       postgres-interval: 1.2.0
+    optional: true
 
   pg@8.23.1:
     dependencies:
@@ -3286,10 +3309,12 @@ snapshots:
       pgpass: 1.0.5
     optionalDependencies:
       pg-cloudflare: 1.4.1
+    optional: true
 
   pgpass@1.0.5:
     dependencies:
       split2: 4.2.0
+    optional: true
 
   picocolors@1.1.1: {}
 
@@ -3301,15 +3326,19 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  postgres-array@2.0.0: {}
+  postgres-array@2.0.0:
+    optional: true
 
-  postgres-bytea@1.0.1: {}
+  postgres-bytea@1.0.1:
+    optional: true
 
-  postgres-date@1.0.7: {}
+  postgres-date@1.0.7:
+    optional: true
 
   postgres-interval@1.2.0:
     dependencies:
       xtend: 4.0.2
+    optional: true
 
   pretty-format@27.5.1:
     dependencies:
@@ -3418,7 +3447,8 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.2.8
       '@rolldown/binding-win32-x64-msvc': 1.2.8
 
-  safer-buffer@2.1.2: {}
+  safer-buffer@2.1.2:
+    optional: true
 
   saxes@6.0.0:
     dependencies:
@@ -3434,9 +3464,11 @@ snapshots:
 
   space-separated-tokens@2.0.2: {}
 
-  split2@4.2.0: {}
+  split2@4.2.0:
+    optional: true
 
-  sql-escaper@1.10.3: {}
+  sql-escaper@1.10.3:
+    optional: true
 
   stackback@0.0.2: {}
 
@@ -3583,6 +3615,7 @@ snapshots:
 
   xmlchars@2.2.0: {}
 
-  xtend@4.0.2: {}
+  xtend@4.0.2:
+    optional: true
 
   yaml@1.10.3: {}

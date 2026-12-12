@@ -3,6 +3,7 @@
 // (`capsule_panes_settlement.rs`). Everything here reads those records; it
 // never adds amounts up, never shows a balance, and never says "unpaid" for an
 // exchange that simply has no payment records.
+import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import type {
   PaneCRow,
   PayerBook,
@@ -96,16 +97,90 @@ function walletPayments(settlement: PayerBook): number[] {
     .map((entry) => entry.amount_msat as number)
 }
 
+/** What this node's wallet received as the provider, one figure per payment:
+ *  the amount it credited when it says so, else the amount recorded (#386).
+ *  The routing fee is the wallet's own note, shown beside, never subtracted
+ *  here. */
+function walletReceivedPayments(book: PayerBook): number[] {
+  return book.entries
+    .filter(
+      (entry) =>
+        entry.source === 'wallet_reported' &&
+        entry.phase.endsWith('_settlement_observed') &&
+        (typeof entry.credited_msat === 'number' || typeof entry.amount_msat === 'number')
+    )
+    .map((entry) => (typeof entry.credited_msat === 'number' ? entry.credited_msat : (entry.amount_msat as number)))
+}
+
+/** "990 msat, then 24 msat": what the provider's wallet credited. */
+export function walletReceivedText(book: PayerBook): string | null {
+  const received = walletReceivedPayments(book)
+  return received.length > 0 ? received.map(msatText).join(', then ') : null
+}
+
+/** The total the provider's wallet credited for one book. */
+export function walletReceivedMsat(book: PayerBook): number {
+  return walletReceivedPayments(book).reduce((acc, n) => acc + n, 0)
+}
+
+/** Each wallet-reported payment of one book with the time its own record
+ *  carries (`null` when it carries none), the amount credited on a provider
+ *  book and paid on a payer book: so a deposit and a final payment on two
+ *  days are two payments on two days. */
+export function walletPaymentsTimed(
+  book: PayerBook,
+  side: 'paid' | 'received'
+): { key: string; at: string | null; msat: number }[] {
+  return book.entries.flatMap((entry, index) => {
+    if (entry.source !== 'wallet_reported' || !entry.phase.endsWith('_settlement_observed')) return []
+    const msat =
+      side === 'received' && typeof entry.credited_msat === 'number' ? entry.credited_msat : entry.amount_msat
+    if (typeof msat !== 'number') return []
+    return [{ key: entry.capsule_id ?? entry.payment_hash ?? `entry:${index}`, at: entry.timestamp, msat }]
+  })
+}
+
+/** The total this node's wallet paid in one book (#389). */
+export function walletPaidMsat(book: PayerBook): number {
+  return walletPayments(book).reduce((acc, n) => acc + n, 0)
+}
+
+/** One request's book, counted once however many rows the host attaches it to:
+ *  by its exchange ids, else by the row. */
+export function bookKey(book: PayerBook, row: { exchange_key: string }): string {
+  const ids = book.exchange_ids
+  return ids && ids.length > 0 ? `ids:${[...ids].sort().join(' ')}` : `row:${row.exchange_key}`
+}
+
+/** A wallet reported money moving for the row: it paid, or received as the
+ *  provider. */
+export function walletMoved(row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }): boolean {
+  return [row.settlement, row.provider_settlement].some((book) => book != null && walletPayments(book).length > 0)
+}
+
+/** What a row is called: "Payment" only when a wallet reported money moving
+ *  for it (paid, or received as the provider); an invoice or accepted terms
+ *  alone is no payment. Everything else, a failed row included, is a
+ *  "Request" (Sherlock2, #504). */
+export function rowNoun(
+  row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null },
+  failed: boolean
+): { title: string; lower: string } {
+  return !failed && walletMoved(row)
+    ? { title: dealingSay('noun.payment'), lower: dealingSay('noun.payment.lower') }
+    : { title: 'Request', lower: 'request' }
+}
+
 /** "1,000 msat, then 24 msat": the wallet's own payments in a book. */
 export function walletPaymentsText(settlement: PayerBook): string | null {
   const paid = walletPayments(settlement)
   return paid.length > 0 ? paid.map(msatText).join(', then ') : null
 }
 
-/** "your wallet paid for this deal: 1,000 msat, then 24 msat". */
+/** "your wallet made this payment: 1,000 msat, then 24 msat". */
 function walletPaidText(settlement: PayerBook): string | null {
   const paid = walletPaymentsText(settlement)
-  return paid ? `your wallet paid for this deal: ${paid}` : null
+  return paid ? dealingSay('wallet_paid.payment', { amounts: paid }) : null
 }
 
 export const DEPOSIT_KEPT_TEXT =
@@ -143,7 +218,8 @@ export function settlementRowView(settlement: PayerBook | null | undefined): Set
   if (!settlement) return null
   const providerBook = PROVIDER_BOOK_NOT_AVAILABLE_TEXT
   const chip = settlement.state === 'terms_only' ? 'terms' : 'paid'
-  const chipLabel = chip === 'paid' ? 'paid' : 'terms accepted'
+  // A `paid` chip's book holds an invoice; only a wallet report says it was paid.
+  const chipLabel = chip === 'terms' ? 'terms accepted' : walletPayments(settlement).length > 0 ? 'paid' : 'invoiced'
   const termsNote = settlement.terms_digests.length > 1 ? 'these payment records name different terms' : null
   const finalAmount = finalAmountText(settlement)
   const walletPaid = walletPaidText(settlement)
@@ -222,7 +298,10 @@ export function providerSettlementView(
   requester: string | null | undefined
 ): ProviderSettlementView | null {
   if (!book) return null
-  const whoPaid = requester ? `paid by ${shortId(requester)}` : 'payer not recorded'
+  const asked =
+    book.state === 'terms_only' ? 'terms accepted by' : walletPayments(book).length > 0 ? 'paid by' : 'invoiced to'
+  const unnamed = asked === 'paid by' ? 'payer not recorded' : 'requester not recorded'
+  const whoPaid = requester ? `${asked} ${shortId(requester)}` : unnamed
   const delivered =
     typeof book.delivered_tokens === 'number' ? `${book.delivered_tokens} tokens delivered, as you recorded` : null
   const termsNote = book.terms_digests.length > 1 ? 'these payment records name different terms' : null
@@ -296,9 +375,7 @@ function walletNote(entry: SettlementEntry, perspective: 'payer' | 'provider'): 
   const parts: string[] = []
   if (typeof entry.credited_msat === 'number') parts.push(`credited ${entry.credited_msat} msat`)
   if (typeof entry.fee_msat === 'number')
-    parts.push(
-      perspective === 'provider' ? `${entry.fee_msat} msat deducted` : `${entry.fee_msat} msat to route it`
-    )
+    parts.push(perspective === 'provider' ? `${entry.fee_msat} msat deducted` : `${entry.fee_msat} msat to route it`)
   if (typeof entry.tokens === 'number') parts.push(`${entry.tokens} tokens`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
@@ -345,7 +422,7 @@ export function settlementEntryViews(
  *  zero. `null` when the peer has no paid exchange on record. */
 export function peerSettlementText(counts: PeerSettlementCounts | undefined): string | null {
   if (!counts || counts.paid_exchanges === 0) return null
-  const parts = [`${counts.paid_exchanges} paid`, `${counts.settled_payer_observed} settled by your wallet`]
+  const parts = [`${counts.paid_exchanges} invoiced`, `${counts.settled_payer_observed} paid by your wallet`]
   if (counts.no_settlement_seen > 0) parts.push(`${counts.no_settlement_seen} no payment seen`)
   if ((counts.outcome_not_reported ?? 0) > 0) parts.push(`${counts.outcome_not_reported} outcome not reported`)
   parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
@@ -360,6 +437,12 @@ export type SettlementCloseCounts = {
   settled: number
   /** Rows that read "settled · your wallet · no reference". */
   settledWithoutReference: number
+  /** Paid books the wallet reported at least one payment on, settled or not: a deposit paid and the final invoice still open counts. */
+  walletPaid: number
+  /** Served rows the wallet received a payment on, each request once (#386). */
+  received: number
+  /** What the wallet credited across those rows, msat. */
+  earnedMsat: number
 }
 
 /** The Close card's counts over the pane's rows: CLOSED through the predicate
@@ -376,30 +459,56 @@ export function settlementCloseCounts(
   let paid = 0
   let settled = 0
   let settledWithoutReference = 0
+  let walletPaid = 0
+  let received = 0
+  let earnedMsat = 0
   const counted = new Set<string>()
+  const countedReceived = new Set<string>()
   for (const row of rows) {
     if (isClosed(row)) closed += 1
+    const served = row.provider_settlement
+    if (served && walletReceivedPayments(served).length > 0) {
+      const key = bookKey(served, row)
+      if (!countedReceived.has(key)) {
+        countedReceived.add(key)
+        received += 1
+        earnedMsat += walletReceivedMsat(served)
+      }
+    }
     const view = settlementRowView(row.settlement)
     if (view?.chip !== 'paid') continue
-    const ids = row.settlement?.exchange_ids
-    const book = ids && ids.length > 0 ? `ids:${[...ids].sort().join(' ')}` : `row:${row.exchange_key}`
+    const book = bookKey(row.settlement as PayerBook, row)
     if (counted.has(book)) continue
     counted.add(book)
     paid += 1
+    if (
+      view.stateKey === 'settled' ||
+      view.stateKey === 'settled_without_reference' ||
+      walletPayments(row.settlement as PayerBook).length > 0
+    )
+      walletPaid += 1
     if (view.stateKey === 'settled') settled += 1
     if (view.stateKey === 'settled_without_reference') settledWithoutReference += 1
   }
-  return { exchanges: rows.length, closed, paid, settled, settledWithoutReference }
+  return { exchanges: rows.length, closed, paid, settled, settledWithoutReference, walletPaid, received, earnedMsat }
 }
 
 /** The Close card's payment line, in the rows' own words. Payments off says
  *  so; unknown says so; neither ever reads as "0 settled". */
+function receivedText(n: number): string {
+  return `${n} ${n === 1 ? 'payment' : 'payments'} received by your wallet`
+}
+
 export function settlementCloseLine(counts: SettlementCloseCounts, payments: PaymentsPresence | undefined): string {
-  if (payments === 'off' && counts.paid === 0) return 'Payments: off on this node.'
-  if (payments !== 'on' && counts.paid === 0) return 'Payments: not known for this node.'
-  const parts = [`${counts.paid} paid`, `${counts.settled} settled by your wallet`]
+  if (payments === 'off' && counts.paid === 0 && counts.received === 0) return 'Payments: off on this node.'
+  if (payments !== 'on' && counts.paid === 0 && counts.received === 0) return 'Payments: not known for this node.'
+  // A node that only served: what its wallet received, as the rows say it.
+  if (counts.paid === 0) return `${receivedText(counts.received)} · ${msatText(counts.earnedMsat)}`
+  // A payment with no reference to match on was still made by the wallet.
+  const parts = [`${counts.paid} invoiced`, `${counts.walletPaid} paid by your wallet`]
   if (counts.settledWithoutReference > 0) parts.push(`${counts.settledWithoutReference} settled · no reference`)
-  parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
+  if (counts.received > 0) parts.push(receivedText(counts.received), msatText(counts.earnedMsat))
+  else parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
   return parts.join(' · ')
 }
 
@@ -416,5 +525,5 @@ export function providerSettlementText(count: number | undefined): string | null
 export function unjoinedSettlementText(ids: readonly string[] | undefined, missingExchangeId = 0): string | null {
   const count = (ids?.length ?? 0) + missingExchangeId
   if (count === 0) return null
-  return `${count} payment record${count === 1 ? '' : 's'} not matched to an exchange here.`
+  return `${count} payment record${count === 1 ? '' : 's'} not matched to a request here.`
 }

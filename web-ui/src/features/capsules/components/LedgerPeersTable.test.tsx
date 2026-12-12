@@ -49,10 +49,10 @@ describe('LedgerPeersTable — one list of the nodes you have dealt with', () =>
     expect(screen.queryByText('11223344')).not.toBeInTheDocument()
   })
 
-  it('has the three attack columns plus Exchanges and Last, and no witnessed column', () => {
+  it('has the three attack columns plus Requests and Last, and no witnessed column', () => {
     render(<LedgerPeersTable {...buildFixtureProps()} />)
     const names = screen.getAllByRole('columnheader').map((h) => h.textContent ?? '')
-    for (const label of ['Peer', 'Exchanges', 'Rewrote the record', 'Left something out', 'Swapped the model', 'Last']) {
+    for (const label of ['Peer', 'Requests', 'Rewrote the record', 'Left something out', 'Swapped the model', 'Last']) {
       expect(names.some((name) => name.startsWith(label))).toBe(true)
     }
     expect(screen.queryByRole('columnheader', { name: /witnessed/i })).not.toBeInTheDocument()
@@ -106,7 +106,7 @@ describe('LedgerPeersTable — no "match this filter" when nothing is filtered',
     const user = userEvent.setup()
     render(<LedgerPeersTable {...buildFixtureProps()} />)
     await user.type(screen.getByLabelText('Search peers'), 'no-such-peer')
-    expect(screen.getByText('No exchanges match this filter.')).toBeInTheDocument()
+    expect(screen.getByText('No requests match this filter.')).toBeInTheDocument()
   })
 })
 
@@ -168,7 +168,7 @@ describe('LedgerPeersTable — toolbar', () => {
     expect(leftOutDesc).toHaveTextContent(PEER_COLUMN_INFO.leftOut)
 
     // Every visible accountability column header has its own (i) glyph.
-    for (const label of ['Exchanges', 'Rewrote the record', 'Left something out', 'Swapped the model']) {
+    for (const label of ['Requests', 'Rewrote the record', 'Left something out', 'Swapped the model']) {
       expect(screen.getByRole('button', { name: `About ${label}` })).toBeInTheDocument()
     }
   })

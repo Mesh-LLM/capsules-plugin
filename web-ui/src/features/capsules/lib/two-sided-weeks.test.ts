@@ -33,7 +33,7 @@ describe('two-sided exchanges by week', () => {
     ])
     expect(undated).toEqual({ exchanges: 1, matching: 0, differing: 0 })
     expect(earlierWeeks).toBe(0)
-    expect(undatedLine(undated)).toBe("1 exchange has no time, so no week: 0 of 1 with both sides' records held (0 matching, 0 differing).")
+    expect(undatedLine(undated)).toBe("1 request has no time, so no week: 0 of 1 with both sides' records held (0 matching, 0 differing).")
     expect(weekLine(weeks[0])).toBe("2 of 3 with both sides' records held (1 matching, 1 differing)")
   })
 

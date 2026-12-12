@@ -216,7 +216,7 @@ describe('confirmedByOtherSide — routed through the ONE gate, the same predica
   it('denominator is the DISTINCT-exchange count, so 3 confirmed exchanges read "3 of 3", never "3 of 6"', () => {
     // The host now sends exchange_count as the distinct-exchange count
     // (`distinct_exchange_count` in capsule_panes_native.rs), NOT the record
-    // count -- 3 exchanges, whose 6 halves would have read "3 of 6" off a
+    // count -- 3 requests, whose 6 halves would have read "3 of 6" off a
     // record count. The peer-row view reads that field verbatim for both the
     // Exchanges cell and the Confirmed denominator, so both track the fix.
     const row = baseRow({
@@ -442,14 +442,14 @@ describe('peerAliasLine — D3: aliases on ONE row, never extra peers', () => {
 describe('unattributedExchangesLine', () => {
   it('states the count as a fact, never implying pending work', () => {
     expect(unattributedExchangesLine(3)).toBe(
-      '3 exchanges have no other side recorded yet. They appear under Exchanges.'
+      '3 requests have no other side recorded yet. They appear under Requests.'
     )
     expect(unattributedExchangesLine(3)).not.toMatch(/not resolved yet/i)
   })
 
   it('uses singular grammar for a count of one', () => {
     expect(unattributedExchangesLine(1)).toBe(
-      '1 exchange has no other side recorded yet. They appear under Exchanges.'
+      '1 request has no other side recorded yet. They appear under Requests.'
     )
   })
 })
@@ -490,7 +490,7 @@ describe('dealtWithRowView — honest degradation', () => {
     expect(view.row).toBe(row)
     expect(view.exchangeCount).toBe(24)
     expect(view.period).toBe('3 Sep')
-    // 16 halves closed through the gate, 24 exchanges total.
+    // 16 halves closed through the gate, 24 requests total.
     expect(view.facts.leftOut.text).toBe('16/24 matched')
   })
 
@@ -515,7 +515,7 @@ describe('dealtWithRowView — honest degradation', () => {
 describe('Item 4 — Peers column (i) copy: evidence, never a score', () => {
   it('Left something out says what it counts, out of how many', () => {
     expect(PEER_COLUMN_INFO.leftOut).toContain('same request, answer and model as yours')
-    expect(PEER_COLUMN_INFO.leftOut).toContain('out of all your exchanges with them')
+    expect(PEER_COLUMN_INFO.leftOut).toContain('out of all your requests with them')
   })
 
   it('Their records witnessed is no column any more', () => {

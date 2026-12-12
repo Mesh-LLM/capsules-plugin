@@ -104,9 +104,25 @@ export function viewOfResult(result: ReceiptResult, bundleText: string): Receipt
  *  viewer's provider module draws a served, failed or no-response exchange
  *  (capsule-viewer#465), so this is the fallback for anything else. */
 export const NOT_DRAWN_LINES: readonly string[] = [
-  'No receipt is drawn for this exchange here.',
+  'There is no receipt for this request here.',
   'This page checked the bundle: it is unchanged. Save bundle keeps it, with any payment record it holds.'
 ]
+/** The saved receipt page keeps its own first line. */
+export const NOT_DRAWN_PAGE_LINES: readonly string[] = ['There is no receipt for this request here.', NOT_DRAWN_LINES[1]]
+
+/** The route's refusals that call a row an exchange or a deal, as the row
+ *  says them (#504). The route's own words are what is matched and saved. */
+const ROW_REASONS: Record<string, string> = {
+  'this node holds no deal for that exchange': 'this node holds no payment record for that request',
+  'this node holds no single served record for that exchange': 'this node holds no single served record for that request',
+  'this node noted no payment received for that exchange': 'this node noted no payment received for that request',
+  'the deal has no report yet': 'the payment record has no report yet',
+  'no signed checkpoint covers the deal yet': 'no signed checkpoint covers the payment record yet'
+}
+
+export function rowReason(why: string): string {
+  return Object.hasOwn(ROW_REASONS, why) ? ROW_REASONS[why] : why.replace(/^the payload of deal record /, 'the payload of record ')
+}
 
 /** A route's refusal, by its words: "no record", or a state that can change. */
 export function refusalView(why: string): { kind: 'no_record' | 'no_receipt_yet'; why: string } {
@@ -176,7 +192,22 @@ export function receiptLines(
   options?: { readonly carrier?: 'page' }
 ): { tone: 'ok' | 'warn' | 'bad' | 'muted'; lines: string[] } | null {
   // Neutral, not a case's tone: the bundle verified (Sherlock2 on #398).
-  if (view.kind === 'not_drawn') return { tone: 'muted', lines: [...NOT_DRAWN_LINES] }
+  if (view.kind === 'not_drawn') {
+    return { tone: 'muted', lines: [...(options?.carrier === 'page' ? NOT_DRAWN_PAGE_LINES : NOT_DRAWN_LINES)] }
+  }
   const result = resultOf(view)
   return result ? receiptPageLines(result, options) : null
 }
+
+/** What a paid row's receipt check says when this node holds no payment
+ *  record to draw a receipt from: the payment is the wallet's, not a missing
+ *  proof of it (#387, #386). The provider's wallet received it. */
+export function paidNoReceiptLine(side: 'payer' | 'provider', reason: string | null): string {
+  const said = side === 'payer' ? 'Your wallet made this payment.' : 'Your wallet received this payment.'
+  return `${said} There is no receipt for it here${reason ? `: ${reason}` : '.'}`
+}
+
+/** The provider route's refusal when no received payment is noted for the
+ *  exchange: a row whose wallet reported that payment must not carry it as a
+ *  state that can change. */
+export const NO_PAYMENT_NOTED_WHY = 'this node noted no payment received for that exchange'

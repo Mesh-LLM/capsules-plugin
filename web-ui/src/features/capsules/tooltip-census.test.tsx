@@ -314,7 +314,7 @@ describe('tooltip census -- every chip type the Evidence tab ships has a plain o
   it('Exchanges: every row state, the verdict detail and the TWIN badge', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper })
-    await user.click(await screen.findByRole('tab', { name: /exchanges/i }))
+    await user.click(await screen.findByRole('tab', { name: /requests/i }))
     await screen.findAllByText('Waiting for theirs')
     expectCovered(REQUIRED.exchanges, censusOnScreen(), 'face')
     // One row's details are open at a time: gather the payment chips row by row.
@@ -329,8 +329,8 @@ describe('tooltip census -- every chip type the Evidence tab ships has a plain o
   it('row expansion (Dig): every chip in the checks panel has a hover, and the click still opens the full explanation', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper })
-    await user.click(await screen.findByRole('tab', { name: /exchanges/i }))
-    const closedRow = await screen.findByRole('group', { name: 'Deal exch-closed' })
+    await user.click(await screen.findByRole('tab', { name: /requests/i }))
+    const closedRow = await screen.findByRole('group', { name: 'Request exch-closed' })
     await user.click(within(closedRow).getByRole('button', { name: /Technical details/ }))
     const panel = await screen.findByLabelText('Security checks for exch-closed')
     // The checks sit in groups that open on their own.

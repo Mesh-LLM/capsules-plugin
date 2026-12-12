@@ -13,6 +13,7 @@ import { StatusBadge, type StatusBadgeTone } from '@/components/ui/StatusBadge'
 import { cn } from '@/lib/cn'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { SeeInLogsLink } from '@/features/capsules/components/ExchangeIdCell'
+import { rowNoun, walletMoved } from '@/features/capsules/lib/settlement-view'
 import { AgreementStrip } from '@/features/capsules/components/AgreementStrip'
 import { agreementView } from '@/features/capsules/lib/agreement-view'
 import { ExchangeRowChips } from '@/features/capsules/components/ExchangeRowChips'
@@ -73,8 +74,9 @@ import { useClipboardCopy } from '@/lib/useClipboardCopy'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
 import { rowCombinationText } from '@/features/capsules/lib/row-combination'
-import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer } from '@/features/capsules/lib/peer-names'
+import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer, type PeerNamer } from '@/features/capsules/lib/peer-names'
 import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
+import { headlineAmount } from '@/features/capsules/lib/amounts'
 import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
 import {
   CONFIRMED_NOT_KEPT,
@@ -82,7 +84,8 @@ import {
   LOCAL_ONLY_TOOLTIP,
   OWN_RECORD_FAILS_WARNING,
   SAVED_BECAUSE_YOU_ASKED,
-  SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+  SERVED_FOR_PAY_NO_PAYER_TOOLTIP,
+  SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP
 } from '@/features/capsules/lib/tooltip-copy'
 
 /** The gated cell text (Do (2)) when an ask
@@ -102,9 +105,11 @@ const NO_OTHER_SIDE_TEXT = 'Local — no other side'
 const NO_OTHER_SIDE_LABEL = 'No other side'
 const FAILED_LABEL = 'Failed'
 const NO_KEY_STATUS_LABEL = 'Asked, reply not checked'
-const FAILED_FACE_TEXT = `The ${dealingSay('noun.deal.lower')} failed`
+const FAILED_FACE_TEXT = 'The request failed'
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
+/** The same row when this node's wallet received nothing for it. */
+const NO_PAYMENT_NO_REQUESTER_TEXT = 'Served, no payment received — requester not recorded'
 
 /** Design §3A: "one colour per state ... taken from the console palette,
  *  nowhere else." CLOSED gets the Logs card's COMPLETED green, CONTRADICTED
@@ -258,7 +263,7 @@ export type ExchangeStreamRowProps = {
   onAskForHistory?: (row: ExchangeLedgerRow, peerId: string) => void
   /** How the page names a peer (`peer-names.ts` `usePeerNames`): hostname,
    *  then short id. Defaults to the short id alone. */
-  peerName?: (id: string) => string
+  peerName?: PeerNamer
   /** No witness is set on this node: no "witnessed" chip in the checks. */
   witnessOff?: boolean
   /** The node Pane B joins to this row's `key:` counterparty
@@ -330,8 +335,15 @@ export function ExchangeStreamRow({
   // name another side, so it ends this.
   const localOnly = row.localOnly && !askOutcome
   const servedForPay = isServedForPay(row.raw)
+  const received = walletMoved(row.raw)
   const gatedText =
-    row.roleTag !== 'SERVED' ? OTHER_SIDE_NOT_KNOWN_TEXT : servedForPay ? PAYER_NOT_RECORDED_TEXT : NO_OTHER_SIDE_TEXT
+    row.roleTag !== 'SERVED'
+      ? OTHER_SIDE_NOT_KNOWN_TEXT
+      : !servedForPay
+        ? NO_OTHER_SIDE_TEXT
+        : received
+          ? PAYER_NOT_RECORDED_TEXT
+          : NO_PAYMENT_NO_REQUESTER_TEXT
   const cellText = gatedByCounterparty ? gatedText : rightCellText(state)
   // The face says the verdict in plain words, naming the other node; the
   // longer sentences (the state's own, and what an ask returned and how it
@@ -349,6 +361,7 @@ export function ExchangeStreamRow({
   const latestAsk = askOutcome?.latest ?? null
   const notOnMesh = latestAsk?.kind === 'no_reply' && latestAsk.plain === true && latestAsk.detail === NOT_ON_MESH
   const failed = row.roleTag === 'FAILED'
+  const noun = rowNoun(row.raw, failed)
   // The latest ask found no key for the other node: the waiting texts stop
   // inviting another ask, and the reason is said once.
   const noKey = latestAsk?.kind === 'no_reply' && latestAsk.detail === NO_KEY_DETAIL && isWaitingForTheirRecord(state.kind)
@@ -475,6 +488,7 @@ export function ExchangeStreamRow({
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)
   const tone = rowStateTone(state.kind)
+  const headline = headlineAmount(row.raw)
   const amount = rowAmountText({
     settlement: row.raw.settlement,
     providerSettlement: row.raw.provider_settlement,
@@ -593,7 +607,7 @@ export function ExchangeStreamRow({
                   </span>
                 ))
               : null}
-            <CopyableId label={dealingSay('noun.deal.lower')} value={row.exchangeKey} />
+            <CopyableId label={noun.lower} value={row.exchangeKey} />
             <SeeInLogsLink exchangeKey={row.exchangeKey} />
             <span className="text-fg-faint">·</span>
             {(row.raw.mine.capsule_id ?? row.raw.mine.text) ? (
@@ -626,7 +640,7 @@ export function ExchangeStreamRow({
       ) : null}
       <div
         aria-current={highlighted ? 'true' : undefined}
-        aria-label={`${dealingSay('noun.deal')} ${row.exchangeKey}`}
+        aria-label={`${noun.title} ${row.exchangeKey}`}
         className={cn(
           'flex flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
           rail.hasRail ? 'border-accent/50' : 'border-transparent',
@@ -678,7 +692,9 @@ export function ExchangeStreamRow({
                       : localOnly
                       ? LOCAL_ONLY_TOOLTIP
                       : servedForPay && gatedByCounterparty
-                        ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+                        ? received
+                          ? SERVED_FOR_PAY_NO_PAYER_TOOLTIP
+                          : SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP
                         : rightCellDetail(state, row.roleTag)
                   }
                   side="left"
@@ -686,6 +702,14 @@ export function ExchangeStreamRow({
               </span>
             </div>
             <p className="inline-flex flex-wrap items-center gap-1 text-xs text-foreground" data-right-cell-text="true">
+              {headline ? (
+                <span
+                  className="mr-1 text-sm font-semibold tabular-nums"
+                  data-row-headline-amount={headline.kind}
+                >
+                  {headline.text}
+                </span>
+              ) : null}
               <span data-row-verdict-text="true">{faceText}</span>
               {amount ? (
                 <span className="tabular-nums" data-row-amount="true">
@@ -751,7 +775,7 @@ export function ExchangeStreamRow({
             <p className="text-xs text-foreground" data-event-line="true">
               <span className="font-medium">{roleText(row.roleTag)}</span>{' '}
               {otherSide ? (
-                <span className="font-mono" title={otherSide}>
+                <span className="font-mono" title={peerName.note?.(otherSide) ?? otherSide}>
                   {otherSideName}
                 </span>
               ) : (

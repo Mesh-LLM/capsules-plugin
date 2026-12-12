@@ -135,7 +135,7 @@ describe('peerSettlementText', () => {
 
   it('counts paid and settled from your own records, and names the provider’s book as not available', () => {
     const text = peerSettlementText(counts)
-    expect(text).toBe('3 paid · 2 settled by your wallet · 1 no payment seen · provider’s book: not available')
+    expect(text).toBe('3 invoiced · 2 paid by your wallet · 1 no payment seen · provider’s book: not available')
     expect(text).not.toMatch(/lapsed|debt/)
   })
 
@@ -153,10 +153,25 @@ describe('peerSettlementText', () => {
 
 describe('Close card counts', () => {
   it('counts inference CLOSED through the gate it is given, and settled from each row', () => {
-    const rows = [paneRow('a', book('settled')), paneRow('b', book('no_settlement_seen')), paneRow('c', null)]
+    const rows = [
+      paneRow('a', book('settled')),
+      paneRow('b', { ...book('no_settlement_seen'), entries: [] }),
+      paneRow('c', null)
+    ]
     const counts = settlementCloseCounts(rows, (row) => row.exchange_key === 'a')
-    expect(counts).toEqual({ exchanges: 3, closed: 1, paid: 2, settled: 1, settledWithoutReference: 0 })
-    expect(settlementCloseLine(counts, 'on')).toBe('2 paid · 1 settled by your wallet · provider’s book: not available')
+    expect(counts).toEqual({
+      exchanges: 3,
+      closed: 1,
+      paid: 2,
+      settled: 1,
+      settledWithoutReference: 0,
+      walletPaid: 1,
+      received: 0,
+      earnedMsat: 0
+    })
+    expect(settlementCloseLine(counts, 'on')).toBe(
+      '2 invoiced · 1 paid by your wallet · provider’s book: not available'
+    )
   })
 
   it('a row that reads "no reference" is counted and worded the same way on the card', () => {
@@ -165,8 +180,21 @@ describe('Close card counts', () => {
     const counts = settlementCloseCounts([paneRow('a', noReference), paneRow('b', book('settled'))], () => false)
     expect(counts).toMatchObject({ paid: 2, settled: 1, settledWithoutReference: 1 })
     expect(settlementCloseLine(counts, 'on')).toBe(
-      '2 paid · 1 settled by your wallet · 1 settled · no reference · provider’s book: not available'
+      '2 invoiced · 2 paid by your wallet · 1 settled · no reference · provider’s book: not available'
     )
+  })
+
+  it('a deposit paid with the final invoice still open counts as paid by your wallet', () => {
+    const partial = {
+      ...book('settled'),
+      state: 'outcome_not_reported',
+      entries: [
+        { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 700, segment: 0 },
+        { source: 'host', phase: 'output_invoice_observed', amount_msat: 300, segment: 1 }
+      ]
+    } as unknown as PayerBook
+    const counts = settlementCloseCounts([paneRow('a', partial)], () => false)
+    expect(counts).toMatchObject({ paid: 1, walletPaid: 1 })
   })
 
   it('one exchange book attached to two rows is counted once', () => {
@@ -194,7 +222,7 @@ describe('Close card counts', () => {
   it('records held on a node now reporting payments off are still counted', () => {
     const counts = settlementCloseCounts([paneRow('a', book('settled'))], () => false)
     expect(settlementCloseLine(counts, 'off')).toBe(
-      '1 paid · 1 settled by your wallet · provider’s book: not available'
+      '1 invoiced · 1 paid by your wallet · provider’s book: not available'
     )
   })
 })
@@ -210,12 +238,12 @@ describe('providerSettlementText', () => {
 
 describe('unjoinedSettlementText', () => {
   it('counts records no row carries instead of dropping them', () => {
-    expect(unjoinedSettlementText(['x'])).toBe('1 payment record not matched to an exchange here.')
-    expect(unjoinedSettlementText(['x', 'y'])).toBe('2 payment records not matched to an exchange here.')
+    expect(unjoinedSettlementText(['x'])).toBe('1 payment record not matched to a request here.')
+    expect(unjoinedSettlementText(['x', 'y'])).toBe('2 payment records not matched to a request here.')
     expect(unjoinedSettlementText([])).toBeNull()
     expect(unjoinedSettlementText(undefined)).toBeNull()
-    expect(unjoinedSettlementText([], 1)).toBe('1 payment record not matched to an exchange here.')
-    expect(unjoinedSettlementText(['x'], 2)).toBe('3 payment records not matched to an exchange here.')
+    expect(unjoinedSettlementText([], 1)).toBe('1 payment record not matched to a request here.')
+    expect(unjoinedSettlementText(['x'], 2)).toBe('3 payment records not matched to a request here.')
   })
 })
 
@@ -247,7 +275,7 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 579 msat')
   })
 
-  // #410 (Sherlock2's ruling): what the wallet paid for this exchange first,
+  // #410 (Sherlock2's ruling): what the wallet paid for this request first,
   // then the metered bill, each named and never summed; deposits for the
   // seller's other models are other books, never on this row.
   const deposit = (amount: number) => ({ ...settled_entry(), amount_msat: amount })
@@ -255,15 +283,31 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     ...book('settled'),
     final_accounted_msat: 34,
     entries: [
-      { capsule_id: 'i', timestamp: null, phase: 'input_invoice_issued', source: 'provider_asserted', segment: 0, payment_hash: 'aa', amount_msat: 1000 },
+      {
+        capsule_id: 'i',
+        timestamp: null,
+        phase: 'input_invoice_issued',
+        source: 'provider_asserted',
+        segment: 0,
+        payment_hash: 'aa',
+        amount_msat: 1000
+      },
       deposit(1000),
-      { capsule_id: 'f', timestamp: null, phase: 'final_accounted', source: 'payer_asserted', segment: null, payment_hash: null, amount_msat: 34 }
+      {
+        capsule_id: 'f',
+        timestamp: null,
+        phase: 'final_accounted',
+        source: 'payer_asserted',
+        segment: null,
+        payment_hash: null,
+        amount_msat: 34
+      }
     ]
   })
 
   it('#410: the lab case reads wallet paid, then the metered bill, then who keeps the unused deposit; no difference printed', () => {
     const view = settlementRowView(lab())
-    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat')
+    expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat')
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 34 msat')
     expect(view?.depositKept).toBe(DEPOSIT_KEPT_TEXT)
     expect(`${view?.walletPaid} ${view?.finalAmount} ${view?.depositKept}`).not.toMatch(/966/)
@@ -275,11 +319,27 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
       final_accounted_msat: 1024,
       entries: [
         deposit(1000),
-        { capsule_id: 'o', timestamp: null, phase: 'output_invoice_issued', source: 'provider_asserted', segment: 1, payment_hash: 'bb', amount_msat: 24 },
-        { capsule_id: 'p2', timestamp: null, phase: 'output_settlement_observed', source: 'wallet_reported', segment: 1, payment_hash: 'bb', amount_msat: 24 }
+        {
+          capsule_id: 'o',
+          timestamp: null,
+          phase: 'output_invoice_issued',
+          source: 'provider_asserted',
+          segment: 1,
+          payment_hash: 'bb',
+          amount_msat: 24
+        },
+        {
+          capsule_id: 'p2',
+          timestamp: null,
+          phase: 'output_settlement_observed',
+          source: 'wallet_reported',
+          segment: 1,
+          payment_hash: 'bb',
+          amount_msat: 24
+        }
       ]
     })
-    expect(view?.walletPaid).toBe('your wallet paid for this deal: 1,000 msat, then 24 msat')
+    expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat, then 24 msat')
     expect(view?.walletPaid).not.toMatch(/1,024/)
     expect(view?.depositKept).toBeNull()
   })
@@ -294,11 +354,41 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
   })
 
   it('lists the wallet’s credited amount, fee and a delivered watermark on each step that carries them', () => {
-    const [plain, settled, delivered] = settlementEntryViews([
-      { capsule_id: 'a', timestamp: null, phase: 'input_invoice_issued', source: 'provider_asserted', segment: 0, payment_hash: 'aa', amount_msat: 120 },
-      { capsule_id: 'b', timestamp: null, phase: 'input_settlement_observed', source: 'wallet_reported', segment: 0, payment_hash: 'aa', amount_msat: 120, credited_msat: 119, fee_msat: 1 },
-      { capsule_id: 'c', timestamp: null, phase: 'delivered', source: 'provider_asserted', segment: null, payment_hash: null, amount_msat: 0, tokens: 42 }
-    ], 'provider')
+    const [plain, settled, delivered] = settlementEntryViews(
+      [
+        {
+          capsule_id: 'a',
+          timestamp: null,
+          phase: 'input_invoice_issued',
+          source: 'provider_asserted',
+          segment: 0,
+          payment_hash: 'aa',
+          amount_msat: 120
+        },
+        {
+          capsule_id: 'b',
+          timestamp: null,
+          phase: 'input_settlement_observed',
+          source: 'wallet_reported',
+          segment: 0,
+          payment_hash: 'aa',
+          amount_msat: 120,
+          credited_msat: 119,
+          fee_msat: 1
+        },
+        {
+          capsule_id: 'c',
+          timestamp: null,
+          phase: 'delivered',
+          source: 'provider_asserted',
+          segment: null,
+          payment_hash: null,
+          amount_msat: 0,
+          tokens: 42
+        }
+      ],
+      'provider'
+    )
     expect(plain.walletNote).toBeNull()
     expect(settled.walletNote).toBe('credited 119 msat · 1 msat deducted')
     expect(settlementEntryViews([{ ...settled_entry(), fee_msat: 2 }])[0].walletNote).toBe('2 msat to route it')
@@ -309,7 +399,15 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     expect(plain.amount).toBe('recorded 120 msat')
     // Any other phase's recorded 0 is still said.
     const [zero] = settlementEntryViews([
-      { capsule_id: 'd', timestamp: null, phase: 'final_accounted', source: 'payer_asserted', segment: null, payment_hash: null, amount_msat: 0 }
+      {
+        capsule_id: 'd',
+        timestamp: null,
+        phase: 'final_accounted',
+        source: 'payer_asserted',
+        segment: null,
+        payment_hash: null,
+        amount_msat: 0
+      }
     ])
     expect(zero.amount).toBe('recorded 0 msat')
     // On the provider's own book, the provider is "you".
@@ -323,7 +421,13 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
       who_paid: 'requester',
       state: 'settled',
       terms_digests: ['t'.repeat(64)],
-      entries: [],
+      entries: [
+        {
+          phase: 'input_settlement_observed',
+          source: 'wallet_reported',
+          amount_msat: 1000
+        } as PayerBook['entries'][number]
+      ],
       delivered_tokens: 42
     }
     const view = providerSettlementView(provider, 'node:aa11bb22cc33')

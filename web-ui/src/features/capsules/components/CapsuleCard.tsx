@@ -349,7 +349,7 @@ function DisclosurePanel({
         </div>
         <p className="mt-1.5 text-xs text-muted-foreground">
           Request/response text: sealed — digest only, not disclosed in this bundle. The signed capsule commits to the
-          exchange by digest only; no local preimage file was found for this capsule_id.
+          request and response by digest only; no local preimage file was found for this capsule_id.
         </p>
       </div>
     )

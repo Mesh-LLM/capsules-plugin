@@ -1,0 +1,31 @@
+---
+name: capsules-evidence
+description: Read this node's Mesh Evidence from a terminal or an agent - which requests were paid, what the wallet paid and received, whether a spend went over its cap, one request's detail and its receipt, and what is in place - with the `capsules` commands.
+---
+
+# Capsules Evidence in a terminal
+
+Use these when asked what this node paid or received, whether a request was paid, why a request has no receipt, or whether Evidence is set up. They read this node's files by hand; the node need not be running, except for `doctor`.
+
+A row is a "payment" only when the wallet moved money; otherwise it is a "request".
+
+## Running it
+
+`capsules` is the plugin's own executable, in the directory mesh-llm installed the plugin into (`mesh-llm plugins list` shows the plugin). Run it by that full path, or put the directory on `PATH`; the examples below write `capsules`.
+
+## Commands
+
+Run `capsules --help` for the full text. Add `--json` for stable JSON.
+
+- `capsules list` paid requests: time, counterparty (short id), model, tokens, amount, whether both sides agree, over-cap flag.
+- `capsules summary [--since YYYY-MM-DD]` paid and received, and any agreement whose spend passed its cap (this plugin does not enforce the cap).
+- `capsules show <id>` one request. The id may be a request id, client nonce, exchange key, capsule id or payment hash (a prefix of 6+ characters works if unambiguous).
+- `capsules receipt <id> [--out FILE]` writes the receipt bundle; says why when there is none.
+- `capsules doctor` what is in place and what is not (asks the running node through `mesh-llm plugins call`).
+- `capsules ops` the operations the node exposes.
+
+Exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request. With `--json` an error is `{"error": {"code": ..., "message": ...}}` on stderr.
+
+## Operations that change records
+
+`evidence_delete_stored_text`, `evidence_rebuild_index` and `evidence_start_new_history` run only with `--input '{"confirm": true}'` in `mesh-llm plugins call`. Without it they say what they would do. Ask the person before sending it.

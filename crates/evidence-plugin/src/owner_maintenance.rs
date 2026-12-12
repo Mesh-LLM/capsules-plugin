@@ -57,7 +57,43 @@ pub struct NoArgs {}
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StartNewHistoryArgs {
     /// Must be `true`. A new history is not undoable from this tool.
+    #[serde(default)]
     pub confirm: bool,
+}
+
+/// The input of the two cleanups that change or remove records.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ConfirmArgs {
+    /// Must be `true`. Without it the operation only says what it would do.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// What each destructive operation does, said back when it is called without
+/// `"confirm": true` (`mesh-llm plugins call` has no `--yes`; it takes the
+/// input as JSON, so the confirmation is a field of that input).
+fn what_it_would_do(operation: &str) -> &'static str {
+    match operation {
+        DELETE_STORED_TEXT_OPERATION => {
+            "would delete every stored prompt and answer text on this node (records keep their digests; this cannot be undone) and seal a record of the deletion"
+        }
+        REBUILD_INDEX_OPERATION => {
+            "would re-read and re-check every record from disk, rebuild the index and seal a record of the rebuild"
+        }
+        _ => "would seal a closing record and start a new history the next time this node starts (the current records are archived whole)",
+    }
+}
+
+/// Refuse a destructive operation that was not confirmed, saying what it
+/// would have done and how to confirm. Nothing has run when this errs.
+pub fn require_confirm(operation: &str, confirm: bool) -> PluginResult<()> {
+    if confirm {
+        return Ok(());
+    }
+    Err(PluginError::invalid_params(format!(
+        "{operation} {}. Nothing was changed. Run it again with the input {{\"confirm\": true}} to go ahead.",
+        what_it_would_do(operation)
+    )))
 }
 
 /// Everything the three cleanups need, shared by `Arc` into each handler.
@@ -658,11 +694,7 @@ impl Maintenance {
     /// Seal the closing record and stage the swap for the next start. A
     /// second request while one is staged is refused, not doubled.
     pub fn start_new_history(&self, args: StartNewHistoryArgs) -> PluginResult<Value> {
-        if !args.confirm {
-            return Err(PluginError::invalid_params(
-                "confirm must be true to start a new history",
-            ));
-        }
+        require_confirm(START_NEW_HISTORY_OPERATION, args.confirm)?;
         let _one = self.one_at_a_time();
         if let Some(pending) = read_pending(&self.data_dir) {
             return Err(PluginError::invalid_params(format!(
@@ -1267,6 +1299,26 @@ mod tests {
         assert!(m.rebuild_index().is_err());
         assert_eq!(m.capsules.chain_head().as_deref(), Some(ids[1].as_str()));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_destructive_operations_refuse_without_confirm_and_say_what_they_would_do() {
+        for op in [
+            DELETE_STORED_TEXT_OPERATION,
+            REBUILD_INDEX_OPERATION,
+            START_NEW_HISTORY_OPERATION,
+        ] {
+            let err = require_confirm(op, false).unwrap_err().to_string();
+            assert!(
+                err.contains(op) && err.contains("would") && err.contains("\"confirm\": true"),
+                "{err}"
+            );
+            assert!(require_confirm(op, true).is_ok());
+        }
+        let none: ConfirmArgs = serde_json::from_str("{}").unwrap();
+        assert!(!none.confirm, "an input with no confirm is unconfirmed");
+        let none: StartNewHistoryArgs = serde_json::from_str("{}").unwrap();
+        assert!(!none.confirm);
     }
 
     #[test]

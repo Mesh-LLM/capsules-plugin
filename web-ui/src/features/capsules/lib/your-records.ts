@@ -77,7 +77,7 @@ export const CLEANUP_OPTIONS: readonly CleanupOption[] = [
     action: 'delete_stored_text',
     title: 'Delete stored prompt and answer text',
     consequence:
-      'Your records keep their fingerprints and stay valid. You can no longer show anyone the words of those exchanges.',
+      'Your records keep their fingerprints and stay valid. You can no longer show anyone the words of those requests.',
     button: 'Delete stored text'
   },
   {
@@ -175,7 +175,7 @@ export type SharingRow = {
 }
 
 const SHARING_LABELS: Record<SharingSwitchKey, string> = {
-  record_at_completion: 'Your record, when an exchange finishes',
+  record_at_completion: 'Your record, when a request finishes',
   history_segments: 'Your log, when someone asks',
   adjudications: 'Verdicts you seal',
   witness: 'Witness'
@@ -194,11 +194,11 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
       return value === 'off'
         ? {
             state: 'off',
-            whatLeaves: 'Nothing is sent when an exchange finishes. The other side can still ask for your record.'
+            whatLeaves: 'Nothing is sent when a request finishes. The other side can still ask for your record.'
           }
         : {
             state: 'to the other side',
-            whatLeaves: 'Your signed record of an exchange goes to the other side of that exchange, and no one else.'
+            whatLeaves: 'Your signed record of a request goes to the other side of that request, and no one else.'
           }
     case 'history_segments': {
       const to: Record<string, string> = {
@@ -261,7 +261,7 @@ export function sharingRows(status: RecordsStatus | null): SharingRow[] {
 
 /** Each switch's hover: what it governs, whatever it's set to. */
 export const SHARING_GOVERNS: Record<SharingSwitchKey, string> = {
-  record_at_completion: 'Governs whether your signed record of an exchange goes to the other side when it finishes.',
+  record_at_completion: 'Governs whether your signed record of a request goes to the other side when it finishes.',
   history_segments: 'Governs who may receive counts from your checkpoints when they ask.',
   adjudications: 'Governs whether a verdict you seal goes to the node it is about.',
   witness: 'Governs whether your checkpoints go to a witness you don’t run.'

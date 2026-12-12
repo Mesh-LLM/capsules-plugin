@@ -7,9 +7,9 @@ const state = (kind: RightCellStateKind) => ({ kind, date: '2026-10-22T10:00:00Z
 describe('the row verdict, in plain words', () => {
   it('names the other node on a confirmed row', () => {
     expect(rowVerdictText(state('closed'), 'Ethans-Mac-Mini (e7c7916261)')).toBe(
-      '✓ You and Ethans-Mac-Mini (e7c7916261) recorded the same exchange'
+      '✓ You and Ethans-Mac-Mini (e7c7916261) recorded this request the same way'
     )
-    expect(rowVerdictText(state('closed'), null)).toBe('✓ You and the other side recorded the same exchange')
+    expect(rowVerdictText(state('closed'), null)).toBe('✓ You and the other side recorded this request the same way')
   })
 
   it('waits on every not-yet-confirmed state: not asked, not held, asked with no reply', () => {
@@ -23,7 +23,7 @@ describe('the row verdict, in plain words', () => {
       expect(rowVerdictText(state(kind), 'x', true)).toBe('That node isn’t on the mesh now, so it can’t be asked.')
     }
     // A verdict their record already gave stands.
-    expect(rowVerdictText(state('closed'), 'x', true)).toBe('✓ You and x recorded the same exchange')
+    expect(rowVerdictText(state('closed'), 'x', true)).toBe('✓ You and x recorded this request the same way')
     expect(rowVerdictText(state('open_refused'), 'x', true)).toBe('They declined')
   })
 

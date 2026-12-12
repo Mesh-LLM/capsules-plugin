@@ -84,7 +84,8 @@ export function fetchRecordsStatus(): Promise<RecordsStatus> {
 }
 
 export async function runCleanup(action: CleanupAction): Promise<CleanupResult> {
-  const args = action === 'start_new_log' ? { confirm: true } : {}
+  // All three change or remove records, and the plugin refuses each without this (#394).
+  const args = { confirm: true }
   const body = await callTool<Record<string, unknown>>(OPERATION[action], args)
   return { action, ...body } as CleanupResult
 }

@@ -36,8 +36,8 @@ export function isUnattributedPeerRow(row: PaneBRow): boolean {
 /** The Peers-section headline for exchanges with no counterparty evidence
  *  at all -- a stated fact (R-C), never phrased as pending work. */
 export function unattributedExchangesLine(count: number): string {
-  const subject = count === 1 ? 'exchange has' : 'exchanges have'
-  return `${count} ${subject} no other side recorded yet. They appear under Exchanges.`
+  const subject = count === 1 ? 'request has' : 'requests have'
+  return `${count} ${subject} no other side recorded yet. They appear under Requests.`
 }
 
 // ---------------------------------------------------------------------------

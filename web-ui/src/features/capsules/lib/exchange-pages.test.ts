@@ -278,7 +278,7 @@ describe('fullRangeLabel — L-K', () => {
 
 describe('windowBannerHeadline — L-K', () => {
   it('states the exact v3 §2a example verbatim', () => {
-    expect(windowBannerHeadline(50, 1284, '3 Sep – 11 Sep')).toBe('Showing 50 of 1,284 exchanges · 3 Sep – 11 Sep')
+    expect(windowBannerHeadline(50, 1284, '3 Sep – 11 Sep')).toBe('Showing 50 of 1,284 requests · 3 Sep – 11 Sep')
   })
 
   it('LOAD-BEARING: never states a full-range count without the range label beside it, when one is available', () => {
@@ -288,10 +288,10 @@ describe('windowBannerHeadline — L-K', () => {
   })
 
   it('omits the range suffix honestly (never fabricates one) when no row carries a timestamp', () => {
-    expect(windowBannerHeadline(3, 3, null)).toBe('Showing 3 of 3 exchanges')
+    expect(windowBannerHeadline(3, 3, null)).toBe('Showing 3 of 3 requests')
   })
 
   it('singular "exchange" when there is exactly one', () => {
-    expect(windowBannerHeadline(1, 1, null)).toBe('Showing 1 of 1 exchange')
+    expect(windowBannerHeadline(1, 1, null)).toBe('Showing 1 of 1 request')
   })
 })
