@@ -20,7 +20,7 @@ Run `capsules --help` for the full text. Add `--json` for stable JSON.
 - `capsules list` paid requests: time, counterparty (short id), model, tokens, amount, whether both sides agree, over-cap flag.
 - `capsules summary [--since YYYY-MM-DD]` paid and received, and any agreement whose spend passed its cap (this plugin does not enforce the cap).
 - `capsules show <id>` one request. The id may be a request id, client nonce, exchange key, capsule id or payment hash (a prefix of 6+ characters works if unambiguous).
-- `capsules receipt <id> [--out FILE]` writes the receipt bundle; says why when none can be drawn.
+- `capsules receipt <id> [--out FILE]` writes the receipt bundle; says why when there is none.
 - `capsules doctor` what is in place and what is not (asks the running node through `mesh-llm plugins call`).
 - `capsules ops` the operations the node exposes.
 

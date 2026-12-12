@@ -5,7 +5,10 @@ import type { MeshPluginUiContributionSubject, MeshPluginUiHost } from '@/plugin
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { chatLine, fetchRows, lookupPath, recordPath, type LookupResult } from '@/features/capsules/lib/evidence-lookup'
 
-type State = { kind: 'loading' } | { kind: 'done'; result: LookupResult; row: PaneCRow | undefined } | { kind: 'none' }
+type State =
+  | { kind: 'loading' }
+  | { kind: 'done'; result: LookupResult; row: PaneCRow | undefined; missed: boolean }
+  | { kind: 'none' }
 
 export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subject: MeshPluginUiContributionSubject }) {
   const path = lookupPath(subject)
@@ -35,12 +38,16 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
             ? list.find((candidate) => candidate.mine?.capsule_id === result.capsule_id)
             : undefined
         let row: PaneCRow | undefined
+        // Rows were read, and none is the record asked about: another request
+        // with the same digests would be opened by the shared key.
+        let missed = false
         if (result.found && result.exchange_key) {
           let rows = await fetchRows(host)
           if (result.capsule_id && !own(rows)) rows = await fetchRows(host, true)
           row = result.capsule_id ? own(rows) : rows.find((candidate) => candidate.exchange_key === result.exchange_key)
+          missed = Boolean(result.capsule_id) && rows.length > 0 && !row
         }
-        return live && setState({ kind: 'done', result, row })
+        return live && setState({ kind: 'done', result, row, missed })
       })
       .catch(() => live && setState({ kind: 'none' }))
     return () => {
@@ -57,6 +64,8 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
   // nonce and a different exchange id from the one the chat and Logs views
   // hold, so the record is there and still cannot be matched.
   if (!state.result.found || !to) return null
+  // The record asked about is not among the rows read: nothing to link.
+  if (state.missed) return null
   const style = { fontSize: '12px', color: 'var(--color-fg-dim, inherit)' }
   const line = chatLine(state.row)
   return (
