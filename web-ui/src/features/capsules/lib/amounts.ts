@@ -14,7 +14,7 @@ import {
 type Books = { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }
 
 export function satsText(msat: number): string {
-  return `${(msat / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 })} sats`
+  return `${(msat / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${msat === 1000 ? 'sat' : 'sats'}`
 }
 
 /** "3.1 sats · 3,100 msat". */

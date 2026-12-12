@@ -497,7 +497,7 @@ fn sats(msat: u64) -> String {
     let whole = msat / 1000;
     let part = msat % 1000;
     if part == 0 {
-        format!("{whole} sats")
+        format!("{whole} {}", if whole == 1 { "sat" } else { "sats" })
     } else {
         format!(
             "{whole}.{} sats",
@@ -986,6 +986,7 @@ mod tests {
         assert_eq!(lines[0].tokens, "12 -> 30");
         assert_eq!((lines[1].side, lines[1].msat), ("received", 990));
         assert_eq!(amount_text(3100), "3.1 sats · 3,100 msat");
+        assert_eq!(amount_text(1000), "1 sat · 1,000 msat");
     }
 
     #[test]

@@ -34,6 +34,7 @@ const row = (key: string, fields: object, timestamp: string | null = '2026-12-10
 describe('the amount a paid row leads with', () => {
   it('is sats with msat beside it, from the wallet that paid or credited', () => {
     expect(amountText(3100)).toBe('3.1 sats · 3,100 msat')
+    expect(amountText(1000)).toBe('1 sat · 1,000 msat')
     expect(headlineAmount({ settlement: wallet(3100) })).toMatchObject({ kind: 'paid', text: '3.1 sats · 3,100 msat' })
     expect(headlineAmount({ provider_settlement: wallet(1000, { credited_msat: 990, fee_msat: 10 }) })).toMatchObject({
       kind: 'received',
