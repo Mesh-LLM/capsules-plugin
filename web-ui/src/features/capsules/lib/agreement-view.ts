@@ -53,10 +53,19 @@ export type AgreementView = {
   finding: { key: FindingKey | 'unrecognised'; label: string; tooltip: string } | null
   count: string | null
   spend: string | null
+  /** Said when this agreement's own cumulative spend is over its cap (#389):
+   *  the figures, and that this plugin does not enforce the cap. */
+  overCap: string | null
 }
 
 function msat(n: number): string {
   return `${n.toLocaleString('en-US')} msat`
+}
+
+/** The warning for an agreement whose cumulative spend passed its cap: both
+ *  numbers, and that the cap is the agent's own statement, not enforced here. */
+export function overCapText(spend: { observed_msat: number; lower_bound: boolean; spend_cap_msat: number }): string {
+  return `Over the spend cap: ${spend.lower_bound ? 'at least ' : ''}${msat(spend.observed_msat)} spent against a ${msat(spend.spend_cap_msat)} cap. The cap was exceeded; this plugin does not enforce it.`
 }
 
 /** The coverage results that are about the spend cap. */
@@ -83,7 +92,8 @@ export function agreementView(
       side: '',
       finding: null,
       count: null,
-      spend: null
+      spend: null,
+      overCap: null
     }
   }
   const known = Object.hasOwn(COVERAGE_LABEL, agreement.coverage)
@@ -113,6 +123,7 @@ export function agreementView(
       ? `${agreement.spend.lower_bound ? 'at least ' : ''}${msat(agreement.spend.observed_msat)} of a ${msat(agreement.spend.spend_cap_msat)} cap`
       : null
   const capHidden = servedForPay && CAP_COVERAGE.has(agreement.coverage)
+  const overCap = agreement.spend && !servedForPay && agreement.coverage === 'over_cap' ? overCapText(agreement.spend) : null
   return {
     coverageKey,
     label: capHidden ? null : known ? COVERAGE_LABEL[coverageKey as CoverageKey] : agreement.coverage,
@@ -128,6 +139,7 @@ export function agreementView(
     side,
     finding,
     count,
-    spend
+    spend,
+    overCap
   }
 }

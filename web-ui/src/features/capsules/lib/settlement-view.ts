@@ -123,6 +123,18 @@ export function walletReceivedMsat(book: PayerBook): number {
   return walletReceivedPayments(book).reduce((sum, n) => sum + n, 0)
 }
 
+/** The total this node's wallet paid in one book (#389). */
+export function walletPaidMsat(book: PayerBook): number {
+  return walletPayments(book).reduce((sum, n) => sum + n, 0)
+}
+
+/** One request's book, counted once however many rows the host attaches it to:
+ *  by its exchange ids, else by the row. */
+export function bookKey(book: PayerBook, row: { exchange_key: string }): string {
+  const ids = book.exchange_ids
+  return ids && ids.length > 0 ? `ids:${[...ids].sort().join(' ')}` : `row:${row.exchange_key}`
+}
+
 /** A wallet reported money moving for the row: it paid, or received as the
  *  provider. */
 export function walletMoved(row: { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }): boolean {
@@ -437,8 +449,7 @@ export function settlementCloseCounts(
     if (isClosed(row)) closed += 1
     const served = row.provider_settlement
     if (served && walletReceivedPayments(served).length > 0) {
-      const ids = served.exchange_ids
-      const key = ids && ids.length > 0 ? `ids:${[...ids].sort().join(' ')}` : `row:${row.exchange_key}`
+      const key = bookKey(served, row)
       if (!countedReceived.has(key)) {
         countedReceived.add(key)
         received += 1
@@ -447,8 +458,7 @@ export function settlementCloseCounts(
     }
     const view = settlementRowView(row.settlement)
     if (view?.chip !== 'paid') continue
-    const ids = row.settlement?.exchange_ids
-    const book = ids && ids.length > 0 ? `ids:${[...ids].sort().join(' ')}` : `row:${row.exchange_key}`
+    const book = bookKey(row.settlement as PayerBook, row)
     if (counted.has(book)) continue
     counted.add(book)
     paid += 1

@@ -1,0 +1,84 @@
+// The chat line, opened alone with no page providers (#389): what it says for
+// a paid row, a row with no payment, a lookup miss and an over-cap agreement.
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EvidenceChip } from '@/features/capsules/contributions/EvidenceChip'
+import type { MeshPluginUiHost } from '@/plugin-host/host-contract'
+
+const NODE = 'c5e7af08d8aabbccddeeff00112233445566778899aabbccddeeff0011223344'
+
+function host(routes: Record<string, unknown>) {
+  const navigateTo = vi.fn()
+  const fetchPlugin = vi.fn(async (path: string) => {
+    const key = Object.keys(routes).find((k) => path.startsWith(k))
+    return key
+      ? ({ ok: true, status: 200, json: async () => routes[key] } as Response)
+      : ({ ok: false, status: 404, json: async () => ({}) } as Response)
+  })
+  return { host: { network: { fetchPlugin }, navigation: { navigateTo } } as unknown as MeshPluginUiHost, navigateTo }
+}
+
+const subject = { slot: 'chat_message', messageId: 'm', clientNonce: 'n1' } as never
+const found = { found: true, exchange_key: 'digest:ab', capsule_id: 'c' }
+const paid = {
+  exchange_key: 'digest:ab',
+  counterparty: `node:${NODE}`,
+  settlement: {
+    state: 'settled',
+    terms_digests: [],
+    entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 3100, segment: 0 }]
+  }
+}
+
+afterEach(cleanup)
+
+describe('the chat reply line', () => {
+  it('says the amount paid and to whom, opened alone', async () => {
+    const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [paid] } })
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · see the record')).toBeInTheDocument()
+    expect(screen.queryByTestId('evidence-chip-over-cap')).not.toBeInTheDocument()
+  })
+
+  it('opens the right row when clicked', async () => {
+    const { host: h, navigateTo } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [paid] } })
+    render(<EvidenceChip host={h} subject={subject} />)
+    ;(await screen.findByTestId('evidence-chip')).click()
+    expect(navigateTo).toHaveBeenCalledWith('/plugins/capsules/evidence?focusExchangeKey=digest%3Aab')
+  })
+
+  it('keeps the plain sealed line for a found row with no payment', async () => {
+    const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [{ exchange_key: 'digest:ab' }] } })
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByText('Sealed on this node · see the record')).toBeInTheDocument()
+  })
+
+  it('keeps the plain sealed line when the rows cannot be read', async () => {
+    const { host: h } = host({ 'http/lookup': found })
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByText('Sealed on this node · see the record')).toBeInTheDocument()
+  })
+
+  it('shows nothing for a lookup miss', async () => {
+    const { host: h } = host({ 'http/lookup': { found: false } })
+    const { container } = render(<EvidenceChip host={h} subject={subject} />)
+    await waitFor(() => expect(h.network.fetchPlugin).toHaveBeenCalled())
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('carries the over-cap warning when the agreement spend passed its cap', async () => {
+    const over = {
+      ...paid,
+      agreement: {
+        coverage: 'over_cap',
+        side: 'requester',
+        spend: { observed_msat: 26100, lower_bound: false, spend_cap_msat: 3000, basis: 'agent_origin_assertion', observed_by: 'x' }
+      }
+    }
+    const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [over] } })
+    render(<EvidenceChip host={h} subject={subject} />)
+    expect(await screen.findByTestId('evidence-chip-over-cap')).toHaveTextContent(
+      'Over the spend cap: 26,100 msat spent against a 3,000 msat cap. The cap was exceeded; this plugin does not enforce it.'
+    )
+  })
+})

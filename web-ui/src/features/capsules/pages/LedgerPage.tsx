@@ -73,6 +73,7 @@ import { exchangeTextNotice, heroStatusLine } from '@/features/capsules/lib/your
 import { ownRecordMissing } from '@/features/capsules/lib/row-combination'
 import { useRecordsStatus } from '@/features/capsules/lib/use-your-records'
 import { CleanUpRecordsDialog } from '@/features/capsules/components/CleanUpRecordsDialog'
+import { MoneySummary } from '@/features/capsules/components/MoneySummary'
 import { YourRecordsDialog } from '@/features/capsules/components/YourRecordsDialog'
 import { WitnessList } from '@/features/capsules/components/WitnessList'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
@@ -872,6 +873,7 @@ function ExchangesSection({
 
   return (
     <div className="flex flex-col gap-2">
+      <MoneySummary rows={allRows} />
       {/* L3.1 — Exchanges section headline */}
       <p className="text-sm text-fg-dim">
         {EXCHANGES_INTRO}

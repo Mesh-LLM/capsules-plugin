@@ -1,0 +1,109 @@
+// What a paid row leads with (#389): the amount, in sats with msat beside it,
+// as the row's own wallet reported it, and the page's spent and earned totals
+// for today and this week. Pure, so the rules are tested without the page.
+import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
+import { localDayKey } from '@/features/capsules/lib/local-time'
+import { overCapText } from '@/features/capsules/lib/agreement-view'
+import { bookKey, walletPaidMsat, walletReceivedMsat } from '@/features/capsules/lib/settlement-view'
+
+type Books = { settlement?: PayerBook | null; provider_settlement?: PayerBook | null }
+
+export function satsText(msat: number): string {
+  return `${(msat / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 })} sats`
+}
+
+/** "3.1 sats · 3,100 msat". */
+export function amountText(msat: number): string {
+  return `${satsText(msat)} · ${msat.toLocaleString('en-US')} msat`
+}
+
+export type HeadlineAmount = { kind: 'paid' | 'received'; msat: number; text: string }
+
+/** The amount a paid row leads with: what this node's wallet paid, or, on a
+ *  served row, what it credited. `null` when no wallet reported a payment. */
+export function headlineAmount(row: Books): HeadlineAmount | null {
+  const paid = row.settlement ? walletPaidMsat(row.settlement) : 0
+  if (paid > 0) return { kind: 'paid', msat: paid, text: amountText(paid) }
+  const received = row.provider_settlement ? walletReceivedMsat(row.provider_settlement) : 0
+  return received > 0 ? { kind: 'received', msat: received, text: amountText(received) } : null
+}
+
+export type PeriodTotals = {
+  spentToday: number
+  spentWeek: number
+  earnedToday: number
+  earnedWeek: number
+}
+
+/** The Monday of the local week a local day key falls in. */
+function weekStartKey(dayKey: string): string {
+  const day = new Date(`${dayKey}T00:00:00Z`)
+  const sinceMonday = (day.getUTCDay() + 6) % 7
+  day.setUTCDate(day.getUTCDate() - sinceMonday)
+  return day.toISOString().slice(0, 10)
+}
+
+/** Spent (this node's wallet paid) and earned (it credited) for today and the
+ *  local week starting Monday, over the rows given, each request once. `now`
+ *  and `timeZone` are for tests. */
+export function periodTotals(
+  rows: readonly { timestamp: string | null; raw: PaneCRow }[],
+  now: Date,
+  timeZone?: string
+): PeriodTotals {
+  const today = localDayKey(now, timeZone)
+  const weekStart = weekStartKey(today)
+  const totals: PeriodTotals = { spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0 }
+  const counted = new Set<string>()
+  for (const row of rows) {
+    if (!row.timestamp) continue
+    const at = new Date(row.timestamp)
+    if (Number.isNaN(at.getTime())) continue
+    const key = localDayKey(at, timeZone)
+    if (key > today || key < weekStart) continue
+    const sides: ['settlement' | 'provider_settlement', 'spent' | 'earned'][] = [
+      ['settlement', 'spent'],
+      ['provider_settlement', 'earned']
+    ]
+    for (const [field, side] of sides) {
+      const book = row.raw[field]
+      if (!book) continue
+      const once = `${side}:${bookKey(book, row.raw)}`
+      if (counted.has(once)) continue
+      const msat = side === 'spent' ? walletPaidMsat(book) : walletReceivedMsat(book)
+      if (msat <= 0) continue
+      counted.add(once)
+      if (side === 'spent') {
+        totals.spentWeek += msat
+        if (key === today) totals.spentToday += msat
+      } else {
+        totals.earnedWeek += msat
+        if (key === today) totals.earnedToday += msat
+      }
+    }
+  }
+  return totals
+}
+
+/** One line per agreement whose cumulative spend passed its own cap: the
+ *  highest figure any of its rows reports against that agreement's cap, never
+ *  the page's total against one cap. A provider's row is not a spend. */
+export function overCapNotices(rows: readonly { raw: PaneCRow }[]): string[] {
+  const byAgreement = new Map<string, { observed: number; lower: boolean; cap: number }>()
+  for (const { raw } of rows) {
+    const agreement = raw.agreement
+    if (!agreement || agreement.coverage !== 'over_cap' || !agreement.spend || agreement.side === 'provider') continue
+    const key = agreement.acceptance_digest ?? `cap:${agreement.spend.spend_cap_msat}`
+    const seen = byAgreement.get(key)
+    if (!seen || agreement.spend.observed_msat > seen.observed) {
+      byAgreement.set(key, {
+        observed: agreement.spend.observed_msat,
+        lower: agreement.spend.lower_bound,
+        cap: agreement.spend.spend_cap_msat
+      })
+    }
+  }
+  return [...byAgreement.values()].map((v) =>
+    overCapText({ observed_msat: v.observed, lower_bound: v.lower, spend_cap_msat: v.cap })
+  )
+}

@@ -1,0 +1,93 @@
+// The amount a paid row leads with, the day and week totals, and the cap
+// warning (#389).
+import { describe, expect, it } from 'vitest'
+import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
+import { agreementView } from '@/features/capsules/lib/agreement-view'
+import { amountText, headlineAmount, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
+
+const wallet = (amount: number, extra: object = {}, ids: string[] = []) =>
+  ({
+    state: 'settled',
+    terms_digests: [],
+    exchange_ids: ids,
+    entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: amount, segment: 0, ...extra }]
+  }) as unknown as PayerBook
+
+const row = (key: string, fields: object, timestamp: string | null = '2026-12-10T15:00:00Z') => ({
+  timestamp,
+  raw: { exchange_key: key, ...fields } as unknown as PaneCRow
+})
+
+describe('the amount a paid row leads with', () => {
+  it('is sats with msat beside it, from the wallet that paid or credited', () => {
+    expect(amountText(3100)).toBe('3.1 sats · 3,100 msat')
+    expect(headlineAmount({ settlement: wallet(3100) })).toMatchObject({ kind: 'paid', text: '3.1 sats · 3,100 msat' })
+    expect(headlineAmount({ provider_settlement: wallet(1000, { credited_msat: 990, fee_msat: 10 }) })).toMatchObject({
+      kind: 'received',
+      msat: 990
+    })
+  })
+
+  it('is nothing for a row no wallet paid', () => {
+    expect(headlineAmount({})).toBeNull()
+    const invoiced = { state: 'outcome_not_reported', terms_digests: [], entries: [{ source: 'host', phase: 'input_invoice_observed', amount_msat: 5 }] }
+    expect(headlineAmount({ settlement: invoiced as unknown as PayerBook })).toBeNull()
+  })
+})
+
+describe('spent and earned totals', () => {
+  const tz = 'UTC'
+  // Thursday 2026-12-10; its week starts Monday 2026-12-07.
+  const now = new Date('2026-12-10T18:00:00Z')
+
+  it('counts today and the Monday-started week, each request once', () => {
+    const rows = [
+      row('a', { settlement: wallet(3000, {}, ['ex-a']) }, '2026-12-10T01:00:00Z'),
+      row('a2', { settlement: wallet(3000, {}, ['ex-a']) }, '2026-12-10T01:00:00Z'),
+      row('b', { settlement: wallet(1000) }, '2026-12-07T00:30:00Z'),
+      row('c', { settlement: wallet(500) }, '2026-12-06T23:59:00Z'),
+      row('d', { provider_settlement: wallet(1000, { credited_msat: 990 }) }, '2026-12-09T12:00:00Z'),
+      row('e', { settlement: wallet(70) }, null)
+    ]
+    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 3000, spentWeek: 4000, earnedToday: 0, earnedWeek: 990 })
+  })
+
+  it('does not count rows from the future or a day before the week', () => {
+    const rows = [row('f', { settlement: wallet(9) }, '2026-12-11T00:00:00Z'), row('g', { settlement: wallet(8) }, '2026-12-06T12:00:00Z')]
+    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0 })
+  })
+})
+
+describe('the cap warning', () => {
+  const agreement = (digest: string, observed: number, cap: number, over = true, lower = false) => ({
+    coverage: over ? 'over_cap' : 'covered',
+    side: 'requester',
+    acceptance_digest: digest,
+    spend: { observed_msat: observed, lower_bound: lower, spend_cap_msat: cap, basis: 'agent_origin_assertion', observed_by: 'x' }
+  })
+
+  it('is judged per agreement and cumulatively, with both numbers and the not-enforced words', () => {
+    // Every request is 500 msat, under the 900 msat cap; the running total passes it.
+    const rows = [
+      row('1', { agreement: agreement('A', 500, 900, false) }),
+      row('2', { agreement: agreement('A', 1000, 900) }),
+      row('3', { agreement: agreement('B', 40, 5000, false) })
+    ]
+    const notices = overCapNotices(rows)
+    expect(notices).toEqual([
+      'Over the spend cap: 1,000 msat spent against a 900 msat cap. The cap was exceeded; this plugin does not enforce it.'
+    ])
+  })
+
+  it('says at least when the observed amount is a lower bound, and skips a provider row', () => {
+    expect(overCapNotices([row('1', { agreement: agreement('A', 2000, 900, true, true) })])[0]).toContain('at least 2,000 msat')
+    expect(overCapNotices([row('2', { agreement: { ...agreement('A', 2000, 900), side: 'provider' } })])).toEqual([])
+  })
+
+  it('appears on the row as its own warning, apart from the neutral statuses', () => {
+    const view = agreementView(agreement('A', 26100, 3000) as never, true)
+    expect(view?.overCap).toContain('26,100 msat spent against a 3,000 msat cap')
+    expect(agreementView(agreement('A', 26100, 3000) as never, true, true)?.overCap).toBeNull()
+    expect(agreementView(agreement('A', 10, 3000, false) as never, true)?.overCap).toBeNull()
+  })
+})

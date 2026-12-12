@@ -2,14 +2,10 @@
 // whether this node sealed that exchange, with a link to the record.
 import { useEffect, useState } from 'react'
 import type { MeshPluginUiContributionSubject, MeshPluginUiHost } from '@/plugin-host/host-contract'
-import {
-  lookupPath,
-  recordPath,
-  SEALED_LINE,
-  type LookupResult
-} from '@/features/capsules/lib/evidence-lookup'
+import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
+import { chatLine, fetchRows, lookupPath, recordPath, type LookupResult } from '@/features/capsules/lib/evidence-lookup'
 
-type State = { kind: 'loading' } | { kind: 'done'; result: LookupResult } | { kind: 'none' }
+type State = { kind: 'loading' } | { kind: 'done'; result: LookupResult; row: PaneCRow | undefined } | { kind: 'none' }
 
 export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subject: MeshPluginUiContributionSubject }) {
   const path = lookupPath(subject)
@@ -25,7 +21,15 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
         if (!response.ok) throw new Error(String(response.status))
         return (await response.json()) as LookupResult
       })
-      .then((result) => live && setState({ kind: 'done', result }))
+      .then(async (result) => {
+        // The row's own money, when this node has any for it; a failure here
+        // leaves the plain line.
+        const row =
+          result.found && result.exchange_key
+            ? (await fetchRows(host)).find((candidate) => candidate.exchange_key === result.exchange_key)
+            : undefined
+        return live && setState({ kind: 'done', result, row })
+      })
       .catch(() => live && setState({ kind: 'none' }))
     return () => {
       live = false
@@ -40,17 +44,33 @@ export function EvidenceChip({ host, subject }: { host: MeshPluginUiHost; subjec
   // hold, so the record is there and still cannot be matched.
   if (!state.result.found || !to) return null
   const style = { fontSize: '12px', color: 'var(--color-fg-dim, inherit)' }
+  const line = chatLine(state.row)
   return (
-    <a
-      data-testid="evidence-chip"
-      href={to}
-      onClick={(event) => {
-        event.preventDefault()
-        host.navigation.navigateTo(to)
-      }}
-      style={{ ...style, textDecoration: 'underline' }}
-    >
-      {SEALED_LINE}
-    </a>
+    <>
+      <a
+        data-testid="evidence-chip"
+        href={to}
+        onClick={(event) => {
+          event.preventDefault()
+          host.navigation.navigateTo(to)
+        }}
+        style={{ ...style, textDecoration: 'underline' }}
+      >
+        {line.text}
+      </a>
+      {line.warning ? (
+        <span
+          data-testid="evidence-chip-over-cap"
+          role="alert"
+          style={{
+            ...style,
+            color: 'var(--color-destructive, inherit)',
+            fontWeight: 600
+          }}
+        >
+          {line.warning}
+        </span>
+      ) : null}
+    </>
   )
 }
