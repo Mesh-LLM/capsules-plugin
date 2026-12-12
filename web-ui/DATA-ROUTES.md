@@ -69,7 +69,11 @@ only through their `exchange_id` join (`src/evidence_panes/settlement.rs`):
   its own book as the provider (`observed_by: "provider"`, `who_paid: "requester"`,
   `delivered_tokens`), joined by the exchange id the host names a provider's lifecycle events
   with; `null` otherwise. The list carries `settlement_provider_unjoined`, provider exchange ids no
-  row carries;
+  row carries, and `settlement_provider_unlisted`, the provider book of each of those ids (the same
+  shape as a row's `provider_settlement`, with its `exchange_ids`): money the wallet holds that no
+  request lists (the request's record was never sealed, say past the failure-record cap, or is not
+  sealed yet). The page's received totals and `capsules summary` include it, each payment dated by
+  its own record; the Close card names it on a line of its own;
 - each book's `entries` copy the record's own values, and on a settlement the wallet's
   `credited_msat` and `fee_msat` when the host passed them, on `delivered` the `tokens`;
 - the list carries `settlement_unjoined` (exchange ids with settlement records that no row
