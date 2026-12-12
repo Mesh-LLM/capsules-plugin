@@ -515,6 +515,17 @@ export function settlementCloseLine(counts: SettlementCloseCounts, payments: Pay
 /** Settlement records the host could not join to any row -- by an exchange
  *  id no row carries, or with no exchange id at all -- are still records this
  *  node holds; they are counted, never dropped. */
+/** What the wallet credited on requests no row lists (their record was never
+ *  sealed, or is not yet). */
+export function unlistedReceivedMsat(books: readonly PayerBook[] | undefined): number {
+  return (books ?? []).reduce((acc, book) => acc + walletReceivedMsat(book), 0)
+}
+
+/** Sherlock2's line for that money (#540), in msat only. */
+export function unlistedReceivedText(msat: number): string {
+  return `${msatText(msat)} received that no request lists.`
+}
+
 /** This node's own records as the provider of a paid exchange. They are its
  *  book, not the payer's, so they are counted and never shown in a payer row. */
 export function providerSettlementText(count: number | undefined): string | null {

@@ -269,6 +269,19 @@ impl SettlementIndex {
         ids
     }
 
+    /// The provider books of the exchange ids no pane row carries (the
+    /// request's record was never sealed, say past the failure-record cap, or
+    /// is not sealed yet): money the wallet holds that no request lists.
+    pub(super) fn provider_unlisted<'a>(
+        &self,
+        joined: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<Value> {
+        self.provider_unjoined(joined)
+            .iter()
+            .filter_map(|id| self.provider_summary_for([id.as_str()]))
+            .collect()
+    }
+
     /// Settlement exchange ids no pane row carries, so the page can say the
     /// records exist instead of dropping them.
     pub(super) fn unjoined<'a>(&self, joined: impl IntoIterator<Item = &'a str>) -> Vec<String> {

@@ -15,10 +15,21 @@ const wallet = (amount: number, extra: object = {}, ids: string[] = []) =>
     ]
   }) as unknown as PayerBook
 
-const row = (key: string, fields: object, timestamp: string | null = '2026-12-10T15:00:00Z') => ({
-  timestamp,
-  raw: { exchange_key: key, ...fields } as unknown as PaneCRow
-})
+// Each wallet entry without a time of its own is sealed at the row's time.
+const row = (key: string, fields: object, timestamp: string | null = '2026-12-10T15:00:00Z') => {
+  const sealed = Object.fromEntries(
+    Object.entries(fields).map(([name, value]) => [
+      name,
+      name.endsWith('settlement')
+        ? {
+            ...(value as PayerBook),
+            entries: (value as PayerBook).entries.map((entry) => ({ ...entry, timestamp: entry.timestamp ?? timestamp }))
+          }
+        : value
+    ])
+  )
+  return { timestamp, raw: { exchange_key: key, ...sealed } as unknown as PaneCRow }
+}
 
 describe('the amount a paid row leads with', () => {
   it('is sats with msat beside it, from the wallet that paid or credited', () => {
@@ -55,7 +66,7 @@ describe('spent and earned totals', () => {
       row('d', { provider_settlement: wallet(1000, { credited_msat: 990 }) }, '2026-12-09T12:00:00Z'),
       row('e', { settlement: wallet(70) }, null)
     ]
-    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 3000, spentWeek: 4000, earnedToday: 0, earnedWeek: 990 })
+    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 3000, spentWeek: 4000, earnedToday: 0, earnedWeek: 990, unlistedWeek: 0 })
   })
 
   it('dates each payment by its own record, not by the request that ends later', () => {
@@ -95,7 +106,37 @@ describe('spent and earned totals', () => {
       row('f', { settlement: wallet(9) }, '2026-12-11T00:00:00Z'),
       row('g', { settlement: wallet(8) }, '2026-12-06T12:00:00Z')
     ]
-    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0 })
+    expect(periodTotals(rows, now, tz)).toEqual({ spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0, unlistedWeek: 0 })
+  })
+})
+
+describe('money no request lists', () => {
+  const now = new Date('2026-12-10T18:00:00Z')
+  // A deposit and a final payment on one book, no row for either.
+  const book = {
+    state: 'settled',
+    terms_digests: [],
+    exchange_ids: ['ex-skipped'],
+    entries: [
+      { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0, capsule_id: 'd', timestamp: '2026-12-10T01:00:00Z' },
+      { source: 'wallet_reported', phase: 'output_settlement_observed', amount_msat: 300, credited_msat: 290, segment: 1, capsule_id: 'f', timestamp: '2026-12-09T01:00:00Z' }
+    ]
+  } as unknown as PayerBook
+
+  it('is in the received totals, with the part named', () => {
+    expect(periodTotals([], now, 'UTC', [book])).toMatchObject({ earnedToday: 1000, earnedWeek: 1290, unlistedWeek: 1290 })
+  })
+
+  it('counts once on its own day when it later joins a row', () => {
+    const joined = [{ raw: { exchange_key: 'k', provider_settlement: book } as unknown as PaneCRow }]
+    expect(periodTotals(joined, now, 'UTC', [])).toMatchObject({ earnedToday: 1000, earnedWeek: 1290, unlistedWeek: 0 })
+  })
+
+  it('is in no period when it has no time, row or no row', () => {
+    const untimed = { ...book, entries: book.entries.map((e) => ({ ...e, timestamp: null })) } as unknown as PayerBook
+    const joined = [{ timestamp: '2026-12-10T15:00:00Z', raw: { exchange_key: 'k', provider_settlement: untimed } as unknown as PaneCRow }]
+    expect(periodTotals([], now, 'UTC', [untimed]).earnedWeek).toBe(0)
+    expect(periodTotals(joined, now, 'UTC').earnedWeek).toBe(0)
   })
 })
 

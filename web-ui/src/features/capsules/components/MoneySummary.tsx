@@ -2,10 +2,21 @@
 // received today and this week, and a notice for every agreement whose spend
 // passed its own cap. Nothing is drawn for a node with no payment.
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import type { PayerBook } from '@/features/capsules/api/sidecarTypes'
 import { amountText, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
+import { unlistedReceivedText } from '@/features/capsules/lib/settlement-view'
 
-export function MoneySummary({ rows, now = new Date() }: { rows: readonly ExchangeLedgerRow[]; now?: Date }) {
-  const totals = periodTotals(rows, now)
+export function MoneySummary({
+  rows,
+  unlisted,
+  now = new Date()
+}: {
+  rows: readonly ExchangeLedgerRow[]
+  /** The money received that no row lists (`settlement_provider_unlisted`). */
+  unlisted?: readonly PayerBook[]
+  now?: Date
+}) {
+  const totals = periodTotals(rows, now, undefined, unlisted)
   const lines: [string, number][] = [
     ['Paid today', totals.spentToday],
     ['Paid this week', totals.spentWeek],
@@ -25,6 +36,11 @@ export function MoneySummary({ rows, now = new Date() }: { rows: readonly Exchan
               <span className="font-semibold">{amountText(msat)}</span>
             </span>
           ))}
+        </p>
+      ) : null}
+      {totals.unlistedWeek > 0 ? (
+        <p className="text-xs text-fg-dim" data-money-unlisted="true">
+          Includes {unlistedReceivedText(totals.unlistedWeek)}
         </p>
       ) : null}
       {notices.map((notice) => (

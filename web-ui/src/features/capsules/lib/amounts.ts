@@ -38,6 +38,8 @@ export type PeriodTotals = {
   spentWeek: number
   earnedToday: number
   earnedWeek: number
+  /** The part of `earnedWeek` no request lists. */
+  unlistedWeek: number
 }
 
 /** The Monday of the local week a local day key falls in. */
@@ -49,17 +51,35 @@ function weekStartKey(dayKey: string): string {
 }
 
 /** Spent (this node's wallet paid) and earned (it credited) for today and the
- *  local week starting Monday, over the rows given, each request once. `now`
- *  and `timeZone` are for tests. */
+ *  local week starting Monday, over the rows given, each request once, plus
+ *  `unlisted`: the provider books no row carries. A payment is dated by its
+ *  own record, never its row's, so it stays on its day when the request
+ *  appears; one with no time is in no period. `now` and `timeZone` are for
+ *  tests. */
 export function periodTotals(
-  rows: readonly { timestamp: string | null; raw: PaneCRow }[],
+  rows: readonly { raw: PaneCRow }[],
   now: Date,
-  timeZone?: string
+  timeZone?: string,
+  unlisted: readonly PayerBook[] = []
 ): PeriodTotals {
   const today = localDayKey(now, timeZone)
   const weekStart = weekStartKey(today)
-  const totals: PeriodTotals = { spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0 }
+  const totals: PeriodTotals = { spentToday: 0, spentWeek: 0, earnedToday: 0, earnedWeek: 0, unlistedWeek: 0 }
   const counted = new Set<string>()
+  const dayOf = (at: string | null) => {
+    const time = new Date(at ?? '')
+    const key = Number.isNaN(time.getTime()) ? null : localDayKey(time, timeZone)
+    return key === null || key > today || key < weekStart ? null : key
+  }
+  const add = (side: 'paid' | 'received', msat: number, key: string) => {
+    if (side === 'paid') {
+      totals.spentWeek += msat
+      if (key === today) totals.spentToday += msat
+    } else {
+      totals.earnedWeek += msat
+      if (key === today) totals.earnedToday += msat
+    }
+  }
   for (const row of rows) {
     const sides: ['settlement' | 'provider_settlement', 'paid' | 'received'][] = [
       ['settlement', 'paid'],
@@ -68,24 +88,24 @@ export function periodTotals(
     for (const [field, side] of sides) {
       const book = row.raw[field]
       if (!book) continue
-      // Each payment is dated by its own record, falling back to the row's
-      // time, and counted once however many rows carry its book.
+      // Counted once however many rows carry its book.
       for (const payment of walletPaymentsTimed(book, side)) {
         const once = `${side}:${bookKey(book, row.raw)}:${payment.key}`
         if (counted.has(once)) continue
-        const at = new Date(payment.at ?? row.timestamp ?? '')
-        if (Number.isNaN(at.getTime())) continue
-        const key = localDayKey(at, timeZone)
-        if (key > today || key < weekStart) continue
+        const key = dayOf(payment.at)
+        if (key === null) continue
         counted.add(once)
-        if (side === 'paid') {
-          totals.spentWeek += payment.msat
-          if (key === today) totals.spentToday += payment.msat
-        } else {
-          totals.earnedWeek += payment.msat
-          if (key === today) totals.earnedToday += payment.msat
-        }
+        add(side, payment.msat, key)
       }
+    }
+  }
+  // No row carries these (their ids are joined nowhere), so nothing to dedupe.
+  for (const book of unlisted) {
+    for (const payment of walletPaymentsTimed(book, 'received')) {
+      const key = dayOf(payment.at)
+      if (key === null) continue
+      add('received', payment.msat, key)
+      totals.unlistedWeek += payment.msat
     }
   }
   return totals

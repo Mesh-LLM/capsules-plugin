@@ -173,8 +173,9 @@ fn data_dir_of(options: &Options) -> Result<PathBuf, String> {
     }
 }
 
-/// The Exchanges pane's rows, read from the ledger without the writer lock.
-fn rows_of(ledger_dir: &Path) -> Result<Vec<Value>, String> {
+/// The Exchanges pane's rows, and the provider books of the money no row
+/// carries, read from the ledger without the writer lock.
+pub(crate) fn rows_of(ledger_dir: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
     // The panes read an unreadable ledger as an empty one; a person asking
     // what was paid must be told instead.
     crate::chain_store::chain_text(ledger_dir).map_err(|e| {
@@ -185,11 +186,15 @@ fn rows_of(ledger_dir: &Path) -> Result<Vec<Value>, String> {
     })?;
     let payload = crate::evidence_routes::pane_json(ledger_dir, "pane-c", None)
         .map_err(|e| format!("the ledger is not readable: {e}"))?;
-    let mut rows = payload
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let list = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut rows = list("rows");
+    let unlisted = list("settlement_provider_unlisted");
     // The pane embeds this node's own record only on a paired row: read the
     // others by their capsule id, so a one-sided request still has its model,
     // tokens and client nonce.
@@ -213,7 +218,7 @@ fn rows_of(ledger_dir: &Path) -> Result<Vec<Value>, String> {
             mine.insert("record".into(), record);
         }
     }
-    Ok(rows)
+    Ok((rows, unlisted))
 }
 
 fn ledger_command(command: &str, options: &Options) -> i32 {
@@ -226,8 +231,8 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
         let message = format!("no ledger at {}; pass --data-dir", ledger_dir.display());
         return fail(options.json, "failed", &message, EXIT_FAILED);
     }
-    let rows = match rows_of(&ledger_dir) {
-        Ok(rows) => rows,
+    let (rows, unlisted) = match rows_of(&ledger_dir) {
+        Ok(read) => read,
         Err(message) => return fail(options.json, "failed", &message, EXIT_FAILED),
     };
     match command {
@@ -239,12 +244,17 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     json!({"requests": lines.iter().map(Line::json).collect::<Vec<_>>()})
                 );
             } else {
-                print!("{}", table(&lines));
+                let unlisted = unlisted_msat(&unlisted, None);
+                if lines.is_empty() && unlisted > 0 {
+                    println!("{}", unlisted_text(unlisted));
+                } else {
+                    print!("{}", table(&lines));
+                }
             }
             0
         }
         "summary" => {
-            let summary = summarise(&rows, options.since.as_deref());
+            let summary = summarise(&rows, &unlisted, options.since.as_deref());
             if options.json {
                 println!("{summary}");
             } else {
@@ -345,20 +355,24 @@ fn entries(book: &Value) -> impl Iterator<Item = &Value> {
         })
 }
 
-/// What this node's wallet paid in a payer book.
-fn paid_msat(book: &Value) -> u64 {
+/// What this node's wallet paid (a payer book) or credited (a provider book;
+/// the amount recorded when the wallet gives no credited figure), over the
+/// payments dated `since` or later. A payment is dated by its own record,
+/// never its row's, so it never moves when its request is sealed; one with no
+/// time counts only when no `since` is asked.
+fn book_msat(book: &Value, side: &str, since: Option<&str>) -> u64 {
     entries(book)
-        .filter_map(|e| e.get("amount_msat").and_then(Value::as_u64))
-        .sum()
-}
-
-/// What this node's wallet credited in a provider book (the amount recorded
-/// when the wallet gives no credited figure).
-fn received_msat(book: &Value) -> u64 {
-    entries(book)
+        .filter(|e| {
+            since.is_none_or(|day| {
+                e.get("timestamp")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.get(..10) >= Some(day))
+            })
+        })
         .filter_map(|e| {
-            e.get("credited_msat")
-                .and_then(Value::as_u64)
+            (side == "received")
+                .then(|| e.get("credited_msat").and_then(Value::as_u64))
+                .flatten()
                 .or_else(|| e.get("amount_msat").and_then(Value::as_u64))
         })
         .sum()
@@ -426,6 +440,23 @@ fn tokens_of(row: &Value) -> String {
 
 /// The rows a wallet paid on or received on, each request once.
 pub fn paid_lines(rows: &[Value]) -> Vec<Line> {
+    lines_since(rows, None)
+}
+
+/// What the wallet received on requests no row lists, from `since` on.
+fn unlisted_msat(unlisted: &[Value], since: Option<&str>) -> u64 {
+    unlisted
+        .iter()
+        .map(|book| book_msat(book, "received", since))
+        .sum()
+}
+
+fn unlisted_text(msat: u64) -> String {
+    format!("{} msat received that no request lists.", grouped(msat))
+}
+
+/// [`paid_lines`], counting only the payments dated `since` or later.
+fn lines_since(rows: &[Value], since: Option<&str>) -> Vec<Line> {
     let mut counted = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for row in rows {
@@ -433,11 +464,7 @@ pub fn paid_lines(rows: &[Value]) -> Vec<Line> {
             let Some(book) = row.get(field).filter(|b| !b.is_null()) else {
                 continue;
             };
-            let msat = if side == "paid" {
-                paid_msat(book)
-            } else {
-                received_msat(book)
-            };
+            let msat = book_msat(book, side, since);
             if msat == 0 || !counted.insert(format!("{side}:{}", book_key(book, row))) {
                 continue;
             }
@@ -480,6 +507,11 @@ fn sats(msat: u64) -> String {
 
 /// "3.1 sats · 3,100 msat", as the page writes it.
 pub fn amount_text(msat: u64) -> String {
+    format!("{} · {} msat", sats(msat), grouped(msat))
+}
+
+/// An msat figure with thousands separators.
+fn grouped(msat: u64) -> String {
     let digits = msat.to_string();
     let mut grouped = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -488,7 +520,7 @@ pub fn amount_text(msat: u64) -> String {
         }
         grouped.push(c);
     }
-    format!("{} · {grouped} msat", sats(msat))
+    grouped
 }
 
 fn table(lines: &[Line]) -> String {
@@ -517,7 +549,7 @@ fn table(lines: &[Line]) -> String {
 
 /// Spent and earned over the rows (from `since` on, UTC days), and every
 /// agreement whose own cumulative spend passed its own cap.
-pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
+pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Value {
     let kept: Vec<&Value> = rows
         .iter()
         .filter(|row| {
@@ -528,18 +560,20 @@ pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
             })
         })
         .collect();
-    let owned: Vec<Value> = kept.iter().map(|r| (*r).clone()).collect();
-    let lines = paid_lines(&owned);
+    // Money is dated per payment, not per row (`book_msat`).
+    let lines = lines_since(rows, since);
     let spent: u64 = lines
         .iter()
         .filter(|l| l.side == "paid")
         .map(|l| l.msat)
         .sum();
-    let earned: u64 = lines
-        .iter()
-        .filter(|l| l.side == "received")
-        .map(|l| l.msat)
-        .sum();
+    let unlisted = unlisted_msat(unlisted, since);
+    let earned: u64 = unlisted
+        + lines
+            .iter()
+            .filter(|l| l.side == "received")
+            .map(|l| l.msat)
+            .sum::<u64>();
     let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
     for row in &kept {
         let agreement = &row["agreement"];
@@ -578,6 +612,7 @@ pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
         "since": since,
         "spent_msat": spent,
         "earned_msat": earned,
+        "earned_unlisted_msat": unlisted,
         "requests_paid": lines.iter().filter(|l| l.side == "paid").count(),
         "requests_received": lines.iter().filter(|l| l.side == "received").count(),
         "over_cap": over_cap,
@@ -593,6 +628,10 @@ fn summary_text(summary: &Value) -> String {
         amount_text(summary["spent_msat"].as_u64().unwrap_or(0)),
         amount_text(summary["earned_msat"].as_u64().unwrap_or(0)),
     );
+    let unlisted = summary["earned_unlisted_msat"].as_u64().unwrap_or(0);
+    if unlisted > 0 {
+        out.push_str(&format!("Includes {}\n", unlisted_text(unlisted)));
+    }
     for over in summary["over_cap"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "OVER THE SPEND CAP: {}{} spent against a {} cap; {}\n",
@@ -902,7 +941,7 @@ mod tests {
     use super::*;
 
     fn wallet(amount: u64, credited: Option<u64>) -> Value {
-        let mut entry = json!({"source": "wallet_reported", "phase": "input_settlement_observed", "amount_msat": amount, "payment_hash": "ph1"});
+        let mut entry = json!({"source": "wallet_reported", "phase": "input_settlement_observed", "amount_msat": amount, "payment_hash": "ph1", "timestamp": "2026-12-10T15:00:00Z"});
         if let Some(c) = credited {
             entry["credited_msat"] = json!(c);
         }
@@ -958,15 +997,65 @@ mod tests {
 
     #[test]
     fn summary_totals_and_flags_a_spend_over_its_agreements_cap() {
-        let all = summarise(&[payer_row(), provider_row()], None);
+        let all = summarise(&[payer_row(), provider_row()], &[], None);
         assert_eq!(
             (all["spent_msat"].as_u64(), all["earned_msat"].as_u64()),
             (Some(3100), Some(990))
         );
         assert_eq!(all["over_cap"][0]["observed_msat"], json!(26100));
-        let later = summarise(&[payer_row(), provider_row()], Some("2026-12-11"));
+        let later = summarise(&[payer_row(), provider_row()], &[], Some("2026-12-11"));
         assert_eq!(later["spent_msat"], json!(0));
         assert!(summary_text(&all).contains("OVER THE SPEND CAP"));
+    }
+
+    fn earned(summary: &Value) -> (Option<u64>, Option<u64>, Option<u64>) {
+        (
+            summary["earned_msat"].as_u64(),
+            summary["earned_unlisted_msat"].as_u64(),
+            summary["requests_received"].as_u64(),
+        )
+    }
+
+    #[test]
+    fn money_no_request_lists_is_received_and_named() {
+        let book = wallet(1000, Some(990));
+        let summary = summarise(&[], std::slice::from_ref(&book), None);
+        assert_eq!(earned(&summary), (Some(990), Some(990), Some(0)));
+        let text = summary_text(&summary);
+        assert!(
+            text.contains("Includes 990 msat received that no request lists."),
+            "{text}"
+        );
+        assert!(!summary_text(&summarise(&[], &[], None)).contains("no request lists"));
+    }
+
+    #[test]
+    fn a_payment_keeps_its_day_when_its_request_appears() {
+        // Paid on the 10th; the row sealed after midnight is dated the 11th.
+        let book = wallet(1000, Some(990));
+        let mut row = provider_row();
+        row["timestamp"] = json!("2026-12-11T00:00:05Z");
+        row["provider_settlement"] = book.clone();
+        for (since, msat) in [("2026-12-10", 990), ("2026-12-11", 0)] {
+            let before = summarise(&[], std::slice::from_ref(&book), Some(since));
+            let after = summarise(std::slice::from_ref(&row), &[], Some(since));
+            assert_eq!(before["earned_msat"].as_u64(), Some(msat), "{since}");
+            assert_eq!(after["earned_msat"].as_u64(), Some(msat), "{since}");
+        }
+        // An untimed payment counts in the all-time total only, both ways.
+        let mut untimed = book.clone();
+        untimed["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("timestamp");
+        row["provider_settlement"] = untimed.clone();
+        for since in [None, Some("2026-12-01")] {
+            let msat = since.map_or(990, |_| 0);
+            let before = summarise(&[], std::slice::from_ref(&untimed), since);
+            let after = summarise(std::slice::from_ref(&row), &[], since);
+            assert_eq!(before["earned_msat"].as_u64(), Some(msat), "{since:?}");
+            assert_eq!(after["earned_msat"].as_u64(), Some(msat), "{since:?}");
+        }
     }
 
     #[test]
