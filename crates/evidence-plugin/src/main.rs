@@ -87,6 +87,7 @@ mod sharing_effective;
 mod split_stage;
 mod strict_json;
 mod subject_seal;
+mod terminal;
 #[cfg(test)]
 mod two_node_e2e;
 mod verdict_counts;
@@ -2209,6 +2210,48 @@ fn help_text() -> String {
     )
 }
 
+/// The declared operations, name and description, for `capsules ops`: built
+/// over a throwaway directory so nothing of the node's is opened.
+fn declared_operations() -> Vec<(String, String)> {
+    use mesh_llm_plugin::Plugin;
+    let dir = std::env::temp_dir().join(format!("capsules-ops-{}", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return Vec::new();
+    }
+    let Ok(state) = CapsuleState::open(&dir, "terminal-ops") else {
+        return Vec::new();
+    };
+    let capsules = Arc::new(state);
+    let maintenance = Arc::new(owner_maintenance::Maintenance::new(
+        dir.clone(),
+        capsules.clone(),
+        "terminal-ops".into(),
+    ));
+    let builder = DeclarativePluginBuilder::new(PluginMetadata::new(
+        PLUGIN_ID,
+        PLUGIN_VERSION,
+        plugin_server_info(PLUGIN_ID, PLUGIN_VERSION, "ops", "ops", None::<String>),
+    ));
+    let plugin = with_evidence_operations(
+        builder,
+        maintenance,
+        capsules,
+        self_peer::SelfPeer::new(&dir),
+    )
+    .build();
+    let operations = plugin
+        .manifest()
+        .map(|m| {
+            m.operations
+                .iter()
+                .map(|op| (op.name.clone(), op.description.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    operations
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // The process-level TLS provider, before any client is built: reqwest
@@ -2229,6 +2272,15 @@ async fn main() -> anyhow::Result<()> {
     ) {
         print!("{}", help_text());
         return Ok(());
+    }
+    // The terminal commands (`capsules list`, `summary`, `show`, ...): they
+    // read the ledger files by hand and never open the node's writer
+    // (`terminal`, Mesh-LLM/capsules-plugin#393).
+    if matches!(
+        args.first().map(String::as_str),
+        Some("ops" | "list" | "summary" | "show" | "receipt" | "doctor")
+    ) {
+        std::process::exit(terminal::cli(&args, &declared_operations));
     }
     // Packaging time: print the `plugin-manifest.json` the installer reads
     // (config schema + web UI block) and exit, before any listener, ledger,
@@ -2648,6 +2700,13 @@ async fn main() -> anyhow::Result<()> {
                             {
                                 Ok(Ok(Some(sealed))) => {
                                     tracing::info!(capsule_id = %sealed.capsule_id, "sealed settlement record");
+                                    // One readable line per payment, naming
+                                    // whom and how much (#393).
+                                    let records = evidence_panes::read_capsule_records(capsules.ledger_dir());
+                                    let who = terminal::counterparty_of(&records, &legs_event.exchange_id, legs_event.role);
+                                    if let Some(line) = terminal::payment_line(&legs_event, who.as_deref()) {
+                                        tracing::info!("{line}");
+                                    }
                                 }
                                 Ok(Ok(None)) => {
                                     tracing::debug!("payment lifecycle event already sealed");

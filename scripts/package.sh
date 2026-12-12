@@ -10,6 +10,7 @@
 #       plugin-manifest.json                printed by the executable itself
 #       bundle/register-mesh-plugin-ui.js   the Evidence page
 #       README.md                           (INSTALL.md)
+#       skills/capsules-evidence/SKILL.md   how an agent reads the Evidence
 #       LICENSE
 #
 # Usage: scripts/package.sh VERSION TARGET BINARY OUT_DIR [MANIFEST_JSON]
@@ -73,6 +74,8 @@ fi
 cp "$binary" "$stage/$PLUGIN$exe"
 cp "$root/plugin.toml" "$root/LICENSE" "$stage/"
 cp "$root/INSTALL.md" "$stage/README.md"
+mkdir -p "$stage/skills/capsules-evidence"
+cp "$root/skills/capsules-evidence/SKILL.md" "$stage/skills/capsules-evidence/"
 cp "$root/bundle/register-mesh-plugin-ui.js" "$stage/bundle/"
 
 find "$stage" -type d -exec chmod 755 {} +

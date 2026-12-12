@@ -20,6 +20,8 @@
 
 ### Added
 
+- **`capsules` reads the Evidence in a terminal, and each payment adds one readable log line (Mesh-LLM/capsules-plugin#393).** `capsules ops`, `list`, `summary`, `show <id>`, `receipt <id>` and `doctor`, each with `--json`, read the node's files without opening its writer; `show` takes a request id, client nonce, exchange key, capsule id or payment hash. A paid request logs "paid 3.1 sats · 3,100 msat to c5e7af08d8 for request ...". The package carries `skills/capsules-evidence/SKILL.md` for agents. The one id both sides share waits on #190.
+
 - **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration in whole minutes and seconds from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
 
 - **`mesh_evidence_request` can return the exact request octets it sent (Mesh-LLM/capsules-plugin#71).** With `"include_sent": true` the verified reply carries `sent`, standard padded base64 of what went to the peer; SHA-256 of the decoded bytes is `request_digest`, so a saved (`sent`, `answer`) pair can be checked offline for request binding. Off by default, because the bytes carry the node's signature and nonce. Refused with `"verify": false`.

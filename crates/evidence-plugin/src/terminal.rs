@@ -1,0 +1,939 @@
+//! The Evidence in a terminal (Mesh-LLM/capsules-plugin#393): readable
+//! `ops`, `list`, `summary`, `show`, `receipt` and `doctor` commands of the
+//! `capsules` binary, each with a stable `--json` form, and the one log line a
+//! payment adds.
+//!
+//! They are a person's hand run, not the host's: they read this node's ledger
+//! directory the way `deal-receipts` does, without the writer lock, never
+//! creating a key or a file there. A running node is asked for what only it
+//! knows (`doctor`) through `mesh-llm plugins call`. Words follow the Evidence
+//! page (#504): "payment" only where a wallet moved money, "request"
+//! otherwise.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+
+use crate::settlement_channel::{PaymentLifecycleEvent, Phase, Role, Source};
+
+/// Exit codes, said in `--help`.
+const EXIT_FAILED: i32 = 1;
+const EXIT_USAGE: i32 = 2;
+const EXIT_NOT_FOUND: i32 = 3;
+
+pub const HELP: &str = "\
+capsules: the Evidence of this node, read in a terminal.
+
+usage: capsules <command> [options]
+
+commands:
+  ops                 list the plugin's operations, one line each
+  list                paid requests: time, counterparty, model, tokens, amount,
+                      whether both sides agree, over-cap flag
+  summary             what this node's wallet spent and earned, and any spend
+                      over an agreement's cap
+  show <id>           one request, by its request id, client nonce, exchange
+                      key, capsule id or payment hash
+  receipt <id>        write that request's receipt bundle to a file
+  doctor              what is in place and what is not, in plain words
+
+options:
+  --json              stable JSON on stdout instead of text
+  --data-dir DIR      read this data directory (default: the plugin's own)
+  --since YYYY-MM-DD  summary: only requests from that day on
+  --out FILE          receipt: where to write the bundle (default receipt-bundle.json)
+
+examples:
+  capsules list
+  capsules summary --since 2026-12-01 --json
+  capsules show c6eaad59
+  capsules receipt c6eaad59 --out receipt.json
+  capsules doctor --json
+
+exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request.
+With --json an error is {\"error\": {\"code\": \"<failed|usage|not_found>\", \"message\": \"...\"}} on stderr.
+";
+
+#[derive(Debug, Default)]
+struct Options {
+    json: bool,
+    data_dir: Option<PathBuf>,
+    since: Option<String>,
+    out: Option<PathBuf>,
+    id: Option<String>,
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => options.json = true,
+            "--data-dir" | "--since" | "--out" => {
+                let value = rest
+                    .next()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| format!("{arg} needs a value"))?;
+                match arg.as_str() {
+                    "--data-dir" => options.data_dir = Some(PathBuf::from(value)),
+                    "--since" if value.len() == 10 => options.since = Some(value.clone()),
+                    "--since" => return Err("--since takes YYYY-MM-DD".into()),
+                    _ => options.out = Some(PathBuf::from(value)),
+                }
+            }
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            id if options.id.is_none() => options.id = Some(id.to_string()),
+            extra => return Err(format!("unexpected argument {extra}")),
+        }
+    }
+    Ok(options)
+}
+
+fn fail(json: bool, code: &str, message: &str, exit: i32) -> i32 {
+    if json {
+        eprintln!("{}", json!({"error": {"code": code, "message": message}}));
+    } else {
+        eprintln!("capsules: {message}");
+    }
+    exit
+}
+
+/// Run a terminal command: `args` are everything after the program name.
+/// `operations` gives the plugin's declared operations (name, description).
+pub fn cli(args: &[String], operations: &dyn Fn() -> Vec<(String, String)>) -> i32 {
+    let Some(command) = args.first().map(String::as_str) else {
+        print!("{HELP}");
+        return 0;
+    };
+    if matches!(command, "help" | "--help" | "-h") {
+        print!("{HELP}");
+        return 0;
+    }
+    let options = match parse(&args[1..]) {
+        Ok(options) => options,
+        Err(message) => {
+            return fail(
+                args.iter().any(|a| a == "--json"),
+                "usage",
+                &message,
+                EXIT_USAGE,
+            )
+        }
+    };
+    if args[1..].iter().any(|a| a == "--help" || a == "-h") {
+        print!("{HELP}");
+        return 0;
+    }
+    match command {
+        "ops" => {
+            let ops = operations();
+            if options.json {
+                let items: Vec<Value> = ops
+                    .iter()
+                    .map(|(name, description)| json!({"name": name, "description": description}))
+                    .collect();
+                println!("{}", json!({"operations": items}));
+            } else {
+                for (name, description) in ops {
+                    println!("{name:<34} {}", first_line(&description));
+                }
+            }
+            0
+        }
+        "list" | "summary" | "show" | "receipt" => ledger_command(command, &options),
+        "doctor" => doctor(&options),
+        other => fail(
+            options.json,
+            "usage",
+            &format!("unknown command {other}; try `capsules --help`"),
+            EXIT_USAGE,
+        ),
+    }
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or("").trim()
+}
+
+fn data_dir_of(options: &Options) -> Result<PathBuf, String> {
+    match &options.data_dir {
+        Some(dir) => Ok(dir.clone()),
+        None => crate::data_dir::data_dir().map_err(|e| format!("{e:#}")),
+    }
+}
+
+/// The Exchanges pane's rows, read from the ledger without the writer lock.
+fn rows_of(ledger_dir: &Path) -> Result<Vec<Value>, String> {
+    let payload = crate::evidence_routes::pane_json(ledger_dir, "pane-c", None)
+        .map_err(|e| format!("the ledger is not readable: {e}"))?;
+    Ok(payload
+        .get("rows")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+fn ledger_command(command: &str, options: &Options) -> i32 {
+    let data_dir = match data_dir_of(options) {
+        Ok(dir) => dir,
+        Err(message) => return fail(options.json, "failed", &message, EXIT_FAILED),
+    };
+    let ledger_dir = data_dir.join("ledger");
+    if !ledger_dir.is_dir() {
+        let message = format!("no ledger at {}; pass --data-dir", ledger_dir.display());
+        return fail(options.json, "failed", &message, EXIT_FAILED);
+    }
+    let rows = match rows_of(&ledger_dir) {
+        Ok(rows) => rows,
+        Err(message) => return fail(options.json, "failed", &message, EXIT_FAILED),
+    };
+    match command {
+        "list" => {
+            let lines = paid_lines(&rows);
+            if options.json {
+                println!(
+                    "{}",
+                    json!({"requests": lines.iter().map(Line::json).collect::<Vec<_>>()})
+                );
+            } else {
+                print!("{}", table(&lines));
+            }
+            0
+        }
+        "summary" => {
+            let summary = summarise(&rows, options.since.as_deref());
+            if options.json {
+                println!("{summary}");
+            } else {
+                print!("{}", summary_text(&summary));
+            }
+            0
+        }
+        "show" | "receipt" => {
+            let Some(id) = options.id.as_deref() else {
+                return fail(
+                    options.json,
+                    "usage",
+                    &format!("{command} needs an id"),
+                    EXIT_USAGE,
+                );
+            };
+            let Some(row) = find_row(&rows, id) else {
+                return fail(
+                    options.json,
+                    "not_found",
+                    &format!("no request on this node matches {id}"),
+                    EXIT_NOT_FOUND,
+                );
+            };
+            if command == "show" {
+                if options.json {
+                    println!("{row}");
+                } else {
+                    print!("{}", show_text(row));
+                }
+                0
+            } else {
+                receipt(row, &data_dir, options)
+            }
+        }
+        _ => EXIT_USAGE,
+    }
+}
+
+// ---- rows -------------------------------------------------------------
+
+/// One paid request, as `list` shows it.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    pub time: String,
+    pub exchange_key: String,
+    pub side: &'static str,
+    pub counterparty: String,
+    pub model: String,
+    pub tokens: String,
+    pub msat: u64,
+    pub both_agree: bool,
+    pub over_cap: bool,
+}
+
+impl Line {
+    fn json(&self) -> Value {
+        json!({
+            "time": self.time,
+            "exchange_key": self.exchange_key,
+            "side": self.side,
+            "counterparty": self.counterparty,
+            "model": self.model,
+            "tokens": self.tokens,
+            "amount_msat": self.msat,
+            "both_sides_agree": self.both_agree,
+            "over_cap": self.over_cap,
+        })
+    }
+}
+
+fn entries(book: &Value) -> impl Iterator<Item = &Value> {
+    book.get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry.get("source").and_then(Value::as_str) == Some("wallet_reported")
+                && entry
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| p.ends_with("_settlement_observed"))
+        })
+}
+
+/// What this node's wallet paid in a payer book.
+fn paid_msat(book: &Value) -> u64 {
+    entries(book)
+        .filter_map(|e| e.get("amount_msat").and_then(Value::as_u64))
+        .sum()
+}
+
+/// What this node's wallet credited in a provider book (the amount recorded
+/// when the wallet gives no credited figure).
+fn received_msat(book: &Value) -> u64 {
+    entries(book)
+        .filter_map(|e| {
+            e.get("credited_msat")
+                .and_then(Value::as_u64)
+                .or_else(|| e.get("amount_msat").and_then(Value::as_u64))
+        })
+        .sum()
+}
+
+/// One request's book, counted once however many rows carry it.
+fn book_key(book: &Value, row: &Value) -> String {
+    let mut ids: Vec<&str> = book
+        .get("exchange_ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    ids.sort_unstable();
+    if ids.is_empty() {
+        format!("row:{}", row["exchange_key"].as_str().unwrap_or(""))
+    } else {
+        format!("ids:{}", ids.join(" "))
+    }
+}
+
+fn short(id: &str) -> String {
+    let bare = id.rsplit(':').next().unwrap_or(id);
+    if bare.len() >= 10 && bare.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bare[..10].to_ascii_lowercase()
+    } else {
+        id.to_string()
+    }
+}
+
+fn poc(row: &Value) -> Option<&Value> {
+    row.pointer("/mine/record/model_attestation/compute_attestation/x-mesh-poc-v1")
+}
+
+fn model_of(row: &Value) -> String {
+    poc(row)
+        .and_then(|p| {
+            p.pointer("/serving_provenance/model_canonical_ref")
+                .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
+        })
+        .and_then(Value::as_str)
+        .unwrap_or("-")
+        .to_string()
+}
+
+fn tokens_of(row: &Value) -> String {
+    let usage = poc(row).and_then(|p| p.pointer("/serving_provenance/usage"));
+    let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
+    match (get("prompt_tokens"), get("completion_tokens")) {
+        (None, None) => "-".into(),
+        (p, c) => format!(
+            "{} -> {}",
+            p.map_or("?".into(), |n| n.to_string()),
+            c.map_or("?".into(), |n| n.to_string())
+        ),
+    }
+}
+
+/// The rows a wallet paid on or received on, each request once.
+pub fn paid_lines(rows: &[Value]) -> Vec<Line> {
+    let mut counted = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        for (field, side) in [("settlement", "paid"), ("provider_settlement", "received")] {
+            let Some(book) = row.get(field).filter(|b| !b.is_null()) else {
+                continue;
+            };
+            let msat = if side == "paid" {
+                paid_msat(book)
+            } else {
+                received_msat(book)
+            };
+            if msat == 0 || !counted.insert(format!("{side}:{}", book_key(book, row))) {
+                continue;
+            }
+            out.push(Line {
+                time: row["timestamp"].as_str().unwrap_or("-").to_string(),
+                exchange_key: row["exchange_key"].as_str().unwrap_or("").to_string(),
+                side,
+                counterparty: row["counterparty"].as_str().map_or("-".into(), short),
+                model: model_of(row),
+                tokens: tokens_of(row),
+                msat,
+                both_agree: row["digest_match"] == json!(true)
+                    && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent"),
+                over_cap: row.pointer("/agreement/coverage").and_then(Value::as_str)
+                    == Some("over_cap")
+                    && row.pointer("/agreement/side").and_then(Value::as_str) != Some("provider"),
+            });
+        }
+    }
+    out
+}
+
+fn sats(msat: u64) -> String {
+    let whole = msat / 1000;
+    let part = msat % 1000;
+    if part == 0 {
+        format!("{whole} sats")
+    } else {
+        format!(
+            "{whole}.{} sats",
+            format!("{part:03}").trim_end_matches('0')
+        )
+    }
+}
+
+/// "3.1 sats · 3,100 msat", as the page writes it.
+pub fn amount_text(msat: u64) -> String {
+    let digits = msat.to_string();
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    format!("{} · {grouped} msat", sats(msat))
+}
+
+fn table(lines: &[Line]) -> String {
+    if lines.is_empty() {
+        return "No payment on this node yet.\n".into();
+    }
+    let mut out = String::from("time                  counterparty  model                tokens        amount                    agree  over cap\n");
+    for l in lines {
+        out.push_str(&format!(
+            "{:<21} {:<13} {:<20} {:<13} {:<25} {:<6} {}\n",
+            l.time.chars().take(20).collect::<String>(),
+            l.counterparty,
+            l.model.chars().take(20).collect::<String>(),
+            l.tokens,
+            format!(
+                "{} {}",
+                if l.side == "paid" { "paid" } else { "received" },
+                amount_text(l.msat)
+            ),
+            if l.both_agree { "yes" } else { "no" },
+            if l.over_cap { "OVER CAP" } else { "-" },
+        ));
+    }
+    out
+}
+
+/// Spent and earned over the rows (from `since` on, UTC days), and every
+/// agreement whose own cumulative spend passed its own cap.
+pub fn summarise(rows: &[Value], since: Option<&str>) -> Value {
+    let kept: Vec<&Value> = rows
+        .iter()
+        .filter(|row| {
+            since.is_none_or(|day| {
+                row["timestamp"]
+                    .as_str()
+                    .is_some_and(|t| t.get(..10) >= Some(day))
+            })
+        })
+        .collect();
+    let owned: Vec<Value> = kept.iter().map(|r| (*r).clone()).collect();
+    let lines = paid_lines(&owned);
+    let spent: u64 = lines
+        .iter()
+        .filter(|l| l.side == "paid")
+        .map(|l| l.msat)
+        .sum();
+    let earned: u64 = lines
+        .iter()
+        .filter(|l| l.side == "received")
+        .map(|l| l.msat)
+        .sum();
+    let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
+    for row in &kept {
+        let agreement = &row["agreement"];
+        if agreement["coverage"] != json!("over_cap") || agreement["side"] == json!("provider") {
+            continue;
+        }
+        let Some(spend) = agreement.get("spend") else {
+            continue;
+        };
+        let observed = spend["observed_msat"].as_u64().unwrap_or(0);
+        let key = agreement["acceptance_digest"].as_str().map_or_else(
+            || format!("cap:{}", spend["spend_cap_msat"]),
+            str::to_string,
+        );
+        let entry = over.entry(key).or_insert((0, false, 0));
+        if observed >= entry.0 {
+            *entry = (
+                observed,
+                spend["lower_bound"] == json!(true),
+                spend["spend_cap_msat"].as_u64().unwrap_or(0),
+            );
+        }
+    }
+    let over_cap: Vec<Value> = over
+        .values()
+        .map(|(observed, lower, cap)| {
+            json!({
+                "observed_msat": observed,
+                "lower_bound": lower,
+                "spend_cap_msat": cap,
+                "note": "The cap was exceeded; this plugin does not enforce it.",
+            })
+        })
+        .collect();
+    json!({
+        "since": since,
+        "spent_msat": spent,
+        "earned_msat": earned,
+        "requests_paid": lines.iter().filter(|l| l.side == "paid").count(),
+        "requests_received": lines.iter().filter(|l| l.side == "received").count(),
+        "over_cap": over_cap,
+    })
+}
+
+fn summary_text(summary: &Value) -> String {
+    let since = summary["since"]
+        .as_str()
+        .map_or("all time".to_string(), |d| format!("since {d}"));
+    let mut out = format!(
+        "Spent ({since}): {}\nEarned ({since}): {}\n",
+        amount_text(summary["spent_msat"].as_u64().unwrap_or(0)),
+        amount_text(summary["earned_msat"].as_u64().unwrap_or(0)),
+    );
+    for over in summary["over_cap"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "OVER THE SPEND CAP: {}{} spent against a {} cap. {}\n",
+            if over["lower_bound"] == json!(true) {
+                "at least "
+            } else {
+                ""
+            },
+            amount_text(over["observed_msat"].as_u64().unwrap_or(0)),
+            amount_text(over["spend_cap_msat"].as_u64().unwrap_or(0)),
+            over["note"].as_str().unwrap_or(""),
+        ));
+    }
+    out
+}
+
+/// Every id a row answers to: its request/exchange ids, exchange key, record
+/// ids, client nonce and payment hashes.
+fn ids_of(row: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut push = |v: Option<&Value>| {
+        if let Some(s) = v.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            ids.push(s.to_string());
+        }
+    };
+    push(row.get("exchange_key"));
+    push(row.pointer("/mine/capsule_id"));
+    push(row.pointer("/theirs/capsule_id"));
+    push(poc(row).and_then(|p| p.get("client_nonce")));
+    push(poc(row).and_then(|p| p.pointer("/serving_provenance/exchange_id")));
+    for field in ["settlement", "provider_settlement"] {
+        let Some(book) = row.get(field).filter(|b| !b.is_null()) else {
+            continue;
+        };
+        for id in book
+            .get("exchange_ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            push(Some(id));
+        }
+        for entry in book
+            .get("entries")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            push(entry.get("payment_hash"));
+        }
+    }
+    ids
+}
+
+/// The row an id names, by an exact id or an unambiguous prefix of at least
+/// 6 characters.
+pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+    let exact = rows.iter().find(|row| ids_of(row).iter().any(|i| i == id));
+    if exact.is_some() || id.len() < 6 {
+        return exact;
+    }
+    let mut hits = rows
+        .iter()
+        .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)));
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first)
+}
+
+fn show_text(row: &Value) -> String {
+    let lines = paid_lines(std::slice::from_ref(row));
+    let mut out = format!(
+        "Request {}\n  role: {}\n  time: {}\n  counterparty: {}\n  model: {}\n  tokens: {}\n",
+        row["exchange_key"].as_str().unwrap_or("-"),
+        row["role_tag"].as_str().unwrap_or("-"),
+        row["timestamp"].as_str().unwrap_or("-"),
+        row["counterparty"].as_str().map_or("-".into(), short),
+        model_of(row),
+        tokens_of(row),
+    );
+    match lines.first() {
+        Some(l) => out.push_str(&format!(
+            "  {}: {}\n  both sides agree: {}\n",
+            if l.side == "paid" {
+                "your wallet made this payment"
+            } else {
+                "your wallet received this payment"
+            },
+            amount_text(l.msat),
+            if l.both_agree { "yes" } else { "no" },
+        )),
+        None => out.push_str("  no payment: no wallet reported money moving for this request\n"),
+    }
+    out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
+    out
+}
+
+fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
+    let ledger_dir = data_dir.join("ledger");
+    let key_id = match std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
+        .map_err(|e| e.to_string())
+        .and_then(|pem| {
+            crate::producer::keys::load_signing_key_pem(&pem).map_err(|e| e.to_string())
+        }) {
+        Ok(key) => crate::commitment::key_id(&key),
+        Err(why) => {
+            return fail(
+                options.json,
+                "failed",
+                &format!("the node's key is not readable: {why}"),
+                EXIT_FAILED,
+            )
+        }
+    };
+    let bundle = if let Some(capsule) = row
+        .pointer("/mine/capsule_id")
+        .and_then(Value::as_str)
+        .filter(|_| row["role_tag"] == json!("ASKED"))
+    {
+        crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
+    } else if let Some(exchange) = row
+        .pointer("/provider_settlement/exchange_ids/0")
+        .and_then(Value::as_str)
+    {
+        crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
+            .map_err(|e| format!("{e:?}"))
+    } else {
+        Err("no receipt can be drawn for this request: no payment record names it".into())
+    };
+    match bundle {
+        Ok(bundle) => {
+            let path = options
+                .out
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("receipt-bundle.json"));
+            match std::fs::write(&path, bundle.to_string()) {
+                Ok(()) => {
+                    if options.json {
+                        println!("{}", json!({"written": path.display().to_string()}));
+                    } else {
+                        println!("Wrote the receipt bundle to {}", path.display());
+                    }
+                    0
+                }
+                Err(e) => fail(
+                    options.json,
+                    "failed",
+                    &format!("{}: {e}", path.display()),
+                    EXIT_FAILED,
+                ),
+            }
+        }
+        Err(why) => fail(options.json, "failed", &why, EXIT_FAILED),
+    }
+}
+
+// ---- doctor ------------------------------------------------------------
+
+/// A finding, in plain words.
+pub fn finding_text(finding: &Value) -> String {
+    let words = |s: &str| s.replace('_', " ");
+    format!(
+        "{}: {} - {}",
+        words(finding["check"].as_str().unwrap_or("check")),
+        match finding["state"].as_str().unwrap_or("") {
+            "NOT_CHECKED" => "not checked".to_string(),
+            other => words(other),
+        },
+        finding["detail"].as_str().unwrap_or("")
+    )
+}
+
+fn doctor(options: &Options) -> i32 {
+    let output = std::process::Command::new("mesh-llm")
+        .args([
+            "plugins",
+            "call",
+            crate::PLUGIN_ID,
+            "doctor",
+            "--input",
+            "{}",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output();
+    let output = match output {
+        Ok(output) if output.status.success() => output,
+        Ok(output) => {
+            return fail(
+                options.json,
+                "failed",
+                &format!(
+                    "the running node did not answer doctor: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+                EXIT_FAILED,
+            )
+        }
+        Err(e) => {
+            return fail(
+                options.json,
+                "failed",
+                &format!("doctor asks the running node through `mesh-llm plugins call`, which did not start: {e}"),
+                EXIT_FAILED,
+            )
+        }
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    if options.json {
+        print!("{text}");
+        return 0;
+    }
+    let Ok(body) = serde_json::from_str::<Value>(&text) else {
+        return fail(
+            false,
+            "failed",
+            "the node's doctor answer was not JSON",
+            EXIT_FAILED,
+        );
+    };
+    let findings = body
+        .get("findings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for finding in &findings {
+        println!("{}", finding_text(finding));
+    }
+    0
+}
+
+// ---- the log line --------------------------------------------------------
+
+/// The one readable line a paid request adds to the node log: whom, how much
+/// and which request. `None` for an event that is no payment (terms, an
+/// invoice, a delivery) and for a payer-asserted or provider-asserted
+/// settlement the wallet did not report. `counterparty` is whom this node's
+/// own exchange record names, if it is sealed yet.
+pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -> Option<String> {
+    if event.source != Source::WalletReported
+        || !matches!(
+            event.phase,
+            Phase::InputSettlementObserved | Phase::OutputSettlementObserved
+        )
+    {
+        return None;
+    }
+    let (verb, msat, who) = match event.role {
+        Some(Role::Provider) => (
+            "received",
+            event.credited_msat.unwrap_or(event.amount_msat),
+            "from",
+        ),
+        _ => ("paid", event.amount_msat, "to"),
+    };
+    let mut line = format!("{verb} {}", amount_text(msat));
+    if let Some(peer) = counterparty {
+        line.push_str(&format!(" {who} {}", short(peer)));
+    }
+    line.push_str(&format!(" for request {}", event.exchange_id));
+    if let Some(segment) = event.segment.filter(|s| *s > 0) {
+        line.push_str(&format!(" (payment {})", segment + 1));
+    }
+    Some(line)
+}
+
+/// Whom this node's own record of `exchange_id` names: the server it asked
+/// (payer) or the requester it served (provider).
+pub fn counterparty_of(records: &[Value], exchange_id: &str, role: Option<Role>) -> Option<String> {
+    let record = records
+        .iter()
+        .rev()
+        .find(|r| crate::evidence_panes::record_exchange_id(r) == Some(exchange_id))?;
+    let poc = record.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1")?;
+    let field = if role == Some(Role::Provider) {
+        "requesting_party"
+    } else {
+        "served_by_node_id"
+    };
+    poc.pointer(&format!("/serving_provenance/{field}"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+#[allow(dead_code)]
+fn _keep(_: Map<String, Value>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wallet(amount: u64, credited: Option<u64>) -> Value {
+        let mut entry = json!({"source": "wallet_reported", "phase": "input_settlement_observed", "amount_msat": amount, "payment_hash": "ph1"});
+        if let Some(c) = credited {
+            entry["credited_msat"] = json!(c);
+        }
+        json!({"state": "settled", "entries": [entry], "exchange_ids": ["ex-1"]})
+    }
+
+    fn payer_row() -> Value {
+        json!({
+            "exchange_key": "digest:aa", "role_tag": "ASKED", "timestamp": "2026-12-10T15:00:00Z",
+            "counterparty": "node:c5e7af08d8aabbcc", "digest_match": true, "theirs": {"state": "verified"},
+            "mine": {"capsule_id": "cap1", "record": {"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+                "client_nonce": "nonce-1",
+                "serving_provenance": {"model_canonical_ref": "qwen", "usage": {"prompt_tokens": 12, "completion_tokens": 30}}
+            }}}}},
+            "settlement": wallet(3100, None),
+            "agreement": {"coverage": "over_cap", "side": "requester", "acceptance_digest": "A",
+                "spend": {"observed_msat": 26100, "lower_bound": false, "spend_cap_msat": 3000}}
+        })
+    }
+
+    fn provider_row() -> Value {
+        json!({"exchange_key": "digest:bb", "role_tag": "SERVED", "timestamp": "2026-12-10T15:00:01Z",
+            "provider_settlement": wallet(1000, Some(990))})
+    }
+
+    #[test]
+    fn list_reads_paid_and_received_with_the_credited_amount() {
+        let lines = paid_lines(&[payer_row(), provider_row(), json!({"exchange_key": "free"})]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            (
+                lines[0].side,
+                lines[0].msat,
+                lines[0].both_agree,
+                lines[0].over_cap
+            ),
+            ("paid", 3100, true, true)
+        );
+        assert_eq!(lines[0].counterparty, "c5e7af08d8");
+        assert_eq!(lines[0].model, "qwen");
+        assert_eq!(lines[0].tokens, "12 -> 30");
+        assert_eq!((lines[1].side, lines[1].msat), ("received", 990));
+        assert_eq!(amount_text(3100), "3.1 sats · 3,100 msat");
+    }
+
+    #[test]
+    fn a_request_is_counted_once_and_an_unpaid_one_not_at_all() {
+        let mut twin = payer_row();
+        twin["exchange_key"] = json!("digest:aa2");
+        let invoiced = json!({"exchange_key": "inv", "settlement": {"state": "outcome_not_reported", "entries": [{"source": "host", "phase": "input_invoice_observed", "amount_msat": 5}], "exchange_ids": []}});
+        assert_eq!(paid_lines(&[payer_row(), twin, invoiced]).len(), 1);
+    }
+
+    #[test]
+    fn summary_totals_and_flags_a_spend_over_its_agreements_cap() {
+        let all = summarise(&[payer_row(), provider_row()], None);
+        assert_eq!(
+            (all["spent_msat"].as_u64(), all["earned_msat"].as_u64()),
+            (Some(3100), Some(990))
+        );
+        assert_eq!(all["over_cap"][0]["observed_msat"], json!(26100));
+        let later = summarise(&[payer_row(), provider_row()], Some("2026-12-11"));
+        assert_eq!(later["spent_msat"], json!(0));
+        assert!(summary_text(&all).contains("OVER THE SPEND CAP"));
+    }
+
+    #[test]
+    fn show_resolves_every_kind_of_id_to_the_same_request() {
+        let rows = [payer_row(), provider_row()];
+        for id in ["digest:aa", "cap1", "nonce-1", "ex-1", "ph1"] {
+            assert_eq!(
+                find_row(&rows, id).unwrap()["exchange_key"],
+                json!("digest:aa"),
+                "{id}"
+            );
+        }
+        assert!(find_row(&rows, "nope").is_none());
+        assert!(
+            find_row(&rows, "cap").is_none(),
+            "a prefix shorter than 6 never guesses"
+        );
+    }
+
+    #[test]
+    fn doctor_findings_read_in_plain_words() {
+        let text =
+            finding_text(&json!({"check": "not_checked", "state": "NOT_CHECKED", "detail": "x"}));
+        assert_eq!(text, "not checked: not checked - x");
+    }
+
+    #[test]
+    fn the_command_line_refuses_what_it_does_not_know() {
+        let none = || Vec::new();
+        assert_eq!(cli(&["frobnicate".into()], &none), EXIT_USAGE);
+        assert_eq!(
+            cli(&["list".into(), "--since".into(), "bad".into()], &none),
+            EXIT_USAGE
+        );
+        assert_eq!(cli(&["--help".into()], &none), 0);
+        assert_eq!(cli(&[], &none), 0);
+    }
+
+    #[test]
+    fn a_payment_adds_one_readable_line_and_nothing_else_does() {
+        let event: PaymentLifecycleEvent = serde_json::from_value(json!({
+            "exchange_id": "ex-9", "event_ref": "r", "terms_digest": "t", "phase": "input_settlement_observed",
+            "source": "wallet_reported", "settlement": "terminal", "segment": 1, "payment_hash": "ph",
+            "amount_msat": 1000, "role": "provider", "credited_msat": 990, "fee_msat": 10
+        }))
+        .unwrap();
+        assert_eq!(
+            payment_line(&event, Some("node:c5e7af08d8aa")).unwrap(),
+            "received 0.99 sats · 990 msat from c5e7af08d8 for request ex-9 (payment 2)"
+        );
+        let mut invoice = event.clone();
+        invoice.phase = Phase::InputInvoiceIssued;
+        assert!(payment_line(&invoice, None).is_none());
+        let mut asserted = event;
+        asserted.source = Source::PayerAsserted;
+        assert!(payment_line(&asserted, None).is_none());
+    }
+}
