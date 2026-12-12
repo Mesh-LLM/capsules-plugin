@@ -852,7 +852,7 @@ fn receipt_target(row: &Value) -> Result<ReceiptTarget<'_>, String> {
         Some([only]) if only.as_str().is_some() => {
             Ok(ReceiptTarget::Provider(only.as_str().unwrap_or_default()))
         }
-        Some([_, _, ..]) => Err("this node's payment record names more than one exchange for this request, so it cannot name the one receipt".into()),
+        Some([_, _, ..]) => Err("this node's payment record names more than one exchange for this request, so there is no single receipt to write".into()),
         _ => Err("there is no receipt for this request: no payment record names it".into()),
     }
 }
@@ -1031,7 +1031,7 @@ pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -
     let mut line = format!("{verb} {}", amount_text(msat));
     match counterparty {
         Some(peer) => line.push_str(&format!(" {who} {}", short(peer))),
-        None => line.push_str(&format!(" {who} a node this node has not recorded yet")),
+        None => line.push_str(&format!(" {who} a node not yet recorded here")),
     }
     line.push_str(&format!(" for request {}", event.exchange_id));
     if let Some(segment) = event.segment.filter(|s| *s > 0) {
@@ -1436,7 +1436,7 @@ mod tests {
         );
         assert!(payment_line(&event, None)
             .unwrap()
-            .contains("from a node this node has not recorded yet for request ex-9"));
+            .contains("from a node not yet recorded here for request ex-9"));
         let mut invoice = event.clone();
         invoice.phase = Phase::InputInvoiceIssued;
         assert!(payment_line(&invoice, None).is_none());
