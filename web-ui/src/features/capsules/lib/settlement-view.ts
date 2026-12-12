@@ -481,7 +481,12 @@ export function settlementCloseCounts(
     if (counted.has(book)) continue
     counted.add(book)
     paid += 1
-    if (walletPayments(row.settlement as PayerBook).length > 0) walletPaid += 1
+    if (
+      view.stateKey === 'settled' ||
+      view.stateKey === 'settled_without_reference' ||
+      walletPayments(row.settlement as PayerBook).length > 0
+    )
+      walletPaid += 1
     if (view.stateKey === 'settled') settled += 1
     if (view.stateKey === 'settled_without_reference') settledWithoutReference += 1
   }
