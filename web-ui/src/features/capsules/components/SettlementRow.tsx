@@ -51,8 +51,8 @@ export function SettlementStrip({ settlement }: { settlement: PayerBook | null |
       {/* #410: what the wallet paid for this exchange first, then the metered
          bill, each named and never summed; then, under the metered rule, who
          keeps what the bill didn't use. */}
-      {view.walletPaid ? <span className="font-mono tabular-nums text-fg-dim">{view.walletPaid}</span> : null}
-      {view.finalAmount ? <span className="font-mono tabular-nums text-fg-dim">{view.finalAmount}</span> : null}
+      {view.walletPaid ? <span className="tabular-nums text-fg-dim">{view.walletPaid}</span> : null}
+      {view.finalAmount ? <span className="tabular-nums text-fg-dim">{view.finalAmount}</span> : null}
       {view.depositKept ? <span className="text-fg-dim">{view.depositKept}</span> : null}
       {view.termsNote ? <span className="text-fg-faint">{view.termsNote}</span> : null}
     </div>
@@ -92,7 +92,7 @@ export function ProviderSettlementStrip({
         </span>
       </HoverChip>
       <span className="text-fg-dim">{view.whoPaid}</span>
-      {view.delivered ? <span className="font-mono tabular-nums text-fg-dim">{view.delivered}</span> : null}
+      {view.delivered ? <span className="tabular-nums text-fg-dim">{view.delivered}</span> : null}
       {view.termsNote ? <span className="text-fg-faint">{view.termsNote}</span> : null}
     </div>
   )
@@ -131,13 +131,13 @@ export function SettlementEntries({
                 {entry.sourceLabel}
               </span>
             </HoverChip>
-            {entry.amount ? <span className="font-mono tabular-nums text-fg-dim">{entry.amount}</span> : null}
+            {entry.amount ? <span className="tabular-nums text-fg-dim">{entry.amount}</span> : null}
             {entry.paymentHash ? (
               <span className="font-mono text-fg-faint" title={entry.paymentHash}>
                 payment {shortId(entry.paymentHash)}
               </span>
             ) : null}
-            {entry.walletNote ? <span className="font-mono tabular-nums text-fg-dim">{entry.walletNote}</span> : null}
+            {entry.walletNote ? <span className="tabular-nums text-fg-dim">{entry.walletNote}</span> : null}
             {entry.referenceNote ? <span className="text-fg-faint">{entry.referenceNote}</span> : null}
           </li>
         ))}

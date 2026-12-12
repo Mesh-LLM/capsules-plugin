@@ -49,7 +49,7 @@ export function AgreementStrip({
           <span className="text-fg-dim">{view.side}</span>
         </HoverChip>
       ) : null}
-      {view.count ? <span className="font-mono tabular-nums text-fg-dim">{view.count}</span> : null}
+      {view.count ? <span className="tabular-nums text-fg-dim">{view.count}</span> : null}
       {view.overCap ? (
         <span
           className="rounded-[var(--radius)] border border-destructive px-1.5 py-0.5 font-semibold text-destructive"
@@ -61,7 +61,7 @@ export function AgreementStrip({
       ) : null}
       {view.spend ? (
         <>
-          <span className="font-mono tabular-nums text-fg-dim">{view.spend}</span>
+          <span className="tabular-nums text-fg-dim">{view.spend}</span>
           <HoverChip census="agreement:spend_cap" label={AGREEMENT_SPEND_TOOLTIP}>
             <span className="text-fg-faint">spend cap: agent-origin assertion</span>
           </HoverChip>
