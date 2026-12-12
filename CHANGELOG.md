@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **Two Integrity tab fixes at phone width (Mesh-LLM/capsules-plugin#543).** A stat tile label such as "Confirmed by the other side" wraps inside its tile instead of being cut off, and the Close card reads "1 request" for one request.
+
+- **`capsules show` and `receipt` never answer the wrong request, and the terminal says what it did not check (Mesh-LLM/capsules-plugin#393).** An id that names two requests is refused as ambiguous (exit 3) instead of returning the first; a settlement record's capsule id resolves its request. `list` and `show` read "not checked" instead of "no" for agreement where the command cannot judge it. `summary` shows an agreement's spend against a cap it has not passed. A payment log line says the counterparty is not recorded yet when the exchange record is not sealed. `receipt` for a served request needs exactly one named exchange, as the web view does. The terminal still writes the receipt bundle, not the web view's page, and the exchange id shared by both sides is unchanged.
+
+- **Amounts in the payment steps use tabular figures, not monospace (Mesh-LLM/capsules-plugin#391).** Monospace stays for ids and hashes.
+
 - **Received totals include money no request lists (Mesh-LLM/capsules-plugin#540).** A provider that took a deposit and then failed the request past its failure-record cap seals no record for it, so no row carried the money and every received total left it out. "Received today", "Received this week" and `capsules summary` now include it and say how much of it no request lists; the Integrity Close card keeps its per-request count and figure and names it on a line of its own. A payment is now dated by its own record on the page and in `capsules summary --since`, so it keeps its day when its request appears.
 
 - **The chat evidence chip no longer links another request when the rows cannot be re-read (Mesh-LLM/capsules-plugin#541).** When the lookup named a record and the rows could not be read again to match it, the chip linked the first request with the same digests. It now shows nothing.

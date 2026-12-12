@@ -1242,8 +1242,8 @@ function IntegrityStatCard({ label, value, tone = 'default', alert = false, info
   const valueColor = tone === 'bad' && alert ? 'var(--color-bad)' : 'var(--color-foreground)'
   return (
     <div className="panel-shell min-w-0 rounded-[var(--radius-lg)] border border-border bg-panel px-[var(--panel-x)] py-[var(--panel-y)]">
-      <span className="type-label inline-flex min-w-0 max-w-full items-start gap-1 text-fg-faint">
-        <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{label}</span>
+      <span className="type-label inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1 text-fg-faint">
+        <span className="min-w-0 whitespace-normal">{label}</span>
         <InfoHover census={`integrity_tile:${label}`} describes={label} label={info} />
       </span>
       <div
