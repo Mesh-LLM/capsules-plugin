@@ -273,6 +273,14 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                 );
             };
             let Some(row) = find_row(&rows, id) else {
+                if is_ambiguous(&rows, id) {
+                    return fail(
+                        options.json,
+                        "ambiguous",
+                        &format!("{id} names more than one request on this node; use a longer or different id"),
+                        EXIT_NOT_FOUND,
+                    );
+                }
                 return fail(
                     options.json,
                     "not_found",
@@ -323,10 +331,21 @@ pub struct Line {
     pub tokens: String,
     pub msat: u64,
     pub both_agree: bool,
+    /// False where this command cannot judge agreement (a served row, or
+    /// no digest comparison recorded): shown as "not checked", never "no".
+    pub agree_checked: bool,
     pub over_cap: bool,
 }
 
 impl Line {
+    fn agree_text(&self) -> &'static str {
+        match (self.agree_checked, self.both_agree) {
+            (false, _) => "not checked",
+            (true, true) => "yes",
+            (true, false) => "no",
+        }
+    }
+
     fn json(&self) -> Value {
         json!({
             "time": self.time,
@@ -337,6 +356,7 @@ impl Line {
             "tokens": self.tokens,
             "amount_msat": self.msat,
             "both_sides_agree": self.both_agree,
+            "agreement_checked": self.agree_checked,
             "over_cap": self.over_cap,
         })
     }
@@ -486,6 +506,8 @@ fn lines_since(rows: &[Value], since: Option<&str>) -> Vec<Line> {
                         == Some("verified")
                     && row.pointer("/theirs/state").and_then(Value::as_str) != Some("absent")
                     && row.pointer("/theirs/signature_ok") == Some(&json!(true)),
+                agree_checked: row.pointer("/mine/role").and_then(Value::as_str) != Some("served")
+                    && row.pointer("/digest_match/state").is_some_and(|s| !s.is_null()),
                 over_cap: spend_over_cap(row),
             });
         }
@@ -541,7 +563,7 @@ fn table(lines: &[Line]) -> String {
                 if l.side == "paid" { "paid" } else { "received" },
                 amount_text(l.msat)
             ),
-            if l.both_agree { "yes" } else { "no" },
+            l.agree_text(),
             if l.over_cap { "OVER CAP" } else { "-" },
         ));
     }
@@ -576,9 +598,10 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             .map(|l| l.msat)
             .sum::<u64>();
     let mut over: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
+    let mut within: std::collections::BTreeMap<String, (u64, bool, u64)> = Default::default();
     for row in &kept {
         let agreement = &row["agreement"];
-        if !spend_over_cap(row) {
+        if agreement["side"] == json!("provider") {
             continue;
         }
         let Some(spend) = agreement.get("spend") else {
@@ -589,7 +612,9 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             || format!("cap:{}", spend["spend_cap_msat"]),
             str::to_string,
         );
-        let entry = over.entry(key).or_insert((0, false, 0));
+        let entry = if spend_over_cap(row) { &mut over } else { &mut within }
+            .entry(key)
+            .or_insert((0, false, 0));
         if observed >= entry.0 {
             *entry = (
                 observed,
@@ -609,6 +634,17 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
             })
         })
         .collect();
+    let within_cap: Vec<Value> = within
+        .iter()
+        .filter(|(k, _)| !over.contains_key(*k))
+        .map(|(_, (observed, lower, cap))| {
+            json!({
+                "observed_msat": observed,
+                "lower_bound": lower,
+                "spend_cap_msat": cap,
+            })
+        })
+        .collect();
     json!({
         "since": since,
         "spent_msat": spent,
@@ -617,6 +653,7 @@ pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Val
         "requests_paid": lines.iter().filter(|l| l.side == "paid").count(),
         "requests_received": lines.iter().filter(|l| l.side == "received").count(),
         "over_cap": over_cap,
+        "within_cap": within_cap,
     })
 }
 
@@ -644,6 +681,18 @@ fn summary_text(summary: &Value) -> String {
             amount_text(over["observed_msat"].as_u64().unwrap_or(0)),
             amount_text(over["spend_cap_msat"].as_u64().unwrap_or(0)),
             over["note"].as_str().unwrap_or(""),
+        ));
+    }
+    for within in summary["within_cap"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "Within the spend cap: {}{} spent against a {} cap\n",
+            if within["lower_bound"] == json!(true) {
+                "at least "
+            } else {
+                ""
+            },
+            amount_text(within["observed_msat"].as_u64().unwrap_or(0)),
+            amount_text(within["spend_cap_msat"].as_u64().unwrap_or(0)),
         ));
     }
     out
@@ -682,23 +731,46 @@ fn ids_of(row: &Value) -> Vec<String> {
             .flatten()
         {
             push(entry.get("payment_hash"));
+            push(entry.get("capsule_id"));
         }
     }
     ids
 }
 
 /// The row an id names, by an exact id or an unambiguous prefix of at least
-/// 6 characters.
+/// 6 characters. An id that names more than one row names none: `show` must
+/// never answer with the wrong request.
 pub fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
-    let exact = rows.iter().find(|row| ids_of(row).iter().any(|i| i == id));
-    if exact.is_some() || id.len() < 6 {
-        return exact;
+    let mut exact = rows.iter().filter(|row| ids_of(row).iter().any(|i| i == id));
+    if let Some(first) = exact.next() {
+        return exact.next().is_none().then_some(first);
+    }
+    if id.len() < 6 {
+        return None;
     }
     let mut hits = rows
         .iter()
         .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)));
     let first = hits.next()?;
     hits.next().is_none().then_some(first)
+}
+
+/// Whether an id names more than one request (so "not found" is the wrong
+/// answer for it).
+fn is_ambiguous(rows: &[Value], id: &str) -> bool {
+    let exact = rows
+        .iter()
+        .filter(|row| ids_of(row).iter().any(|i| i == id))
+        .count();
+    if exact > 0 {
+        return exact > 1;
+    }
+    id.len() >= 6
+        && rows
+            .iter()
+            .filter(|row| ids_of(row).iter().any(|i| i.starts_with(id)))
+            .count()
+            > 1
 }
 
 fn show_text(row: &Value) -> String {
@@ -721,7 +793,7 @@ fn show_text(row: &Value) -> String {
                 "your wallet received this payment"
             },
             amount_text(l.msat),
-            if l.both_agree { "yes" } else { "no" },
+            l.agree_text(),
         )),
         None => out.push_str("  no payment: your wallet reported no payment for this request\n"),
     }
@@ -753,8 +825,11 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     {
         crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
     } else if let Some(exchange) = row
-        .pointer("/provider_settlement/exchange_ids/0")
-        .and_then(Value::as_str)
+        .pointer("/provider_settlement/exchange_ids")
+        .and_then(Value::as_array)
+        .filter(|ids| ids.len() == 1)
+        .and_then(|ids| ids[0].as_str())
+        .filter(|_| matches!(row["role_tag"].as_str(), Some("SERVED" | "FAILED")))
     {
         crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
             .map_err(|e| format!("{e:?}"))
@@ -906,8 +981,9 @@ pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -
         _ => ("paid", event.amount_msat, "to"),
     };
     let mut line = format!("{verb} {}", amount_text(msat));
-    if let Some(peer) = counterparty {
-        line.push_str(&format!(" {who} {}", short(peer)));
+    match counterparty {
+        Some(peer) => line.push_str(&format!(" {who} {}", short(peer))),
+        None => line.push_str(&format!(" {who} a node this node has not recorded yet")),
     }
     line.push_str(&format!(" for request {}", event.exchange_id));
     if let Some(segment) = event.segment.filter(|s| *s > 0) {
@@ -1094,7 +1170,10 @@ mod tests {
 
     #[test]
     fn show_resolves_every_kind_of_id_to_the_same_request() {
-        let rows = [payer_row(), provider_row()];
+        let mut other = provider_row();
+        other["provider_settlement"]["exchange_ids"] = json!(["ex-2"]);
+        other["provider_settlement"]["entries"][0]["payment_hash"] = json!("ph2");
+        let rows = [payer_row(), other];
         for id in ["digest:aa", "cap1", "nonce-1", "ex-1", "ph1"] {
             assert_eq!(
                 find_row(&rows, id).unwrap()["exchange_key"],
@@ -1102,11 +1181,48 @@ mod tests {
                 "{id}"
             );
         }
+        assert_eq!(find_row(&rows, "ex-2").unwrap()["exchange_key"], json!("digest:bb"));
         assert!(find_row(&rows, "nope").is_none());
         assert!(
             find_row(&rows, "cap").is_none(),
             "a prefix shorter than 6 never guesses"
         );
+    }
+
+    #[test]
+    fn an_id_naming_two_requests_names_none_and_a_settlement_record_id_resolves() {
+        let rows = [payer_row(), provider_row()];
+        // Both fixture rows carry ex-1 and ph1: never guess one of them.
+        for id in ["ex-1", "ph1"] {
+            assert!(find_row(&rows, id).is_none(), "{id}");
+            assert!(is_ambiguous(&rows, id), "{id}");
+        }
+        assert!(!is_ambiguous(&rows, "nope"));
+        let mut row = payer_row();
+        row["settlement"]["entries"][0]["capsule_id"] = json!("settle-cap-1");
+        assert_eq!(
+            find_row(&[row], "settle-cap-1").unwrap()["exchange_key"],
+            json!("digest:aa")
+        );
+    }
+
+    #[test]
+    fn agreement_not_judged_reads_not_checked_and_summary_shows_a_cap_not_passed() {
+        let mut row = payer_row();
+        row["digest_match"] = json!({});
+        let line = &paid_lines(&[row])[0];
+        assert_eq!(line.agree_text(), "not checked");
+        let mut served = payer_row();
+        served["mine"]["role"] = json!("served");
+        assert_eq!(paid_lines(&[served])[0].agree_text(), "not checked");
+        assert_eq!(paid_lines(&[payer_row()])[0].agree_text(), "yes");
+        let mut under = payer_row();
+        under["agreement"] = json!({"side": "requester", "acceptance_digest": "d",
+            "spend": {"observed_msat": 1000, "spend_cap_msat": 5000}});
+        let summary = summarise(&[under], &[], None);
+        assert_eq!(summary["over_cap"].as_array().unwrap().len(), 0);
+        assert_eq!(summary["within_cap"][0]["spend_cap_msat"], json!(5000));
+        assert!(summary_text(&summary).contains("Within the spend cap: 1 sat · 1,000 msat spent against a 5 sats · 5,000 msat cap"));
     }
 
     #[test]
@@ -1140,6 +1256,9 @@ mod tests {
             payment_line(&event, Some("node:c5e7af08d8aa")).unwrap(),
             "received 0.99 sats · 990 msat from c5e7af08d8 for request ex-9 (payment 2)"
         );
+        assert!(payment_line(&event, None)
+            .unwrap()
+            .contains("from a node this node has not recorded yet for request ex-9"));
         let mut invoice = event.clone();
         invoice.phase = Phase::InputInvoiceIssued;
         assert!(payment_line(&invoice, None).is_none());
