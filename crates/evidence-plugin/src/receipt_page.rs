@@ -1,0 +1,366 @@
+//! The saved receipt page `capsules receipt` writes: the same self-contained
+//! `.html` file the web view's "Save receipt page" saves
+//! (`web-ui/src/features/capsules/lib/saved-pages.ts`, `receiptPage`).
+//!
+//! The page's shell and its inlined checker are built once, by web-ui, into
+//! two committed templates (`receipt-page.template.html` for a receipt bundle,
+//! `receipt-note-page.template.html` for a note saying why there is none);
+//! this module only fills their three slots. Nothing here renders HTML of its
+//! own, so the page cannot drift from the web view's. Drift is caught by tests
+//! on both sides: web-ui regenerates the templates and fails when a committed
+//! one is stale (`receipt-templates.test.ts`), and both sides run the golden
+//! pages and the shared cases (`tests/fixtures/receipt-pages`, `receipt-cases.json`).
+//!
+//! `classify` mirrors the web view's `receiptSource` (`SaveReceiptPage.tsx`)
+//! and `refusalView` (`receipt-view.ts`): which of the three pages a row and
+//! the node's answer make.
+
+use base64::Engine;
+use serde_json::{json, Value};
+
+const RECEIPT_TEMPLATE: &str = include_str!("receipt-page.template.html");
+const NOTE_TEMPLATE: &str = include_str!("receipt-note-page.template.html");
+
+/// Why a receipt page holds no record for an exchange with no invoice. Word
+/// for word the web view's `NO_PAID_DEAL_WHY`.
+pub const NO_PAID_DEAL_WHY: &str =
+    "this request was not paid, so this node sealed no payment record for it";
+/// Paid, but the row cannot name its deal (`UNNAMED_DEAL_WHY`).
+pub const UNNAMED_DEAL_WHY: &str =
+    "this request was paid, but this node cannot yet name the one payment record it belongs to";
+/// Invoiced, and no wallet reported paid (`UNNAMED_INVOICE_WHY`).
+pub const UNNAMED_INVOICE_WHY: &str =
+    "this request was invoiced, but this node cannot yet name the one record it belongs to";
+/// The provider route's refusal the web view rewrites when the wallet moved
+/// (`NO_PAYMENT_NOTED_WHY`).
+const NO_PAYMENT_NOTED_WHY: &str = "this node noted no payment received for that exchange";
+/// The refusals that mean there is no record at all (`NO_RECORD_REASONS`).
+const NO_RECORD_REASONS: [&str; 2] = [
+    "this node holds no deal for that exchange",
+    "this node holds no single served record for that exchange",
+];
+
+/// What the node answered for the receipt a row asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The bundle's JSON text, as the node serves it.
+    Bundle(String),
+    /// The node's own refusal, in its words.
+    Refused(String),
+}
+
+/// What the page holds.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    Bundle(String),
+    /// `kind` is `no_record` or `no_receipt_yet`.
+    Note {
+        kind: &'static str,
+        why: String,
+    },
+}
+
+/// A saved page: the file name the web view would give it, and its text.
+#[derive(Debug)]
+pub struct Page {
+    pub file_name: String,
+    pub html: String,
+}
+
+fn books(row: &Value) -> impl Iterator<Item = &Value> {
+    ["settlement", "provider_settlement"]
+        .into_iter()
+        .filter_map(|key| row.get(key))
+        .filter(|book| !book.is_null())
+}
+
+/// An invoice was issued on this row, on either side (`invoiced`).
+fn invoiced(row: &Value) -> bool {
+    books(row).any(|book| book["state"] != json!("terms_only"))
+}
+
+/// The wallet reported a payment on this row (`walletMoved`).
+fn wallet_moved(row: &Value) -> bool {
+    books(row).any(|book| {
+        book["entries"].as_array().is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry["source"] == json!("wallet_reported")
+                    && entry["phase"]
+                        .as_str()
+                        .is_some_and(|phase| phase.ends_with("_settlement_observed"))
+                    && entry["amount_msat"].is_number()
+            })
+        })
+    })
+}
+
+/// `receiptSource`: `answer` is `None` when the row names no record (the node
+/// is not asked).
+pub fn classify(row: &Value, answer: Option<Answer>) -> Source {
+    let note = |kind, why: &str| Source::Note {
+        kind,
+        why: why.to_string(),
+    };
+    let Some(answer) = answer else {
+        if !invoiced(row) {
+            return note("no_record", NO_PAID_DEAL_WHY);
+        }
+        return note(
+            "no_receipt_yet",
+            if wallet_moved(row) {
+                UNNAMED_DEAL_WHY
+            } else {
+                UNNAMED_INVOICE_WHY
+            },
+        );
+    };
+    match answer {
+        Answer::Bundle(text) => Source::Bundle(text),
+        // The wallet reported the payment this route says no record of: say
+        // the deal's receipt is not named here, never that nothing was received.
+        Answer::Refused(why) if wallet_moved(row) && why == NO_PAYMENT_NOTED_WHY => {
+            note("no_receipt_yet", UNNAMED_DEAL_WHY)
+        }
+        Answer::Refused(why) => Source::Note {
+            kind: if NO_RECORD_REASONS.contains(&why.as_str()) {
+                "no_record"
+            } else {
+                "no_receipt_yet"
+            },
+            why,
+        },
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// `formatUtcTimestamp`: "Oct 29, 2026, 18:00 UTC".
+fn format_utc(saved_at: &str) -> String {
+    use chrono::{Datelike, Timelike};
+    match chrono::DateTime::parse_from_rfc3339(saved_at) {
+        Ok(at) => {
+            let at = at.with_timezone(&chrono::Utc);
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            format!(
+                "{} {}, {}, {:02}:{:02} UTC",
+                MONTHS[at.month0() as usize],
+                at.day(),
+                at.year(),
+                at.hour(),
+                at.minute()
+            )
+        }
+        Err(_) => saved_at.to_string(),
+    }
+}
+
+/// The page for `source`, named and worded as the web view's `receiptPage`
+/// does. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
+pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
+    let key: String = exchange_key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect();
+    let stamp: String = saved_at
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'T' || *c == 'Z')
+        .take(15)
+        .collect();
+    let name = format!("mesh-receipt-{key}-{stamp}");
+    let intro = format!(
+        "This node\u{2019}s own receipt for exchange {exchange_key}. Saved {}.",
+        format_utc(saved_at)
+    );
+    let (template, bundle) = match source {
+        Source::Bundle(text) => (RECEIPT_TEMPLATE, text.clone()),
+        Source::Note { kind, why } => (
+            NOTE_TEMPLATE,
+            format!(
+                "{}\n",
+                json!({"source": "dashboard", "case": kind, "why": why})
+            ),
+        ),
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bundle.as_bytes());
+    // One pass over the template, so a slot's value is never searched for slots.
+    let mut html = String::with_capacity(template.len() + encoded.len() + 512);
+    let mut rest = template;
+    while let Some(at) = rest.find("{{") {
+        html.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (value, len) = if rest.starts_with("{{INTRO}}") {
+            (escape_html(&intro), "{{INTRO}}".len())
+        } else if rest.starts_with("{{JSON_NAME}}") {
+            (escape_html(&format!("{name}.json")), "{{JSON_NAME}}".len())
+        } else if rest.starts_with("{{BUNDLE_BASE64}}") {
+            (encoded.clone(), "{{BUNDLE_BASE64}}".len())
+        } else {
+            ("{{".to_string(), 2)
+        };
+        html.push_str(&value);
+        rest = &rest[len..];
+    }
+    html.push_str(rest);
+    Page {
+        file_name: format!("{name}.html"),
+        html,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::path::PathBuf;
+
+    fn crate_file(path: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)
+    }
+
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(crate_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    const KEY: &str = "ex-1";
+    const SAVED: &str = "2026-10-29T18:00:00Z";
+    const BUNDLE: &str =
+        "../../web-ui/src/features/capsules/lib/receipt-fixtures/mesh-payer-deal.bundle.json";
+
+    #[test]
+    fn the_receipt_page_is_the_web_views_page_for_the_same_bundle() {
+        let page = page(&Source::Bundle(read(BUNDLE)), KEY, SAVED);
+        assert_eq!(page.file_name, "mesh-receipt-ex-1-20261029T180000.html");
+        let digest = format!("{:x}\n", Sha256::digest(page.html.as_bytes()));
+        assert_eq!(
+            digest,
+            read("tests/fixtures/receipt-pages/receipt.golden.sha256")
+        );
+    }
+
+    #[test]
+    fn the_note_pages_are_the_web_views_pages_byte_for_byte() {
+        let no_record = Source::Note {
+            kind: "no_record",
+            why: NO_PAID_DEAL_WHY.into(),
+        };
+        let yet = Source::Note {
+            kind: "no_receipt_yet",
+            why: "the deal has no report yet <b>&\"".into(),
+        };
+        assert_eq!(
+            page(&no_record, KEY, SAVED).html,
+            read("tests/fixtures/receipt-pages/no_record.golden.html")
+        );
+        assert_eq!(
+            page(&yet, KEY, SAVED).html,
+            read("tests/fixtures/receipt-pages/no_receipt_yet.golden.html")
+        );
+    }
+
+    #[test]
+    fn the_page_carries_the_bundle_bytes_unchanged() {
+        let text = "{\"a\":1}\n\u{e9}";
+        let html = page(&Source::Bundle(text.into()), KEY, SAVED).html;
+        let b64 = html
+            .split("data-encoding=\"base64\">")
+            .nth(1)
+            .and_then(|r| r.split("</script>").next())
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        assert_eq!(bytes, text.as_bytes());
+    }
+
+    #[test]
+    fn what_the_node_or_the_row_says_is_escaped_and_never_read_as_a_slot() {
+        let html = page(&Source::Bundle("{}".into()), "a\"<b>{{INTRO}}&", SAVED).html;
+        assert!(html
+            .contains("exchange a&quot;&lt;b&gt;{{INTRO}}&amp;. Saved Oct 29, 2026, 18:00 UTC."));
+        assert!(!html.contains("{{JSON_NAME}}") && !html.contains("{{BUNDLE_BASE64}}"));
+        assert!(!html.contains("exchange a\"<b>"));
+        // The file name keeps only what the web view keeps.
+        assert_eq!(
+            page(&Source::Bundle("{}".into()), "digest:aa/b", SAVED).file_name,
+            "mesh-receipt-digest-aa-b-20261029T180000.html"
+        );
+    }
+
+    /// The same file the web-ui test runs through "Save receipt page".
+    #[test]
+    fn the_shared_cases_classify_as_the_web_view_does() {
+        let cases: Vec<Value> =
+            serde_json::from_str(&read("tests/fixtures/receipt-cases.json")).unwrap();
+        assert!(cases.len() >= 15);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let row = &case["row"];
+            let answer = match case["answer"]["state"].as_str() {
+                Some("bundle") => Some(Answer::Bundle("{\"served\":\"bytes\"}\n".into())),
+                Some("refused") => Some(Answer::Refused(
+                    case["answer"]["why"].as_str().unwrap().into(),
+                )),
+                _ => None,
+            };
+            let got = classify(row, answer);
+            let expect = &case["expect"];
+            match (expect["kind"].as_str().unwrap(), got) {
+                ("bundle", Source::Bundle(text)) => {
+                    assert_eq!(text, "{\"served\":\"bytes\"}\n", "{name}")
+                }
+                (
+                    kind,
+                    Source::Note {
+                        kind: got_kind,
+                        why,
+                    },
+                ) => {
+                    assert_eq!(kind, got_kind, "{name}");
+                    assert_eq!(expect["why"].as_str().unwrap(), why, "{name}");
+                }
+                (kind, other) => panic!("{name}: expected {kind}, got {other:?}"),
+            }
+        }
+    }
+
+    /// Every refusal this node can give is a case, in its own words, so a
+    /// reworded refusal fails here until the shared cases (and the web view's
+    /// classification) are checked against it.
+    #[test]
+    fn every_refusal_the_node_can_give_is_a_shared_case() {
+        let cases = read("tests/fixtures/receipt-cases.json");
+        for why in [
+            crate::deal_receipt::Refusal::NoDeal.why(),
+            crate::deal_receipt::Refusal::NotReported.why(),
+            crate::deal_receipt::Refusal::NotCheckpointed.why(),
+            crate::provider_receipt::Refusal::NoPayment
+                .why()
+                .to_string(),
+            crate::provider_receipt::Refusal::NoExchange
+                .why()
+                .to_string(),
+            crate::provider_receipt::Refusal::NotCheckpointed
+                .why()
+                .to_string(),
+        ] {
+            assert!(
+                cases.contains(&format!("\"{why}\"")),
+                "no shared case for: {why}"
+            );
+        }
+    }
+}

@@ -34,7 +34,7 @@ commands:
                       agreement's spend against its cap (over it flagged)
   show <id>           one request, by its request id, client nonce, exchange
                       key, capsule id or payment hash
-  receipt <id>        write that request's receipt bundle to a file
+  receipt <id>        write that request's receipt page (the page the web view saves) to a file
   doctor              what is in place and what is not, in plain words
 
 options:
@@ -42,15 +42,18 @@ options:
   --data-dir DIR      read this data directory (default: the plugin's own)
   --since YYYY-MM-DD  summary: money paid or received from that UTC day on
                       (the spend-cap warning goes by request day)
-  --out FILE          receipt: where to write the bundle (default receipt-bundle.json;
+  --out FILE          receipt: where to write the page (default mesh-receipt-<key>-<time>.html;
                       an existing file is never overwritten)
+  --bundle            receipt: write the receipt bundle's JSON instead of the page
+                      (default receipt-bundle.json)
   --port N            doctor: the local node's API port (default 3131)
 
 examples:
   capsules list
   capsules summary --since 2026-12-01 --json
   capsules show c6eaad59
-  capsules receipt c6eaad59 --out receipt.json
+  capsules receipt c6eaad59 --out receipt.html
+  capsules receipt c6eaad59 --bundle --out receipt.json
   capsules doctor --json
 
 exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request, or an id that names more than one.
@@ -63,6 +66,7 @@ struct Options {
     data_dir: Option<PathBuf>,
     since: Option<String>,
     out: Option<PathBuf>,
+    bundle: bool,
     id: Option<String>,
     port: Option<u16>,
 }
@@ -73,6 +77,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => options.json = true,
+            "--bundle" => options.bundle = true,
             "--data-dir" | "--since" | "--out" | "--port" => {
                 let value = rest
                     .next()
@@ -857,70 +862,126 @@ fn receipt_target(row: &Value) -> Result<ReceiptTarget<'_>, String> {
     }
 }
 
-fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
+/// Create `path` and write `bytes` to it, never over an existing file: a
+/// second receipt must not erase the first. Only a file this call created is
+/// removed when its write fails.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| {
+            file.write_all(bytes).inspect_err(|_| {
+                let _ = std::fs::remove_file(path);
+            })
+        })
+}
+
+/// What the node's ledger says for the receipt `target` names: the bundle, or
+/// the node's own refusal. Unlike the web view's route, this reads the ledger
+/// without the writer lock and cuts no checkpoint, so a payment no signed
+/// checkpoint covers yet is a refusal here, in the node's words.
+fn receipt_answer(
+    target: &ReceiptTarget<'_>,
+    data_dir: &Path,
+) -> Result<Result<Value, String>, String> {
     let ledger_dir = data_dir.join("ledger");
-    let key_id = match std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
+    let key_id = std::fs::read_to_string(data_dir.join("keys").join("node-key.pem"))
         .map_err(|e| e.to_string())
         .and_then(|pem| {
             crate::producer::keys::load_signing_key_pem(&pem).map_err(|e| e.to_string())
-        }) {
-        Ok(key) => crate::commitment::key_id(&key),
-        Err(why) => {
-            return fail(
-                options.json,
-                "failed",
-                &format!("the node's key is not readable: {why}"),
-                EXIT_FAILED,
-            )
-        }
-    };
-    let bundle = match receipt_target(row) {
-        Ok(ReceiptTarget::Payer(capsule)) => {
-            crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule).map_err(|e| format!("{e:?}"))
-        }
-        Ok(ReceiptTarget::Provider(exchange)) => {
-            crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange)
-                .map_err(|e| format!("{e:?}"))
-        }
-        Err(why) => Err(why),
-    };
-    match bundle {
-        Ok(bundle) => {
-            let path = options
-                .out
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("receipt-bundle.json"));
-            // Never over an existing file: a second receipt must not erase the first.
-            // Only a file this call created is removed when its write fails.
-            let written = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|mut file| {
-                    use std::io::Write;
-                    file.write_all(bundle.to_string().as_bytes())
-                        .inspect_err(|_| {
-                            let _ = std::fs::remove_file(&path);
-                        })
-                });
-            match written {
-                Ok(()) => {
-                    if options.json {
-                        println!("{}", json!({"written": path.display().to_string()}));
-                    } else {
-                        println!("Wrote the receipt bundle to {}", path.display());
-                    }
-                    0
-                }
-                Err(e) => fail(
-                    options.json,
-                    "failed",
-                    &format!("{}: {e}", path.display()),
-                    EXIT_FAILED,
-                ),
+        })
+        .map(|key| crate::commitment::key_id(&key))
+        .map_err(|why| format!("the node's key is not readable: {why}"))?;
+    match target {
+        ReceiptTarget::Payer(capsule) => {
+            match crate::deal_receipt::bundle(&ledger_dir, &key_id, capsule) {
+                Ok(bundle) => Ok(Ok(bundle)),
+                Err(crate::deal_receipt::Error::Refused(refusal)) => Ok(Err(refusal.why())),
+                Err(crate::deal_receipt::Error::Failed(why)) => Err(why),
             }
         }
-        Err(why) => fail(options.json, "failed", &why, EXIT_FAILED),
+        ReceiptTarget::Provider(exchange) => {
+            match crate::provider_receipt::bundle(&ledger_dir, &key_id, exchange) {
+                Ok(bundle) => Ok(Ok(bundle)),
+                Err(crate::provider_receipt::Failure::Refused(refusal)) => {
+                    Ok(Err(refusal.why().to_string()))
+                }
+                Err(crate::provider_receipt::Failure::Failed(why)) => Err(why),
+            }
+        }
+    }
+}
+
+/// `receipt <id>`: write the same receipt page the web view saves
+/// (`receipt_page`), or with `--bundle` the bundle's JSON alone.
+fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
+    let target = receipt_target(row);
+    let (bytes, default_name, kind) = if options.bundle {
+        // The bundle's exact bytes, as before: no page, and no note when there is none.
+        let target = match &target {
+            Ok(target) => target,
+            Err(why) => return fail(options.json, "failed", why, EXIT_FAILED),
+        };
+        match receipt_answer(target, data_dir) {
+            Ok(Ok(bundle)) => (
+                bundle.to_string().into_bytes(),
+                "receipt-bundle.json".to_string(),
+                "bundle",
+            ),
+            Ok(Err(why)) | Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
+        }
+    } else {
+        let answer = match &target {
+            Ok(target) => match receipt_answer(target, data_dir) {
+                Ok(Ok(bundle)) => Some(crate::receipt_page::Answer::Bundle(bundle.to_string())),
+                Ok(Err(why)) => Some(crate::receipt_page::Answer::Refused(why)),
+                Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
+            },
+            // The row names no single record: the web view saves a note, not an error.
+            Err(_) => None,
+        };
+        let source = crate::receipt_page::classify(row, answer);
+        let saved_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let key = row["exchange_key"].as_str().unwrap_or("");
+        let page = crate::receipt_page::page(&source, key, &saved_at);
+        let kind = match &source {
+            crate::receipt_page::Source::Bundle(_) => "receipt",
+            crate::receipt_page::Source::Note { kind, .. } => kind,
+        };
+        (page.html.into_bytes(), page.file_name, kind)
+    };
+    let path = options
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(default_name));
+    match write_new(&path, &bytes) {
+        Ok(()) => {
+            if options.json {
+                println!(
+                    "{}",
+                    json!({"written": path.display().to_string(), "kind": kind})
+                );
+            } else {
+                match kind {
+                    "bundle" => println!("Wrote the receipt bundle to {}", path.display()),
+                    "receipt" => println!("Wrote the receipt page to {}", path.display()),
+                    note => println!(
+                        "Wrote a page to {} that says there is no receipt ({}); the reason is on the page. A payment no signed checkpoint covers yet gets its receipt once the node signs one: run this again later.",
+                        path.display(),
+                        note.replace('_', " ")
+                    ),
+                }
+            }
+            0
+        }
+        Err(e) => fail(
+            options.json,
+            "failed",
+            &format!("{}: {e}", path.display()),
+            EXIT_FAILED,
+        ),
     }
 }
 
@@ -1375,6 +1436,157 @@ mod tests {
         let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
             "serving_provenance": {"exchange_id": "ex-9", "requesting_party": "unknown"}}}}});
         assert!(counterparty_of(&[record], "ex-9", Some(Role::Provider)).is_none());
+    }
+
+    /// A provider row over two exchanges names no single record.
+    fn unnamed_row() -> Value {
+        json!({"exchange_key": "digest:aa/b", "role_tag": "SERVED", "mine": {"state": "ok", "capsule_id": null},
+            "provider_settlement": {"state": "settled", "entries": [], "exchange_ids": ["a", "b"]}})
+    }
+
+    fn receipt_options(out: Option<&Path>, bundle: bool) -> Options {
+        Options {
+            out: out.map(Path::to_path_buf),
+            bundle,
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn a_row_naming_no_single_record_gets_the_web_views_note_page_and_never_erases_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("receipt.html");
+        assert_eq!(
+            receipt(
+                &unnamed_row(),
+                dir.path(),
+                &receipt_options(Some(&out), false)
+            ),
+            0
+        );
+        let page = std::fs::read_to_string(&out).unwrap();
+        assert!(page.contains("data-kind=\"receipt-note\""));
+        assert!(page.contains("Receipt for one exchange"));
+        // A second receipt must not erase the first.
+        assert_eq!(
+            receipt(
+                &unnamed_row(),
+                dir.path(),
+                &receipt_options(Some(&out), false)
+            ),
+            EXIT_FAILED
+        );
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), page);
+    }
+
+    #[test]
+    fn the_bundle_flag_keeps_the_old_behaviour_for_a_row_naming_no_single_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("receipt.json");
+        assert_eq!(
+            receipt(
+                &unnamed_row(),
+                dir.path(),
+                &receipt_options(Some(&out), true)
+            ),
+            EXIT_FAILED
+        );
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_page_without_an_out_path_is_named_as_the_web_view_names_it() {
+        let options = parse(&[
+            "abc".into(),
+            "--bundle".into(),
+            "--out".into(),
+            "x.json".into(),
+        ])
+        .unwrap();
+        assert!(options.bundle);
+        assert_eq!(options.out, Some(PathBuf::from("x.json")));
+        assert!(!parse(&["abc".into()]).unwrap().bundle);
+    }
+
+    /// The command run against a node's real ledger, as `capsules receipt` runs
+    /// it: the page carries the bundle the node's own route builds, and one no
+    /// checkpoint covers yet is the web view's "no receipt yet" page.
+    #[test]
+    fn a_payers_receipt_is_the_page_of_the_bundle_its_ledger_builds() {
+        use base64::Engine;
+        let (dir, state) = crate::deal_receipt::tests::node(true);
+        let capsule = crate::deal_receipt::tests::exchange_capsule();
+        let row = json!({"exchange_key": "digest:aa", "role_tag": "ASKED", "mine": {"state": "ok", "capsule_id": capsule},
+            "settlement": {"state": "settled", "entries": []}});
+        let embedded = |path: &Path| -> String {
+            let html = std::fs::read_to_string(path).unwrap();
+            let b64 = html
+                .split("data-encoding=\"base64\">")
+                .nth(1)
+                .and_then(|r| r.split("</script>").next())
+                .unwrap()
+                .to_string();
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+
+        // No signed checkpoint covers the deal yet: the node's words, on a note page.
+        let before = dir.path().join("before.html");
+        assert_eq!(
+            receipt(&row, dir.path(), &receipt_options(Some(&before), false)),
+            0
+        );
+        let note: Value = serde_json::from_str(&embedded(&before)).unwrap();
+        assert_eq!(note["source"], "dashboard");
+        assert_eq!(note["case"], "no_receipt_yet");
+        assert_eq!(note["why"], "no signed checkpoint covers the deal yet");
+
+        crate::deal_receipt::tests::cut(&state);
+        let ledger = dir.path().join("ledger");
+        let key_id = crate::commitment::key_id(state.signing_key());
+        let want = crate::deal_receipt::bundle(&ledger, &key_id, &capsule)
+            .unwrap()
+            .to_string();
+
+        let page = dir.path().join("after.html");
+        assert_eq!(
+            receipt(&row, dir.path(), &receipt_options(Some(&page), false)),
+            0
+        );
+        assert_eq!(embedded(&page), want);
+        assert!(std::fs::read_to_string(&page)
+            .unwrap()
+            .contains("data-kind=\"receipt\""));
+
+        // `--bundle` writes exactly those bytes.
+        let json_out = dir.path().join("bundle.json");
+        assert_eq!(
+            receipt(&row, dir.path(), &receipt_options(Some(&json_out), true)),
+            0
+        );
+        assert_eq!(std::fs::read_to_string(&json_out).unwrap(), want);
+    }
+
+    #[test]
+    fn the_shared_receipt_cases_ask_the_node_only_for_a_row_that_names_a_record() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/receipt-cases.json"
+        );
+        let cases: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in cases {
+            assert_eq!(
+                receipt_target(&case["row"]).is_ok(),
+                !case["answer"].is_null(),
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     #[test]

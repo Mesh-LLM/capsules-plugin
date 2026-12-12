@@ -47,7 +47,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    fn why(&self) -> &'static str {
+    pub(crate) fn why(&self) -> &'static str {
         match self {
             Refusal::NoPayment => "this node noted no payment received for that exchange",
             Refusal::NoExchange => "this node holds no single served record for that exchange",

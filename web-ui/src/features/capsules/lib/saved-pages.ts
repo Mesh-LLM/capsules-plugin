@@ -129,7 +129,15 @@ function verifierFor(kind: Shell['kind']): string {
   return ''
 }
 
-function shell({ title, kind, intro, bundleText, jsonName, inside, context }: Shell): string {
+/** What a page's shell takes from the bundle it carries: each already escaped
+ *  for HTML, so the same shell serves a page (`shell`) and the receipt
+ *  templates the plugin's terminal command embeds (`receiptPageTemplate`). */
+type Slots = { intro: string; jsonName: string; bundleBase64: string }
+
+function shellWith(
+  { title, kind, inside, context }: Pick<Shell, 'title' | 'kind' | 'inside' | 'context'>,
+  { intro, jsonName, bundleBase64 }: Slots
+): string {
   const evidence = kind === 'history' || kind === 'receipt'
   const verifier = verifierFor(kind)
   return `<!doctype html>
@@ -140,22 +148,44 @@ function shell({ title, kind, intro, bundleText, jsonName, inside, context }: Sh
 <title>${escapeHtml(title)}</title>
 <style>${STYLE}${kind === 'history' ? historyViewStyles : ''}</style>
 </head>
-<body data-kind="${kind}" data-json-name="${escapeHtml(jsonName)}">
+<body data-kind="${kind}" data-json-name="${jsonName}">
 <main>
-${kind === 'history' ? '' : `<h1>${escapeHtml(title)}</h1>\n<p class="muted">${escapeHtml(intro)}</p>`}
+${kind === 'history' ? '' : `<h1>${escapeHtml(title)}</h1>\n<p class="muted">${intro}</p>`}
 <div id="result"></div>
 ${kind === 'history' ? WITNESS_FORM : ''}
 <h2>${evidence ? 'The file inside' : 'The note inside'}</h2>
 <p class="muted">${escapeHtml(inside)}</p>
-<p><button id="save-json" type="button">${kind === 'receipt' ? 'Save bundle' : evidence ? 'Save the JSON' : 'Save the note'}</button> <code>${escapeHtml(jsonName)}</code></p>
+<p><button id="save-json" type="button">${kind === 'receipt' ? 'Save bundle' : evidence ? 'Save the JSON' : 'Save the note'}</button> <code>${jsonName}</code></p>
 </main>
-<script type="application/octet-stream" id="${BUNDLE_ELEMENT_ID}" data-encoding="base64">${toBase64(bundleText)}</script>
+<script type="application/octet-stream" id="${BUNDLE_ELEMENT_ID}" data-encoding="base64">${bundleBase64}</script>
 ${kind === 'history' ? `<script type="application/json" id="${CONTEXT_ELEMENT_ID}">${JSON.stringify(context).replace(/</g, '\\u003c')}</script>` : ''}
 ${verifier ? `<script>${inlineScript(verifier)}</script>` : ''}
 <script>${RUNTIME}</script>
 </body>
 </html>
 `
+}
+
+function shell(page: Shell): string {
+  return shellWith(page, {
+    intro: escapeHtml(page.intro),
+    jsonName: escapeHtml(page.jsonName),
+    bundleBase64: toBase64(page.bundleText)
+  })
+}
+
+/** The placeholders in a receipt template, each replaced by the HTML-escaped
+ *  (or, for the bundle, base64) value the plugin's `capsules receipt` command
+ *  writes in its place. */
+export const RECEIPT_TEMPLATE_SLOTS = { intro: '{{INTRO}}', jsonName: '{{JSON_NAME}}', bundleBase64: '{{BUNDLE_BASE64}}' } as const
+
+/** The receipt page's shell with its three slots left open: the one source of
+ *  `crates/evidence-plugin/src/receipt-page.template.html` (a receipt bundle)
+ *  and `receipt-note-page.template.html` (a note saying why there is none),
+ *  which the terminal command embeds. `receipt-templates.test.ts` fails when a
+ *  committed copy is stale and rewrites it under UPDATE_RECEIPT_TEMPLATES=1. */
+export function receiptPageTemplate(kind: 'receipt' | 'receipt-note'): string {
+  return shellWith({ ...RECEIPT_SHELL[kind] }, RECEIPT_TEMPLATE_SLOTS)
 }
 
 const stamp = (when: string): string => when.replace(/[^0-9TZ]/g, '').slice(0, 15)
@@ -218,32 +248,31 @@ export const UNNAMED_INVOICE_WHY = 'this request was invoiced, but this node can
 /** One exchange's receipt page (Steven's 10-29 ruling, item 1): the receipt
  *  bundle as the node served it, checked by the page when it opens, or a
  *  note saying why there is none. */
+const RECEIPT_SHELL = {
+  receipt: {
+    title: 'Receipt for one exchange',
+    kind: 'receipt',
+    inside: 'This page carries the exact bytes the node served, below. Save them to check them with your own tools.'
+  },
+  'receipt-note': {
+    title: 'Receipt for one exchange',
+    kind: 'receipt-note',
+    inside: 'Written by this dashboard when you saved the page. It is not from the node, and it holds no evidence.'
+  }
+} as const
+
 export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt: string): SavedPage {
   const name = `mesh-receipt-${exchangeKey.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)}-${stamp(savedAt)}`
   const intro = `This node’s own receipt for exchange ${exchangeKey}. Saved ${formatUtcTimestamp(savedAt)}.`
   if (source.kind === 'bundle') {
     return {
       fileName: `${name}.html`,
-      html: shell({
-        title: 'Receipt for one exchange',
-        kind: 'receipt',
-        intro,
-        bundleText: source.bundleText,
-        jsonName: `${name}.json`,
-        inside: 'This page carries the exact bytes the node served, below. Save them to check them with your own tools.'
-      })
+      html: shell({ ...RECEIPT_SHELL.receipt, intro, bundleText: source.bundleText, jsonName: `${name}.json` })
     }
   }
   const note = `${JSON.stringify({ source: 'dashboard', case: source.kind, why: source.why })}\n`
   return {
     fileName: `${name}.html`,
-    html: shell({
-      title: 'Receipt for one exchange',
-      kind: 'receipt-note',
-      intro,
-      bundleText: note,
-      jsonName: `${name}.json`,
-      inside: 'Written by this dashboard when you saved the page. It is not from the node, and it holds no evidence.'
-    })
+    html: shell({ ...RECEIPT_SHELL['receipt-note'], intro, bundleText: note, jsonName: `${name}.json` })
   }
 }
