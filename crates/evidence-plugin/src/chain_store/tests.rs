@@ -1837,3 +1837,27 @@ fn a_flat_scrapi_backfill_imports_as_a_row_the_log_accepts() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn holds_any_line_answers_without_reading_the_chain() {
+    let dir = temp_dir("holds-any-line");
+    // No chain at all, and a flat file with only a torn line: none.
+    assert!(!holds_any_line(&dir).unwrap());
+    fs::write(dir.join(FLAT_CAPSULES_FILE), b"{\"torn\":").unwrap();
+    assert!(!holds_any_line(&dir).unwrap());
+    // One complete line.
+    fs::write(dir.join(FLAT_CAPSULES_FILE), b"{}\n{\"torn\":").unwrap();
+    assert!(holds_any_line(&dir).unwrap());
+    // A shelf: empty, then with a line; the same answer as the readers give.
+    let node = temp_dir("holds-any-line-shelf");
+    let state = CapsuleState::open(&node, "node-under-test").unwrap();
+    let ledger = state.ledger_dir().to_path_buf();
+    assert!(!holds_any_line(&ledger).unwrap());
+    seal(&state, 0);
+    assert!(holds_any_line(&ledger).unwrap());
+    assert_eq!(line_count(&ledger), 1);
+    // A shelf file that is not a database is an error, not "none".
+    let broken = temp_dir("holds-any-line-broken");
+    fs::write(broken.join(SHELF_FILE), b"not a database").unwrap();
+    assert!(holds_any_line(&broken).is_err());
+}

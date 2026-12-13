@@ -26,6 +26,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
+mod startup;
+
 /// Derive `(role, observation_point)` for an exchange this plugin only
 /// OBSERVED on the `openai.exchange.v1` channel (2026-09-06 role ruling).
 ///
@@ -443,8 +445,12 @@ const REPAIRS_FILE: &str = "repairs.jsonl";
 
 pub struct CapsuleState {
     keys: KeyPair,
-    /// Taken only through [`Self::ledger`], after `append_turn`.
-    ledger: Mutex<Ledger>,
+    /// Taken only through [`Self::ledger`], after `append_turn`. `None`
+    /// until the ledger is loaded (`startup`).
+    ledger: Mutex<Option<Ledger>>,
+    /// Where the ledger's load and recovery stand (`startup`): every use of
+    /// the ledger waits on it before taking a lock.
+    gate: startup::Gate,
     /// Whose turn it is to write the ledger. Every ledger use takes it first
     /// ([`Self::ledger`]); it is re-entrant, so a caller that holds it across
     /// several writes ([`Self::hold_appends`]) still writes through the usual
@@ -459,7 +465,7 @@ pub struct CapsuleState {
     /// re-opens the ledger over them (`rebuild_index`), so a second writer
     /// never exists. `None` for a node that stays on the flat ledger
     /// (`chain_store::stays_flat`).
-    stores: Option<crate::chain_store::ChainStores>,
+    stores: std::sync::OnceLock<Option<crate::chain_store::ChainStores>>,
     node_id: String,
     /// Per-`(self, counterparty)` monotone `seq`/`prev_seq` cache, persisted
     /// beside the ledger at `<data_dir>/sequence_counters.json` (see
@@ -474,7 +480,7 @@ pub struct CapsuleState {
     /// The byte offset the ledger was cut back to when it was opened, when
     /// its last line was torn (a write cut short, e.g. by a crash): that line
     /// is gone. Logged, and shown in the records status.
-    torn_write_cut_at: Option<u64>,
+    torn_write_cut_at: std::sync::OnceLock<Option<u64>>,
     /// Settlement-records legs waiting on the other side (in memory only).
     settlement_legs: crate::settlement_legs::Legs,
     /// The payer's `x-deal-v0` deals for paid exchanges.
@@ -493,20 +499,20 @@ pub struct CapsuleState {
 /// The ledger, held: the append turn, then the ledger mutex (dropped in the
 /// reverse order, as the fields are declared).
 struct LedgerGuard<'a> {
-    ledger: std::sync::MutexGuard<'a, Ledger>,
+    ledger: std::sync::MutexGuard<'a, Option<Ledger>>,
     _turn: parking_lot::ReentrantMutexGuard<'a, ()>,
 }
 
 impl std::ops::Deref for LedgerGuard<'_> {
     type Target = Ledger;
     fn deref(&self) -> &Ledger {
-        &self.ledger
+        self.ledger.as_ref().expect("the ledger is loaded")
     }
 }
 
 impl std::ops::DerefMut for LedgerGuard<'_> {
     fn deref_mut(&mut self) -> &mut Ledger {
-        &mut self.ledger
+        self.ledger.as_mut().expect("the ledger is loaded")
     }
 }
 
@@ -579,7 +585,23 @@ impl CapsuleState {
     /// mirroring the acceptance already proven in isolation by
     /// `mesh-rust-capsule-production-m2`'s `chain_ledger_conformance` test.
     pub fn open(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
-        let opened_at = std::time::Instant::now();
+        let state = Self::open_deferred(data_dir, node_id)?;
+        // Nothing else holds the state yet: load on this thread, then open it.
+        state.gate.set_worker();
+        if let Err(error) = state.load() {
+            state.gate.fail(format!("{error:#}"));
+            return Err(error);
+        }
+        state.gate.ready();
+        Ok(state)
+    }
+
+    /// [`Self::open`] without the ledger: the lock, the key and the small
+    /// stores are opened now, the ledger is not. Replaying it takes time in
+    /// proportion to its size, so [`Self::spawn_startup`] does that on a
+    /// thread of its own; until it is done every use of the ledger waits
+    /// (`startup`).
+    pub fn open_deferred(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
         let ledger_dir = data_dir.join("ledger");
         let data_dir_lock = if crate::data_dir::holds_ledger(&ledger_dir) {
             None
@@ -591,6 +613,39 @@ impl CapsuleState {
         };
         crate::ledger_format::check_and_stamp(&ledger_dir)?;
         let keys = crate::service_history::load_or_create_key(&data_dir.join("keys"))?;
+        let sequence_counters = SequenceCounterStore::open(data_dir.join("sequence_counters.json"));
+        let learned_self_node_id =
+            LearnedSelfNodeId::open(data_dir.join("learned_self_node_id.json"));
+        let deals = crate::deal_flow::Deals::new(&ledger_dir, data_dir);
+        Ok(Self {
+            keys,
+            ledger: Mutex::new(None),
+            gate: startup::Gate::pending(),
+            append_turn: parking_lot::ReentrantMutex::new(()),
+            ledger_dir,
+            stores: std::sync::OnceLock::new(),
+            node_id: node_id.into(),
+            sequence_counters: Mutex::new(sequence_counters),
+            learned_self_node_id: Mutex::new(learned_self_node_id),
+            settlement_legs: crate::settlement_legs::Legs::open(data_dir),
+            deals,
+            observed_not_sealed: std::sync::atomic::AtomicU64::new(0),
+            torn_write_cut_at: std::sync::OnceLock::new(),
+            quote_source: Box::new(crate::producer::tee_attest::ConfigfsTsm::default()),
+            _data_dir_lock: data_dir_lock,
+        })
+    }
+
+    /// Load the ledger: choose its layout, move a flat one onto the stores,
+    /// replay it, and cut back a torn last line. The state's own startup
+    /// work, run by [`Self::open`] or by [`Self::spawn_startup`]'s thread.
+    fn load(&self) -> anyhow::Result<()> {
+        let opened_at = std::time::Instant::now();
+        let ledger_dir = self.ledger_dir.clone();
+        let data_dir = ledger_dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("{} has no parent", ledger_dir.display()))?;
+        let keys = &self.keys;
         let node_keys = crate::chain_store::node_signing_keys(&data_dir.join("keys"));
         let (stores, (ledger, report)) = match crate::chain_store::stays_flat(&ledger_dir)? {
             // A flat history the stores cannot hold whole stays flat, as
@@ -663,26 +718,64 @@ impl CapsuleState {
                 tracing::warn!(%error, "the ledger repair was not noted");
             }
         }
-        let sequence_counters = SequenceCounterStore::open(data_dir.join("sequence_counters.json"));
-        let learned_self_node_id =
-            LearnedSelfNodeId::open(data_dir.join("learned_self_node_id.json"));
-        let deals = crate::deal_flow::Deals::new(&ledger_dir, data_dir);
-        Ok(Self {
-            keys,
-            ledger: Mutex::new(ledger),
-            append_turn: parking_lot::ReentrantMutex::new(()),
-            ledger_dir,
-            stores,
-            node_id: node_id.into(),
-            sequence_counters: Mutex::new(sequence_counters),
-            learned_self_node_id: Mutex::new(learned_self_node_id),
-            settlement_legs: crate::settlement_legs::Legs::open(data_dir),
-            deals,
-            observed_not_sealed: std::sync::atomic::AtomicU64::new(0),
-            torn_write_cut_at: report.truncated_torn_write_at,
-            quote_source: Box::new(crate::producer::tee_attest::ConfigfsTsm::default()),
-            _data_dir_lock: data_dir_lock,
-        })
+        let _ = self.stores.set(stores);
+        let _ = self.torn_write_cut_at.set(report.truncated_torn_write_at);
+        *self
+            .ledger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ledger);
+        self.gate.loaded();
+        Ok(())
+    }
+
+    /// Run the node's startup on a thread of its own, so the host handshake
+    /// does not wait for it: `prelude` (what must come before the ledger
+    /// opens, such as settling a new history), then the load, then `recovery`
+    /// (what a restart owes on the loaded ledger), after which the ledger is
+    /// ready for everyone. Recovery runs on that thread and may use the
+    /// ledger; every other thread waits (`startup`). A failure in any step is
+    /// kept, returned to every caller, and handed to `on_failure`, which the
+    /// node uses to stop. Only for a state from [`Self::open_deferred`].
+    // Wired by `main` with the rest of the startup (#547); until then only the
+    // tests start a node this way.
+    #[allow(dead_code)]
+    pub fn spawn_startup(
+        self: &std::sync::Arc<Self>,
+        prelude: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        recovery: impl FnOnce(&Self) -> anyhow::Result<()> + Send + 'static,
+        on_failure: impl FnOnce(&startup::StartupError) + Send + 'static,
+    ) -> std::io::Result<std::thread::JoinHandle<()>> {
+        let state = self.clone();
+        std::thread::Builder::new()
+            .name("ledger-startup".into())
+            .spawn(move || {
+                state.gate.set_worker();
+                let outcome = prelude()
+                    .and_then(|()| state.load())
+                    .and_then(|()| recovery(&state));
+                match outcome {
+                    Ok(()) => state.gate.ready(),
+                    Err(error) => {
+                        state.gate.fail(format!("{error:#}"));
+                        if let Some(failure) = state.gate.failure() {
+                            on_failure(&failure);
+                        }
+                    }
+                }
+            })
+    }
+
+    /// Wait for the ledger's startup to finish. An error is the startup's
+    /// first failure, the same for every caller.
+    #[allow(dead_code)]
+    pub fn wait_ready(&self) -> Result<(), startup::StartupError> {
+        self.gate.wait()
+    }
+
+    /// Whether the startup has finished (no waiting).
+    #[allow(dead_code)]
+    pub fn is_ready(&self) -> bool {
+        self.gate.is_ready()
     }
 
     /// Take TDX quotes from `source` instead of the kernel's configfs-tsm.
@@ -715,7 +808,23 @@ impl CapsuleState {
     /// Where the ledger was cut back to when it was opened, if its last line
     /// was torn.
     pub fn torn_write_cut_at(&self) -> Option<u64> {
-        self.torn_write_cut_at
+        self.wait_loaded();
+        self.torn_write_cut_at.get().copied().flatten()
+    }
+
+    /// Wait until the ledger's load is done, for what it sets once
+    /// (`stores`, `torn_write_cut_at`); panics on a failed startup, as
+    /// [`Self::ledger`] does.
+    fn wait_loaded(&self) {
+        if let Err(error) = self.gate.wait() {
+            panic!("{error}");
+        }
+    }
+
+    /// The chain's stores, `None` on a node that stays on the flat ledger.
+    fn stores(&self) -> Option<&crate::chain_store::ChainStores> {
+        self.wait_loaded();
+        self.stores.get().and_then(Option::as_ref)
     }
 
     /// Every cut of a torn last line this ledger has had, oldest first:
@@ -779,7 +888,16 @@ impl CapsuleState {
     }
 
     /// The ledger, under this thread's append turn (see `append_turn`).
+    ///
+    /// Waits, before it takes any lock, until the ledger's startup is done
+    /// (`startup`). A node whose startup failed cannot answer from its
+    /// ledger: its owner stops it (`spawn_startup`'s `on_failure`), and a
+    /// thread that still gets here panics with the first failure rather than
+    /// answer from nothing.
     fn ledger(&self) -> LedgerGuard<'_> {
+        if let Err(error) = self.gate.wait() {
+            panic!("{error}");
+        }
         let turn = self.append_turn.lock();
         LedgerGuard {
             ledger: self
@@ -795,6 +913,9 @@ impl CapsuleState {
     /// thread's record lands in between. A served half is sealed and its
     /// checkpoint cut under one turn (`CheckpointHandle::seal_and_cover`).
     pub fn hold_appends(&self) -> AppendTurn<'_> {
+        if let Err(error) = self.gate.wait() {
+            panic!("{error}");
+        }
         AppendTurn(self.append_turn.lock())
     }
 
@@ -1805,7 +1926,7 @@ impl CapsuleState {
     /// The chain's stores, `None` on a node that stays on the flat ledger.
     #[cfg(test)]
     pub fn chain_stores(&self) -> Option<&crate::chain_store::ChainStores> {
-        self.stores.as_ref()
+        self.stores()
     }
 
     /// The checkpoint state of this node's chain, in its layout: in the
@@ -1823,7 +1944,7 @@ impl CapsuleState {
         ),
         crate::producer::checkpoint::CheckpointStateError,
     > {
-        match &self.stores {
+        match self.stores() {
             Some(stores) => crate::chain_store::load_checkpoint_state(
                 stores,
                 log_id,
@@ -1860,7 +1981,7 @@ impl CapsuleState {
     /// file, and that is reported, never papered over.
     pub fn rebuild_index(&self) -> anyhow::Result<IndexRebuild> {
         let mut ledger = self.ledger();
-        let (rebuilt, report) = match &self.stores {
+        let (rebuilt, report) = match self.stores() {
             Some(stores) => stores.open_ledger()?,
             None => crate::producer::ledger::Ledger::open_with_indexer(
                 &self.ledger_dir,
