@@ -786,7 +786,7 @@ fn pair_one_to_one<'a>(
     });
     // The half with our own request's nonce is our request's other half,
     // whatever else answered the same way; never one naming another provider.
-    // Where a nonce was used twice, the answer picks between them first.
+    // Where a nonce was used twice only the answer picks between them.
     let same_request = |mine: &Value, half: &Value| {
         shared_id(mine).is_some()
             && shared_id(mine) == shared_id(half)
@@ -795,7 +795,14 @@ fn pair_one_to_one<'a>(
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
         same_request(mine, half) && same_answer(mine, half)
     });
-    let unmatched = pair_pass(own, &mut theirs_for, unmatched, &same_request);
+    let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
+        same_request(mine, half)
+            && own
+                .iter()
+                .filter(|o| shared_id(o) == shared_id(half))
+                .count()
+                == 1
+    });
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
         same_answer(mine, half) && same_provider(mine, half)
     });
@@ -6563,6 +6570,18 @@ mod tests {
         let second = with_nonce("mine-2", "requested", "2", Some("n-1"), "ex-2");
         let pairs = pair_one_to_one(&[&first, &second], &[&theirs]);
         assert!(pairs[0].1.is_none() && pairs[1].1.is_some());
+        // Neither answer matches and the half names no node: neither is it.
+        let odd = with_nonce("odd", "served", "3", Some("n-1"), "ex-9");
+        let odd = {
+            let mut odd = odd;
+            odd["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+                ["serving_provenance"]["served_by_node_id"] = Value::Null;
+            odd
+        };
+        for own in [[&first, &second], [&second, &first]] {
+            let pairs = pair_one_to_one(&own, &[&odd]);
+            assert!(pairs[0].1.is_none() && pairs[1].1.is_none());
+        }
 
         let asked = with_nonce("asked", "requested", "1", Some("n-1"), "ex-1");
         let served = with_nonce("served", "served", "1", Some("n-2"), "ex-2");
