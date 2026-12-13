@@ -362,7 +362,7 @@ impl Line {
     fn id_text(&self) -> String {
         match &self.subject_id {
             Some(id) => id.clone(),
-            None => format!("local {}", self.local_alias),
+            None => format!("local alias {}", self.local_alias),
         }
     }
 
