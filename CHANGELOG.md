@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **The Evidence tab shows placeholder rows while its data loads (Mesh-LLM/capsules-plugin#391).** A record opened from chat no longer shows a bare "Loading…" line inside the page. The console's own loading line, before the page itself has loaded, is the host's (Mesh-LLM/mesh-llm#3360).
+
 - **`capsules receipt` writes the same receipt page the web view saves (Mesh-LLM/capsules-plugin#393).** The command writes the self-contained `.html` page (it checks itself offline, and its "Save bundle" button returns the bundle's exact bytes), including the pages that say there is no record or no receipt yet, worded as the web view words them. `--out` names the page; `--bundle` writes the receipt bundle's JSON as the command did before. The page's shell and checker are built once from web-ui and embedded, with tests on both sides that fail when they drift. Unlike the web view, the terminal cuts no checkpoint: a payment no signed checkpoint covers yet gets the "no receipt yet" page, and the receipt once the node has signed one.
 
 - **Two Integrity tab fixes at phone width (Mesh-LLM/capsules-plugin#543).** A stat tile label such as "Confirmed by the other side" wraps inside its tile instead of being cut off, and the Close card reads "1 request" for one request.

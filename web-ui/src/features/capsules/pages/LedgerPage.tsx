@@ -58,6 +58,7 @@ import {
 } from '@/features/capsules/api/sidecarClient'
 import { LedgerPeersTable } from '@/features/capsules/components/LedgerPeersTable'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
+import { PaneSkeleton } from '@/features/capsules/components/PaneSkeleton'
 import { ExchangeStreamRow } from '@/features/capsules/components/ExchangeStreamRow'
 import { TwinBracket } from '@/features/capsules/components/TwinBracket'
 import { peersThroughSplit } from '@/features/capsules/lib/split-stage'
@@ -280,7 +281,7 @@ function PeersSection({
 
   const resolveTimestamp = (capsuleId: string): string | null => effectiveRecordsById.get(capsuleId)?.timestamp ?? null
 
-  if (query.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (query.isLoading) return <PaneSkeleton />
   if (query.isError) {
     return <p className="text-sm text-amber-500">{describePaneError(query.error)}</p>
   }
@@ -807,13 +808,7 @@ function ExchangesSection({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [currentPageRows, focusedRowIndex, jumpToNextContradiction, detailsKey, handleToggleDetails])
 
-  if (query.isLoading) {
-    return (
-      <div className="flex flex-col gap-2">
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      </div>
-    )
-  }
+  if (query.isLoading) return <PaneSkeleton />
   if (query.isError) {
     return (
       <div className="flex flex-col gap-2">
@@ -1439,7 +1434,7 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
   // `card`. Disabled in harness mode, same gating as `usePeerMeshStatusIndex`.
   const statusQuery = useStatusQuery({ enabled: !harnessMode })
 
-  if (query.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (query.isLoading) return <PaneSkeleton />
   if (query.isError) {
     return <p className="text-sm text-amber-500">{describePaneError(query.error)}</p>
   }
