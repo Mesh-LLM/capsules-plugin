@@ -1897,10 +1897,10 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
 
     render(<LedgerPageContent focusExchangeKey="exch-3" />, { wrapper: makeWrapper() })
 
-    expect(await screen.findByText('Loading…')).toBeInTheDocument()
+    expect(await screen.findByTestId('pane-skeleton')).toBeInTheDocument()
     answer(b3PaneCPayload(makeManyPaneCRows(5)))
     expect(await screen.findByRole('region', { name: /Security checks for exch-3/ })).toBeInTheDocument()
-    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pane-skeleton')).not.toBeInTheDocument()
   })
 
   it('a record opened from chat whose pane fails shows the reason, never a skeleton that stays (#391)', async () => {
@@ -1910,7 +1910,21 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     render(<LedgerPageContent focusExchangeKey="exch-3" />, { wrapper: makeWrapper() })
 
     expect(await screen.findByText("Couldn't load accountability data from this host right now.")).toBeInTheDocument()
-    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pane-skeleton')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['peers', 'fetchPaneB'],
+    ['integrity', 'fetchPaneA']
+  ] as const)('the %s tab shows the skeleton while its pane has not answered (#391)', async (tab, fetch) => {
+    const sidecar = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(sidecar[fetch]).mockReturnValue(new Promise(() => {}))
+
+    const user = userEvent.setup()
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole('tab', { name: new RegExp(tab, 'i') }))
+
+    expect(await screen.findByTestId('pane-skeleton')).toBeInTheDocument()
   })
 
   // finding 1 side effect: a
