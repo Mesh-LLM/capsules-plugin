@@ -1186,6 +1186,27 @@ fn doctor(options: &Options) -> i32 {
 
 // ---- the log line --------------------------------------------------------
 
+/// What the wallet moved for `event`: the verb, the amount and the word
+/// before the other node. `None` for an event that is no payment.
+fn paid(event: &PaymentLifecycleEvent) -> Option<(&'static str, u64, &'static str)> {
+    if event.source != Source::WalletReported
+        || !matches!(
+            event.phase,
+            Phase::InputSettlementObserved | Phase::OutputSettlementObserved
+        )
+    {
+        return None;
+    }
+    Some(match event.role {
+        Some(Role::Provider) => (
+            "received",
+            event.credited_msat.unwrap_or(event.amount_msat),
+            "from",
+        ),
+        _ => ("paid", event.amount_msat, "to"),
+    })
+}
+
 /// The one readable line a paid request adds to the node log: whom, how much
 /// and which request. `None` for an event that is no payment (terms, an
 /// invoice, a delivery) and for a payer-asserted or provider-asserted
@@ -1197,22 +1218,7 @@ pub fn payment_line(
     counterparty: Option<&str>,
     shared_id: Option<&str>,
 ) -> Option<String> {
-    if event.source != Source::WalletReported
-        || !matches!(
-            event.phase,
-            Phase::InputSettlementObserved | Phase::OutputSettlementObserved
-        )
-    {
-        return None;
-    }
-    let (verb, msat, who) = match event.role {
-        Some(Role::Provider) => (
-            "received",
-            event.credited_msat.unwrap_or(event.amount_msat),
-            "from",
-        ),
-        _ => ("paid", event.amount_msat, "to"),
-    };
+    let (verb, msat, who) = paid(event)?;
     let mut line = format!("{verb} {}", amount_text(msat));
     match counterparty {
         Some(peer) => line.push_str(&format!(" {who} {}", short(peer))),
@@ -1272,6 +1278,23 @@ impl HeldPaymentLines {
         }
         held.push((now, event));
         true
+    }
+
+    /// What to say at once about a line still held, so a settled payment
+    /// never goes unmentioned while its exchange runs.
+    pub fn waiting_notice(&self, event: &PaymentLifecycleEvent) -> Option<String> {
+        if !self
+            .held()
+            .iter()
+            .any(|(_, e)| e.event_ref == event.event_ref)
+        {
+            return None;
+        }
+        let (verb, msat, _) = paid(event)?;
+        Some(format!(
+            "payment settled, waiting for the exchange record: {verb} {}",
+            amount_text(msat)
+        ))
     }
 
     /// The lines now due, oldest first: the exchange's record is sealed, or
@@ -2117,6 +2140,10 @@ mod tests {
         let now = Instant::now();
         assert!(held.hold(event.clone(), now));
         assert!(held.release(&[], now).is_empty());
+        assert_eq!(
+            held.waiting_notice(&event).unwrap(),
+            "payment settled, waiting for the exchange record: paid 1 sat · 1,000 msat"
+        );
         let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
             "client_nonce": "n-held",
             "serving_provenance": {"exchange_id": "ex-held", "served_by_node_id": "c5e7af08d8aabbcc"}
@@ -2130,6 +2157,7 @@ mod tests {
         );
         assert!(!lines[0].contains("not yet recorded"), "{lines:?}");
         assert!(held.is_empty());
+        assert!(held.waiting_notice(&event).is_none());
 
         // No record by the bound: printed with what is known.
         assert!(held.hold(event, now));

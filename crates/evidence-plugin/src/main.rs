@@ -2751,6 +2751,9 @@ async fn main() -> anyhow::Result<()> {
                                     if held.hold(legs_event.clone(), Instant::now()) {
                                         let ledger = capsules.ledger_dir().to_path_buf();
                                         print_due_payment_lines(ledger.clone()).await;
+                                        if let Some(notice) = held.waiting_notice(&legs_event) {
+                                            tracing::info!("{notice}");
+                                        }
                                         tokio::spawn(async move {
                                             tokio::time::sleep(terminal::PAYMENT_LINE_WAIT).await;
                                             print_due_payment_lines(ledger).await;
