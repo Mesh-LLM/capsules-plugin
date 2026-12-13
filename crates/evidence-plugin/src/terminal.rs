@@ -295,12 +295,16 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                 }
             };
             if command == "show" {
-                let invoiced = match receipt_target(row) {
-                    Ok(ReceiptTarget::Payer(capsule)) => {
-                        crate::deal_receipt::invoiced_when_agreed(&ledger_dir, capsule)
-                    }
-                    _ => None,
-                };
+                // Asked of this node's own record, whatever the row's payment
+                // books hold: the deal is read from the log.
+                let invoiced = row
+                    .pointer("/mine/capsule_id")
+                    .and_then(Value::as_str)
+                    .filter(|_| row["role_tag"] == json!("ASKED"))
+                    .and_then(|capsule| {
+                        let key_id = crate::deal_receipt::read_node_key_id(&data_dir).ok()?;
+                        crate::deal_receipt::invoiced_when_agreed(&ledger_dir, &key_id, capsule)
+                    });
                 if options.json {
                     let mut row = row.clone();
                     if let Some((msat, at)) = &invoiced {
@@ -470,6 +474,8 @@ fn poc(row: &Value) -> Option<&Value> {
 /// the request named (a local GGUF's hash id and "auto" are no name). `-`
 /// when the record names none.
 fn model_of(row: &Value) -> String {
+    // The request's own string is printed, so one with control characters (a
+    // newline forging a line, a terminal escape) is no name.
     let canonical = poc(row).and_then(|p| {
         p.pointer("/serving_provenance/model_canonical_ref")
             .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
@@ -484,7 +490,10 @@ fn model_of(row: &Value) -> String {
     // A record states an unknown canonical ref as `null`.
     canonical
         .and_then(Value::as_str)
-        .or(asked.and_then(Value::as_str))
+        .filter(|m| !m.chars().any(char::is_control))
+        .or(asked
+            .and_then(Value::as_str)
+            .filter(|m| !m.chars().any(char::is_control)))
         .unwrap_or("-")
         .to_string()
 }
@@ -1472,7 +1481,14 @@ mod tests {
                     {"model": {"canonical_ref": null}}}}}}}})
         };
         assert_eq!(model_of(&row("e2e-model")), "e2e-model");
-        for none in ["local-gguf/sha256-abc", "auto", "unknown", ""] {
+        for none in [
+            "local-gguf/sha256-abc",
+            "auto",
+            "unknown",
+            "",
+            "m\n  role: SERVED",
+            "\u{1b}[2J",
+        ] {
             assert_eq!(model_of(&row(none)), "-", "{none}");
         }
     }

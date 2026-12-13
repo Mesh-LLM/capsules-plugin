@@ -1099,7 +1099,30 @@ mod tests {
         assert_eq!(terms["price_minor"], 1000);
         assert_eq!(terms["currency"], "BTC");
         assert_eq!(
-            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('e')),
+            crate::deal_receipt::invoiced_when_agreed(
+                &ledger(dir.path()),
+                &crate::commitment::key_id(state.signing_key()),
+                &hex64('e')
+            ),
+            Some((1000, records::at(1_790_000_001)))
+        );
+    }
+
+    #[test]
+    fn a_journaled_baseline_the_log_never_took_states_no_amount() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        // An append that failed leaves its journal line ahead of the retry's.
+        let mut stale: Value = serde_json::from_str(sealed.lines().next().unwrap()).unwrap();
+        stale["capsule_id"] = json!(hex64('9'));
+        stale["payload"]["body"]["terms"]["price_minor"] = json!(7);
+        std::fs::write(&path, format!("{stale}\n{sealed}")).unwrap();
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('e')),
             Some((1000, records::at(1_790_000_001)))
         );
     }
@@ -1115,7 +1138,11 @@ mod tests {
         let terms = nth(dir.path(), 0)["body"]["terms"].clone();
         assert_eq!(terms, json!({"item": "model-x"}));
         assert_eq!(
-            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('e')),
+            crate::deal_receipt::invoiced_when_agreed(
+                &ledger(dir.path()),
+                &crate::commitment::key_id(state.signing_key()),
+                &hex64('e')
+            ),
             None
         );
     }

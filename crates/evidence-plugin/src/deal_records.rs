@@ -178,10 +178,9 @@ impl Deal {
             Err(Error::Deal(e)) if refused_as_personal_data(&e) => {
                 let digest = format!("sha256:{}", hex::encode(Sha256::digest(model.as_bytes())));
                 let name = model.rsplit('/').next().unwrap_or(model);
-                match build(&digest, name) {
-                    Err(Error::Deal(e)) if refused_as_personal_data(&e) => build(&digest, &digest),
-                    built => built,
-                }
+                // Any stage may refuse the bare name (its wording too): the
+                // digest is then stated for both, as before.
+                build(&digest, name).or_else(|_| build(&digest, &digest))
             }
             built => built,
         }
@@ -461,6 +460,9 @@ mod tests {
         ] {
             assert_eq!(items(&model), (digest(&model), name.to_string()));
         }
+        // The scan refuses the ref, the wording stage its file name.
+        let banned = "org/model@main/score.gguf";
+        assert_eq!(items(banned), (digest(banned), digest(banned)));
         let dated = "org/model-2024-12-31-0101";
         assert_eq!(items(dated), (digest(dated), digest(dated)));
         assert_ne!(items(&pinned("9217f5db")).0, items(&pinned("abcdef01")).0);
