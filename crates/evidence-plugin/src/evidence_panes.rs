@@ -751,7 +751,8 @@ type PairsWith<'f> = dyn Fn(&Value, &Value) -> bool + 'f;
 /// 2. for a half that names a serving node, one with the same response
 ///    digest that names no other node (ours may not know it);
 /// 3. a leftover own record naming the same serving node, which is a real
-///    disagreement and still renders CONTRADICTED;
+///    disagreement and still renders CONTRADICTED, when only one record
+///    still unpaired could be the half's; else the half stands alone;
 /// 4. for the halves that name no node, one with the same response digest.
 ///
 /// An agreeing answer is always placed before a disagreement, and a
@@ -808,7 +809,12 @@ fn pair_one_to_one<'a>(
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
         unconflicted(mine, half) && served_by(half).is_some()
     });
-    let unmatched = pair_pass(own, &mut theirs_for, unmatched, &same_provider);
+    // Among records still unpaired the ledger's order never picks whose
+    // disagreement a half is: two of them, and it stands alone.
+    let taken: Vec<bool> = theirs_for.iter().map(Option::is_some).collect();
+    let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
+        same_provider(mine, half) && candidates(own, &taken, half) == 1
+    });
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &unconflicted);
     let mut pairs: Vec<(Option<&'a Value>, Option<&'a Value>)> = own
         .iter()
@@ -817,6 +823,51 @@ fn pair_one_to_one<'a>(
         .collect();
     pairs.extend(unmatched.into_iter().map(|half| (None, Some(half))));
     pairs
+}
+
+/// Whether the two halves are one request beyond doubt: they carry the same
+/// nonce, and one record of ours alone carries it.
+fn is_tied(own: &[&Value], mine: &Value, half: &Value) -> bool {
+    shared_id(mine).is_some_and(|id| {
+        shared_id(half).as_ref() == Some(&id)
+            && own
+                .iter()
+                .filter(|o| shared_id(o).as_ref() == Some(&id))
+                .count()
+                == 1
+    })
+}
+
+/// How many of our records the half could be of: those not already spoken
+/// for (`taken`, by index of `own`), not of another request and not naming
+/// another provider, whatever they were answered.
+fn candidates(own: &[&Value], taken: &[bool], half: &Value) -> usize {
+    own.iter()
+        .zip(taken)
+        .filter(|(mine, taken)| {
+            !**taken && !other_request(mine, half) && !other_provider(mine, half)
+        })
+        .count()
+}
+
+/// Per pair of [`pair_one_to_one`], whether its received half may be of
+/// another of our requests: it is not tied to ours and could be more than
+/// one's. Such a row never answers to the half's record id.
+fn unproven_halves(own: &[&Value], pairs: &[(Option<&Value>, Option<&Value>)]) -> Vec<bool> {
+    // The pairs of our own records come first, in `own`'s order.
+    let tied: Vec<bool> = pairs
+        .iter()
+        .take(own.len())
+        .map(|pair| matches!(pair, (Some(mine), Some(half)) if is_tied(own, mine, half)))
+        .collect();
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(n, pair)| {
+            matches!(pair, (Some(_), Some(half))
+                if !tied[n] && candidates(own, &tied, half) > 1)
+        })
+        .collect()
 }
 
 /// One pass of [`pair_one_to_one`]: each half, in order, closes the first
@@ -960,6 +1011,8 @@ struct RowIds {
     /// nothing, never a different request with the same body.
     alias: String,
     subject_id: Option<String>,
+    /// The received half may be another request's ([`unproven_halves`]).
+    half_unproven: bool,
 }
 
 /// One row: its names and the two halves.
@@ -974,7 +1027,9 @@ fn exchange_rows<'a>(
 ) -> Vec<Row<'a>> {
     let mut rows: Vec<Row<'a>> = Vec::new();
     for (group_key, own, received) in exchange_groups(records, received_provenance) {
-        for (n, (mine, theirs)) in pair_one_to_one(&own, &received).into_iter().enumerate() {
+        let pairs = pair_one_to_one(&own, &received);
+        let unproven = unproven_halves(&own, &pairs);
+        for (n, (mine, theirs)) in pairs.into_iter().enumerate() {
             let record_id = mine
                 .or(theirs)
                 .and_then(|r| r.get("capsule_id"))
@@ -992,6 +1047,7 @@ fn exchange_rows<'a>(
                     key: alias.clone(),
                     alias,
                     subject_id,
+                    half_unproven: unproven[n],
                 },
                 mine,
                 theirs,
@@ -2526,6 +2582,7 @@ fn build_pane_c_list_with_settlements(
             "exchange_key": ids.key,
             "subject_id": ids.subject_id,
             "local_alias": ids.alias,
+            "half_unproven": ids.half_unproven,
             "role_tag": role_tag(anchor),
             // On the one summary record a provider seals for the failures it
             // did not seal one by one: how many (null on every other row).
@@ -6595,6 +6652,75 @@ mod tests {
             find_own_record(&unnamed, None, Some("n-3")),
             json!({"found": false})
         );
+    }
+
+    /// Mesh-LLM/capsules-plugin#552: of two requests alike, a half that
+    /// could be either's is never set against one as a disagreement, and a
+    /// pair made by content alone is marked, in either ledger order.
+    #[test]
+    fn a_half_that_could_be_either_requests_is_not_claimed_by_one() {
+        let d = "d".repeat(64);
+        let half = |id: &str, role: &str, answer: &str, nonce: Option<&str>| {
+            let mut record = mesh_half_served_by(id, role, &d, &answer.repeat(64), id, "node-b");
+            if let Some(nonce) = nonce {
+                record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+                    ["client_nonce"] = json!(nonce);
+            }
+            record
+        };
+        let theirs_x = half("theirs-x", "served", "1", None);
+        let theirs_z = half("theirs-z", "served", "3", None);
+        for nonce in [None, Some("n-1")] {
+            let x = half("x", "requested", "1", nonce);
+            let y = half("y", "requested", "2", nonce);
+            let same = half("same", "requested", "1", nonce);
+            let theirs = half("theirs", "served", "1", nonce);
+            let odd = half("odd", "served", "3", nonce);
+            for own in [[&x, &same], [&same, &x]] {
+                let pairs = pair_one_to_one(&own, &[&theirs]);
+                assert_eq!(unproven_halves(&own, &pairs), [true, false]);
+            }
+            for own in [[&x, &y], [&y, &x]] {
+                let pairs = pair_one_to_one(&own, &[&odd]);
+                assert!(pairs.iter().take(2).all(|(_, theirs)| theirs.is_none()));
+            }
+        }
+        let x = half("x", "requested", "1", None);
+        let y = half("y", "requested", "2", None);
+        for own in [[&x, &y], [&y, &x]] {
+            let pairs = pair_one_to_one(&own, &[&theirs_x, &theirs_z]);
+            // z is set against y, and neither half's record id selects a row.
+            assert!(pairs.iter().any(|(mine, theirs)| {
+                mine.is_some_and(|m| m["capsule_id"] == "y")
+                    && theirs.is_some_and(|t| t["capsule_id"] == "theirs-z")
+            }));
+            assert_eq!(unproven_halves(&own, &pairs), [true, true]);
+
+            // The rows themselves: neither half's record id selects one.
+            let records = [
+                own[0].clone(),
+                own[1].clone(),
+                theirs_x.clone(),
+                theirs_z.clone(),
+            ];
+            let provenance: HashMap<_, _> = ["theirs-x", "theirs-z"]
+                .into_iter()
+                .map(|id| provenance_for(id, "node-b"))
+                .collect();
+            let pane = build_pane_c_list(&records, &provenance);
+            let rows = pane["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            for id in ["theirs-x", "theirs-z"] {
+                assert!(!crate::terminal::names_a_row(rows, id), "{id}");
+            }
+            assert!(crate::terminal::names_a_row(rows, "x"));
+        }
+        // One record it could be of: paired, contradicted or not, and proven.
+        for theirs in [&theirs_x, &theirs_z] {
+            let pairs = pair_one_to_one(&[&x], &[theirs]);
+            assert!(pairs[0].1.is_some());
+            assert_eq!(unproven_halves(&[&x], &pairs), [false]);
+        }
     }
 
     #[test]

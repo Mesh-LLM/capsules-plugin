@@ -769,6 +769,12 @@ fn id_line(row: &Value) -> String {
     format!("{label}: {}", printed_id(row))
 }
 
+/// Whether `id` selects any of `rows`, for tests of the rows themselves.
+#[cfg(test)]
+pub(crate) fn names_a_row(rows: &[Value], id: &str) -> bool {
+    !matches!(lookup(rows, id), Found::Nothing)
+}
+
 /// Every id a row answers to: its request/exchange ids, exchange key, record
 /// ids, client nonce and payment hashes.
 fn ids_of(row: &Value) -> Vec<String> {
@@ -787,7 +793,10 @@ fn ids_of(row: &Value) -> Vec<String> {
     push(row.get("subject_id"));
     push(row.get("local_alias"));
     push(row.pointer("/mine/capsule_id"));
-    push(row.pointer("/theirs/capsule_id"));
+    // A half that may be another request's does not name this one.
+    if row["half_unproven"] != true {
+        push(row.pointer("/theirs/capsule_id"));
+    }
     push(poc(row).and_then(|p| p.get("client_nonce")));
     push(poc(row).and_then(|p| p.pointer("/serving_provenance/exchange_id")));
     for field in ["settlement", "provider_settlement"] {
