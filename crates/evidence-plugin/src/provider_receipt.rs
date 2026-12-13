@@ -37,7 +37,9 @@ pub const PROVIDER_LINKS_FILE: &str = "provider-links.jsonl";
 /// Why no bundle is given.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// No payment this node received is noted for that exchange.
+    /// The lookup found no payment record linked to that exchange. The node
+    /// may still hold lifecycle records of one (no wallet amounts, or a terms
+    /// leg not yet here), so the words claim only the lookup.
     NoPayment,
     /// The exchange record this node served is not in its ledger (or not
     /// the only one).
@@ -49,7 +51,7 @@ pub enum Refusal {
 impl Refusal {
     pub(crate) fn why(&self) -> &'static str {
         match self {
-            Refusal::NoPayment => "this node noted no payment received for that exchange",
+            Refusal::NoPayment => "this node found no payment record linked to that exchange",
             Refusal::NoExchange => "this node holds no single served record for that exchange",
             Refusal::NotCheckpointed => "no signed checkpoint covers the records yet",
         }

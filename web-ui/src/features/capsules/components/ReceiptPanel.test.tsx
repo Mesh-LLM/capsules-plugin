@@ -155,7 +155,7 @@ describe('ReceiptPanel', () => {
   })
 
   it('a provider row the wallet received on never says no payment was noted (#386)', async () => {
-    routeAnswers({ state: 'refused', why: 'this node noted no payment received for that exchange' })
+    routeAnswers({ state: 'refused', why: 'this node found no payment record linked to that exchange' })
     const received = {
       ...providerRow,
       provider_settlement: {
@@ -166,7 +166,7 @@ describe('ReceiptPanel', () => {
     render(<ReceiptPanel row={received} />)
     await check()
     expect(await screen.findByText(/Your wallet received this payment\. There is no receipt for it here/)).toBeInTheDocument()
-    expect(screen.queryByText(/noted no payment received/)).toBeNull()
+    expect(screen.queryByText(/found no payment record/)).toBeNull()
     expect(screen.queryByText(/no receipt yet/i)).not.toBeInTheDocument()
   })
 
@@ -251,7 +251,7 @@ describe('ReceiptPanel states', () => {
   })
 
   it.each([
-    ['this node noted no payment received for that exchange', false],
+    ['this node found no payment record linked to that exchange', false],
     ['this node holds no single served record for that exchange', true],
     ['this node holds no deal for that exchange', true],
     ['the deal has no report yet', false],

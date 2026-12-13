@@ -115,7 +115,7 @@ export const NOT_DRAWN_PAGE_LINES: readonly string[] = ['There is no receipt for
 const ROW_REASONS: Record<string, string> = {
   'this node holds no deal for that exchange': 'this node holds no payment record for that request',
   'this node holds no single served record for that exchange': 'this node holds no single served record for that request',
-  'this node noted no payment received for that exchange': 'this node noted no payment received for that request',
+  'this node found no payment record linked to that exchange': 'this node found no payment record linked to that request',
   'the deal has no report yet': 'the payment record has no report yet',
   'no signed checkpoint covers the deal yet': 'no signed checkpoint covers the payment record yet'
 }
@@ -210,4 +210,4 @@ export function paidNoReceiptLine(side: 'payer' | 'provider', reason: string | n
 /** The provider route's refusal when no received payment is noted for the
  *  exchange: a row whose wallet reported that payment must not carry it as a
  *  state that can change. */
-export const NO_PAYMENT_NOTED_WHY = 'this node noted no payment received for that exchange'
+export const NO_PAYMENT_NOTED_WHY = 'this node found no payment record linked to that exchange'

@@ -33,7 +33,7 @@ pub const UNNAMED_INVOICE_WHY: &str =
     "this request was invoiced, but this node cannot yet name the one record it belongs to";
 /// The provider route's refusal the web view rewrites when the wallet moved
 /// (`NO_PAYMENT_NOTED_WHY`).
-const NO_PAYMENT_NOTED_WHY: &str = "this node noted no payment received for that exchange";
+const NO_PAYMENT_NOTED_WHY: &str = "this node found no payment record linked to that exchange";
 /// The refusals that mean there is no record at all (`NO_RECORD_REASONS`).
 const NO_RECORD_REASONS: [&str; 2] = [
     "this node holds no deal for that exchange",
