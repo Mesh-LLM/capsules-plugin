@@ -174,8 +174,13 @@ pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 /// ([`standard_history_notice`]).
 const NOTICE_SHARED: &str = "Standard History is shared by default: any node that asks, not only \
     one this node has exchanged with, can get this node's Service History (exchanges served per \
-    model and week), the referee verdicts counted about this node (counts under 5 are withheld in \
-    both), and whether it holds a given referee verdict.";
+    model and week) and the referee verdicts counted about this node (a count under 5 is withheld, \
+    though its model and outcome are still named), and learn whether it holds a given referee \
+    verdict (a yes carries the record's digest and inclusion proof).";
+
+/// Said only while `advertise_evidence_requests` is on.
+const NOTICE_RELAYS: &str = "advertise_evidence_requests is on, so the same answers also go, \
+    unencrypted, to anyone who asks through your relays.";
 
 /// Said only while it is true: this node's key serves no Service History.
 const NOTICE_OLD_KEY: &str = "This node still uses its key from before upgrading, so it serves no \
@@ -188,10 +193,15 @@ const NOTICE_TURN_OFF: &str = "These answers carry no record body. To answer onl
 
 /// The notice while the switch is unset, for a node whose key serves a
 /// Service History or does not.
-fn standard_history_notice_for(raw: Option<&str>, serves_history: bool) -> Option<String> {
+fn standard_history_notice_for(
+    raw: Option<&str>,
+    serves_history: bool,
+    advertised: bool,
+) -> Option<String> {
     normalized(raw).is_none().then(|| {
         [
             Some(NOTICE_SHARED),
+            advertised.then_some(NOTICE_RELAYS),
             (!serves_history).then_some(NOTICE_OLD_KEY),
             Some(NOTICE_TURN_OFF),
         ]
@@ -213,6 +223,7 @@ pub(crate) fn standard_history_notice(data_dir: &std::path::Path) -> Option<Stri
     standard_history_notice_for(
         var_or_unreadable(ENV_STANDARD_HISTORY).as_deref(),
         serves_history,
+        crate::commitment::Policy::current().advertise_evidence_requests,
     )
 }
 
@@ -460,7 +471,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .description(
                     "Publish your signed commitment to public Nostr relays so others can find this \
                      node's record. It carries your latest checkpoint and history card, which \
-                     show your log's size. Asks sent there are not read yet. Off publishes \
+                     show your log's size. Asks sent there are answered as a \
+                     stranger's, unencrypted. Off publishes \
                      nothing.",
                 )
                 .label("Advertise evidence requests")
@@ -674,18 +686,23 @@ mod tests {
     #[test]
     fn the_setup_notice_shows_only_while_standard_history_is_unset() {
         for unset in [None, Some(""), Some("  ")] {
-            let notice = super::standard_history_notice_for(unset, true).unwrap();
+            let notice = super::standard_history_notice_for(unset, true, false).unwrap();
             assert!(notice.contains("stop this notice"), "{notice}");
             assert!(!notice.contains("before upgrading"), "{notice}");
         }
         for set in ["on", "off", "perhaps", "unreadable"] {
             assert_eq!(
-                super::standard_history_notice_for(Some(set), true),
+                super::standard_history_notice_for(Some(set), true, false),
                 None,
                 "{set}"
             );
         }
-        let old = super::standard_history_notice_for(None, false).unwrap();
+        let relayed = super::standard_history_notice_for(None, true, true).unwrap();
+        assert!(relayed.contains("through your relays"), "{relayed}");
+        assert!(!super::standard_history_notice_for(None, true, false)
+            .unwrap()
+            .contains("relays"));
+        let old = super::standard_history_notice_for(None, false, false).unwrap();
         assert!(old.contains("before upgrading"), "{old}");
     }
 

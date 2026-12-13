@@ -304,7 +304,8 @@ is the decision to send a prompt to a third node.
 
 All peer traffic uses mesh-llm's own peer connections. Nothing goes to any
 third party except checkpoint hashes, sizes and times to the witnesses you name under `witness`
-(none unless you name one). The switches are under Configuration ›
+(none unless you name one), and, with `advertise_evidence_requests` on, your commitment and your
+answers to the relays you list. The switches are under Configuration ›
 Plugins › Capsules, and [`docs/SHARING-POLICY.md`](docs/SHARING-POLICY.md)
 explains each one. The plugin reads what you save there from mesh-llm's
 config file, found the way mesh-llm finds it: the file the node was started
