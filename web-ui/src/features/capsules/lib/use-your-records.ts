@@ -18,3 +18,18 @@ export function useRecordsStatus({ sample }: { sample: boolean }): RecordsStatus
   })
   return statusQuery.data ?? null
 }
+
+/** The setup notice for an unset `share_standard_history` (#73), exactly as the
+ *  node words it. `null` in sample mode and when the status read fails, so an
+ *  answer kept from an earlier read is never shown as current. */
+export function useStandardHistoryNotice({ sample }: { sample: boolean }): string | null {
+  const statusQuery = useQuery({
+    queryKey: RECORDS_STATUS_QUERY_KEY,
+    queryFn: fetchRecordsStatus,
+    enabled: !sample,
+    refetchInterval: 15_000,
+    retry: false
+  })
+  if (sample || statusQuery.isError) return null
+  return statusQuery.data?.standard_history_notice ?? null
+}

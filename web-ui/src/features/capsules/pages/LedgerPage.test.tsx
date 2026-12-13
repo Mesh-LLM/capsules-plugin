@@ -747,6 +747,23 @@ describe('LedgerPageContent', () => {
     expect(screen.queryByText(/Nothing needs your attention/)).not.toBeInTheDocument()
   })
 
+  it('shows the Standard History setup notice word for word, and nothing without one (#73)', async () => {
+    const { fetchRecordsStatus } = await import('@/features/capsules/api/recordsClient')
+    const status = await fetchRecordsStatus()
+    const notice = 'Standard History is shared by default: the node words it.'
+    vi.mocked(fetchRecordsStatus).mockResolvedValueOnce({ ...status, standard_history_notice: notice })
+
+    const first = render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(await screen.findByTestId('hero-standard-history-notice')).toHaveTextContent(notice)
+    first.unmount()
+
+    vi.mocked(fetchRecordsStatus).mockResolvedValueOnce({ ...status, standard_history_notice: null })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await screen.findByRole('tab', { name: /peers/i })
+    await waitFor(() => expect(fetchRecordsStatus).toHaveBeenCalledTimes(3))
+    expect(screen.queryByTestId('hero-standard-history-notice')).not.toBeInTheDocument()
+  })
+
   it('says plainly, under the hero, when this node keeps exchange text; says nothing when it does not', async () => {
     const { fetchRecordsStatus } = await import('@/features/capsules/api/recordsClient')
     const status = await vi.mocked(fetchRecordsStatus)()

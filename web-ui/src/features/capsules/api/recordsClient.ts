@@ -36,6 +36,10 @@ export type RecordsStatus = {
   /** Whether this plugin keeps the exchange text it is handed, and for how
    *  long. Absent from a plugin that predates it. */
   exchange_text?: { kept: boolean; retention_days: number }
+  /** The plugin's setup notice while `share_standard_history` is unset (#73),
+   *  word for word as it writes it to its log; `null` once set. Absent from a
+   *  plugin that predates it. */
+  standard_history_notice?: string | null
 }
 
 export type SealedCleanup = { capsule_id: string; record_number: number; kind: string }

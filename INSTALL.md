@@ -14,7 +14,7 @@ per model and week, a count under 5 withheld), the referee verdicts counted abou
 `verdict_held/1`, not only a node it has exchanged with. No record body is sent. Set
 `share_standard_history = "off"` (or `CAPSULES_SHARE_STANDARD_HISTORY=off`) to answer only
 counterparties, as before. While the switch is unset, the plugin says this once at each start, in
-the startup log.
+the startup log, and shows the same words on the Evidence page.
 
 ## What's new in 0.1.10
 

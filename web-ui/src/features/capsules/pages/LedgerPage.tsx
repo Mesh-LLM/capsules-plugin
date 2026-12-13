@@ -78,7 +78,7 @@ import {
 import { EVIDENCE_SOURCE_LABEL, evidenceSource } from '@/features/capsules/lib/evidence-source'
 import { exchangeTextNotice, heroStatusLine } from '@/features/capsules/lib/your-records'
 import { ownRecordMissing } from '@/features/capsules/lib/row-combination'
-import { useRecordsStatus } from '@/features/capsules/lib/use-your-records'
+import { useRecordsStatus, useStandardHistoryNotice } from '@/features/capsules/lib/use-your-records'
 import { CleanUpRecordsDialog } from '@/features/capsules/components/CleanUpRecordsDialog'
 import { MoneySummary } from '@/features/capsules/components/MoneySummary'
 import { YourRecordsDialog } from '@/features/capsules/components/YourRecordsDialog'
@@ -1715,6 +1715,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
   const recordsStatus = useRecordsStatus({ sample: source === 'sample' })
   // Said plainly, and for as long as it is true: this node keeps exchange text.
   const exchangeText = exchangeTextNotice(recordsStatus)
+  const standardHistoryNotice = useStandardHistoryNotice({ sample: source === 'sample' })
   const [cleanUpOpen, setCleanUpOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(false)
   const paneACard = paneAStatusQuery.data?.card ?? null
@@ -1767,11 +1768,16 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
           titleId="evidence-title"
           titleLevel="h1"
           annotation={
-            heroLine || exchangeText || loweredMargin ? (
+            heroLine || exchangeText || loweredMargin || standardHistoryNotice ? (
               <>
                 {loweredMargin ? (
                   <p className="type-caption mt-1 text-foreground" data-testid="hero-lowered-margin" role="note">
                     {loweredMargin}
+                  </p>
+                ) : null}
+                {standardHistoryNotice ? (
+                  <p className="type-caption mt-1 text-foreground" data-testid="hero-standard-history-notice" role="note">
+                    {standardHistoryNotice}
                   </p>
                 ) : null}
                 {heroLine ? (
