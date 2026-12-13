@@ -481,9 +481,10 @@ fn model_of(row: &Value) -> String {
                 !matches!(m, "" | "auto" | "unknown") && !m.starts_with("local-gguf/")
             })
         });
+    // A record states an unknown canonical ref as `null`.
     canonical
-        .or(asked)
         .and_then(Value::as_str)
+        .or(asked.and_then(Value::as_str))
         .unwrap_or("-")
         .to_string()
 }
@@ -1467,7 +1468,8 @@ mod tests {
     fn show_names_the_model_the_record_asked_for() {
         let row = |model_id: &str| {
             json!({"mine": {"record": {"model_attestation": {"model_id": model_id,
-                "compute_attestation": {"x-mesh-poc-v1": {"serving_provenance": {}}}}}}})
+                "compute_attestation": {"x-mesh-poc-v1": {"serving_provenance":
+                    {"model": {"canonical_ref": null}}}}}}}})
         };
         assert_eq!(model_of(&row("e2e-model")), "e2e-model");
         for none in ["local-gguf/sha256-abc", "auto", "unknown", ""] {
