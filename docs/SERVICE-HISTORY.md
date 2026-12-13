@@ -263,7 +263,7 @@ existing `mesh_evidence_request` tool with
 "derivation": "f457ecb2cd0089c83129365593d3d4f8cf1e52a99424d85d1041c042fc5e0418"}`
 (the digest of [`derivations/verdict-held-1.json`](../derivations/verdict-held-1.json); pin an
 anchor from its `history_card/1`). Who is answered follows `share_standard_history`: a
-counterparty always, any other node, the referee included, only where the switch is on (it is off
+counterparty always, any other node, the referee included, only where the switch is on (it is on
 by default).
 
 *Held.* The signed answer lists, for each record that holds the verdict, the verdict's id, the

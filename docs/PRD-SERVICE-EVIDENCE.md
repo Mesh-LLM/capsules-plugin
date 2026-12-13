@@ -504,9 +504,9 @@ interoperability (M1–M5).
   and anchor, and a requester that knows only -00 can verify it.
 - **T7 — Privacy defaults.** On a node with default settings: no evidence
   capability is advertised; checkpoints and `history_card/1` are answered
-  to a non-counterparty, signed or not; `service_history/1` to a
-  non-counterparty is refused `policy_declined`, identically for every such
-  asker. With a public summary policy on: a request for a non-aligned or
+  to a non-counterparty, signed or not; a Service History goes to any node.
+  With `share_standard_history` off, it is refused to a non-counterparty
+  `policy_declined`, identically for every such asker. With a public summary policy on: a request for a non-aligned or
   overlapping interval is refused, and the summaries for two adjacent
   periods cannot be combined to isolate one exchange (fixture: a period with
   exactly one exchange of a model).
