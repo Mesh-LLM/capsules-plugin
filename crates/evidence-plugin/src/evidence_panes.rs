@@ -812,8 +812,14 @@ fn pair_one_to_one<'a>(
     // Among records still unpaired the ledger's order never picks whose
     // disagreement a half is: two of them, and it stands alone.
     let taken: Vec<bool> = theirs_for.iter().map(Option::is_some).collect();
+    // Once per half, not per pairing tried.
+    let sole: HashSet<*const Value> = unmatched
+        .iter()
+        .filter(|half| candidates(own, &taken, half) == 1)
+        .map(|half| *half as *const Value)
+        .collect();
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
-        same_provider(mine, half) && candidates(own, &taken, half) == 1
+        same_provider(mine, half) && sole.contains(&(half as *const Value))
     });
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &unconflicted);
     let mut pairs: Vec<(Option<&'a Value>, Option<&'a Value>)> = own
