@@ -11,6 +11,8 @@
 //! otherwise.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -786,7 +788,9 @@ fn ids_of(row: &Value) -> Vec<String> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && *s != "unknown")
         {
-            ids.push(s.to_string());
+            if !ids.iter().any(|held| held == s) {
+                ids.push(s.to_string());
+            }
         }
     };
     push(row.get("exchange_key"));
@@ -1081,6 +1085,13 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
                 println!("{}", written_json(&path, kind));
             } else {
                 println!("{}\n  {}", written_text(&path, kind, &why), id_line(row));
+                if let (Ok(ReceiptTarget::Payer(capsule)), "receipt" | "bundle") = (&target, kind) {
+                    if let Some(deal) =
+                        crate::deal_receipt::deal_id(&data_dir.join("ledger"), capsule)
+                    {
+                        println!("  deal: {deal}");
+                    }
+                }
             }
             0
         }
@@ -1218,6 +1229,71 @@ pub fn payment_line(
         line.push_str(&format!(" (payment {})", segment + 1));
     }
     Some(line)
+}
+
+/// How long a payment line waits for its exchange's record before it is
+/// printed with what is known.
+pub const PAYMENT_LINE_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// Payment events held at most.
+const MAX_HELD_LINES: usize = 1024;
+
+/// Payment lines waiting for their exchange's record. A deposit settles before
+/// the response, when neither whom it paid nor (on a host that states the
+/// nonce only on the finished exchange) the shared id is known yet. Held in
+/// memory: a restart drops the line, never the settlement record.
+#[derive(Default)]
+pub struct HeldPaymentLines(Mutex<Vec<(Instant, PaymentLifecycleEvent)>>);
+
+/// The lines the running node holds.
+pub fn held_payment_lines() -> &'static HeldPaymentLines {
+    static HELD: OnceLock<HeldPaymentLines> = OnceLock::new();
+    HELD.get_or_init(HeldPaymentLines::default)
+}
+
+impl HeldPaymentLines {
+    fn held(&self) -> std::sync::MutexGuard<'_, Vec<(Instant, PaymentLifecycleEvent)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held().is_empty()
+    }
+
+    /// Hold `event`'s line until [`Self::release`] finds it due. False when
+    /// the event is no payment, so has no line.
+    pub fn hold(&self, event: PaymentLifecycleEvent, now: Instant) -> bool {
+        if payment_line(&event, None, None).is_none() {
+            return false;
+        }
+        let mut held = self.held();
+        if held.len() >= MAX_HELD_LINES {
+            held.remove(0);
+        }
+        held.push((now, event));
+        true
+    }
+
+    /// The lines now due, oldest first: the exchange's record is sealed, or
+    /// the line waited [`PAYMENT_LINE_WAIT`].
+    pub fn release(&self, records: &[Value], now: Instant) -> Vec<String> {
+        let mut lines = Vec::new();
+        self.held().retain(|(since, event)| {
+            let sealed = records.iter().any(|r| {
+                crate::evidence_panes::record_exchange_id(r) == Some(event.exchange_id.as_str())
+            });
+            if !sealed && now.duration_since(*since) < PAYMENT_LINE_WAIT {
+                return true;
+            }
+            lines.extend(payment_line(
+                event,
+                counterparty_of(records, &event.exchange_id, event.role).as_deref(),
+                request_shared_id(records, &event.exchange_id).as_deref(),
+            ));
+            false
+        });
+        lines
+    }
 }
 
 /// The shared id of the exchange `exchange_id`, for the payment line: from
@@ -2027,5 +2103,40 @@ mod tests {
         let stopped = written_text(Path::new("p.html"), "no_record", "a reason.");
         assert!(stopped.ends_with("no receipt: a reason."), "{stopped}");
         assert_eq!(id_line(&row), format!("local alias: {}", local_alias(&row)));
+    }
+
+    /// A deposit settles before its exchange is sealed, so its line waits for
+    /// the record, which says whom was paid and for which request (#549).
+    #[test]
+    fn a_payment_line_waits_for_its_exchanges_record() {
+        let event = crate::settlement_channel::parse_and_check(
+            br#"{"exchange_id":"ex-held","event_ref":"3e48c4453ba271a44b7a57adab82794f954e61fff82c43f8cec4bb56c761e011","terms_digest":"7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d","role":"payer","phase":"input_settlement_observed","source":"wallet_reported","settlement":"terminal","segment":0,"payment_hash":"ph","amount_msat":1000,"tokens":null}"#,
+        )
+        .unwrap();
+        let held = HeldPaymentLines::default();
+        let now = Instant::now();
+        assert!(held.hold(event.clone(), now));
+        assert!(held.release(&[], now).is_empty());
+        let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+            "client_nonce": "n-held",
+            "serving_provenance": {"exchange_id": "ex-held", "served_by_node_id": "c5e7af08d8aabbcc"}
+        }}}});
+        let lines = held.release(std::slice::from_ref(&record), now);
+        let shared = crate::evidence_log::nonce_digest("n-held").unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].ends_with(&format!("for request {shared}")),
+            "{lines:?}"
+        );
+        assert!(!lines[0].contains("not yet recorded"), "{lines:?}");
+        assert!(held.is_empty());
+
+        // No record by the bound: printed with what is known.
+        assert!(held.hold(event, now));
+        let lines = held.release(&[], now + PAYMENT_LINE_WAIT);
+        assert!(
+            lines[0].ends_with("for request ex-held (no shared id)"),
+            "{lines:?}"
+        );
     }
 }

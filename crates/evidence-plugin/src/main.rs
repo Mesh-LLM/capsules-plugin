@@ -267,6 +267,22 @@ fn token_usage_from(usage: MirrorUsage) -> TokenUsage {
     }
 }
 
+/// Print the payment lines whose exchange is sealed, or that waited their
+/// time. The ledger is read only when a line is held.
+async fn print_due_payment_lines(ledger: std::path::PathBuf) {
+    let held = terminal::held_payment_lines();
+    if held.is_empty() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        let records = evidence_panes::read_capsule_records(&ledger);
+        for line in held.release(&records, Instant::now()) {
+            tracing::info!("{line}");
+        }
+    })
+    .await;
+}
+
 /// One `openai.exchange.v1` event, as the channel handler takes it.
 ///
 /// The bodies an opted-in host handed over come off the event first, always:
@@ -2646,7 +2662,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 if message.channel == OPENAI_EXCHANGE_CHANNEL {
                     settlement_legs_on_exchange(context, &message.body, &capsules, checkpoints.as_ref(), &self_peer).await;
-                    if let Some((envelope, capsule_json)) = observe_exchange_event(
+                    let observed = observe_exchange_event(
                         &message.body,
                         exchange_text::enabled(),
                         &capsules,
@@ -2654,8 +2670,9 @@ async fn main() -> anyhow::Result<()> {
                         &splits,
                         &lifecycle_events,
                     )
-                    .await
-                    {
+                    .await;
+                    print_due_payment_lines(capsules.ledger_dir().to_path_buf()).await;
+                    if let Some((envelope, capsule_json)) = observed {
                         deal_on_exchange(&capsules, &envelope, &capsule_json, |peer| async move {
                             host_status::peer_model_now(&peer).await
                         });
@@ -2727,25 +2744,17 @@ async fn main() -> anyhow::Result<()> {
                                 Ok(Ok(Some(sealed))) => {
                                     tracing::info!(capsule_id = %sealed.capsule_id, "sealed settlement record");
                                     // One readable line per payment, naming
-                                    // whom and how much (#393).
-                                    // Only a wallet-reported payment reads the ledger for
-                                    // the counterparty, and not on the async worker.
-                                    if terminal::payment_line(&legs_event, None, None).is_some() {
+                                    // whom and how much (#393), once the
+                                    // exchange's record says whom and which
+                                    // request (#549).
+                                    let held = terminal::held_payment_lines();
+                                    if held.hold(legs_event.clone(), Instant::now()) {
                                         let ledger = capsules.ledger_dir().to_path_buf();
-                                        let event = legs_event.clone();
-                                        if let Ok(Some(line)) = tokio::task::spawn_blocking(move || {
-                                            let records = evidence_panes::read_capsule_records(&ledger);
-                                            let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
-                                            let shared = terminal::request_shared_id(
-                                                &records,
-                                                &event.exchange_id,
-                                            );
-                                            terminal::payment_line(&event, who.as_deref(), shared.as_deref())
-                                        })
-                                        .await
-                                        {
-                                            tracing::info!("{line}");
-                                        }
+                                        print_due_payment_lines(ledger.clone()).await;
+                                        tokio::spawn(async move {
+                                            tokio::time::sleep(terminal::PAYMENT_LINE_WAIT).await;
+                                            print_due_payment_lines(ledger).await;
+                                        });
                                     }
                                 }
                                 Ok(Ok(None)) => {
