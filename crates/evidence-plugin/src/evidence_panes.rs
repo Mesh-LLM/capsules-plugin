@@ -795,13 +795,12 @@ fn pair_one_to_one<'a>(
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
         same_request(mine, half) && same_answer(mine, half)
     });
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for id in own.iter().filter_map(|mine| shared_id(mine)) {
+        *uses.entry(id).or_default() += 1;
+    }
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
-        same_request(mine, half)
-            && own
-                .iter()
-                .filter(|o| shared_id(o) == shared_id(half))
-                .count()
-                == 1
+        same_request(mine, half) && shared_id(mine).is_some_and(|id| uses[&id] == 1)
     });
     let unmatched = pair_pass(own, &mut theirs_for, unmatched, &|mine, half| {
         same_answer(mine, half) && same_provider(mine, half)
