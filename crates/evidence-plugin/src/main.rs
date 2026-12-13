@@ -3010,7 +3010,7 @@ fn hold_startup_for_test() {}
 /// Waits for the ledger's startup thread when `main` ends, however it ends
 /// (a return with an error included): the data directory's lock, which the
 /// thread opens the ledger under, is let go after it, not before. A host that
-/// stops the plugin during the load waits for the load.
+/// sends the protocol's shutdown during the load waits for the load.
 struct JoinOnDrop(Option<std::thread::JoinHandle<()>>);
 
 impl Drop for JoinOnDrop {

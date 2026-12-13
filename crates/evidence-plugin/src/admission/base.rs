@@ -355,6 +355,7 @@ impl Base {
         now: DateTime<Utc>,
     ) -> Read {
         let key = key.map(str::to_ascii_lowercase);
+        self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
         let own = self
             .facts
@@ -510,6 +511,17 @@ impl Base {
         );
         all.halves_by_key
             .insert(key.to_ascii_lowercase(), ids(held_halves));
+    }
+
+    /// A decision is evaluated only once the ledger's startup is done: until
+    /// then the chain is still being read, and rows built meanwhile would be
+    /// sealed (after the seal's own wait) as if nothing were known. What is
+    /// left is the gap every start has had, between the periodic scan's
+    /// spawn and its first result.
+    fn have_facts(&self) {
+        if let Some(capsules) = &self.capsules {
+            let _ = capsules.wait_ready();
+        }
     }
 
     /// Recompute the local rows' inputs from this node's own chain. A chain
