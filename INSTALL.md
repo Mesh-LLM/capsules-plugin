@@ -17,7 +17,8 @@ counterparties, as before. While the switch is unset, the plugin says this once 
 the startup log, and shows the same words on the Evidence page. With `advertise_evidence_requests`
 on (off by default), the same answers go to anyone who asks through your relays, and whoever reads a
 relay sees them. A node started with `--config <path>` on a system other than Linux also needs
-`MESH_LLM_CONFIG=<path>` for a console `off` to reach the plugin.
+`MESH_LLM_CONFIG=<path>` for an `off` in that config file to reach the plugin. The console cannot set this switch yet
+(Mesh-LLM/mesh-llm#3379).
 
 ## What's new in 0.1.10
 

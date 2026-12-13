@@ -187,13 +187,15 @@ const NOTICE_OLD_KEY: &str = "This node's key is from before the upgrade, so it 
 const NOTICE_RELAYS: &str = "\u{201c}Advertise evidence requests\u{201d} is on, so these answers \
     also go unencrypted through the listed Nostr relays, where anyone reading them can see them.";
 
+/// It names the environment variable only: mesh-llm's console cannot yet set
+/// an on/off plugin setting, and shows this one as off while it is unset.
+/// Drop that sentence once Mesh-LLM/mesh-llm#3379 is fixed.
 const NOTICE_TURN_OFF: &str = "No request or response text is sent. To share only with nodes this \
-    node has exchanged with, set \u{201c}Service history to strangers\u{201d} to off (Configuration \
-    \u{203a} Plugins \u{203a} Capsules \u{203a} What you show others, or \
-    CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Set it to on to keep sharing and \
-    hide this notice. Anyone can still see how many records this node has \
-    kept and when each checkpoint was signed. With the default settings, that can be the time an \
-    exchange ended.";
+    node has exchanged with, set CAPSULES_SHARE_STANDARD_HISTORY=off in mesh-llm's environment and \
+    restart mesh-llm. The console may show this setting as off on mesh-llm 0.79.0; it is on until \
+    you set it. Set it to on to keep sharing and hide this notice. Even when off, anyone can \
+    see how many records this node has kept and when each checkpoint was signed; with the default \
+    settings, a checkpoint's time can show when an exchange ended.";
 
 /// The notice while the switch is unset, for a node whose key serves a
 /// Service History or does not.
