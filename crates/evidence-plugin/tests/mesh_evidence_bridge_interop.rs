@@ -714,7 +714,7 @@ async fn responder_answers_an_evidence_request_in_process() {
 
 /// The environment opt-out reaches the plugin binary: the same
 /// `evidence-interop/1` history request is refused `policy_declined` with
-/// `share_standard_history` off, and passes that gate when it is unset.
+/// `share_standard_history` off, and reaches coverage (the pin is not held) when it is unset.
 #[tokio::test]
 async fn the_standard_history_switch_in_the_environment_gates_the_binary() {
     let request = serde_json::json!({
@@ -725,9 +725,12 @@ async fn the_standard_history_switch_in_the_environment_gates_the_binary() {
         "requester_id": "node-z",
     })
     .to_string();
-    for (env, gated) in [
-        (vec![], false),
-        (vec![("CAPSULES_SHARE_STANDARD_HISTORY", "off")], true),
+    for (env, reason) in [
+        (vec![], "coverage_unsatisfiable"),
+        (
+            vec![("CAPSULES_SHARE_STANDARD_HISTORY", "off")],
+            "policy_declined",
+        ),
     ] {
         let mut harness = Harness::spawn(&env).await;
         harness.initialize().await;
@@ -735,7 +738,7 @@ async fn the_standard_history_switch_in_the_environment_gates_the_binary() {
         let response: serde_json::Value =
             serde_json::from_slice(&ask_over_stream(stream, request.as_bytes()).await)
                 .expect("a JSON answer");
-        assert_eq!(response["reason"] == "policy_declined", gated, "{response}");
+        assert_eq!(response["reason"], reason, "{response}");
         harness.shutdown_process().await;
     }
 }

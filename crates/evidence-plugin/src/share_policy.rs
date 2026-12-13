@@ -174,13 +174,13 @@ pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 /// ([`standard_history_notice`]).
 const NOTICE_SHARED: &str = "Standard History is shared by default: any node that asks, not only \
     one this node has exchanged with, can get this node's Service History (exchanges served per \
-    model and week) and the referee verdicts counted about this node (a count under 5 is withheld, \
-    though its model and outcome are still named), and learn whether it holds a given referee \
-    verdict (a yes carries the record's digest and inclusion proof).";
+    model and week) and the referee verdicts counted about this node, and learn whether it holds a \
+    given referee verdict (a yes carries the record's digest and inclusion proof). In both counts, \
+    a count under 5 is withheld, but its model, and a verdict's outcome, are still named.";
 
 /// Said only while `advertise_evidence_requests` is on.
 const NOTICE_RELAYS: &str = "advertise_evidence_requests is on, so the same answers also go, \
-    unencrypted, to anyone who asks through your relays.";
+    unencrypted, through your relays, where anyone who reads one sees them.";
 
 /// Said only while it is true: this node's key serves no Service History.
 const NOTICE_OLD_KEY: &str = "This node still uses its key from before upgrading, so it serves no \
@@ -698,7 +698,7 @@ mod tests {
             );
         }
         let relayed = super::standard_history_notice_for(None, true, true).unwrap();
-        assert!(relayed.contains("through your relays"), "{relayed}");
+        assert!(relayed.contains("your relays"), "{relayed}");
         assert!(!super::standard_history_notice_for(None, true, false)
             .unwrap()
             .contains("relays"));
