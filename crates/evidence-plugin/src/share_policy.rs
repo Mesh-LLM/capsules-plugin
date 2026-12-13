@@ -172,24 +172,28 @@ pub const ENV_STANDARD_HISTORY: &str = "CAPSULES_SHARE_STANDARD_HISTORY";
 /// The setup notice for a node that has not set `share_standard_history`:
 /// the same words in the startup log and on the Evidence page
 /// ([`standard_history_notice`]).
-const NOTICE_SHARED: &str = "Standard History is shared by default: any node that asks, not only \
-    one this node has exchanged with, can get this node's Service History (exchanges served per \
-    model and week) and the referee verdicts counted about this node, and learn whether it holds a \
-    given referee verdict (a yes carries the record's digest and inclusion proof). In both counts, \
-    a count under 5 is withheld, but its model, and a verdict's outcome, are still named.";
+const NOTICE_SHARED: &str = "This node now shares its service history with any node that asks: \
+    how many requests it served, by model and week, and how referees ruled on its answers. A count \
+    under 5 is hidden, though the model and ruling are still named. Another node can also check \
+    whether this node holds a given ruling.";
+
+/// Said instead of [`NOTICE_SHARED`] while this node's key serves no Service
+/// History.
+const NOTICE_OLD_KEY: &str = "This node's key is from before the upgrade, so it shares no service \
+    history or ruling counts (see SERVICE-HISTORY.md). Any node that asks can still check whether \
+    it holds a given referee ruling.";
 
 /// Said only while `advertise_evidence_requests` is on.
-const NOTICE_RELAYS: &str = "advertise_evidence_requests is on, so the same answers also go, \
-    unencrypted, through your relays, where anyone who reads one sees them.";
+const NOTICE_RELAYS: &str = "\u{201c}Advertise evidence requests\u{201d} is on, so these answers \
+    also go unencrypted through the listed Nostr relays, where anyone reading them can see them.";
 
-/// Said only while it is true: this node's key serves no Service History.
-const NOTICE_OLD_KEY: &str = "This node still uses its key from before upgrading, so it serves no \
-    Service History or verdict counts; see SERVICE-HISTORY.md.";
-
-const NOTICE_TURN_OFF: &str = "These answers carry no record body. To answer only nodes this node \
-    has exchanged with, set share_standard_history to \"off\" (or \
-    CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Set it to \"on\" to keep sharing \
-    and stop this notice. Checkpoints and the history card go to anyone either way.";
+const NOTICE_TURN_OFF: &str = "No request or response text is sent. To share only with nodes this \
+    node has exchanged with, set \u{201c}Service history to strangers\u{201d} to off (Configuration \
+    \u{203a} Plugins \u{203a} Capsules \u{203a} What you show others, or \
+    CAPSULES_SHARE_STANDARD_HISTORY=off) and restart mesh-llm. Set it to on to keep sharing and \
+    hide this notice. Anyone can still see how many records this node has \
+    kept and when each checkpoint was signed. With the default settings, that can be the time an \
+    exchange ended.";
 
 /// The notice while the switch is unset, for a node whose key serves a
 /// Service History or does not.
@@ -200,9 +204,12 @@ fn standard_history_notice_for(
 ) -> Option<String> {
     normalized(raw).is_none().then(|| {
         [
-            Some(NOTICE_SHARED),
+            Some(if serves_history {
+                NOTICE_SHARED
+            } else {
+                NOTICE_OLD_KEY
+            }),
             advertised.then_some(NOTICE_RELAYS),
-            (!serves_history).then_some(NOTICE_OLD_KEY),
             Some(NOTICE_TURN_OFF),
         ]
         .into_iter()
@@ -687,8 +694,8 @@ mod tests {
     fn the_setup_notice_shows_only_while_standard_history_is_unset() {
         for unset in [None, Some(""), Some("  ")] {
             let notice = super::standard_history_notice_for(unset, true, false).unwrap();
-            assert!(notice.contains("stop this notice"), "{notice}");
-            assert!(!notice.contains("before upgrading"), "{notice}");
+            assert!(notice.contains("hide this notice"), "{notice}");
+            assert!(!notice.contains("before the upgrade"), "{notice}");
         }
         for set in ["on", "off", "perhaps", "unreadable"] {
             assert_eq!(
@@ -698,12 +705,12 @@ mod tests {
             );
         }
         let relayed = super::standard_history_notice_for(None, true, true).unwrap();
-        assert!(relayed.contains("your relays"), "{relayed}");
+        assert!(relayed.contains("Nostr relays"), "{relayed}");
         assert!(!super::standard_history_notice_for(None, true, false)
             .unwrap()
-            .contains("relays"));
+            .contains("Nostr"));
         let old = super::standard_history_notice_for(None, false, false).unwrap();
-        assert!(old.contains("before upgrading"), "{old}");
+        assert!(old.contains("before the upgrade"), "{old}");
     }
 
     /// The key is only read: a node with none gets none, and one whose key
@@ -716,12 +723,12 @@ mod tests {
             return;
         }
         let fresh = super::standard_history_notice(dir.path()).unwrap();
-        assert!(!fresh.contains("before upgrading"), "{fresh}");
+        assert!(!fresh.contains("before the upgrade"), "{fresh}");
         assert!(!keys.exists(), "the notice must not create the key");
         std::fs::create_dir_all(&keys).unwrap();
         crate::producer::keys::load_or_create(&keys).unwrap();
         let old = super::standard_history_notice(dir.path()).unwrap();
-        assert!(old.contains("before upgrading"), "{old}");
+        assert!(old.contains("before the upgrade"), "{old}");
     }
 
     #[test]

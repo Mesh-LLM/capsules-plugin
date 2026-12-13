@@ -8,7 +8,7 @@
 // internal item IDs, or any branded service name. Comments are exempt.
 import { Fragment, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, FolderOpen, MoreHorizontal, Search as SearchIcon, Trash2, Users } from 'lucide-react'
+import { ArrowLeftRight, CircleAlert, FolderOpen, MoreHorizontal, Search as SearchIcon, Trash2, Users } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1768,16 +1768,11 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
           titleId="evidence-title"
           titleLevel="h1"
           annotation={
-            heroLine || exchangeText || loweredMargin || standardHistoryNotice ? (
+            heroLine || exchangeText || loweredMargin ? (
               <>
                 {loweredMargin ? (
                   <p className="type-caption mt-1 text-foreground" data-testid="hero-lowered-margin" role="note">
                     {loweredMargin}
-                  </p>
-                ) : null}
-                {standardHistoryNotice ? (
-                  <p className="type-caption mt-1 text-foreground" data-testid="hero-standard-history-notice" role="note">
-                    {standardHistoryNotice}
                   </p>
                 ) : null}
                 {heroLine ? (
@@ -1845,6 +1840,18 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
             </div>
           }
         />
+        {standardHistoryNotice ? (
+          <div
+            className="panel-shell flex items-start gap-2 rounded-[var(--radius-lg)] border border-warn/50 px-5 py-4"
+            data-testid="hero-standard-history-notice"
+            role="note"
+          >
+            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warn" />
+            <p className="type-caption min-w-0 flex-1 text-foreground [overflow-wrap:anywhere]">
+              {standardHistoryNotice}
+            </p>
+          </div>
+        ) : null}
         <ReportsPanel />
         <YourRecordsDialog
           checkpointNoLaterThan={
