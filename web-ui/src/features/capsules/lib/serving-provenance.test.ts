@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatModelIdentity } from '@/features/capsules/lib/serving-provenance'
+import type { CapsuleRecord } from '@/features/capsules/api/types'
+import { formatModelIdentity, friendlyModelName, servingProvenance } from '@/features/capsules/lib/serving-provenance'
 
 describe('formatModelIdentity', () => {
   it('shortens the digest half of a family/digest ref, design §3A verbatim example', () => {
@@ -16,5 +17,23 @@ describe('formatModelIdentity', () => {
 
   it('null (no model ref on the record) -> null, never a placeholder', () => {
     expect(formatModelIdentity(null)).toBeNull()
+  })
+})
+
+describe('friendlyModelName', () => {
+  const named = (modelId: string) =>
+    friendlyModelName(
+      servingProvenance({
+        model_attestation: { model_id: modelId, compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
+      } as unknown as CapsuleRecord)
+    )
+
+  it('names a local GGUF served by a name (#560)', () => {
+    expect(named('e2e-model')).toBe('e2e-model')
+  })
+
+  it('reads a hash id or a routing word as no name', () => {
+    expect(named('local-gguf/sha256-abc')).toBe('local model')
+    expect(named('auto')).toBe('local model')
   })
 })

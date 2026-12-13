@@ -466,12 +466,23 @@ fn poc(row: &Value) -> Option<&Value> {
     row.pointer("/mine/record/model_attestation/compute_attestation/x-mesh-poc-v1")
 }
 
+/// The model this node's own record names: the canonical ref, else the model
+/// the request named (a local GGUF's hash id and "auto" are no name). `-`
+/// when the record names none.
 fn model_of(row: &Value) -> String {
-    poc(row)
-        .and_then(|p| {
-            p.pointer("/serving_provenance/model_canonical_ref")
-                .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
-        })
+    let canonical = poc(row).and_then(|p| {
+        p.pointer("/serving_provenance/model_canonical_ref")
+            .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
+    });
+    let asked = row
+        .pointer("/mine/record/model_attestation/model_id")
+        .filter(|m| {
+            m.as_str().is_some_and(|m| {
+                !matches!(m, "" | "auto" | "unknown") && !m.starts_with("local-gguf/")
+            })
+        });
+    canonical
+        .or(asked)
         .and_then(Value::as_str)
         .unwrap_or("-")
         .to_string()
@@ -1448,6 +1459,20 @@ mod tests {
         assert_eq!((lines[1].side, lines[1].msat), ("received", 990));
         assert_eq!(amount_text(3100), "3.1 sats · 3,100 msat");
         assert_eq!(amount_text(1000), "1 sat · 1,000 msat");
+    }
+
+    /// Mesh-LLM/capsules-plugin#560: a local GGUF served by a name is shown
+    /// by that name; its hash id and "auto" are not names.
+    #[test]
+    fn show_names_the_model_the_record_asked_for() {
+        let row = |model_id: &str| {
+            json!({"mine": {"record": {"model_attestation": {"model_id": model_id,
+                "compute_attestation": {"x-mesh-poc-v1": {"serving_provenance": {}}}}}}})
+        };
+        assert_eq!(model_of(&row("e2e-model")), "e2e-model");
+        for none in ["local-gguf/sha256-abc", "auto", "unknown", ""] {
+            assert_eq!(model_of(&row(none)), "-", "{none}");
+        }
     }
 
     /// Mesh-LLM/capsules-plugin#557: the deal's invoiced amount is shown only

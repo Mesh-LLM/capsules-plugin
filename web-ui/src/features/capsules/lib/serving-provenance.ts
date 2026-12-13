@@ -193,13 +193,21 @@ export function rowModelName(own: ServingProvenance | null, theirs: ServingProve
   return names.find((name) => !name.startsWith('local model')) ?? names[0] ?? null
 }
 
-/** A human model name derived from architecture + parameter_size (+ quant) --
- * NEVER the raw local-gguf/sha256 id or model_identity_hash. */
+/** A model ref that is a name: not a local GGUF's hash id, not a routing
+ *  word ("auto") or a placeholder. */
+function isModelName(ref: string): boolean {
+  return ref !== '' && ref !== 'auto' && ref !== 'unknown' && !ref.startsWith('local-gguf/')
+}
+
+/** A human model name: the record's own model name (the last segment of a
+ * canonical ref, else the model the request named), else one derived from
+ * architecture + parameter_size (+ quant) -- NEVER the raw local-gguf/sha256
+ * id or model_identity_hash. */
 export function friendlyModelName(sp: ServingProvenance): string {
   const ref = sp.modelCanonicalRef ?? sp.model ?? ''
   const quant = sp.quantization && sp.quantization !== 'unknown' ? sp.quantization : null
 
-  if (ref && !ref.startsWith('local-gguf/') && ref.includes('/')) {
+  if (isModelName(ref)) {
     const human = ref.split('/').at(-1)!
     return quant ? `${human} · ${quant}` : human
   }
