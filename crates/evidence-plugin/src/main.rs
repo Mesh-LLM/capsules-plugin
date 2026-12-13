@@ -1499,7 +1499,7 @@ fn start_background_tasks(
         splits.clone(),
         lifecycle_events.clone(),
     );
-    exchange_text::spawn_retention(capsules.ledger_path().to_path_buf());
+    exchange_text::spawn_retention(capsules.clone());
 }
 
 fn spawn_split_tick(

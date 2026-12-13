@@ -518,6 +518,13 @@ impl Base {
     /// Only what was appended to the chain since the last refresh is read; a
     /// chain that shrank or was replaced is read again whole ([`ChainScan`]).
     pub fn refresh(&self) {
+        // Not before the ledger's startup is done: the directory may still be
+        // moving, and a scan of half of it would publish empty facts.
+        if let Some(capsules) = &self.capsules {
+            if capsules.wait_ready().is_err() {
+                return;
+            }
+        }
         let facts = self
             .scan
             .lock()

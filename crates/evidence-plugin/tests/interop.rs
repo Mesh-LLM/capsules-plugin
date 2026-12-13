@@ -438,7 +438,10 @@ async fn a_large_ledger_does_not_delay_the_handshake() {
 /// that arrives while the startup runs waits for it, with the data
 /// directory's lock held, before the process exits. The startup is held open
 /// by the debug-build seam `CAPSULES_TEST_STARTUP_HOLD_FILE` (while the file
-/// exists the startup waits).
+/// exists the startup waits), which release builds do not have. The stop is
+/// the protocol's own shutdown request; the host's external stop of a child is
+/// another path (it drops the child) and is not what this exercises.
+#[cfg(debug_assertions)]
 #[tokio::test]
 async fn the_handshake_does_not_wait_for_the_ledger_and_a_stop_waits_for_it() {
     let dir = std::env::temp_dir().join(format!("capsules-hold-{}", nonce()));
