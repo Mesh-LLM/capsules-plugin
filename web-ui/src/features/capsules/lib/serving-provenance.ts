@@ -186,18 +186,25 @@ export function formatModelIdentity(modelRef: string | null): string | null {
   return `${family}/${shortDigest}`
 }
 
-/** The model a row names: the friendliest name either side's record gives,
- *  ours first. `null` when neither record names one. */
-export function rowModelName(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
-  const names = [own, theirs].filter((sp): sp is ServingProvenance => sp !== null).map(friendlyModelName)
-  return names.find((name) => !name.startsWith('local model')) ?? names[0] ?? null
+export interface RowModel {
+  name: string
+  /** The naming record's own ref, for hover text; `null` when it has none. */
+  ref: string | null
+  /** The name came from their record, so the row says so. */
+  theirs: boolean
 }
 
-/** The ref behind the name `rowModelName` gives, from the same side, for the
- *  row's hover text: `null` when that record carries none. */
-export function rowModelRef(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
-  const name = rowModelName(own, theirs)
-  return [own, theirs].find((sp) => sp !== null && friendlyModelName(sp) === name)?.model ?? null
+/** The model a row names, chosen from one side: the friendliest name either
+ *  side's record gives, ours first. `null` when neither record names one. */
+export function rowModel(own: ServingProvenance | null, theirs: ServingProvenance | null): RowModel | null {
+  const sides = [own, theirs]
+    .map((sp, i) => sp && { name: friendlyModelName(sp), ref: sp.model, theirs: i === 1 })
+    .filter((side): side is RowModel => side !== null)
+  return sides.find((side) => !side.name.startsWith('local model')) ?? sides[0] ?? null
+}
+
+export function rowModelName(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
+  return rowModel(own, theirs)?.name ?? null
 }
 
 /** A model ref that is a name: not a local GGUF's hash id, not a routing

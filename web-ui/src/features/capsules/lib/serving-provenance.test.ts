@@ -3,7 +3,7 @@ import type { CapsuleRecord } from '@/features/capsules/api/types'
 import {
   formatModelIdentity,
   friendlyModelName,
-  rowModelRef,
+  rowModel,
   servingProvenance
 } from '@/features/capsules/lib/serving-provenance'
 
@@ -37,13 +37,14 @@ describe('friendlyModelName', () => {
     expect(named('e2e-model')).toBe('e2e-model')
   })
 
-  it("takes the hover ref from the side that gave the row's name", () => {
+  it('takes the name, hover ref and source from one side', () => {
     const side = (modelId: string) =>
       servingProvenance({
         model_attestation: { model_id: modelId, compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
       } as unknown as CapsuleRecord)
-    expect(rowModelRef(side('auto'), side('e2e-model'))).toBe('e2e-model')
-    expect(rowModelRef(side('auto'), side('unknown'))).toBe('auto')
+    expect(rowModel(side('e2e-model'), side('other'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: false })
+    expect(rowModel(side('auto'), side('e2e-model'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: true })
+    expect(rowModel(side('auto'), side('unknown'))).toEqual({ name: 'local model', ref: 'auto', theirs: false })
     const unnamed = servingProvenance({
       model_attestation: {
         compute_attestation: {
@@ -51,7 +52,7 @@ describe('friendlyModelName', () => {
         }
       }
     } as unknown as CapsuleRecord)
-    expect(rowModelRef(side('auto'), unnamed)).toBeNull()
+    expect(rowModel(side('auto'), unnamed)).toEqual({ name: 'Llama-3B', ref: null, theirs: true })
   })
 
   it('reads a hash id or a routing word as no name', () => {
