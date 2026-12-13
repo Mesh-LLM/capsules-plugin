@@ -749,9 +749,21 @@ impl CapsuleState {
             .name("ledger-startup".into())
             .spawn(move || {
                 state.gate.set_worker();
-                let outcome = prelude()
-                    .and_then(|()| state.load())
-                    .and_then(|()| recovery(&state));
+                // A panic is a failed startup too: without this the waiters
+                // would wait for a `Ready` that can no longer come.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    prelude()
+                        .and_then(|()| state.load())
+                        .and_then(|()| recovery(&state))
+                }))
+                .unwrap_or_else(|panic| {
+                    let what = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| (*s).to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "a panic".to_string());
+                    Err(anyhow::anyhow!("the startup panicked: {what}"))
+                });
                 match outcome {
                     Ok(()) => state.gate.ready(),
                     Err(error) => {
@@ -836,12 +848,19 @@ impl CapsuleState {
     }
 
     /// This node's deals ([`crate::deal_flow`]).
+    ///
+    /// Waits for the ledger's startup first: the startup's recovery takes the
+    /// deals' lock, and a thread that took it and then waited for the ledger
+    /// would hold the startup up.
     pub fn deals(&self) -> &crate::deal_flow::Deals {
+        self.wait_loaded();
         &self.deals
     }
 
     /// This node's settlement-records state ([`crate::settlement_legs`]).
+    /// Waits for the ledger's startup, as [`Self::deals`] does.
     pub fn settlement_legs(&self) -> &crate::settlement_legs::Legs {
+        self.wait_loaded();
         &self.settlement_legs
     }
 
@@ -1917,7 +1936,18 @@ impl CapsuleState {
         self.ledger().capsule_ids_in_order()
     }
 
+    /// Where the ledger lives, once its startup is done: whoever reads or
+    /// writes under it through this waits for the load, so it never sees the
+    /// directory half-moved (a flat import or a new history's archive) and
+    /// never writes into a history that is about to be archived. [`Self::
+    /// ledger_path`] is the path alone, for what only needs to name it.
     pub fn ledger_dir(&self) -> &Path {
+        self.wait_loaded();
+        &self.ledger_dir
+    }
+
+    /// The ledger's directory, without waiting for the startup.
+    pub fn ledger_path(&self) -> &Path {
         &self.ledger_dir
     }
 

@@ -321,6 +321,13 @@ pub struct CheckpointHandle {
     /// exists before the chain is read, and is installed on the startup
     /// stage before the ledger is ready, so every live user finds it set.
     state: Arc<Mutex<Option<CheckpointState>>>,
+    /// Wakes the users waiting in [`Self::lock_state`] for [`Self::install`].
+    installed: Arc<std::sync::Condvar>,
+    /// The settings the handle was made under, which [`start`] uses too, so
+    /// the page, the padding and the cadence agree even if the settings file
+    /// changes while the chain is read. `None` for a handle made over a state
+    /// directly (tests).
+    config: Option<CheckpointCadenceConfig>,
     signer: SigningKey,
     anchor: Arc<AnchorClient>,
     latest_head: LatestHead,
@@ -330,9 +337,7 @@ pub struct CheckpointHandle {
     pad_bucket: u64,
 }
 
-/// The checkpoint state, held. It is set before any caller can reach it (the
-/// startup stage installs it before the ledger is ready); a caller that finds
-/// it unset is a bug, so this panics rather than answer from nothing.
+/// The checkpoint state, held; always set (see [`CheckpointHandle::lock_state`]).
 struct StateGuard<'a>(std::sync::MutexGuard<'a, Option<CheckpointState>>);
 
 impl std::ops::Deref for StateGuard<'_> {
@@ -368,6 +373,8 @@ impl CheckpointHandle {
     pub(crate) fn new(state: CheckpointState, signer: SigningKey) -> Self {
         Self {
             state: Arc::new(Mutex::new(Some(state))),
+            installed: Arc::new(std::sync::Condvar::new()),
+            config: None,
             signer,
             anchor: Arc::new(anchor_for()),
             latest_head: LatestHead::default(),
@@ -399,26 +406,40 @@ impl CheckpointHandle {
         let cfg = config_from_env();
         // What the Evidence page reports about witnesses, set once for the
         // process.
-        let _ = ACTIVE_WITNESSES.set(cfg.witness_urls);
+        let _ = ACTIVE_WITNESSES.set(cfg.witness_urls.clone());
         let _ = ACTIVE_KEYS.set(witness_keys_checked(
             crate::settings::var(ENV_WITNESS_KEYS).ok().as_deref(),
         ));
+        let pad_bucket = cfg.pad_bucket;
         Self {
             state: Arc::new(Mutex::new(None)),
+            installed: Arc::new(std::sync::Condvar::new()),
+            config: Some(cfg),
             signer,
             anchor: Arc::new(anchor_for()),
             latest_head: LatestHead::default(),
             last_push_cut: Arc::new(Mutex::new(None)),
-            pad_bucket: cfg.pad_bucket,
+            pad_bucket,
         }
     }
 
     fn install(&self, state: CheckpointState) {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Some(state);
+        self.installed.notify_all();
     }
 
+    /// The state, once installed: a caller that gets here before the startup
+    /// has read the chain waits for it (and never holds a lock the startup
+    /// needs: it waits here with the state's own lock released).
     fn lock_state(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock().unwrap_or_else(PoisonError::into_inner))
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.is_none() {
+            state = self
+                .installed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        StateGuard(state)
     }
 
     /// A signed checkpoint covering `capsule_id` (this node's own
@@ -579,7 +600,7 @@ pub fn start(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     runtime: &tokio::runtime::Handle,
 ) -> anyhow::Result<()> {
-    let cfg = config_from_env();
+    let cfg = handle.config.clone().unwrap_or_else(config_from_env);
     let witness_urls = cfg.witness_urls.clone();
     let log_id_for_witnesses = log_id.clone();
     let keys_dir = ledger_dir.clone();

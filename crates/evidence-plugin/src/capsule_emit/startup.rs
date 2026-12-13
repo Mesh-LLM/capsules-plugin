@@ -107,30 +107,55 @@ impl Gate {
     }
 
     /// Wait until the calling thread may use the ledger: `Ready` for any
-    /// thread, `Loaded` for the startup thread. A failure returns its error.
-    /// The startup thread calling this while `Pending` would wait for itself,
-    /// so it gets an error instead.
+    /// thread. The startup thread never waits: it is the one that makes the
+    /// ledger ready, so it passes at every phase (a step that needs the
+    /// ledger earlier than it is loaded fails where it uses it). A failure
+    /// returns its error to every caller.
+    ///
+    /// Called from a multi-thread Tokio worker it parks the worker through
+    /// `block_in_place`, so the runtime hands the worker's other tasks to
+    /// another thread and the handshake and health traffic keep moving while a
+    /// large ledger loads.
     pub(super) fn wait(&self) -> Result<(), StartupError> {
-        let on_worker = self.worker.get() == Some(&std::thread::current().id());
-        let mut phase = self.lock();
-        loop {
-            match &*phase {
-                Phase::Ready => return Ok(()),
-                Phase::Loaded if on_worker => return Ok(()),
-                Phase::Failed(message) => return Err(StartupError(message.clone())),
-                Phase::Pending if on_worker => {
-                    return Err(StartupError(
-                        "the ledger was used on its startup thread before it loaded".into(),
-                    ));
-                }
-                Phase::Pending | Phase::Loaded => {
-                    phase = self
-                        .changed
-                        .wait(phase)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-            }
+        if self.worker.get() == Some(&std::thread::current().id()) {
+            return match self.failure() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            };
         }
+        if self.is_settled() {
+            return self.outcome();
+        }
+        let multi_thread = tokio::runtime::Handle::try_current()
+            .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+        if multi_thread {
+            tokio::task::block_in_place(|| self.wait_settled())
+        } else {
+            self.wait_settled()
+        }
+    }
+
+    fn is_settled(&self) -> bool {
+        matches!(*self.lock(), Phase::Ready | Phase::Failed(_))
+    }
+
+    fn outcome(&self) -> Result<(), StartupError> {
+        match self.failure() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn wait_settled(&self) -> Result<(), StartupError> {
+        let mut phase = self.lock();
+        while matches!(*phase, Phase::Pending | Phase::Loaded) {
+            phase = self
+                .changed
+                .wait(phase)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(phase);
+        self.outcome()
     }
 }
 
@@ -305,6 +330,71 @@ mod tests {
         worker.join().unwrap();
         assert!(failed.recv().unwrap().contains("history move refused"));
         assert!(state.wait_ready().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The deals' lock is taken by the startup's recovery, so a live thread
+    /// must wait for the ledger BEFORE it takes it (#547): it waits in
+    /// `deals()`, never inside the lock.
+    #[test]
+    fn a_live_thread_waits_for_the_ledger_before_it_reaches_the_deals() {
+        let dir = temp_dir("deals");
+        node_with(&dir, 3);
+        let state = Arc::new(CapsuleState::open_deferred(&dir, "node-under-test").unwrap());
+        let (in_recovery_tx, in_recovery) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel::<()>();
+        let worker = state
+            .spawn_startup(
+                || Ok(()),
+                move |state| {
+                    in_recovery_tx.send(()).unwrap();
+                    release.recv().unwrap();
+                    // As the real recovery does: the deals' lock, then the ledger.
+                    state.deals().recover(&**state, 0);
+                    Ok(())
+                },
+                |error| panic!("{error}"),
+            )
+            .unwrap();
+        in_recovery.recv().unwrap();
+        let (done_tx, done) = mpsc::channel();
+        let live = state.clone();
+        let reader = std::thread::spawn(move || {
+            live.deals().recover(&*live, 0);
+            live.settlement_legs();
+            let _ = live.ledger_dir();
+            done_tx.send(()).unwrap();
+        });
+        assert!(still_waiting(&done), "the live thread waits");
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        reader.join().unwrap();
+        done.recv().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A panic in the startup is a failed startup: waiters get the error and
+    /// the owner is told, not left waiting for a `Ready` that cannot come.
+    #[test]
+    fn a_panic_in_the_startup_fails_it_for_every_waiter() {
+        let dir = temp_dir("panic");
+        node_with(&dir, 1);
+        let state = Arc::new(CapsuleState::open_deferred(&dir, "node-under-test").unwrap());
+        let (failed_tx, failed) = mpsc::channel();
+        let waiter = {
+            let state = state.clone();
+            std::thread::spawn(move || state.wait_ready().unwrap_err().to_string())
+        };
+        let worker = state
+            .spawn_startup(
+                || Ok(()),
+                |_| panic!("recovery blew up"),
+                move |error| failed_tx.send(error.to_string()).unwrap(),
+            )
+            .unwrap();
+        worker.join().unwrap();
+        assert!(failed.recv().unwrap().contains("recovery blew up"));
+        assert!(waiter.join().unwrap().contains("recovery blew up"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

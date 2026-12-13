@@ -1499,7 +1499,7 @@ fn start_background_tasks(
         splits.clone(),
         lifecycle_events.clone(),
     );
-    exchange_text::spawn_retention(capsules.ledger_dir().to_path_buf());
+    exchange_text::spawn_retention(capsules.ledger_path().to_path_buf());
 }
 
 fn spawn_split_tick(
@@ -2038,7 +2038,7 @@ fn with_evidence_operations(
             .input::<commitment_bridge::MeshCommitmentFetchArgs>()
             .handle({
                 let data_dir = capsules_for_delivery
-                    .ledger_dir()
+                    .ledger_path()
                     .parent()
                     .map(std::path::Path::to_path_buf);
                 move |args, context| {
@@ -2462,7 +2462,7 @@ async fn main() -> anyhow::Result<()> {
     let checkpoints = checkpoint_cadence::is_enabled()
         .then(|| checkpoint_cadence::CheckpointHandle::deferred(capsules.signing_key().clone()));
     let maintenance = Arc::new(LateMaintenance::pending(capsules.clone()));
-    let startup_thread = {
+    let _startup_thread = {
         let runtime = tokio::runtime::Handle::current();
         let (data_dir, log_id, checkpoints, maintenance) = (
             data_dir.clone(),
@@ -2478,6 +2478,7 @@ async fn main() -> anyhow::Result<()> {
                 // HERE, before the ledger or the checkpoint cadence opens (see
                 // `owner_maintenance`).
                 move || {
+                    hold_startup_for_test();
                     let log_id = owner_maintenance::resolve_log_id(
                         &prelude_dir,
                         PLUGIN_ID,
@@ -2564,6 +2565,7 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(1);
                 },
             )
+            .map(|handle| JoinOnDrop(Some(handle)))
             .map_err(|e| anyhow::anyhow!("could not start the ledger startup thread: {e}"))?
     };
     // The 15-minute close of a deal whose settlement never came runs on a
@@ -2984,12 +2986,40 @@ async fn main() -> anyhow::Result<()> {
     })
     .build();
 
-    let ran = PluginRuntime::run(plugin).await;
-    // The data directory's lock is let go when `main` returns: not before the
-    // startup thread, which opens the ledger under it, is done (a host that
-    // stops the plugin during the load waits for it).
-    let _ = tokio::task::spawn_blocking(move || startup_thread.join()).await;
-    ran
+    PluginRuntime::run(plugin).await
+}
+
+/// A test seam of debug builds: while the file named by
+/// `CAPSULES_TEST_STARTUP_HOLD_FILE` exists the ledger's startup waits (at
+/// most two minutes), so a test can hold the load open and talk to the plugin
+/// meanwhile (`tests/interop.rs`). Release builds have no such seam.
+#[cfg(debug_assertions)]
+fn hold_startup_for_test() {
+    let Some(path) = std::env::var_os("CAPSULES_TEST_STARTUP_HOLD_FILE") else {
+        return;
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::path::Path::new(&path).exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn hold_startup_for_test() {}
+
+/// Waits for the ledger's startup thread when `main` ends, however it ends
+/// (a return with an error included): the data directory's lock, which the
+/// thread opens the ledger under, is let go after it, not before. A host that
+/// stops the plugin during the load waits for the load.
+struct JoinOnDrop(Option<std::thread::JoinHandle<()>>);
+
+impl Drop for JoinOnDrop {
+    fn drop(&mut self) {
+        // A finished or panicked thread has nothing more to give.
+        if let Some(handle) = self.0.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Declare the admission hook and answer it (`admission`). The declaration

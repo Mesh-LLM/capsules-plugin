@@ -313,7 +313,7 @@ impl Base {
     pub fn with_capsules(capsules: Arc<crate::capsule_emit::CapsuleState>) -> Self {
         Self {
             capsules: Some(capsules.clone()),
-            ..Self::new(capsules.ledger_dir().to_path_buf())
+            ..Self::new(capsules.ledger_path().to_path_buf())
         }
     }
 
