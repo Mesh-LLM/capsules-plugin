@@ -1918,7 +1918,7 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     ['integrity', 'fetchPaneA']
   ] as const)('the %s tab shows the skeleton while its pane has not answered (#391)', async (tab, fetch) => {
     const sidecar = await import('@/features/capsules/api/sidecarClient')
-    vi.mocked(sidecar[fetch]).mockReturnValue(new Promise(() => {}))
+    vi.mocked<() => Promise<unknown>>(sidecar[fetch]).mockReturnValue(new Promise(() => {}))
 
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
