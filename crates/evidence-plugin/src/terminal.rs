@@ -759,6 +759,16 @@ fn printed_id(row: &Value) -> &str {
         .unwrap_or_else(|| local_alias(row))
 }
 
+/// The id a command wrote for, labelled as what it is.
+fn id_line(row: &Value) -> String {
+    let label = if row["subject_id"].is_string() {
+        "request"
+    } else {
+        "local alias"
+    };
+    format!("{label}: {}", printed_id(row))
+}
+
 /// Every id a row answers to: its request/exchange ids, exchange key, record
 /// ids, client nonce and payment hashes.
 fn ids_of(row: &Value) -> Vec<String> {
@@ -1057,11 +1067,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             if options.json {
                 println!("{}", written_json(&path, kind));
             } else {
-                println!(
-                    "{}\n  request: {}",
-                    written_text(&path, kind, &why),
-                    printed_id(row)
-                );
+                println!("{}\n  {}", written_text(&path, kind, &why), id_line(row));
             }
             0
         }
@@ -1201,8 +1207,19 @@ pub fn payment_line(
     Some(line)
 }
 
+/// The shared id of the exchange `exchange_id`, for the payment line: from
+/// the nonce its request carried, held since the request came (a deposit
+/// settles before the exchange record is sealed), else from this node's own
+/// sealed record.
+pub fn request_shared_id(records: &[Value], exchange_id: &str) -> Option<String> {
+    crate::exchange_ctx::book()
+        .nonce_of(exchange_id)
+        .and_then(|n| crate::evidence_log::nonce_digest(&n))
+        .or_else(|| shared_id_of(records, exchange_id))
+}
+
 /// The shared id of this node's own sealed record of `exchange_id`.
-pub fn shared_id_of(records: &[Value], exchange_id: &str) -> Option<String> {
+fn shared_id_of(records: &[Value], exchange_id: &str) -> Option<String> {
     records
         .iter()
         .rev()
@@ -1955,5 +1972,45 @@ mod tests {
         for row in &rows {
             assert_eq!(row["exchange_key"], json!(local_alias(row)));
         }
+    }
+
+    /// The payment line's id comes from the request's nonce header before any
+    /// record is sealed (a deposit settles first).
+    #[test]
+    fn the_payment_line_has_the_shared_id_before_the_exchange_is_sealed() {
+        let nonce = "0b1d6f1e-5a2c-4a43-9a7e-1f2e3d4c5b6a";
+        let exchange = "deposit-before-seal";
+        crate::exchange_ctx::book().on_event(
+            &json!({"phase": "request_received", "exchange_id": exchange,
+                    "observation_id": "o-deposit",
+                    "headers": {crate::exchange_ctx::NONCE_HEADER: nonce},
+                    "origin_class": "local_ingress"}),
+            false,
+        );
+        assert_eq!(
+            request_shared_id(&[], exchange),
+            crate::evidence_log::nonce_digest(nonce)
+        );
+        assert_eq!(request_shared_id(&[], "never-seen"), None);
+    }
+
+    /// Mesh-LLM/capsules-plugin#550: a wallet-paid request with no deal is
+    /// told why, not that no payment record names it.
+    #[test]
+    fn a_paid_request_with_no_deal_is_told_the_nodes_reason() {
+        let row = payer_row();
+        let why = crate::deal_receipt::Refusal::NoDeal.why();
+        let source =
+            crate::receipt_page::classify(&row, Some(crate::receipt_page::Answer::Refused(why)));
+        let crate::receipt_page::Source::Note { kind, why } = source else {
+            panic!("a note page");
+        };
+        let text = written_text(Path::new("p.html"), kind, &why);
+        assert!(
+            text.ends_with("this node holds no deal for that exchange."),
+            "{text}"
+        );
+        assert!(!text.contains("no payment record"), "{text}");
+        assert_eq!(id_line(&row), format!("local alias: {}", local_alias(&row)));
     }
 }

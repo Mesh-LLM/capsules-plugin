@@ -2736,13 +2736,10 @@ async fn main() -> anyhow::Result<()> {
                                         if let Ok(Some(line)) = tokio::task::spawn_blocking(move || {
                                             let records = evidence_panes::read_capsule_records(&ledger);
                                             let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
-                                            // The request's own nonce first:
-                                            // a deposit settles before the
-                                            // exchange record is sealed.
-                                            let shared = exchange_ctx::book()
-                                                .nonce_of(&event.exchange_id)
-                                                .and_then(|n| evidence_log::nonce_digest(&n))
-                                                .or_else(|| terminal::shared_id_of(&records, &event.exchange_id));
+                                            let shared = terminal::request_shared_id(
+                                                &records,
+                                                &event.exchange_id,
+                                            );
                                             terminal::payment_line(&event, who.as_deref(), shared.as_deref())
                                         })
                                         .await
