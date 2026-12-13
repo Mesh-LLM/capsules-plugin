@@ -45,6 +45,8 @@ describe('friendlyModelName', () => {
     expect(rowModel(side('e2e-model'), side('other'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: false })
     expect(rowModel(side('auto'), side('e2e-model'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: true })
     expect(rowModel(side('auto'), side('unknown'))).toEqual({ name: 'local model', ref: 'auto', theirs: false })
+    // A model whose own name reads like the placeholder is still our name.
+    expect(rowModel(side('local model experimental'), side('other'))?.theirs).toBe(false)
     const unnamed = servingProvenance({
       model_attestation: {
         compute_attestation: {

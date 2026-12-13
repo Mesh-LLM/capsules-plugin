@@ -198,9 +198,9 @@ export interface RowModel {
  *  side's record gives, ours first. `null` when neither record names one. */
 export function rowModel(own: ServingProvenance | null, theirs: ServingProvenance | null): RowModel | null {
   const sides = [own, theirs]
-    .map((sp, i) => sp && { name: friendlyModelName(sp), ref: sp.model, theirs: i === 1 })
-    .filter((side): side is RowModel => side !== null)
-  return sides.find((side) => !side.name.startsWith('local model')) ?? sides[0] ?? null
+    .map((sp, i) => sp && { model: { name: friendlyModelName(sp), ref: sp.model, theirs: i === 1 }, named: hasName(sp) })
+    .filter((side) => side !== null)
+  return (sides.find((side) => side.named) ?? sides[0])?.model ?? null
 }
 
 export function rowModelName(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
@@ -211,6 +211,12 @@ export function rowModelName(own: ServingProvenance | null, theirs: ServingProve
  *  word ("auto") or a placeholder. */
 function isModelName(ref: string): boolean {
   return ref !== '' && ref !== 'auto' && ref !== 'unknown' && !ref.startsWith('local-gguf/')
+}
+
+/** Whether `friendlyModelName` names this record's model, rather than giving
+ *  its "local model" placeholder. */
+function hasName(sp: ServingProvenance): boolean {
+  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || (sp.architecture ?? '').toLowerCase() in ARCH_FAMILY
 }
 
 /** A human model name: the record's own model name (the last segment of a
