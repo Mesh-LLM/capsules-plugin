@@ -611,7 +611,6 @@ impl CapsuleState {
                 std::time::Duration::from_secs(2),
             )?)
         };
-        crate::ledger_format::check_and_stamp(&ledger_dir)?;
         let keys = crate::service_history::load_or_create_key(&data_dir.join("keys"))?;
         let sequence_counters = SequenceCounterStore::open(data_dir.join("sequence_counters.json"));
         let learned_self_node_id =
@@ -645,6 +644,9 @@ impl CapsuleState {
         let data_dir = ledger_dir
             .parent()
             .ok_or_else(|| anyhow::anyhow!("{} has no parent", ledger_dir.display()))?;
+        // After whatever the startup settles first (a new history moves the
+        // whole `ledger/`): the format stamp belongs to the ledger it opens.
+        crate::ledger_format::check_and_stamp(&ledger_dir)?;
         let keys = &self.keys;
         let node_keys = crate::chain_store::node_signing_keys(&data_dir.join("keys"));
         let (stores, (ledger, report)) = match crate::chain_store::stays_flat(&ledger_dir)? {
@@ -736,13 +738,10 @@ impl CapsuleState {
     /// ledger; every other thread waits (`startup`). A failure in any step is
     /// kept, returned to every caller, and handed to `on_failure`, which the
     /// node uses to stop. Only for a state from [`Self::open_deferred`].
-    // Wired by `main` with the rest of the startup (#547); until then only the
-    // tests start a node this way.
-    #[allow(dead_code)]
     pub fn spawn_startup(
         self: &std::sync::Arc<Self>,
         prelude: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
-        recovery: impl FnOnce(&Self) -> anyhow::Result<()> + Send + 'static,
+        recovery: impl FnOnce(&std::sync::Arc<Self>) -> anyhow::Result<()> + Send + 'static,
         on_failure: impl FnOnce(&startup::StartupError) + Send + 'static,
     ) -> std::io::Result<std::thread::JoinHandle<()>> {
         let state = self.clone();
@@ -767,13 +766,12 @@ impl CapsuleState {
 
     /// Wait for the ledger's startup to finish. An error is the startup's
     /// first failure, the same for every caller.
-    #[allow(dead_code)]
     pub fn wait_ready(&self) -> Result<(), startup::StartupError> {
         self.gate.wait()
     }
 
     /// Whether the startup has finished (no waiting).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         self.gate.is_ready()
     }

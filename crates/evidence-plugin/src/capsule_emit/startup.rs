@@ -93,6 +93,7 @@ impl Gate {
         self.changed.notify_all();
     }
 
+    #[cfg(test)]
     pub(super) fn is_ready(&self) -> bool {
         matches!(*self.lock(), Phase::Ready)
     }

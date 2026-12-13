@@ -1787,7 +1787,7 @@ async fn serve_admission_http(listener: TcpListener, state: AppState) {
 /// (its tool call is a 404).
 fn with_evidence_operations(
     builder: DeclarativePluginBuilder,
-    maintenance: Arc<owner_maintenance::Maintenance>,
+    maintenance: Arc<LateMaintenance>,
     capsules: Arc<CapsuleState>,
     self_peer: self_peer::SelfPeer,
 ) -> DeclarativePluginBuilder {
@@ -2074,9 +2074,41 @@ fn with_evidence_operations(
 
 /// The Evidence tab's `Your records` status and its three cleanups, each on
 /// the blocking pool: they fsync, and a cleanup must not stall a tokio worker.
+/// The owner's cleanup operations over a node whose ledger may still be
+/// starting: [`Maintenance`](owner_maintenance::Maintenance) needs the node's
+/// log id, which the startup settles, so it is set then and each operation
+/// waits for it.
+struct LateMaintenance {
+    capsules: Arc<CapsuleState>,
+    cell: std::sync::OnceLock<owner_maintenance::Maintenance>,
+}
+
+impl LateMaintenance {
+    fn pending(capsules: Arc<CapsuleState>) -> Self {
+        Self {
+            capsules,
+            cell: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn set(&self, maintenance: owner_maintenance::Maintenance) {
+        let _ = self.cell.set(maintenance);
+    }
+
+    /// Wait for the ledger's startup, then the cleanup operations.
+    fn get(&self) -> mesh_llm_plugin::PluginResult<&owner_maintenance::Maintenance> {
+        self.capsules
+            .wait_ready()
+            .map_err(|e| mesh_llm_plugin::PluginError::internal(e.to_string()))?;
+        self.cell.get().ok_or_else(|| {
+            mesh_llm_plugin::PluginError::internal("the owner's cleanup operations are not set up")
+        })
+    }
+}
+
 fn with_owner_maintenance(
     mut builder: DeclarativePluginBuilder,
-    maintenance: Arc<owner_maintenance::Maintenance>,
+    maintenance: Arc<LateMaintenance>,
 ) -> DeclarativePluginBuilder {
     use mesh_llm_plugin::PluginError;
     use owner_maintenance::{ConfirmArgs, NoArgs, StartNewHistoryArgs};
@@ -2099,7 +2131,7 @@ fn with_owner_maintenance(
             .handle(
                 move |_args: NoArgs, _context| {
                     let m = m.clone();
-                    Box::pin(blocking(move || Ok(m.status())))
+                    Box::pin(blocking(move || Ok(m.get()?.status())))
                 },
             ),
     );
@@ -2116,7 +2148,7 @@ fn with_owner_maintenance(
                             owner_maintenance::DELETE_STORED_TEXT_OPERATION,
                             args.confirm,
                         )?;
-                        m.delete_stored_text()
+                        m.get()?.delete_stored_text()
                     }))
                 },
             ),
@@ -2134,7 +2166,7 @@ fn with_owner_maintenance(
                             owner_maintenance::REBUILD_INDEX_OPERATION,
                             args.confirm,
                         )?;
-                        m.rebuild_index()
+                        m.get()?.rebuild_index()
                     }))
                 },
             ),
@@ -2147,7 +2179,7 @@ fn with_owner_maintenance(
             .handle(
                 move |args: StartNewHistoryArgs, _context| {
                     let m = m.clone();
-                    Box::pin(blocking(move || m.start_new_history(args)))
+                    Box::pin(blocking(move || m.get()?.start_new_history(args)))
                 },
             ),
     );
@@ -2245,7 +2277,8 @@ fn declared_operations() -> Vec<(String, String)> {
         return Vec::new();
     };
     let capsules = Arc::new(state);
-    let maintenance = Arc::new(owner_maintenance::Maintenance::new(
+    let maintenance = Arc::new(LateMaintenance::pending(capsules.clone()));
+    maintenance.set(owner_maintenance::Maintenance::new(
         dir.clone(),
         capsules.clone(),
         "terminal-ops".into(),
@@ -2416,39 +2449,137 @@ async fn main() -> anyhow::Result<()> {
     // new history the owner asked for last run starts HERE, before the
     // ledger or the checkpoint cadence opens (see `owner_maintenance`).
     let node_key_id = service_history::load_or_create_key(&data_dir.join("keys"))?.key_id();
-    let log_id = owner_maintenance::resolve_log_id(
-        &data_dir,
-        PLUGIN_ID,
-        OLD_SHARED_LOG_ID,
-        &node_key_id,
-        settings::var(owner_maintenance::LOG_ID_SETTING)
-            .ok()
-            .as_deref(),
-    )?;
-    tracing::info!(log_id = %log_id, "checkpoint log id");
-    let capsules = Arc::new(CapsuleState::open(&data_dir, PLUGIN_ID)?);
-    // A pair kept as evidence whose citing record was not sealed before the
-    // last stop (or whose seal failed) is cited now.
-    match equivocation_citation::seal_uncited(&capsules) {
-        Ok(sealed) if sealed.is_empty() => {}
-        Ok(sealed) => tracing::info!(
-            sealed = sealed.len(),
-            "sealed checkpoint_equivocation citing records left uncited"
-        ),
-        Err(error) => {
-            tracing::warn!(%error, "checkpoint-equivocations.jsonl not swept for uncited pairs")
-        }
-    }
-    // A deal with a baseline and no close is closed `open`: its legs were
-    // held in memory, which this restart lost.
-    capsules
-        .deals()
-        .recover(&*capsules, chrono::Utc::now().timestamp());
+    // The ledger is read on a startup thread of its own, after the host
+    // handshake begins: replaying it takes time in proportion to its size, and
+    // the host stops a plugin that has not started within 10 s (#547). Until
+    // that thread is done every use of the ledger waits (`capsule_emit`'s
+    // `startup`), so nothing is answered from a half-read ledger.
+    let log_id: Arc<std::sync::OnceLock<String>> = Arc::default();
+    let capsules = Arc::new(CapsuleState::open_deferred(&data_dir, PLUGIN_ID)?);
+    // The cadence's handle exists now and is filled by the startup thread
+    // before the ledger is ready.
+    let (checkpoint_shutdown_tx, checkpoint_shutdown_rx) = tokio::sync::watch::channel(false);
+    let checkpoints = checkpoint_cadence::is_enabled()
+        .then(|| checkpoint_cadence::CheckpointHandle::deferred(capsules.signing_key().clone()));
+    let maintenance = Arc::new(LateMaintenance::pending(capsules.clone()));
+    let startup_thread = {
+        let runtime = tokio::runtime::Handle::current();
+        let (data_dir, log_id, checkpoints, maintenance) = (
+            data_dir.clone(),
+            log_id.clone(),
+            checkpoints.clone(),
+            maintenance.clone(),
+        );
+        let (prelude_dir, prelude_log_id) = (data_dir.clone(), log_id.clone());
+        capsules
+            .spawn_startup(
+                // The log id is node-unique by default (the node's signing key
+                // id), and a new history the owner asked for last run starts
+                // HERE, before the ledger or the checkpoint cadence opens (see
+                // `owner_maintenance`).
+                move || {
+                    let log_id = owner_maintenance::resolve_log_id(
+                        &prelude_dir,
+                        PLUGIN_ID,
+                        OLD_SHARED_LOG_ID,
+                        &node_key_id,
+                        settings::var(owner_maintenance::LOG_ID_SETTING)
+                            .ok()
+                            .as_deref(),
+                    )?;
+                    tracing::info!(log_id = %log_id, "checkpoint log id");
+                    let _ = prelude_log_id.set(log_id);
+                    Ok(())
+                },
+                move |capsules| {
+                    let log_id = log_id
+                        .get()
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("the node's log id was not settled"))?;
+                    // A pair kept as evidence whose citing record was not
+                    // sealed before the last stop (or whose seal failed) is
+                    // cited now.
+                    match equivocation_citation::seal_uncited(capsules) {
+                        Ok(sealed) if sealed.is_empty() => {}
+                        Ok(sealed) => tracing::info!(
+                            sealed = sealed.len(),
+                            "sealed checkpoint_equivocation citing records left uncited"
+                        ),
+                        Err(error) => {
+                            tracing::warn!(%error, "checkpoint-equivocations.jsonl not swept for uncited pairs")
+                        }
+                    }
+                    // A deal with a baseline and no close is closed `open`: its
+                    // legs were held in memory, which this restart lost.
+                    capsules
+                        .deals()
+                        .recover(&**capsules, chrono::Utc::now().timestamp());
+                    owner_maintenance::finish_pending_after_open(&data_dir, capsules, &log_id)?;
+                    // Asks still pending from the last run: the absence of each
+                    // whose window closed while this node was stopped, and the
+                    // close of the rest.
+                    let (overdue, open) =
+                        ask_book::resume_asks(capsules, &evidence_answer::now_utc());
+                    if overdue > 0 {
+                        tracing::info!(
+                            overdue,
+                            "settled the asks whose window closed while stopped (replies read before the stop recorded, the rest absent)"
+                        );
+                    }
+                    for asked in open {
+                        runtime.spawn(mesh_evidence_bridge::absence_when_window_closes(
+                            capsules.clone(),
+                            asked,
+                        ));
+                    }
+                    tracing::info!(
+                        chain_head = ?capsules.chain_head(),
+                        "record sealing ready"
+                    );
+                    // Checkpoint cadence: on by default (see
+                    // checkpoint_cadence.rs's module doc). Its state is read
+                    // here, before the ledger is ready.
+                    if let Some(handle) = &checkpoints {
+                        checkpoint_cadence::start(
+                            handle,
+                            data_dir.join("ledger"),
+                            log_id.clone(),
+                            capsules.clone(),
+                            checkpoint_shutdown_rx,
+                            &runtime,
+                        )?;
+                    }
+                    maintenance.set(owner_maintenance::Maintenance::new(
+                        data_dir,
+                        capsules.clone(),
+                        log_id,
+                    ));
+                    Ok(())
+                },
+                // A node whose ledger will not start does not run, as when
+                // `open` failed before the handshake.
+                |error| {
+                    tracing::error!(%error, "the plugin cannot start");
+                    eprintln!("capsules: {error}");
+                    std::process::exit(1);
+                },
+            )
+            .map_err(|e| anyhow::anyhow!("could not start the ledger startup thread: {e}"))?
+    };
     // The 15-minute close of a deal whose settlement never came runs on a
-    // clock, not only on the next payment event.
+    // clock, not only on the next payment event. The first tick waits for the
+    // ledger: a tick takes the deals' lock, which the startup's recovery
+    // takes first.
     {
         let capsules = capsules.clone();
         tokio::spawn(async move {
+            let ready = capsules.clone();
+            if !matches!(
+                tokio::task::spawn_blocking(move || ready.wait_ready()).await,
+                Ok(Ok(()))
+            ) {
+                return;
+            }
             let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 every.tick().await;
@@ -2465,26 +2596,6 @@ async fn main() -> anyhow::Result<()> {
     let evidence_pub_key_pem = capsules.public_key_pem();
     let own_public_key = capsules.public_key();
     let own_signing_key = capsules.signing_key().clone();
-    owner_maintenance::finish_pending_after_open(&data_dir, &capsules, &log_id)?;
-    // Asks still pending from the last run: the absence of each whose
-    // window closed while this node was stopped, and the close of the rest.
-    let (overdue, open) = ask_book::resume_asks(&capsules, &evidence_answer::now_utc());
-    if overdue > 0 {
-        tracing::info!(
-            overdue,
-            "settled the asks whose window closed while stopped (replies read before the stop recorded, the rest absent)"
-        );
-    }
-    for asked in open {
-        tokio::spawn(mesh_evidence_bridge::absence_when_window_closes(
-            capsules.clone(),
-            asked,
-        ));
-    }
-    tracing::info!(
-        chain_head = ?capsules.chain_head(),
-        "record sealing ready"
-    );
     // The opt-in stop-routing rule (off unless its N is set) also runs once
     // at start, for verdicts recorded while it was off.
     let lifecycle_events = Arc::new(ObservedLifecycleEvents::open(&data_dir)?);
@@ -2501,28 +2612,14 @@ async fn main() -> anyhow::Result<()> {
     // (evidence-network/loop#442).
     nostr_mailbox::spawn(capsules.clone(), self_peer.clone());
 
-    // Checkpoint cadence: on by default (see checkpoint_cadence.rs's module
-    // doc). `checkpoint_shutdown_tx` held for the
-    // process lifetime so dropping it doesn't fire the watch early.
-    let (checkpoint_shutdown_tx, checkpoint_shutdown_rx) = tokio::sync::watch::channel(false);
-    let checkpoints = if checkpoint_cadence::is_enabled() {
-        let ledger_dir = data_dir.join("ledger");
-        let handle = checkpoint_cadence::spawn(
-            ledger_dir,
-            log_id.clone(),
-            capsules.signing_key().clone(),
-            capsules.clone(),
-            checkpoint_shutdown_rx,
-        )?;
+    // `checkpoint_shutdown_tx` held for the process lifetime so dropping it
+    // doesn't fire the watch early.
+    if checkpoints.is_some() {
         tokio::spawn(async move {
             let _ = tokio::signal::ctrl_c().await;
             let _ = checkpoint_shutdown_tx.send(true);
         });
-        Some(handle)
-    } else {
-        drop(checkpoint_shutdown_rx);
-        None
-    };
+    }
     let checkpoint_head = checkpoints
         .as_ref()
         .map(checkpoint_cadence::CheckpointHandle::latest_head);
@@ -2566,7 +2663,7 @@ async fn main() -> anyhow::Result<()> {
         Some((listener, address)) => {
             let app_state = AppState {
                 models: Arc::new(models),
-                capsules,
+                capsules: capsules.clone(),
                 lifecycle_events: lifecycle_events.clone(),
                 checkpoint_head,
                 checkpoints: checkpoints.clone(),
@@ -2588,12 +2685,6 @@ async fn main() -> anyhow::Result<()> {
     let splits_for_handler = splits.clone();
     let splits_for_stream = splits.clone();
 
-    let maintenance = Arc::new(owner_maintenance::Maintenance::new(
-        data_dir.clone(),
-        capsules_for_handler.clone(),
-        log_id.clone(),
-    ));
-
     let plugin = plugin_builder(admission_address.as_deref());
     // The Evidence page's data: this plugin's own ledger, served at
     // `/api/plugins/<plugin>/http/...` (see `evidence_routes`).
@@ -2603,6 +2694,7 @@ async fn main() -> anyhow::Result<()> {
             ledger_dir: data_dir.join("ledger"),
             node_pub_key_pem: Some(evidence_pub_key_pem),
             received_log_dir: evidence_routes::EvidenceSource::received_log_dir(&data_dir),
+            ready: Some(capsules.clone()),
         },
     );
     // Signed checkpoints over the ledger files, for checking copies offline.
@@ -2610,6 +2702,7 @@ async fn main() -> anyhow::Result<()> {
         plugin,
         data_dir.join("ledger"),
         log_id.clone(),
+        capsules.clone(),
         capsules_for_routing_choice.signing_key().clone(),
         checkpoints.clone(),
     );
@@ -2891,7 +2984,12 @@ async fn main() -> anyhow::Result<()> {
     })
     .build();
 
-    PluginRuntime::run(plugin).await
+    let ran = PluginRuntime::run(plugin).await;
+    // The data directory's lock is let go when `main` returns: not before the
+    // startup thread, which opens the ledger under it, is done (a host that
+    // stops the plugin during the load waits for it).
+    let _ = tokio::task::spawn_blocking(move || startup_thread.join()).await;
+    ran
 }
 
 /// Declare the admission hook and answer it (`admission`). The declaration
@@ -3505,7 +3603,8 @@ mod published_operations_tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let capsules =
             Arc::new(CapsuleState::open(dir.path(), "node-under-test").expect("open state"));
-        let maintenance = Arc::new(owner_maintenance::Maintenance::new(
+        let maintenance = Arc::new(LateMaintenance::pending(capsules.clone()));
+        maintenance.set(owner_maintenance::Maintenance::new(
             dir.path().to_path_buf(),
             capsules.clone(),
             "node-under-test".into(),

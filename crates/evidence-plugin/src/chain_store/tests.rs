@@ -1861,3 +1861,26 @@ fn holds_any_line_answers_without_reading_the_chain() {
     fs::write(broken.join(SHELF_FILE), b"not a database").unwrap();
     assert!(holds_any_line(&broken).is_err());
 }
+
+/// Writes the large-ledger data directory `tests/interop.rs`'s
+/// `a_large_ledger_does_not_delay_the_handshake` runs on: set
+/// `CAPSULES_LARGE_LEDGER_DATA_DIR` to a new directory and, optionally,
+/// `CAPSULES_LARGE_LEDGER_RECORDS` (default 5000: about 60 MB), then
+/// `cargo test --bin capsules write_startup_fixture -- --ignored`.
+#[test]
+#[ignore]
+fn write_startup_fixture() {
+    let dir = PathBuf::from(
+        std::env::var("CAPSULES_LARGE_LEDGER_DATA_DIR")
+            .expect("CAPSULES_LARGE_LEDGER_DATA_DIR names the directory to write"),
+    );
+    let records: usize = std::env::var("CAPSULES_LARGE_LEDGER_RECORDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5000);
+    assert!(!dir.exists(), "{} already exists", dir.display());
+    let state = CapsuleState::open(&dir, "capsules").unwrap();
+    for n in 0..records {
+        seal(&state, n);
+    }
+}

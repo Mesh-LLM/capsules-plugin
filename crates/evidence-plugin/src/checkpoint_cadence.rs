@@ -317,7 +317,10 @@ impl LatestHead {
 /// `checkpoints.jsonl` per ledger.
 #[derive(Clone)]
 pub struct CheckpointHandle {
-    state: Arc<Mutex<CheckpointState>>,
+    /// `None` until [`Self::install`]: a handle made by [`Self::deferred`]
+    /// exists before the chain is read, and is installed on the startup
+    /// stage before the ledger is ready, so every live user finds it set.
+    state: Arc<Mutex<Option<CheckpointState>>>,
     signer: SigningKey,
     anchor: Arc<AnchorClient>,
     latest_head: LatestHead,
@@ -325,6 +328,24 @@ pub struct CheckpointHandle {
     /// `checkpoint_pad_bucket`, as the state pads with: a served half is
     /// padded ahead to it ([`Self::seal_and_cover`]).
     pad_bucket: u64,
+}
+
+/// The checkpoint state, held. It is set before any caller can reach it (the
+/// startup stage installs it before the ledger is ready); a caller that finds
+/// it unset is a bug, so this panics rather than answer from nothing.
+struct StateGuard<'a>(std::sync::MutexGuard<'a, Option<CheckpointState>>);
+
+impl std::ops::Deref for StateGuard<'_> {
+    type Target = CheckpointState;
+    fn deref(&self) -> &CheckpointState {
+        self.0.as_ref().expect("the checkpoint state is installed")
+    }
+}
+
+impl std::ops::DerefMut for StateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut CheckpointState {
+        self.0.as_mut().expect("the checkpoint state is installed")
+    }
 }
 
 /// One pass of the pacing loop in [`CheckpointHandle::coverage_for`].
@@ -343,9 +364,10 @@ fn remaining_window(last_cut: Option<Instant>, now: Instant) -> Duration {
 }
 
 impl CheckpointHandle {
+    #[cfg(test)]
     pub(crate) fn new(state: CheckpointState, signer: SigningKey) -> Self {
         Self {
-            state: Arc::new(Mutex::new(state)),
+            state: Arc::new(Mutex::new(Some(state))),
             signer,
             anchor: Arc::new(anchor_for()),
             latest_head: LatestHead::default(),
@@ -367,6 +389,36 @@ impl CheckpointHandle {
 
     pub fn latest_head(&self) -> LatestHead {
         self.latest_head.clone()
+    }
+
+    /// A handle with no checkpoint state yet, for a node whose chain is still
+    /// being read (`CapsuleState::spawn_startup`): cheap, and safe to hand to
+    /// every handler. [`start`] installs the state before the ledger is
+    /// ready, and every use of the handle comes after that.
+    pub(crate) fn deferred(signer: SigningKey) -> Self {
+        let cfg = config_from_env();
+        // What the Evidence page reports about witnesses, set once for the
+        // process.
+        let _ = ACTIVE_WITNESSES.set(cfg.witness_urls);
+        let _ = ACTIVE_KEYS.set(witness_keys_checked(
+            crate::settings::var(ENV_WITNESS_KEYS).ok().as_deref(),
+        ));
+        Self {
+            state: Arc::new(Mutex::new(None)),
+            signer,
+            anchor: Arc::new(anchor_for()),
+            latest_head: LatestHead::default(),
+            last_push_cut: Arc::new(Mutex::new(None)),
+            pad_bucket: cfg.pad_bucket,
+        }
+    }
+
+    fn install(&self, state: CheckpointState) {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Some(state);
+    }
+
+    fn lock_state(&self) -> StateGuard<'_> {
+        StateGuard(self.state.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// A signed checkpoint covering `capsule_id` (this node's own
@@ -391,7 +443,7 @@ impl CheckpointHandle {
     /// to wait. Holding the lock across the check and the cut is what makes
     /// "at most one cut per window" hold under concurrent pushes.
     fn step(&self, capsule_id: &str) -> anyhow::Result<PushStep> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.lock_state();
         if let Some(coverage) = state.existing_coverage(capsule_id)? {
             return Ok(PushStep::Covered(Box::new(coverage)));
         }
@@ -440,7 +492,11 @@ impl CheckpointHandle {
         nonce: Option<&str>,
         seal: impl FnOnce(&CapsuleState) -> anyhow::Result<EmittedCapsule>,
     ) -> anyhow::Result<(EmittedCapsule, Option<Coverage>)> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // Before the state lock: the lock order is the state, then the
+        // ledger's turn, and a thread holding the state while it waits for
+        // the ledger's startup would hold up the stage that installs it.
+        capsules.wait_ready()?;
+        let mut state = self.lock_state();
         let _turn = capsules.hold_appends();
         // The policy version and the exchange's subject root go on first
         // when the ledger holds none, so they are not among the `records` the
@@ -502,11 +558,12 @@ impl PaddingSink for LedgerPadder {
     }
 }
 
-/// Spawn the background cadence task over `ledger_dir`, using `signer` for
-/// every checkpoint this task ever signs (always through the
-/// `CheckpointSigner` trait -- see `checkpoint.rs`'s module doc). Returns
-/// the shared [`CheckpointHandle`] immediately; the task itself runs until
-/// `shutdown` fires, performing a final flush before returning.
+/// Load the checkpoint state of `ledger_dir`'s chain into `handle` (from
+/// [`CheckpointHandle::deferred`]) and start the cadence task on `runtime`.
+/// Reads the chain, so a node whose ledger is still starting
+/// (`CapsuleState::spawn_startup`) calls it from the startup thread, before
+/// the ledger is ready; the task and the handle's users wait for that. The
+/// task runs until `shutdown` fires, performing a final flush.
 ///
 /// Startup catch-up (`reconnect`) runs before the interval loop starts, one
 /// interval tick runs `tick()`, and a shutdown signal triggers
@@ -514,19 +571,16 @@ impl PaddingSink for LedgerPadder {
 ///
 /// `capsules` is the ledger's one writer: every checkpoint is padded through
 /// it to `checkpoint_pad_bucket` before it is cut (see [`LedgerPadder`]).
-pub fn spawn(
+pub fn start(
+    handle: &CheckpointHandle,
     ledger_dir: PathBuf,
     log_id: String,
-    signer: SigningKey,
     capsules: Arc<CapsuleState>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
-) -> anyhow::Result<CheckpointHandle> {
+    runtime: &tokio::runtime::Handle,
+) -> anyhow::Result<()> {
     let cfg = config_from_env();
     let witness_urls = cfg.witness_urls.clone();
-    let _ = ACTIVE_WITNESSES.set(witness_urls.clone());
-    let _ = ACTIVE_KEYS.set(witness_keys_checked(
-        crate::settings::var(ENV_WITNESS_KEYS).ok().as_deref(),
-    ));
     let log_id_for_witnesses = log_id.clone();
     let keys_dir = ledger_dir.clone();
     let interval = Duration::from_secs(cfg.cadence_seconds);
@@ -560,11 +614,10 @@ pub fn spawn(
         "checkpoint cadence task starting"
     );
 
-    let mut handle = CheckpointHandle::new(state, signer);
-    handle.pad_bucket = pad_bucket;
+    handle.install(state);
     let task = handle.clone();
 
-    tokio::spawn(async move {
+    runtime.spawn(async move {
         let run = |phase: &'static str,
                    f: fn(
             &mut CheckpointState,
@@ -575,7 +628,7 @@ pub fn spawn(
             crate::producer::checkpoint::CheckpointStateError,
         >| {
             let result = {
-                let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut state = task.lock_state();
                 f(&mut state, &task.signer, &task.anchor)
             };
             if let Some(cp) = report_checkpoint(result, phase) {
@@ -648,7 +701,7 @@ pub fn spawn(
                 // last checkpoint was cut.
                 _ = tokio::time::sleep(until_boundary(boundary, unix_now())) => {
                     let result = {
-                        let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                        let mut state = task.lock_state();
                         boundary_cut(&capsules, &mut state, &task.signer, &task.anchor)
                     };
                     if let Some(cp) = report_checkpoint(result, "period boundary") {
@@ -676,7 +729,7 @@ pub fn spawn(
         tracing::info!("checkpoint cadence task stopped");
     });
 
-    Ok(handle)
+    Ok(())
 }
 
 /// One witness delivery pass, with the state lock held only to take the rows
@@ -687,11 +740,7 @@ async fn deliver_witnesses(
     task: &CheckpointHandle,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> bool {
-    let taken = task
-        .state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take_witness_delivery();
+    let taken = task.lock_state().take_witness_delivery();
     let Some(mut delivery) = taken else {
         return !*shutdown.borrow();
     };
@@ -710,10 +759,7 @@ async fn deliver_witnesses(
         // stay due for the next start.
         None => false,
         Some(Some(delivery)) => {
-            task.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .finish_witness_delivery(delivery);
+            task.lock_state().finish_witness_delivery(delivery);
             true
         }
         Some(None) => {
@@ -758,11 +804,7 @@ const SHUTDOWN_WITNESS_WAIT: Duration = Duration::from_secs(3);
 /// request's). A pass that does not finish is dropped, which leaves the rows
 /// due for the next start.
 async fn deliver_witnesses_at_shutdown(task: &CheckpointHandle, limit: Duration) {
-    let taken = task
-        .state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take_witness_delivery();
+    let taken = task.lock_state().take_witness_delivery();
     let Some(mut delivery) = taken else {
         return;
     };
@@ -773,10 +815,7 @@ async fn deliver_witnesses_at_shutdown(task: &CheckpointHandle, limit: Duration)
     });
     match tokio::time::timeout(limit, finished).await {
         Ok(Ok(delivery)) => {
-            task.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .finish_witness_delivery(delivery);
+            task.lock_state().finish_witness_delivery(delivery);
         }
         _ => tracing::warn!(
             "a witness delivery was still running at shutdown; its rows stay due for the next start"
@@ -887,6 +926,65 @@ mod tests {
             std::fs::read_dir(dir.path()).unwrap().count(),
             0,
             "nothing contacted, nothing written"
+        );
+    }
+
+    /// A handle made before the chain is read is filled by the startup
+    /// stage, and a served half sealed meanwhile waits for the ledger's
+    /// startup, then is covered by a checkpoint of the installed state.
+    #[test]
+    fn a_deferred_handle_is_installed_by_the_startup_and_a_seal_waits_for_it() {
+        use std::sync::mpsc;
+        let dir = tempfile::tempdir().unwrap();
+        let capsules =
+            Arc::new(CapsuleState::open_deferred(dir.path(), "node-under-test").unwrap());
+        let handle = CheckpointHandle::deferred(capsules.signing_key().clone());
+        let (in_recovery_tx, in_recovery) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel::<()>();
+        let installing = handle.clone();
+        let worker = capsules
+            .spawn_startup(
+                || Ok(()),
+                move |capsules| {
+                    in_recovery_tx.send(()).unwrap();
+                    release.recv().unwrap();
+                    let (mut state, _) = capsules
+                        .load_checkpoint_state("deferred-test-log", Default::default())
+                        .unwrap();
+                    state.set_padding_sink(Box::new(LedgerPadder(capsules.clone())));
+                    installing.install(state);
+                    Ok(())
+                },
+                |error| panic!("{error}"),
+            )
+            .unwrap();
+        in_recovery.recv().unwrap();
+
+        let (done_tx, done) = mpsc::channel();
+        let (sealer, live) = (capsules.clone(), handle.clone());
+        let seal = std::thread::spawn(move || {
+            let sealed = live.seal_and_cover(&sealer, 1, None, |capsules| {
+                capsules.emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("someone"))
+            });
+            done_tx
+                .send(sealed.map(|(emitted, coverage)| (emitted, coverage.is_some())))
+                .unwrap();
+        });
+        assert!(
+            done.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the seal waits for the ledger's startup"
+        );
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        seal.join().unwrap();
+        let (emitted, covered) = done.recv().unwrap().unwrap();
+        assert_eq!(
+            capsules.chain_head().as_deref(),
+            Some(emitted.capsule_id.as_str())
+        );
+        assert!(
+            covered,
+            "the half was covered by a checkpoint of the installed state"
         );
     }
 
@@ -1384,17 +1482,11 @@ mod tests {
         handle.step(&id).unwrap();
         // Delivery runs outside the lock, as the cadence runs it.
         let mut delivery = handle
-            .state
-            .lock()
-            .unwrap()
+            .lock_state()
             .take_witness_delivery()
             .expect("a delivery is queued for the SCRAPI entry");
         delivery.run();
-        handle
-            .state
-            .lock()
-            .unwrap()
-            .finish_witness_delivery(delivery);
+        handle.lock_state().finish_witness_delivery(delivery);
         assert_eq!(
             received.lock().unwrap().len(),
             1,

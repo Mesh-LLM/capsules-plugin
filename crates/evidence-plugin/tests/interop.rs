@@ -143,7 +143,13 @@ impl Harness {
         }
     }
 
-    async fn shutdown(mut self) {
+    async fn shutdown(self) {
+        self.shutdown_within(TEST_TIMEOUT).await;
+    }
+
+    /// As `shutdown`, waiting up to `exit_within` for the process to exit: a
+    /// plugin stopped while it still reads a large ledger finishes that first.
+    async fn shutdown_within(mut self, exit_within: Duration) {
         let request_id = self
             .send(Payload::ShutdownRequest(proto::ShutdownRequest {
                 reason: "interop test complete".to_string(),
@@ -156,7 +162,7 @@ impl Harness {
             Some(Payload::ShutdownResponse(_))
         ));
 
-        let status = timeout(TEST_TIMEOUT, self.child.wait())
+        let status = timeout(exit_within, self.child.wait())
             .await
             .expect("plugin exited before timeout")
             .expect("wait on plugin process");
@@ -385,4 +391,45 @@ async fn health_and_shutdown_over_real_wire_protocol() {
     assert_eq!(health.status, proto::health_response::Status::Ok as i32);
 
     harness.shutdown().await;
+}
+
+/// #547: a plugin with a large ledger answers the host's handshake at once,
+/// because its ledger is read after the handshake begins. Needs a data
+/// directory holding a 30 to 60 MB ledger (a payer node's size), which
+/// `cargo test --bin capsules write_startup_fixture -- --ignored` writes (see
+/// its doc); without `CAPSULES_LARGE_LEDGER_DATA_DIR` the test only says so.
+/// The plugin runs on a copy, as it writes to its data directory.
+#[tokio::test]
+async fn a_large_ledger_does_not_delay_the_handshake() {
+    let Ok(fixture) = std::env::var("CAPSULES_LARGE_LEDGER_DATA_DIR") else {
+        eprintln!("skipped: CAPSULES_LARGE_LEDGER_DATA_DIR names no large-ledger data directory");
+        return;
+    };
+    let data = std::env::temp_dir().join(format!("capsules-interop-large-{}", nonce()));
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(&fixture)
+        .arg(&data)
+        .status()
+        .expect("copy the fixture");
+    assert!(copied.success(), "copy the large-ledger fixture");
+
+    let started = std::time::Instant::now();
+    let mut harness = Harness::spawn(&[("CAPSULES_DATA_DIR", data.to_str().unwrap())]).await;
+    let accepted = started.elapsed();
+    let response = harness.initialize().await;
+    let initialized = started.elapsed();
+    eprintln!("large ledger: socket accepted after {accepted:?}, InitializeResponse after {initialized:?}");
+    assert!(response.manifest.is_some());
+    // Far inside the host's 10 s, however slow the machine: the replay itself
+    // takes seconds on this ledger.
+    assert!(
+        initialized < Duration::from_secs(5),
+        "the handshake took {initialized:?}"
+    );
+    let health = harness.health().await;
+    eprintln!("health after the handshake: {health:?}");
+    // Stopped while the ledger may still be loading: it finishes first.
+    harness.shutdown_within(Duration::from_secs(300)).await;
+    let _ = std::fs::remove_dir_all(&data);
 }

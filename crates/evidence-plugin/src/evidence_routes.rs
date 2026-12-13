@@ -129,6 +129,11 @@ pub struct EvidenceSource {
     pub node_pub_key_pem: Option<String>,
     /// Where this node logs requests made of it, if anywhere.
     pub received_log_dir: Option<PathBuf>,
+    /// The node's state, when its ledger loads on a startup thread
+    /// (`CapsuleState::spawn_startup`): a route waits for it to be ready
+    /// before it reads the ledger directory, which a flat import may still be
+    /// moving. `None` where the ledger is already open.
+    pub ready: Option<Arc<crate::capsule_emit::CapsuleState>>,
 }
 
 impl EvidenceSource {
@@ -222,10 +227,20 @@ fn exchange_id(args: &PaneCArgs) -> Result<Option<String>, PluginError> {
     }
 }
 
-/// Run a file read off the async worker.
+/// Run a file read off the async worker, once the node's ledger startup is
+/// done (`EvidenceSource::ready`).
 async fn blocking<T: Send + 'static>(
+    ready: Option<Arc<crate::capsule_emit::CapsuleState>>,
     work: impl FnOnce() -> Result<T, PluginError> + Send + 'static,
 ) -> Result<T, PluginError> {
+    let work = move || {
+        if let Some(state) = ready {
+            state
+                .wait_ready()
+                .map_err(|error| PluginError::internal(error.to_string()))?;
+        }
+        work()
+    };
     tokio::task::spawn_blocking(work).await.map_err(|error| {
         PluginError::internal(format!("evidence route task did not complete: {error}"))
     })?
@@ -249,7 +264,9 @@ pub fn with_routes(
             .input::<NoArgs>()
             .handle(move |_args, _context| {
                 let s = s.clone();
-                Box::pin(async move { blocking(move || Ok(ledger_json(&s))).await })
+                Box::pin(
+                    async move { blocking(s.ready.clone(), move || Ok(ledger_json(&s))).await },
+                )
             }),
     );
 
@@ -263,7 +280,10 @@ pub fn with_routes(
                 let s = s.clone();
                 Box::pin(async move {
                     let id = record_id(&args.capsule_id)?.to_string();
-                    blocking(move || Ok(signed_statement_json(&s.ledger_dir, &id))).await
+                    blocking(s.ready.clone(), move || {
+                        Ok(signed_statement_json(&s.ledger_dir, &id))
+                    })
+                    .await
                 })
             }),
     );
@@ -281,7 +301,7 @@ pub fn with_routes(
                 let s = s.clone();
                 Box::pin(async move {
                     let id = record_id(&args.capsule_id)?.to_string();
-                    blocking(move || {
+                    blocking(s.ready.clone(), move || {
                         Ok(crate::adjudication_records::verdict_json(
                             &s.ledger_dir,
                             &id,
@@ -302,7 +322,10 @@ pub fn with_routes(
                 let s = s.clone();
                 Box::pin(async move {
                     let id = record_id(&args.capsule_id)?.to_string();
-                    blocking(move || Ok(disclosure_json(&s.ledger_dir, &id))).await
+                    blocking(s.ready.clone(), move || {
+                        Ok(disclosure_json(&s.ledger_dir, &id))
+                    })
+                    .await
                 })
             }),
     );
@@ -316,9 +339,9 @@ pub fn with_routes(
                 .input::<NoArgs>()
                 .handle(move |_args, _context| {
                     let s = s.clone();
-                    Box::pin(
-                        async move { blocking(move || source_pane_json(&s, pane, None)).await },
-                    )
+                    Box::pin(async move {
+                        blocking(s.ready.clone(), move || source_pane_json(&s, pane, None)).await
+                    })
                 }),
         );
     }
@@ -367,7 +390,7 @@ pub fn with_routes(
                     if exchange_id.is_none() && client_nonce.is_none() {
                         return Err(PluginError::invalid_params("give exchange_id or client_nonce"));
                     }
-                    blocking(move || {
+                    blocking(s.ready.clone(), move || {
                         let records = read_capsule_records(&s.ledger_dir);
                         Ok(crate::evidence_panes::find_own_record(
                             &records,
@@ -390,7 +413,10 @@ pub fn with_routes(
                 let s = s.clone();
                 Box::pin(async move {
                     let exchange_id = exchange_id(&args)?;
-                    blocking(move || source_pane_json(&s, "pane-c", exchange_id.as_deref())).await
+                    blocking(s.ready.clone(), move || {
+                        source_pane_json(&s, "pane-c", exchange_id.as_deref())
+                    })
+                    .await
                 })
             }),
     );
@@ -429,6 +455,7 @@ mod tests {
             ledger_dir: dir.path().into(),
             node_pub_key_pem: Some("PEM".into()),
             received_log_dir: None,
+            ready: None,
         };
         let body = ledger_json(&source);
         assert_eq!(body["records"].as_array().unwrap().len(), 1);
@@ -442,6 +469,7 @@ mod tests {
             ledger_dir: dir.path().into(),
             node_pub_key_pem: None,
             received_log_dir: None,
+            ready: None,
         };
         assert_eq!(ledger_json(&source)["records"], json!([]));
         assert_eq!(
@@ -538,6 +566,7 @@ mod tests {
                 ledger_dir: dir.path().into(),
                 node_pub_key_pem: None,
                 received_log_dir: None,
+                ready: None,
             },
         )
         .build();
@@ -644,6 +673,7 @@ mod tests {
             ledger_dir: dir.path().into(),
             node_pub_key_pem: None,
             received_log_dir: None,
+            ready: None,
         };
         let without = source_pane_json(&source, "pane-b", None).unwrap();
         assert!(without["rows"]
