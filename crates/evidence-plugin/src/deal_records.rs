@@ -79,6 +79,11 @@ pub fn at(unix: i64) -> String {
         .to_string()
 }
 
+/// Whether the profile refused a record at its personal-data stage.
+fn refused_as_personal_data(error: &deal::Error) -> bool {
+    error.stage().is_some_and(|s| s.stage == "personal_data")
+}
+
 /// Where a step stands in its deal: the step before it, and the deal's
 /// baseline once there is one.
 #[derive(Clone, Debug)]
@@ -128,26 +133,41 @@ impl Deal {
         // exempts only a string that is all hex, so the item is the hash
         // alone; `asked_text` keeps the whole name.
         let item = model.strip_prefix("local-gguf/sha256-").unwrap_or(model);
-        let mut b = block(&self.deal_id, deal::TYPE_BASELINE, 1, at);
-        b.insert("channel".into(), json!(CHANNEL));
-        b.insert(
-            "counterparty".into(),
-            json!({"fp_alg": deal::FP_ALG, "ids": ids(&["payee", "profile_id"])?}),
-        );
-        b.insert("commit_alg".into(), json!(deal::COMMIT_ALG));
-        let record = json!({
-            "x-deal-v0": b,
-            "body": {
-                "deal_type": DEAL_TYPE,
-                "intent": {
-                    "verbatim_commitment": deal::commit_text(nonce, asked_text),
-                    "asked": {"item": item},
+        let counterparty = ids(&["payee", "profile_id"])?;
+        let commitment = deal::commit_text(nonce, asked_text);
+        let build = |item: &str| {
+            let mut b = block(&self.deal_id, deal::TYPE_BASELINE, 1, at);
+            b.insert("channel".into(), json!(CHANNEL));
+            b.insert(
+                "counterparty".into(),
+                json!({"fp_alg": deal::FP_ALG, "ids": counterparty}),
+            );
+            b.insert("commit_alg".into(), json!(deal::COMMIT_ALG));
+            let record = json!({
+                "x-deal-v0": b,
+                "body": {
+                    "deal_type": DEAL_TYPE,
+                    "intent": {
+                        "verbatim_commitment": commitment,
+                        "asked": {"item": item},
+                    },
+                    "terms": {"item": item},
+                    "recourse": {"rail": RAIL, "refundable": false},
                 },
-                "terms": {"item": item},
-                "recourse": {"rail": RAIL, "refundable": false},
-            },
-        });
-        self.encode(deal::TYPE_BASELINE, at, record)
+            });
+            self.encode(deal::TYPE_BASELINE, at, record)
+        };
+        match build(item) {
+            // The scan also reads `repo@revision/file.ext` as an email address
+            // (evidencebook#1674). The item is then the digest of the whole
+            // name, so two revisions stay two items. Remove this once the
+            // scan no longer refuses a model ref.
+            Err(Error::Deal(e)) if refused_as_personal_data(&e) => build(&format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(model.as_bytes()))
+            )),
+            built => built,
+        }
     }
 
     fn after(
@@ -389,6 +409,37 @@ mod tests {
             d.baseline(&at(1_790_000_000), id, &"ab".repeat(32), "t", "model-x")
                 .unwrap();
         }
+    }
+
+    /// Mesh-LLM/capsules-plugin#550: a model named `repo@revision/file` was
+    /// read as an email address, so no deal was ever sealed.
+    #[test]
+    fn a_model_the_personal_data_scan_refuses_is_named_by_its_digest() {
+        let d = deal();
+        let item = |model: &str| -> String {
+            let built = d
+                .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model)
+                .unwrap_or_else(|e| panic!("{model}: {e}"));
+            let v: Value = serde_json::from_slice(&built.payload).unwrap();
+            assert_eq!(
+                v["body"]["terms"]["item"],
+                v["body"]["intent"]["asked"]["item"]
+            );
+            v["body"]["terms"]["item"].as_str().unwrap().to_string()
+        };
+        let pinned = |rev: &str| {
+            format!("Qwen/Qwen2.5-0.5B-Instruct-GGUF@{rev}/qwen2.5-0.5b-instruct-q4_k_m.gguf")
+        };
+        let digest = |m: &str| format!("sha256:{}", hex::encode(Sha256::digest(m.as_bytes())));
+        for model in [
+            pinned("9217f5db"),
+            "org/model@main/file.gguf".to_string(),
+            "org/model-2024-12-31-0101".to_string(),
+        ] {
+            assert_eq!(item(&model), digest(&model));
+        }
+        assert_ne!(item(&pinned("9217f5db")), item(&pinned("abcdef01")));
+        assert_eq!(item("Qwen/Qwen2.5-0.5B"), "Qwen/Qwen2.5-0.5B");
     }
 
     #[test]

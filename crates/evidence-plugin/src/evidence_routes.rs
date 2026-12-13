@@ -504,7 +504,11 @@ mod tests {
     fn pane_c_answers_a_drilldown_for_a_string_exchange_id_only() {
         let dir = ledger(&[record(&"1".repeat(64))]);
         let args = PaneCArgs {
-            exchange_id: Some(json!(format!("digest:{}", "a".repeat(64)))),
+            exchange_id: Some(json!(format!(
+                "digest:{}@{}",
+                "a".repeat(64),
+                "1".repeat(64)
+            ))),
         };
         let id = exchange_id(&args).unwrap();
         assert_eq!(
@@ -693,11 +697,10 @@ mod tests {
         let by_id = crate::evidence_panes::find_own_record(&records, Some("ex-1"), None);
         assert_eq!(by_id["found"], json!(true));
         assert_eq!(by_id["capsule_id"], json!("a".repeat(64)));
-        // The Evidence page's grouping key, which the link focuses: the
-        // request digest first, the host's exchange id only without one.
+        // The key the link focuses: the shared id, the client nonce's digest.
         assert_eq!(
             by_id["exchange_key"],
-            json!(format!("digest:{}", "a".repeat(64)))
+            json!(crate::evidence_log::nonce_digest("n-1").unwrap())
         );
         let by_nonce = crate::evidence_panes::find_own_record(&records, None, Some("n-1"));
         assert_eq!(by_nonce["capsule_id"], json!("a".repeat(64)));

@@ -226,7 +226,7 @@ pub(crate) fn is_deal_report(record: &Value) -> bool {
 
 /// One line of [`DEAL_LINKS_FILE`]: the deal capsule and the exchange record
 /// it is of, both full capsule ids.
-fn parse_deal_link(line: &[u8]) -> Option<(String, String)> {
+pub(crate) fn parse_deal_link(line: &[u8]) -> Option<(String, String)> {
     let value: Value = serde_json::from_slice(line).ok()?;
     let id = |key: &str| {
         value

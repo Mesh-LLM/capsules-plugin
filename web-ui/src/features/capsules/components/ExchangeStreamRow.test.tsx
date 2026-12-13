@@ -2019,4 +2019,15 @@ describe('ExchangeStreamRow — a digest-keyed deal id (#508)', () => {
     expect(screen.getByText('aaaa…cc97')).toHaveAttribute('title', key)
     expect(screen.queryByText(/dige…/)).not.toBeInTheDocument()
   })
+
+  it('calls a digest key a local alias, and copies it whole', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const key = `digest:${'a'.repeat(64)}@${'b'.repeat(64)}`
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed', { exchangeKey: key })} />)
+    expect(screen.getByText('local alias')).toBeInTheDocument()
+    await user.click(screen.getByTitle(key))
+    expect(writeText).toHaveBeenCalledWith(key)
+  })
 })

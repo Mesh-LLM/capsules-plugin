@@ -607,7 +607,10 @@ export function ExchangeStreamRow({
                   </span>
                 ))
               : null}
-            <CopyableId label={noun.lower} value={row.exchangeKey} />
+            <CopyableId
+              label={row.exchangeKey?.startsWith('digest:') ? 'local alias' : noun.lower}
+              value={row.exchangeKey}
+            />
             <SeeInLogsLink exchangeKey={row.exchangeKey} />
             <span className="text-fg-faint">·</span>
             {(row.raw.mine.capsule_id ?? row.raw.mine.text) ? (

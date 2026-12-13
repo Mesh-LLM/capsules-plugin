@@ -357,6 +357,28 @@ fn built(
         .map_err(|e| Error::Failed(format!("the bundle was not built: {e}")))
 }
 
+/// The deal `exchange_capsule_id`'s records belong to, from this node's
+/// journal: what the terminal calls the receipt it wrote.
+pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
+    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
+    let links = std::fs::read(ledger_dir.join(crate::evidence_log::DEAL_LINKS_FILE)).ok()?;
+    let linked: std::collections::BTreeSet<String> = links
+        .split(|b| *b == b'\n')
+        .filter_map(crate::evidence_log::parse_deal_link)
+        .filter(|(_, exchange)| exchange == exchange_capsule_id)
+        .map(|(capsule, _)| capsule)
+        .collect();
+    journal
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .find_map(|v| {
+            let deal = v.get("deal_id")?.as_str()?;
+            linked
+                .contains(v.get("capsule_id")?.as_str()?)
+                .then(|| deal.to_string())
+        })
+}
+
 /// The receipt bundle for `exchange_capsule_id`, over the log at `ledger_dir`.
 pub fn bundle(
     ledger_dir: &Path,
@@ -1317,6 +1339,15 @@ pub(crate) mod tests {
             .iter()
             .all(|r| r["capsule_id"] != json!(exchange)));
         assert!(bundle["disclosures"].get(&exchange).is_none());
+    }
+
+    /// The terminal names the deal of the receipt it wrote.
+    #[test]
+    fn the_deal_of_an_exchange_record_is_named() {
+        let (_dir, state) = node(true);
+        let id = deal_id(state.ledger_dir(), &exchange_capsule()).expect("a deal");
+        assert!(!id.is_empty());
+        assert_eq!(deal_id(state.ledger_dir(), &hex64('9')), None);
     }
 
     /// A deal closed `open` that settles later: the receipt names the latest

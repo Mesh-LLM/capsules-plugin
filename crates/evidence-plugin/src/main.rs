@@ -267,6 +267,22 @@ fn token_usage_from(usage: MirrorUsage) -> TokenUsage {
     }
 }
 
+/// Print the payment lines whose exchange is sealed, or that waited their
+/// time. The ledger is read only when a line is held.
+async fn print_due_payment_lines(ledger: std::path::PathBuf) {
+    let held = terminal::held_payment_lines();
+    if held.is_empty() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        let records = evidence_panes::read_capsule_records(&ledger);
+        for line in held.release(&records, Instant::now()) {
+            tracing::info!("{line}");
+        }
+    })
+    .await;
+}
+
 /// One `openai.exchange.v1` event, as the channel handler takes it.
 ///
 /// The bodies an opted-in host handed over come off the event first, always:
@@ -2259,6 +2275,16 @@ fn declared_operations() -> Vec<(String, String)> {
     operations
 }
 
+/// The node log's filter: `RUST_LOG` when set, else every warning and this
+/// plugin's own info lines (the payment line, why a deal was not sealed).
+fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::builder().parse_lossy(
+        rust_log
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or("warn,capsules=info"),
+    )
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // The process-level TLS provider, before any client is built: reqwest
@@ -2349,7 +2375,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .init();
 
@@ -2636,7 +2662,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 if message.channel == OPENAI_EXCHANGE_CHANNEL {
                     settlement_legs_on_exchange(context, &message.body, &capsules, checkpoints.as_ref(), &self_peer).await;
-                    if let Some((envelope, capsule_json)) = observe_exchange_event(
+                    let observed = observe_exchange_event(
                         &message.body,
                         exchange_text::enabled(),
                         &capsules,
@@ -2644,8 +2670,9 @@ async fn main() -> anyhow::Result<()> {
                         &splits,
                         &lifecycle_events,
                     )
-                    .await
-                    {
+                    .await;
+                    print_due_payment_lines(capsules.ledger_dir().to_path_buf()).await;
+                    if let Some((envelope, capsule_json)) = observed {
                         deal_on_exchange(&capsules, &envelope, &capsule_json, |peer| async move {
                             host_status::peer_model_now(&peer).await
                         });
@@ -2717,21 +2744,20 @@ async fn main() -> anyhow::Result<()> {
                                 Ok(Ok(Some(sealed))) => {
                                     tracing::info!(capsule_id = %sealed.capsule_id, "sealed settlement record");
                                     // One readable line per payment, naming
-                                    // whom and how much (#393).
-                                    // Only a wallet-reported payment reads the ledger for
-                                    // the counterparty, and not on the async worker.
-                                    if terminal::payment_line(&legs_event, None).is_some() {
+                                    // whom and how much (#393), once the
+                                    // exchange's record says whom and which
+                                    // request (#549).
+                                    let held = terminal::held_payment_lines();
+                                    if held.hold(legs_event.clone(), Instant::now()) {
                                         let ledger = capsules.ledger_dir().to_path_buf();
-                                        let event = legs_event.clone();
-                                        if let Ok(Some(line)) = tokio::task::spawn_blocking(move || {
-                                            let records = evidence_panes::read_capsule_records(&ledger);
-                                            let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
-                                            terminal::payment_line(&event, who.as_deref())
-                                        })
-                                        .await
-                                        {
-                                            tracing::info!("{line}");
+                                        print_due_payment_lines(ledger.clone()).await;
+                                        if let Some(notice) = held.waiting_notice(&legs_event) {
+                                            tracing::info!("{notice}");
                                         }
+                                        tokio::spawn(async move {
+                                            tokio::time::sleep(terminal::PAYMENT_LINE_WAIT).await;
+                                            print_due_payment_lines(ledger).await;
+                                        });
                                     }
                                 }
                                 Ok(Ok(None)) => {
@@ -3787,6 +3813,42 @@ mod payer_deal_tests {
         assert_eq!(deal_sealed(&[&gguf]).await, (true, Some(gguf.clone())));
     }
 
+    /// The lab's model (Mesh-LLM/capsules-plugin#550): a paid exchange seals
+    /// its baseline, outcome, close and report, and gives a receipt bundle.
+    #[test]
+    fn a_paid_exchange_of_a_pinned_model_gives_a_receipt() {
+        const MODEL: &str =
+            "Qwen/Qwen2.5-0.5B-Instruct-GGUF@9217f5db/qwen2.5-0.5b-instruct-q4_k_m.gguf";
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "deal-test").unwrap();
+        let exchange = "e".repeat(64);
+        let request = "d".repeat(64);
+        let deals = state.deals();
+        let now = 1_790_000_000;
+        deals.on_invoice(&state, "ex", &"a".repeat(64), 1000, now);
+        deals.on_exchange(
+            &state,
+            "ex",
+            &deal_flow::SealedExchange {
+                capsule_id: &exchange,
+                peer: PEER,
+                request_digest: &request,
+                model: MODEL,
+            },
+            now + 1,
+        );
+        deals.on_paid(&state, "ex", &"b".repeat(64), 1000, now + 30);
+        deals.on_delivered(&state, "ex", &"c".repeat(64), now + 40);
+        deal_receipt::tests::cut(&state);
+        let key = commitment::key_id(state.signing_key());
+        let bundle = deal_receipt::bundle(state.ledger_dir(), &key, &exchange)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            bundle.to_string().contains("sha256:"),
+            "the report names the item"
+        );
+    }
+
     /// With no single model the deal is skipped, and the log says so.
     #[tokio::test]
     async fn no_model_from_the_status_leaves_the_deal_unsealed() {
@@ -3802,6 +3864,52 @@ mod payer_deal_tests {
             let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
             assert!(logged.contains("no deal for this exchange"), "{logged}");
         }
+    }
+
+    /// A deal that cannot be sealed says why in the node log with `RUST_LOG`
+    /// unset (Mesh-LLM/capsules-plugin#550).
+    #[test]
+    fn a_deal_step_not_sealed_is_logged_with_its_reason_by_default() {
+        struct Refuses;
+        impl deal_flow::Sealer for Refuses {
+            fn seal(
+                &self,
+                _: &dyn Fn(
+                    Option<&str>,
+                )
+                    -> Result<capsule_emit_lib::produce::BuiltPayload, deal_records::Error>,
+                _: &dyn Fn(&str) -> std::io::Result<()>,
+            ) -> anyhow::Result<String> {
+                anyhow::bail!("the ledger is read-only")
+            }
+            fn holds(&self, _: &str) -> bool {
+                false
+            }
+        }
+
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(log_filter(None))
+            .with_writer(move || LogWriter(writer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = tempfile::tempdir().unwrap();
+        let deals = deal_flow::Deals::new(dir.path(), dir.path());
+        let now = 1_790_000_000;
+        deals.on_invoice(&Refuses, "ex", &"a".repeat(64), 1000, now);
+        let sealed = deal_flow::SealedExchange {
+            capsule_id: &"e".repeat(64),
+            peer: PEER,
+            request_digest: &"d".repeat(64),
+            model: "model-x",
+        };
+        deals.on_exchange(&Refuses, "ex", &sealed, now);
+        tracing::info!("an info line of this plugin");
+        let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("deal step not sealed"), "{logged}");
+        assert!(logged.contains("the ledger is read-only"), "{logged}");
+        assert!(logged.contains("an info line of this plugin"), "{logged}");
     }
 
     struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
