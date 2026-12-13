@@ -191,9 +191,11 @@ const NOTICE_RELAYS: &str = "\u{201c}Advertise evidence requests\u{201d} is on, 
 /// an on/off plugin setting, and shows this one as off while it is unset.
 /// Drop that sentence once Mesh-LLM/mesh-llm#3379 is fixed.
 const NOTICE_TURN_OFF: &str = "No request or response text is sent. To share only with nodes this \
-    node has exchanged with, set CAPSULES_SHARE_STANDARD_HISTORY=off in mesh-llm's environment and \
-    restart mesh-llm. The console may show this setting as off on mesh-llm 0.79.0; it is on until \
-    you set it. Set it to on to keep sharing and hide this notice. Even when off, anyone can \
+    node has exchanged with, set CAPSULES_SHARE_STANDARD_HISTORY=off where mesh-llm gets its \
+    environment (your launch script or service file) and restart mesh-llm. To keep sharing and \
+    hide this notice, set it to on in the same place. The mesh-llm 0.79.0 console always shows \
+    this setting as off while it is unset, and cannot save it; it is on until you set it to off. \
+    Even when off, anyone can \
     see how many records this node has kept and when each checkpoint was signed; with the default \
     settings, a checkpoint's time can show when an exchange ended.";
 

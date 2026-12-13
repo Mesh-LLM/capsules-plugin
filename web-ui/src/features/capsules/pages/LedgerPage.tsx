@@ -1842,7 +1842,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
         />
         {standardHistoryNotice ? (
           <div
-            className="panel-shell flex items-start gap-2 rounded-[var(--radius-lg)] border-2 border-warn px-5 py-4"
+            className="flex items-start gap-2 rounded-[var(--radius-lg)] border-2 border-warn bg-panel px-5 py-4"
             data-testid="hero-standard-history-notice"
             role="note"
           >
