@@ -2259,6 +2259,16 @@ fn declared_operations() -> Vec<(String, String)> {
     operations
 }
 
+/// The node log's filter: `RUST_LOG` when set, else every warning and this
+/// plugin's own info lines (the payment line, why a deal was not sealed).
+fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::builder().parse_lossy(
+        rust_log
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or("warn,capsules=info"),
+    )
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // The process-level TLS provider, before any client is built: reqwest
@@ -2349,7 +2359,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .init();
 
@@ -3787,6 +3797,38 @@ mod payer_deal_tests {
         assert_eq!(deal_sealed(&[&gguf]).await, (true, Some(gguf.clone())));
     }
 
+    /// The lab's model (Mesh-LLM/capsules-plugin#550): a paid exchange seals
+    /// its baseline, outcome, close and report, and gives a receipt bundle.
+    #[test]
+    fn a_paid_exchange_of_a_pinned_model_gives_a_receipt() {
+        const MODEL: &str = "Qwen/Qwen2.5-0.5B-Instruct-GGUF@9217f5db/qwen2.5-0.5b-instruct-q4_k_m.gguf";
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "deal-test").unwrap();
+        let exchange = "e".repeat(64);
+        let request = "d".repeat(64);
+        let deals = state.deals();
+        let now = 1_790_000_000;
+        deals.on_invoice(&state, "ex", &"a".repeat(64), 1000, now);
+        deals.on_exchange(
+            &state,
+            "ex",
+            &deal_flow::SealedExchange {
+                capsule_id: &exchange,
+                peer: PEER,
+                request_digest: &request,
+                model: MODEL,
+            },
+            now + 1,
+        );
+        deals.on_paid(&state, "ex", &"b".repeat(64), 1000, now + 30);
+        deals.on_delivered(&state, "ex", &"c".repeat(64), now + 40);
+        deal_receipt::tests::cut(&state);
+        let key = commitment::key_id(state.signing_key());
+        let bundle = deal_receipt::bundle(state.ledger_dir(), &key, &exchange)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(bundle.to_string().contains("sha256:"), "the report names the item");
+    }
+
     /// With no single model the deal is skipped, and the log says so.
     #[tokio::test]
     async fn no_model_from_the_status_leaves_the_deal_unsealed() {
@@ -3802,6 +3844,54 @@ mod payer_deal_tests {
             let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
             assert!(logged.contains("no deal for this exchange"), "{logged}");
         }
+    }
+
+    /// A deal that cannot be sealed says why in the node log with `RUST_LOG`
+    /// unset (Mesh-LLM/capsules-plugin#550).
+    #[test]
+    fn a_deal_step_not_sealed_is_logged_with_its_reason_by_default() {
+        struct Refuses;
+        impl deal_flow::Sealer for Refuses {
+            fn seal(
+                &self,
+                _: &dyn Fn(
+                    Option<&str>,
+                ) -> Result<
+                    capsule_emit_lib::produce::BuiltPayload,
+                    deal_records::Error,
+                >,
+                _: &dyn Fn(&str) -> std::io::Result<()>,
+            ) -> anyhow::Result<String> {
+                anyhow::bail!("the ledger is read-only")
+            }
+            fn holds(&self, _: &str) -> bool {
+                false
+            }
+        }
+
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(log_filter(None))
+            .with_writer(move || LogWriter(writer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = tempfile::tempdir().unwrap();
+        let deals = deal_flow::Deals::new(dir.path(), dir.path());
+        let now = 1_790_000_000;
+        deals.on_invoice(&Refuses, "ex", &"a".repeat(64), 1000, now);
+        let sealed = deal_flow::SealedExchange {
+            capsule_id: &"e".repeat(64),
+            peer: PEER,
+            request_digest: &"d".repeat(64),
+            model: "model-x",
+        };
+        deals.on_exchange(&Refuses, "ex", &sealed, now);
+        tracing::info!("an info line of this plugin");
+        let logged = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("deal step not sealed"), "{logged}");
+        assert!(logged.contains("the ledger is read-only"), "{logged}");
+        assert!(logged.contains("an info line of this plugin"), "{logged}");
     }
 
     struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
