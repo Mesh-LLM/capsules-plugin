@@ -280,17 +280,24 @@ describe('ExchangeStreamRow — a served exchange with no other side', () => {
     expect(document.body).not.toHaveTextContent(/served this yourself/)
   })
 
-  it('the same row where the wallet received nothing never says anyone paid (#504)', () => {
+  it.each([
+    ['an invoice with no matching settlement', [{ source: 'host', phase: 'input_invoice_issued', amount_msat: 5 }]],
+    [
+      'a credited amount with no amount',
+      [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: null, credited_msat: 990 }]
+    ]
+  ])('the same row with %s says nothing about payment (#504, #558)', (_name, entries) => {
     renderClassified(
       classifiedServedRow({
         observed_by: 'provider',
         who_paid: 'requester',
         state: 'outcome_not_reported',
         terms_digests: ['t'.repeat(64)],
-        entries: []
+        entries: entries as never
       })
     )
-    expect(screen.getByText('Served, no payment received — requester not recorded')).toBeInTheDocument()
+    expect(screen.getByText('Served — requester not recorded')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/no payment received/)
     expect(screen.getAllByText(SERVED_NO_PAYMENT_NO_REQUESTER_TOOLTIP).length).toBeGreaterThan(0)
     expect(document.body).not.toHaveTextContent(SERVED_FOR_PAY_NO_PAYER_TOOLTIP)
   })

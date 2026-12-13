@@ -28,7 +28,7 @@ export type SettlementStateKey = keyof typeof SETTLEMENT_STATE_TOOLTIPS
 const STATE_LABEL: Record<SettlementStateKey, string> = {
   settled: 'settled · your wallet',
   settled_without_reference: 'settled · your wallet · no reference',
-  no_settlement_seen: 'no payment seen',
+  no_settlement_seen: 'unmatched invoice',
   outcome_not_reported: 'outcome not reported',
   terms_only: 'terms only',
   unmatched_settlement: 'payment names no invoice'
@@ -423,7 +423,7 @@ export function settlementEntryViews(
 export function peerSettlementText(counts: PeerSettlementCounts | undefined): string | null {
   if (!counts || counts.paid_exchanges === 0) return null
   const parts = [`${counts.paid_exchanges} invoiced`, `${counts.settled_payer_observed} paid by your wallet`]
-  if (counts.no_settlement_seen > 0) parts.push(`${counts.no_settlement_seen} no payment seen`)
+  if (counts.no_settlement_seen > 0) parts.push(`${counts.no_settlement_seen} with an unmatched invoice`)
   if ((counts.outcome_not_reported ?? 0) > 0) parts.push(`${counts.outcome_not_reported} outcome not reported`)
   parts.push(PROVIDER_BOOK_NOT_AVAILABLE_TEXT)
   return parts.join(' · ')

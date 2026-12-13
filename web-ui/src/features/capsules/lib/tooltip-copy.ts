@@ -451,14 +451,18 @@ export const SETTLEMENT_TERMS_TOOLTIP = 'You accepted the terms for this request
 export const SETTLEMENT_PAID_TOOLTIP =
   'This request was invoiced, and this node recorded each payment step it saw. The wallet keeps the money; these are the records.'
 
+/** An invoice no wallet report in these records matches. A report can exist
+ *  and still match none, so it never says the wallet reported nothing. */
+const UNMATCHED_INVOICE =
+  'At least one invoice has no matching wallet report in these records. These records can’t say whether it was paid.'
+
 export const SETTLEMENT_STATE_TOOLTIPS = {
   settled:
     'Every invoice you saw for this request was reported paid by your wallet, under the same payment reference.',
   settled_without_reference:
     'Your wallet reported each invoice’s part of this request paid, but at least one report carried no payment reference to match on.',
-  no_settlement_seen: 'At least one invoice has no payment reported by your wallet. Your records alone can’t say why.',
-  outcome_not_reported:
-    'An invoice was issued, your wallet reported no payment for it, and no final amount was recorded. The host reports no outcome here: the payment may be uncertain (its result unknown after a lost wallet reply), it may have failed, or the request was interrupted or is still running. These records can’t say which.',
+  no_settlement_seen: UNMATCHED_INVOICE,
+  outcome_not_reported: UNMATCHED_INVOICE,
   terms_only: 'You accepted the terms, and no invoice was recorded.',
   unmatched_settlement: 'Your wallet reported a payment that no invoice for this request names.'
 } as const
@@ -469,8 +473,7 @@ export const SETTLEMENT_PROVIDER_PAID_TOOLTIP =
 
 export const SETTLEMENT_PROVIDER_STATE_TOOLTIPS = {
   settled: 'Every invoice you issued for this request was reported received by your wallet.',
-  outcome_not_reported:
-    'You issued an invoice and your wallet reported no payment for it. The host reports no outcome here: the payment may be uncertain, it may have failed, or the request was interrupted or is still running. These records can’t say which.',
+  outcome_not_reported: UNMATCHED_INVOICE,
   terms_only: 'Terms were accepted, and no invoice was recorded.',
   unmatched_settlement: 'Your wallet reported a payment that no invoice of yours for this request names.'
 } as const

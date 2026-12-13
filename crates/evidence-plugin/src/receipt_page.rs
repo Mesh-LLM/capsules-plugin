@@ -21,10 +21,10 @@ use serde_json::{json, Value};
 const RECEIPT_TEMPLATE: &str = include_str!("receipt-page.template.html");
 const NOTE_TEMPLATE: &str = include_str!("receipt-note-page.template.html");
 
-/// Why a receipt page holds no record for an exchange with no invoice. Word
-/// for word the web view's `NO_PAID_DEAL_WHY`.
-pub const NO_PAID_DEAL_WHY: &str =
-    "this request was not paid, so this node sealed no payment record for it";
+/// Why a receipt page holds no record for an exchange whose record shows no
+/// invoice and no wallet payment. It never says none was made. Word for word
+/// the web view's `NO_PAID_DEAL_WHY`.
+pub const NO_PAID_DEAL_WHY: &str = "this node's record of this request shows no payment";
 /// Paid, but the row cannot name its deal (`UNNAMED_DEAL_WHY`).
 pub const UNNAMED_DEAL_WHY: &str =
     "this request was paid, but this node cannot yet name the one payment record it belongs to";
@@ -102,7 +102,9 @@ pub fn classify(row: &Value, answer: Option<Answer>) -> Source {
         why: why.to_string(),
     };
     let Some(answer) = answer else {
-        if !invoiced(row) {
+        // A wallet payment can have no invoice record (no payment hash): the
+        // row then reads terms only, and is not one that shows no payment.
+        if !invoiced(row) && !wallet_moved(row) {
             return note("no_record", NO_PAID_DEAL_WHY);
         }
         return note(

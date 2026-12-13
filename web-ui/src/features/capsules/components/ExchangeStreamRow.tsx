@@ -108,8 +108,9 @@ const NO_KEY_STATUS_LABEL = 'Asked, reply not checked'
 const FAILED_FACE_TEXT = 'The request failed'
 const OTHER_SIDE_NOT_KNOWN_TEXT = 'Other side: not known'
 const PAYER_NOT_RECORDED_TEXT = 'Served for pay — payer not recorded'
-/** The same row when this node's wallet received nothing for it. */
-const NO_PAYMENT_NO_REQUESTER_TEXT = 'Served, no payment received — requester not recorded'
+/** The same row when no wallet-reported amount is counted for it. It claims
+ *  nothing about money: the book can hold a credit this test does not count. */
+const NO_REQUESTER_TEXT = 'Served — requester not recorded'
 
 /** Design §3A: "one colour per state ... taken from the console palette,
  *  nowhere else." CLOSED gets the Logs card's COMPLETED green, CONTRADICTED
@@ -343,7 +344,7 @@ export function ExchangeStreamRow({
         ? NO_OTHER_SIDE_TEXT
         : received
           ? PAYER_NOT_RECORDED_TEXT
-          : NO_PAYMENT_NO_REQUESTER_TEXT
+          : NO_REQUESTER_TEXT
   const cellText = gatedByCounterparty ? gatedText : rightCellText(state)
   // The face says the verdict in plain words, naming the other node; the
   // longer sentences (the state's own, and what an ask returned and how it

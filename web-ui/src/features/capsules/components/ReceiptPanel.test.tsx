@@ -170,7 +170,7 @@ describe('ReceiptPanel', () => {
     expect(screen.queryByText(/no receipt yet/i)).not.toBeInTheDocument()
   })
 
-  it('keeps "no record" where an invoice was seen but the wallet reported no payment', async () => {
+  it('keeps "no record" where an invoice was seen and no wallet report matches it', async () => {
     routeAnswers({ state: 'refused', why: 'this node holds no deal for that exchange' })
     const invoiced = {
       ...payerRow,
