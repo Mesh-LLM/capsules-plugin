@@ -525,7 +525,8 @@ fn plugin_error(error: ReplyError) -> PluginError {
 pub fn with_route(
     builder: DeclarativePluginBuilder,
     ledger_dir: std::path::PathBuf,
-    node_log_id: String,
+    node_log_id: std::sync::Arc<std::sync::OnceLock<String>>,
+    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
     signer: SigningKey,
     checkpoints: Option<crate::checkpoint_cadence::CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
@@ -540,13 +541,29 @@ pub fn with_route(
             )
             .input::<LedgerCheckpointArgs>()
             .handle(move |args, _context| {
-                let (dir, log_id, signer, checkpoints) = (
+                let (dir, log_id, capsules, signer, checkpoints) = (
                     ledger_dir.clone(),
                     node_log_id.clone(),
+                    capsules.clone(),
                     signer.clone(),
                     checkpoints.clone(),
                 );
                 Box::pin(async move {
+                    // The node's log id is settled by the ledger's startup
+                    // (`CapsuleState::spawn_startup`): wait for it off the
+                    // async workers.
+                    let log_id = tokio::task::spawn_blocking(move || {
+                        capsules.wait_ready().map_err(|e| e.to_string())?;
+                        log_id
+                            .get()
+                            .cloned()
+                            .ok_or_else(|| "the node's log id is not set".to_string())
+                    })
+                    .await
+                    .map_err(|e| {
+                        PluginError::internal(format!("startup wait did not complete: {e}"))
+                    })?
+                    .map_err(PluginError::internal)?;
                     let file = args
                         .file
                         .as_str()

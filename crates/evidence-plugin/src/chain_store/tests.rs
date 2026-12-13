@@ -1837,3 +1837,50 @@ fn a_flat_scrapi_backfill_imports_as_a_row_the_log_accepts() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn holds_any_line_answers_without_reading_the_chain() {
+    let dir = temp_dir("holds-any-line");
+    // No chain at all, and a flat file with only a torn line: none.
+    assert!(!holds_any_line(&dir).unwrap());
+    fs::write(dir.join(FLAT_CAPSULES_FILE), b"{\"torn\":").unwrap();
+    assert!(!holds_any_line(&dir).unwrap());
+    // One complete line.
+    fs::write(dir.join(FLAT_CAPSULES_FILE), b"{}\n{\"torn\":").unwrap();
+    assert!(holds_any_line(&dir).unwrap());
+    // A shelf: empty, then with a line; the same answer as the readers give.
+    let node = temp_dir("holds-any-line-shelf");
+    let state = CapsuleState::open(&node, "node-under-test").unwrap();
+    let ledger = state.ledger_dir().to_path_buf();
+    assert!(!holds_any_line(&ledger).unwrap());
+    seal(&state, 0);
+    assert!(holds_any_line(&ledger).unwrap());
+    assert_eq!(line_count(&ledger), 1);
+    // A shelf file that is not a database is an error, not "none".
+    let broken = temp_dir("holds-any-line-broken");
+    fs::write(broken.join(SHELF_FILE), b"not a database").unwrap();
+    assert!(holds_any_line(&broken).is_err());
+}
+
+/// Writes the large-ledger data directory `tests/interop.rs`'s
+/// `a_large_ledger_does_not_delay_the_handshake` runs on: set
+/// `CAPSULES_LARGE_LEDGER_DATA_DIR` to a new directory and, optionally,
+/// `CAPSULES_LARGE_LEDGER_RECORDS` (default 5000: about 60 MB), then
+/// `cargo test --bin capsules write_startup_fixture -- --ignored`.
+#[test]
+#[ignore]
+fn write_startup_fixture() {
+    let dir = PathBuf::from(
+        std::env::var("CAPSULES_LARGE_LEDGER_DATA_DIR")
+            .expect("CAPSULES_LARGE_LEDGER_DATA_DIR names the directory to write"),
+    );
+    let records: usize = std::env::var("CAPSULES_LARGE_LEDGER_RECORDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5000);
+    assert!(!dir.exists(), "{} already exists", dir.display());
+    let state = CapsuleState::open(&dir, "capsules").unwrap();
+    for n in 0..records {
+        seal(&state, n);
+    }
+}

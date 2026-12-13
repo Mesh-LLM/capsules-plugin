@@ -143,7 +143,13 @@ impl Harness {
         }
     }
 
-    async fn shutdown(mut self) {
+    async fn shutdown(self) {
+        self.shutdown_within(TEST_TIMEOUT).await;
+    }
+
+    /// As `shutdown`, waiting up to `exit_within` for the process to exit: a
+    /// plugin stopped while it still reads a large ledger finishes that first.
+    async fn shutdown_within(mut self, exit_within: Duration) {
         let request_id = self
             .send(Payload::ShutdownRequest(proto::ShutdownRequest {
                 reason: "interop test complete".to_string(),
@@ -156,7 +162,7 @@ impl Harness {
             Some(Payload::ShutdownResponse(_))
         ));
 
-        let status = timeout(TEST_TIMEOUT, self.child.wait())
+        let status = timeout(exit_within, self.child.wait())
             .await
             .expect("plugin exited before timeout")
             .expect("wait on plugin process");
@@ -385,4 +391,120 @@ async fn health_and_shutdown_over_real_wire_protocol() {
     assert_eq!(health.status, proto::health_response::Status::Ok as i32);
 
     harness.shutdown().await;
+}
+
+/// #547: a plugin with a large ledger answers the host's handshake at once,
+/// because its ledger is read after the handshake begins. Needs a data
+/// directory holding a 30 to 60 MB ledger (a payer node's size), which
+/// `cargo test --bin capsules write_startup_fixture -- --ignored` writes (see
+/// its doc); without `CAPSULES_LARGE_LEDGER_DATA_DIR` the test only says so.
+/// The plugin runs on a copy, as it writes to its data directory.
+#[tokio::test]
+async fn a_large_ledger_does_not_delay_the_handshake() {
+    let Ok(fixture) = std::env::var("CAPSULES_LARGE_LEDGER_DATA_DIR") else {
+        eprintln!("skipped: CAPSULES_LARGE_LEDGER_DATA_DIR names no large-ledger data directory");
+        return;
+    };
+    let data = std::env::temp_dir().join(format!("capsules-interop-large-{}", nonce()));
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(&fixture)
+        .arg(&data)
+        .status()
+        .expect("copy the fixture");
+    assert!(copied.success(), "copy the large-ledger fixture");
+
+    let started = std::time::Instant::now();
+    let mut harness = Harness::spawn(&[("CAPSULES_DATA_DIR", data.to_str().unwrap())]).await;
+    let accepted = started.elapsed();
+    let response = harness.initialize().await;
+    let initialized = started.elapsed();
+    eprintln!("large ledger: socket accepted after {accepted:?}, InitializeResponse after {initialized:?}");
+    assert!(response.manifest.is_some());
+    // Far inside the host's 10 s, however slow the machine: the replay itself
+    // takes seconds on this ledger.
+    assert!(
+        initialized < Duration::from_secs(5),
+        "the handshake took {initialized:?}"
+    );
+    let health = harness.health().await;
+    eprintln!("health after the handshake: {health:?}");
+    // Stopped while the ledger may still be loading: it finishes first.
+    harness.shutdown_within(Duration::from_secs(300)).await;
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// #547: the handshake does not wait for the ledger's startup, and a stop
+/// that arrives while the startup runs waits for it, with the data
+/// directory's lock held, before the process exits. The startup is held open
+/// by the debug-build seam `CAPSULES_TEST_STARTUP_HOLD_FILE` (while the file
+/// exists the startup waits), which release builds do not have. The stop is
+/// the protocol's own shutdown request; the host's external stop of a child is
+/// another path (it drops the child) and is not what this exercises.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn the_handshake_does_not_wait_for_the_ledger_and_a_stop_waits_for_it() {
+    let dir = std::env::temp_dir().join(format!("capsules-hold-{}", nonce()));
+    let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
+    std::fs::create_dir_all(&dir).unwrap();
+    let hold = dir.join("hold");
+    std::fs::write(&hold, b"hold").unwrap();
+    let hold_env = hold.to_str().unwrap().to_string();
+
+    let mut harness = Harness::spawn(&[
+        ("CAPSULES_DATA_DIR", &dir_env),
+        ("CAPSULES_TEST_STARTUP_HOLD_FILE", &hold_env),
+    ])
+    .await;
+    // Answered while the startup is held.
+    assert!(harness.initialize().await.manifest.is_some());
+    assert_eq!(
+        harness.health().await.status,
+        proto::health_response::Status::Ok as i32
+    );
+
+    // Stopped during the load: the stop is answered, but the process lives
+    // on, holding the directory, until the startup is done.
+    let request_id = harness
+        .send(Payload::ShutdownRequest(proto::ShutdownRequest {
+            reason: "stop during the ledger startup".to_string(),
+        }))
+        .await;
+    let envelope = harness.recv().await;
+    assert_eq!(envelope.request_id, request_id);
+    assert!(matches!(
+        envelope.payload,
+        Some(Payload::ShutdownResponse(_))
+    ));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        harness.child.try_wait().expect("poll the plugin").is_none(),
+        "the plugin exited while its ledger startup was still running"
+    );
+    let second = timeout(
+        TEST_TIMEOUT,
+        Command::new(PLUGIN_BIN)
+            .env("MESH_LLM_PLUGIN_ENDPOINT", dir.join("no-host.sock"))
+            .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
+            .env("CAPSULES_CHECKPOINT_WITNESS_URLS", "off")
+            .env("CAPSULES_DATA_DIR", &dir_env)
+            .output(),
+    )
+    .await
+    .expect("second process exited before timeout")
+    .expect("run the second process");
+    assert!(
+        String::from_utf8_lossy(&second.stderr)
+            .contains("is in use by another capsules plugin process"),
+        "the directory is still held by the stopping plugin"
+    );
+
+    // The startup is let go: it finishes and the process exits cleanly.
+    std::fs::remove_file(&hold).unwrap();
+    let status = timeout(TEST_TIMEOUT, harness.child.wait())
+        .await
+        .expect("plugin exited once its startup was done")
+        .expect("wait on plugin process");
+    assert!(status.success(), "plugin process exited with {status:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

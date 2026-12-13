@@ -1020,6 +1020,43 @@ pub fn line_count(ledger_dir: &Path) -> usize {
     chain_lines(ledger_dir).map(|l| l.len()).unwrap_or(0)
 }
 
+/// Whether the chain under `ledger_dir` holds at least one line, without
+/// reading the chain: one probe of the shelf's entry table, or the flat file's
+/// first line. A directory with no chain holds none; one that cannot be
+/// inspected is an error, never "none" (a caller deciding whether a key may
+/// be minted must not read a failure as an empty ledger).
+pub fn holds_any_line(ledger_dir: &Path) -> io::Result<bool> {
+    if is_store_layout(ledger_dir) {
+        let conn = connect(&ledger_dir.join(SHELF_FILE), false)?;
+        let has_entries: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cll_entries'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(other)?
+            > 0;
+        if !has_entries {
+            return Ok(false);
+        }
+        return conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM cll_entries)", [], |row| {
+                row.get::<_, bool>(0)
+            })
+            .map_err(other);
+    }
+    match fs::File::open(ledger_dir.join(FLAT_CAPSULES_FILE)) {
+        Ok(file) => {
+            // A complete line: a torn last line is no leaf (`chain_lines`).
+            let mut line = Vec::new();
+            io::BufRead::read_until(&mut io::BufReader::new(file), b'\n', &mut line)?;
+            Ok(line.last() == Some(&b'\n') && line.len() > 1)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Whether the chain under `ledger_dir` holds a line whose `capsule_id` is
 /// `capsule_id`.
 pub fn holds_record(ledger_dir: &Path, capsule_id: &str) -> bool {

@@ -109,7 +109,8 @@ fn check_no_second_key(dir: &Path, chosen: bool, cwd: &Path) -> anyhow::Result<(
         return Ok(());
     }
     let ledger_has_records = std::fs::metadata(dir.join(LEDGER)).is_ok_and(|m| m.len() > 0)
-        || crate::chain_store::line_count(&dir.join("ledger")) > 0;
+        || crate::chain_store::holds_any_line(&dir.join("ledger"))
+            .with_context(|| format!("inspect the ledger under {}", dir.display()))?;
     if ledger_has_records {
         bail!(
             "{} holds a ledger but no signing key ({NODE_KEY}); refusing to start with a new key, \
@@ -899,6 +900,49 @@ mod tests {
         std::fs::create_dir_all(dir.join("keys")).unwrap();
         std::fs::write(dir.join(NODE_KEY), b"pem").unwrap();
         assert!(check_no_second_key(&dir, true, Path::new("/")).is_ok());
+    }
+
+    /// The missing-key check on a shelf probes for one chain line instead of
+    /// reading the chain (#547): a populated shelf refuses, an initialized
+    /// empty one is a valid fresh node, and a shelf that cannot be inspected
+    /// is an error, never "empty".
+    #[test]
+    fn a_shelf_without_its_key_is_judged_by_its_first_line() {
+        let seal = |state: &crate::capsule_emit::CapsuleState| {
+            state
+                .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+                    model: "m",
+                    client_nonce: None,
+                    request_bytes: br#"{"model":"m","messages":[]}"#,
+                    response_bytes: br#"{"id":"x","choices":[]}"#,
+                    latency_ms: 1.0,
+                    exchange_id: None,
+                    requesting_party: Some("node-b"),
+                    host_provenance: None,
+                })
+                .unwrap();
+        };
+        let empty = tmp("shelf-empty");
+        drop(crate::capsule_emit::CapsuleState::open(&empty, "n").unwrap());
+        std::fs::remove_file(empty.join(NODE_KEY)).unwrap();
+        assert!(empty.join("ledger/shelf.db").exists());
+        assert!(check_no_second_key(&empty, true, Path::new("/")).is_ok());
+
+        let full = tmp("shelf-full");
+        let state = crate::capsule_emit::CapsuleState::open(&full, "n").unwrap();
+        seal(&state);
+        drop(state);
+        std::fs::remove_file(full.join(NODE_KEY)).unwrap();
+        assert!(check_no_second_key(&full, true, Path::new("/")).is_err());
+
+        let broken = tmp("shelf-broken");
+        std::fs::create_dir_all(broken.join("ledger")).unwrap();
+        std::fs::write(broken.join("ledger/shelf.db"), b"not a database").unwrap();
+        let error = check_no_second_key(&broken, true, Path::new("/")).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("inspect the ledger"),
+            "{error:#}"
+        );
     }
 
     #[test]

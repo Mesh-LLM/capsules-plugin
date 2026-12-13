@@ -233,13 +233,16 @@ pub fn age_out(ledger_dir: &Path) -> std::io::Result<usize> {
 
 /// Age kept texts out at start and every [`PRUNE_EVERY`] after, off the
 /// async workers. Failures are logged, never fatal.
-pub fn spawn_retention(ledger_dir: PathBuf) {
+pub fn spawn_retention(capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(PRUNE_EVERY);
         loop {
             tick.tick().await;
-            let dir = ledger_dir.clone();
-            match tokio::task::spawn_blocking(move || age_out(&dir)).await {
+            let capsules = capsules.clone();
+            // The directory is asked for inside the blocking work: it waits
+            // for the ledger's startup, which may still be moving `ledger/`
+            // (a new history's archive) and must not lose its texts to a prune.
+            match tokio::task::spawn_blocking(move || age_out(capsules.ledger_dir())).await {
                 Ok(Ok(0)) => {}
                 Ok(Ok(removed)) => tracing::info!(removed, "aged out kept exchange text"),
                 Ok(Err(error)) => tracing::warn!(%error, "could not age out kept exchange text"),

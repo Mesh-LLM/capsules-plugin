@@ -313,7 +313,7 @@ impl Base {
     pub fn with_capsules(capsules: Arc<crate::capsule_emit::CapsuleState>) -> Self {
         Self {
             capsules: Some(capsules.clone()),
-            ..Self::new(capsules.ledger_dir().to_path_buf())
+            ..Self::new(capsules.ledger_path().to_path_buf())
         }
     }
 
@@ -355,6 +355,7 @@ impl Base {
         now: DateTime<Utc>,
     ) -> Read {
         let key = key.map(str::to_ascii_lowercase);
+        self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
         let own = self
             .facts
@@ -512,12 +513,30 @@ impl Base {
             .insert(key.to_ascii_lowercase(), ids(held_halves));
     }
 
+    /// A decision is evaluated only once the ledger's startup is done: until
+    /// then the chain is still being read, and rows built meanwhile would be
+    /// sealed (after the seal's own wait) as if nothing were known. What is
+    /// left is the gap every start has had, between the periodic scan's
+    /// spawn and its first result.
+    fn have_facts(&self) {
+        if let Some(capsules) = &self.capsules {
+            let _ = capsules.wait_ready();
+        }
+    }
+
     /// Recompute the local rows' inputs from this node's own chain. A chain
     /// that doesn't read whole leaves them not read rather than empty.
     ///
     /// Only what was appended to the chain since the last refresh is read; a
     /// chain that shrank or was replaced is read again whole ([`ChainScan`]).
     pub fn refresh(&self) {
+        // Not before the ledger's startup is done: the directory may still be
+        // moving, and a scan of half of it would publish empty facts.
+        if let Some(capsules) = &self.capsules {
+            if capsules.wait_ready().is_err() {
+                return;
+            }
+        }
         let facts = self
             .scan
             .lock()
