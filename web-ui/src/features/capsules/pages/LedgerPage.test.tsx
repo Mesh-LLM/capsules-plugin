@@ -23,7 +23,7 @@ import {
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { LedgerPageContent } from '@/features/capsules/pages/LedgerPage'
 import { setPluginHost } from '@/plugin-host/host'
 import { createStandaloneHost } from '@/plugin-host/standalone-host'
@@ -1918,7 +1918,15 @@ describe('LedgerPageContent — Part B3: windowed paging + sticky header', () =>
     ['integrity', 'fetchPaneA']
   ] as const)('the %s tab shows the skeleton while its pane has not answered (#391)', async (tab, fetch) => {
     const sidecar = await import('@/features/capsules/api/sidecarClient')
-    vi.mocked<() => Promise<unknown>>(sidecar[fetch]).mockReturnValue(new Promise(() => {}))
+    const mock = vi.mocked<() => Promise<unknown>>(sidecar[fetch])
+    const before = mock.getMockImplementation()
+    mock.mockReturnValue(new Promise(() => {}))
+    // Put the old answer back: `clearAllMocks` keeps implementations, so a
+    // later case would otherwise wait on this promise too.
+    onTestFinished(() => {
+      mock.mockReset()
+      if (before) mock.mockImplementation(before)
+    })
 
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
