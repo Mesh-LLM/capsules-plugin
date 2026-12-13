@@ -56,6 +56,16 @@ pub struct Deal {
     pub local_values: Vec<String>,
 }
 
+/// The baseline's `terms`: the item, and the price only where one is known.
+fn terms(item: &str, invoiced_msat: Option<u64>) -> Value {
+    let mut terms = json!({"item": item});
+    if let Some(msat) = invoiced_msat {
+        terms["price_minor"] = json!(msat);
+        terms["currency"] = json!("BTC");
+    }
+    terms
+}
+
 fn digest_ref(digest: &str) -> Value {
     json!({"type": deal::RECORD_REF, "digest_alg": "SHA-256", "digest": digest})
 }
@@ -109,8 +119,9 @@ impl Deal {
     /// The baseline: what was asked (a request, known by its digest and the
     /// model it named, committed under `nonce`), of whom (the serving peer,
     /// fingerprinted), and the way back (a Lightning payment, not
-    /// refundable). No price: an invoice's amount is msat, which the profile
-    /// has no unit for.
+    /// refundable). `invoiced_msat` is the amount invoiced when the deal was
+    /// agreed, stated as the price (currency `BTC`, which the profile counts
+    /// in millisatoshi); `None` states none, never a guess or a paid sum.
     pub fn baseline(
         &self,
         at: &str,
@@ -118,6 +129,7 @@ impl Deal {
         nonce: &str,
         asked_text: &str,
         model: &str,
+        invoiced_msat: Option<u64>,
     ) -> Result<Encoded, Error> {
         let ids = |kinds: &[&str]| -> Result<Value, Error> {
             let mut m = Map::new();
@@ -151,7 +163,7 @@ impl Deal {
                         "verbatim_commitment": commitment,
                         "asked": {"item": item},
                     },
-                    "terms": {"item": item},
+                    "terms": terms(item, invoiced_msat),
                     "recourse": {"rail": RAIL, "refundable": false},
                 },
             });
@@ -344,6 +356,7 @@ mod tests {
                 &nonce,
                 "inference request d for m",
                 "model-x",
+                Some(1000),
             )
             .unwrap();
         let mut after = After {
@@ -406,8 +419,15 @@ mod tests {
         }
         // A baseline builds for each of them.
         for id in ids {
-            d.baseline(&at(1_790_000_000), id, &"ab".repeat(32), "t", "model-x")
-                .unwrap();
+            d.baseline(
+                &at(1_790_000_000),
+                id,
+                &"ab".repeat(32),
+                "t",
+                "model-x",
+                None,
+            )
+            .unwrap();
         }
     }
 
@@ -418,7 +438,7 @@ mod tests {
         let d = deal();
         let item = |model: &str| -> String {
             let built = d
-                .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model)
+                .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model, None)
                 .unwrap_or_else(|e| panic!("{model}: {e}"));
             let v: Value = serde_json::from_slice(&built.payload).unwrap();
             assert_eq!(

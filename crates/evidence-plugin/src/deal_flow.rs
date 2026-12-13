@@ -496,8 +496,19 @@ impl Deals {
             if entry.terms_legs.is_empty() {
                 return;
             }
+            // One invoice known: its amount is what was invoiced when the
+            // deal was agreed. More than one and none of them is that figure.
+            let invoiced =
+                (entry.terms_legs.len() == 1 && entry.billed_msat > 0).then_some(entry.billed_msat);
             let Ok(enc) = d
-                .baseline(&records::at(now), &peer, &entry.nonce, &asked, &model)
+                .baseline(
+                    &records::at(now),
+                    &peer,
+                    &entry.nonce,
+                    &asked,
+                    &model,
+                    invoiced,
+                )
                 .inspect_err(|error| tracing::warn!(%error, "deal baseline not built"))
             else {
                 return;
@@ -1073,6 +1084,40 @@ mod tests {
                 .any(|l| l["capsule_id"] == c["capsule_id"]
                     && l["exchange_capsule_id"] == hex64('e')));
         }
+    }
+
+    #[test]
+    fn the_baseline_states_the_one_invoiced_amount_as_its_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        // A later invoice seals no second baseline and changes nothing.
+        state
+            .deals()
+            .on_invoice(&state, EXCHANGE, &hex64('f'), 500, 1_790_000_010);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms["price_minor"], 1000);
+        assert_eq!(terms["currency"], "BTC");
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('e')),
+            Some((1000, records::at(1_790_000_001)))
+        );
+    }
+
+    #[test]
+    fn a_baseline_with_two_invoices_known_states_no_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice(&state, EXCHANGE, &hex64('a'), 1000, 1_790_000_000);
+        deals.on_invoice(&state, EXCHANGE, &hex64('f'), 500, 1_790_000_000);
+        deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms, json!({"item": "model-x"}));
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('e')),
+            None
+        );
     }
 
     #[test]

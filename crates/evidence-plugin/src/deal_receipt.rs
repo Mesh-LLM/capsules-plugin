@@ -379,6 +379,29 @@ pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
         })
 }
 
+/// What the baseline of `exchange_capsule_id`'s deal states was invoiced when
+/// the deal was agreed (msat), and when that record was sealed. `None` where the
+/// baseline states no price; never the sum of later invoices or of payments.
+pub fn invoiced_when_agreed(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<(u64, String)> {
+    let deal = deal_id(ledger_dir, exchange_capsule_id)?;
+    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
+    journal
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .find(|v| {
+            v["deal_id"].as_str() == Some(deal.as_str())
+                && v["record_type"].as_str() == Some(deal::TYPE_BASELINE)
+        })
+        .and_then(|v| {
+            let record = &v["payload"];
+            (record["body"]["terms"]["currency"] == "BTC").then_some(())?;
+            Some((
+                record["body"]["terms"]["price_minor"].as_u64()?,
+                record["x-deal-v0"]["at"].as_str()?.to_string(),
+            ))
+        })
+}
+
 /// The receipt bundle for `exchange_capsule_id`, over the log at `ledger_dir`.
 pub fn bundle(
     ledger_dir: &Path,
