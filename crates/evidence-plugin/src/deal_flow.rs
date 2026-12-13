@@ -122,6 +122,10 @@ struct Entry {
     model: Option<String>,
     /// Capsule ids of this node's settlement legs for the exchange.
     terms_legs: Vec<String>,
+    /// Payment hashes of the invoices seen, noted before their terms leg is
+    /// sealed: one that failed to seal still counts.
+    #[serde(default)]
+    invoices: Vec<String>,
     paid_legs: Vec<String>,
     delivered_leg: Option<String>,
     billed_msat: u64,
@@ -272,6 +276,21 @@ impl Deals {
             if !e.terms_legs.iter().any(|l| l == leg) {
                 e.terms_legs.push(leg.to_string());
                 e.billed_msat = e.billed_msat.saturating_add(amount_msat);
+            }
+        });
+    }
+
+    /// An invoice for the exchange was seen, before its terms leg is sealed.
+    pub fn on_invoice_seen(
+        &self,
+        sealer: &dyn Sealer,
+        exchange_id: &str,
+        payment_hash: &str,
+        now: i64,
+    ) {
+        self.update(sealer, exchange_id, now, true, |e| {
+            if !e.invoices.iter().any(|h| h == payment_hash) {
+                e.invoices.push(payment_hash.to_string());
             }
         });
     }
@@ -499,7 +518,8 @@ impl Deals {
             // One invoice known: its amount is what was invoiced when the
             // deal was agreed. More than one and none of them is that figure.
             let invoiced =
-                (entry.terms_legs.len() == 1 && entry.billed_msat > 0).then_some(entry.billed_msat);
+                (entry.terms_legs.len() == 1 && entry.invoices.len() <= 1 && entry.billed_msat > 0)
+                    .then_some(entry.billed_msat);
             let Ok(enc) = d
                 .baseline(
                     &records::at(now),
@@ -1145,6 +1165,21 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A second invoice whose terms leg was never counted (its seal failed, or
+    /// the process stopped before counting it) still leaves no one figure.
+    #[test]
+    fn a_second_invoice_seen_without_a_counted_leg_states_no_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice_seen(&state, EXCHANGE, &hex64('1'), 1_790_000_000);
+        deals.on_invoice(&state, EXCHANGE, &hex64('a'), 1000, 1_790_000_000);
+        deals.on_invoice_seen(&state, EXCHANGE, &hex64('2'), 1_790_000_000);
+        deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms, json!({"item": "model-x"}));
     }
 
     #[test]

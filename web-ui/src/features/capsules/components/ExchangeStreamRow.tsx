@@ -64,6 +64,7 @@ import {
   durationText,
   pocBlock,
   rowModelName,
+  rowModelRef,
   servingProvenance,
   tokenFlowText
 } from '@/features/capsules/lib/serving-provenance'
@@ -478,7 +479,7 @@ export function ExchangeStreamRow({
     theirRecord: (judged.evidence?.peerRecord as CapsuleRecord | null | undefined) ?? theirRecord
   })
   const theirProvenance = theirRecord ? servingProvenance(theirRecord) : null
-  const modelRef = provenance?.model ?? theirProvenance?.model ?? null
+  const modelRef = rowModelRef(provenance, theirProvenance)
   const modelIdentity = rowModelName(provenance, theirProvenance)
   const ownTokens = provenance ? tokenFlowText(provenance.promptTokens, provenance.completionTokens) : null
   const theirTokens = theirProvenance

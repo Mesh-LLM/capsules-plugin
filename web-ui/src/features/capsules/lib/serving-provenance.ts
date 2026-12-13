@@ -193,6 +193,14 @@ export function rowModelName(own: ServingProvenance | null, theirs: ServingProve
   return names.find((name) => !name.startsWith('local model')) ?? names[0] ?? null
 }
 
+/** The ref behind the name `rowModelName` gives, from the same side, for the
+ *  row's hover text. */
+export function rowModelRef(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
+  const name = rowModelName(own, theirs)
+  const named = [own, theirs].find((sp) => sp !== null && friendlyModelName(sp) === name)
+  return named?.model ?? own?.model ?? theirs?.model ?? null
+}
+
 /** A model ref that is a name: not a local GGUF's hash id, not a routing
  *  word ("auto") or a placeholder. */
 function isModelName(ref: string): boolean {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
-import { formatModelIdentity, friendlyModelName, servingProvenance } from '@/features/capsules/lib/serving-provenance'
+import {
+  formatModelIdentity,
+  friendlyModelName,
+  rowModelRef,
+  servingProvenance
+} from '@/features/capsules/lib/serving-provenance'
 
 describe('formatModelIdentity', () => {
   it('shortens the digest half of a family/digest ref, design §3A verbatim example', () => {
@@ -30,6 +35,15 @@ describe('friendlyModelName', () => {
 
   it('names a local GGUF served by a name (#560)', () => {
     expect(named('e2e-model')).toBe('e2e-model')
+  })
+
+  it("takes the hover ref from the side that gave the row's name", () => {
+    const side = (modelId: string) =>
+      servingProvenance({
+        model_attestation: { model_id: modelId, compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
+      } as unknown as CapsuleRecord)
+    expect(rowModelRef(side('auto'), side('e2e-model'))).toBe('e2e-model')
+    expect(rowModelRef(side('auto'), side('unknown'))).toBe('auto')
   })
 
   it('reads a hash id or a routing word as no name', () => {
