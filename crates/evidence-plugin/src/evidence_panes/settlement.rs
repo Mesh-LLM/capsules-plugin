@@ -19,8 +19,8 @@
 //!   serving path publishes that exchange under the same id), so they join
 //!   that row as its provider book (`provider_settlement`); every one is
 //!   still counted (`settlement_provider_records`).
-//! - An invoice with no settlement this node's wallet reported, and no final
-//!   amount, is `outcome_not_reported`: the host emits no event for a payment
+//! - With no final amount, a book in which at least one invoice has no
+//!   matching wallet report is `outcome_not_reported`: the host emits no event for a payment
 //!   whose outcome is uncertain (a lost wallet reply), one that failed, or an
 //!   exchange that was interrupted, so the book cannot say which, and says so.
 //!   It is never "unpaid".
@@ -51,13 +51,13 @@ pub(super) const PROVIDER_BOOK_NOT_AVAILABLE: &str = "not_available";
 /// Every invoice this node saw issued has a settlement its own wallet
 /// reported, under the same payment hash and segment.
 const PAYER_SETTLED: &str = "settled";
-/// At least one invoice has no settlement reported by this node's wallet.
+/// At least one invoice has no matching wallet report.
 /// The payer's events cannot tell why (not yet paid, never paid, or paid and
 /// not reported), so this is a fact about the payer's book, not a lapse.
 const PAYER_NO_SETTLEMENT_SEEN: &str = "no_settlement_seen";
 /// Terms were accepted but no invoice was recorded.
 const PAYER_TERMS_ONLY: &str = "terms_only";
-/// An invoice has no settlement this node's wallet reported, and the exchange
+/// An invoice has no matching wallet report, and the exchange
 /// recorded no final amount: the host reported no outcome (uncertain after a
 /// lost wallet reply, failed, interrupted, or still running). Which one, the
 /// records cannot say.

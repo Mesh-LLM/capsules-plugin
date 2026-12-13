@@ -279,18 +279,19 @@ describe('an unmatched invoice never says the wallet reported nothing', () => {
   ]
 
   it.each([
-    ['a payer retry with two invoices and one report with no hash', 'outcome_not_reported', retried],
+    ['a payer retry with two invoices and one report with no hash', 'outcome_not_reported', retried, null],
     [
       'a payer partial settlement with a final amount',
       'no_settlement_seen',
       [
         entry('input_invoice_issued', 'a', 5),
         entry('input_settlement_observed', 'a', 5),
-        entry('output_invoice_issued', 'c', 7)
-      ]
+        { ...entry('output_invoice_issued', 'c', 7), segment: 1 }
+      ],
+      12
     ]
-  ])('%s', (_name, state, entries) => {
-    expect(settlementRowView({ ...book(state), entries })?.tooltip).toBe(UNMATCHED)
+  ])('%s', (_name, state, entries, final_accounted_msat) => {
+    expect(settlementRowView({ ...book(state), entries, final_accounted_msat })?.tooltip).toBe(UNMATCHED)
   })
 
   it('a provider invoice beside a report with no hash', () => {

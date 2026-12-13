@@ -61,8 +61,8 @@ only through their `exchange_id` join (`src/evidence_panes/settlement.rs`):
   refused before any payment (for example a payment protocol version the seller doesn't speak;
   the host emits no event for it) all read `null`: never "unpaid". The book carries
   `who_paid: "this_node"` and `final_accounted_msat`, the payer's own recorded total copied from its
-  record (`null` without one). An invoice with no settlement the wallet reported and no final
-  amount is `outcome_not_reported`: the host emits no event when a payment's outcome is uncertain
+  record (`null` without one). With no final amount, a book in which at
+  least one invoice has no matching wallet report is `outcome_not_reported`: the host emits no event when a payment's outcome is uncertain
   (a lost wallet reply) or it failed, so the book can't say which, or whether the exchange was
   interrupted;
 - each `panes/pane-c` row of an exchange this node served for pay carries `provider_settlement`,
