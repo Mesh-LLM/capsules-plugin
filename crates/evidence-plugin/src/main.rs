@@ -2730,13 +2730,20 @@ async fn main() -> anyhow::Result<()> {
                                     // whom and how much (#393).
                                     // Only a wallet-reported payment reads the ledger for
                                     // the counterparty, and not on the async worker.
-                                    if terminal::payment_line(&legs_event, None).is_some() {
+                                    if terminal::payment_line(&legs_event, None, None).is_some() {
                                         let ledger = capsules.ledger_dir().to_path_buf();
                                         let event = legs_event.clone();
                                         if let Ok(Some(line)) = tokio::task::spawn_blocking(move || {
                                             let records = evidence_panes::read_capsule_records(&ledger);
                                             let who = terminal::counterparty_of(&records, &event.exchange_id, event.role);
-                                            terminal::payment_line(&event, who.as_deref())
+                                            // The request's own nonce first:
+                                            // a deposit settles before the
+                                            // exchange record is sealed.
+                                            let shared = exchange_ctx::book()
+                                                .nonce_of(&event.exchange_id)
+                                                .and_then(|n| evidence_log::nonce_digest(&n))
+                                                .or_else(|| terminal::shared_id_of(&records, &event.exchange_id));
+                                            terminal::payment_line(&event, who.as_deref(), shared.as_deref())
                                         })
                                         .await
                                         {
@@ -3801,7 +3808,8 @@ mod payer_deal_tests {
     /// its baseline, outcome, close and report, and gives a receipt bundle.
     #[test]
     fn a_paid_exchange_of_a_pinned_model_gives_a_receipt() {
-        const MODEL: &str = "Qwen/Qwen2.5-0.5B-Instruct-GGUF@9217f5db/qwen2.5-0.5b-instruct-q4_k_m.gguf";
+        const MODEL: &str =
+            "Qwen/Qwen2.5-0.5B-Instruct-GGUF@9217f5db/qwen2.5-0.5b-instruct-q4_k_m.gguf";
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "deal-test").unwrap();
         let exchange = "e".repeat(64);
@@ -3826,7 +3834,10 @@ mod payer_deal_tests {
         let key = commitment::key_id(state.signing_key());
         let bundle = deal_receipt::bundle(state.ledger_dir(), &key, &exchange)
             .unwrap_or_else(|e| panic!("{e:?}"));
-        assert!(bundle.to_string().contains("sha256:"), "the report names the item");
+        assert!(
+            bundle.to_string().contains("sha256:"),
+            "the report names the item"
+        );
     }
 
     /// With no single model the deal is skipped, and the log says so.
@@ -3856,10 +3867,8 @@ mod payer_deal_tests {
                 &self,
                 _: &dyn Fn(
                     Option<&str>,
-                ) -> Result<
-                    capsule_emit_lib::produce::BuiltPayload,
-                    deal_records::Error,
-                >,
+                )
+                    -> Result<capsule_emit_lib::produce::BuiltPayload, deal_records::Error>,
                 _: &dyn Fn(&str) -> std::io::Result<()>,
             ) -> anyhow::Result<String> {
                 anyhow::bail!("the ledger is read-only")

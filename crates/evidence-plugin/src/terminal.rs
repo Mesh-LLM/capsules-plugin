@@ -32,8 +32,8 @@ commands:
                       whether both sides agree (yes, no or not checked), over-cap flag
   summary             what this node's wallet paid and received, and each
                       agreement's spend against its cap (over it flagged)
-  show <id>           one request, by its request id, client nonce, exchange
-                      key, capsule id or payment hash
+  show <id>           one request, by its shared id, request id, client nonce,
+                      local alias, capsule id or payment hash
   receipt <id>        write that request's receipt page (the page the web view saves) to a file
   doctor              what is in place and what is not, in plain words
 
@@ -279,11 +279,11 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
             };
             let row = match lookup(&rows, id) {
                 Found::One(row) => row,
-                Found::Ambiguous => {
+                Found::Ambiguous(rows) => {
                     return fail(
                         options.json,
                         "ambiguous",
-                        &format!("{id} names more than one request on this node; use a longer or different id"),
+                        &ambiguous_text(id, &rows),
                         EXIT_NOT_FOUND,
                     )
                 }
@@ -291,7 +291,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     return fail(
                         options.json,
                         "not_found",
-                        &format!("no request on this node matches {id}"),
+                        &format!("{id} is not found on this node"),
                         EXIT_NOT_FOUND,
                     )
                 }
@@ -333,6 +333,10 @@ fn spend_over_cap(row: &Value) -> bool {
 pub struct Line {
     pub time: String,
     pub exchange_key: String,
+    /// The id both sides share, when this request has one.
+    pub subject_id: Option<String>,
+    /// This node's own name for the request.
+    pub local_alias: String,
     pub side: &'static str,
     pub counterparty: String,
     pub model: String,
@@ -354,10 +358,20 @@ impl Line {
         }
     }
 
+    /// The shared id, or the local alias marked as this node's own.
+    fn id_text(&self) -> String {
+        match &self.subject_id {
+            Some(id) => id.clone(),
+            None => format!("local {}", self.local_alias),
+        }
+    }
+
     fn json(&self) -> Value {
         json!({
             "time": self.time,
             "exchange_key": self.exchange_key,
+            "subject_id": self.subject_id,
+            "local_alias": self.local_alias,
             "side": self.side,
             "counterparty": self.counterparty,
             "model": self.model,
@@ -500,6 +514,8 @@ fn lines_since(rows: &[Value], since: Option<&str>) -> Vec<Line> {
             out.push(Line {
                 time: row["timestamp"].as_str().unwrap_or("-").to_string(),
                 exchange_key: row["exchange_key"].as_str().unwrap_or("").to_string(),
+                subject_id: row["subject_id"].as_str().map(str::to_string),
+                local_alias: local_alias(row).to_string(),
                 side,
                 counterparty: row["counterparty"].as_str().map_or("-".into(), short),
                 model: model_of(row),
@@ -563,12 +579,12 @@ fn table(lines: &[Line]) -> String {
     }
     // The header and the rows share one set of widths.
     let mut out = format!(
-        "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
-        "time", "counterparty", "model", "tokens", "amount", "agree", "over cap"
+        "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {:<8} {}\n",
+        "time", "counterparty", "model", "tokens", "amount", "agree", "over cap", "id"
     );
     for l in lines {
         out.push_str(&format!(
-            "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {}\n",
+            "{:<21} {:<13} {:<20} {:<13} {:<30} {:<12} {:<8} {}\n",
             l.time.chars().take(20).collect::<String>(),
             l.counterparty,
             l.model.chars().take(20).collect::<String>(),
@@ -580,6 +596,7 @@ fn table(lines: &[Line]) -> String {
             ),
             l.agree_text(),
             if l.over_cap { "OVER CAP" } else { "-" },
+            l.id_text(),
         ));
     }
     out
@@ -727,6 +744,21 @@ fn summary_text(summary: &Value) -> String {
     out
 }
 
+/// This node's own name for a row (`local_alias`).
+fn local_alias(row: &Value) -> &str {
+    row["local_alias"]
+        .as_str()
+        .or_else(|| row["exchange_key"].as_str())
+        .unwrap_or("")
+}
+
+/// The id a row is printed with: the shared id, else the local alias.
+fn printed_id(row: &Value) -> &str {
+    row["subject_id"]
+        .as_str()
+        .unwrap_or_else(|| local_alias(row))
+}
+
 /// Every id a row answers to: its request/exchange ids, exchange key, record
 /// ids, client nonce and payment hashes.
 fn ids_of(row: &Value) -> Vec<String> {
@@ -742,6 +774,8 @@ fn ids_of(row: &Value) -> Vec<String> {
         }
     };
     push(row.get("exchange_key"));
+    push(row.get("subject_id"));
+    push(row.get("local_alias"));
     push(row.pointer("/mine/capsule_id"));
     push(row.pointer("/theirs/capsule_id"));
     push(poc(row).and_then(|p| p.get("client_nonce")));
@@ -775,35 +809,68 @@ fn ids_of(row: &Value) -> Vec<String> {
 enum Found<'a> {
     One(&'a Value),
     /// More than one request: never guess one.
-    Ambiguous,
+    Ambiguous(Vec<&'a Value>),
     Nothing,
 }
 
 /// The row an id names, by an exact id or an unambiguous prefix of at least
 /// 6 characters. An id that names more than one row names none: `show` must
-/// never answer with the wrong request.
+/// never answer with the wrong request. A `digest:` id is matched whole: the
+/// request body's digest alone, or any prefix of it, is shared by every
+/// request with that body, on every node.
 fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
+    let found = |hits: Vec<&'a Value>| match hits.as_slice() {
+        [] => Found::Nothing,
+        [row] => Found::One(row),
+        _ => Found::Ambiguous(hits),
+    };
     let pick = |matches: &dyn Fn(&str) -> bool| {
-        let mut hits = rows
-            .iter()
-            .filter(|row| ids_of(row).iter().any(|i| matches(i)));
-        match (hits.next(), hits.next()) {
-            (None, _) => Found::Nothing,
-            (Some(row), None) => Found::One(row),
-            _ => Found::Ambiguous,
-        }
+        found(
+            rows.iter()
+                .filter(|row| ids_of(row).iter().any(|i| matches(i)))
+                .collect(),
+        )
     };
     match pick(&|i| i == id) {
+        Found::Nothing if id.starts_with("digest") => {
+            let same_body: Vec<&Value> = rows
+                .iter()
+                .filter(|row| !id.contains('@') && local_alias(row).starts_with(id))
+                .collect();
+            if same_body.len() > 1 {
+                Found::Ambiguous(same_body)
+            } else {
+                Found::Nothing
+            }
+        }
         Found::Nothing if id.len() >= 6 => pick(&|i| i.starts_with(id)),
         found => found,
     }
 }
 
+/// What a refused ambiguous id could mean: each request it names.
+fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
+    let mut out = format!("{id} names more than one request on this node:");
+    for row in rows {
+        out.push_str(&format!(
+            "\n  {}  local alias: {}",
+            row["timestamp"].as_str().unwrap_or("-"),
+            local_alias(row)
+        ));
+    }
+    out
+}
+
 fn show_text(row: &Value) -> String {
     let lines = paid_lines(std::slice::from_ref(row));
+    let ids = if row["subject_id"].is_string() {
+        format!("  local alias: {}\n", local_alias(row))
+    } else {
+        "  no shared id: client sent no nonce\n  this is a local alias\n".to_string()
+    };
     let mut out = format!(
-        "Request {}\n  role: {}\n  time: {}\n  counterparty: {}\n  model: {}\n  tokens: {}\n",
-        row["exchange_key"].as_str().unwrap_or("-"),
+        "Request {}\n{ids}  role: {}\n  time: {}\n  counterparty: {}\n  model: {}\n  tokens: {}\n",
+        printed_id(row),
         row["role_tag"].as_str().unwrap_or("-"),
         row["timestamp"].as_str().unwrap_or("-"),
         row["counterparty"].as_str().map_or("-".into(), short),
@@ -926,7 +993,7 @@ fn written_json(path: &Path, kind: &str) -> Value {
 }
 
 /// What the terminal says after a write (Sherlock2's wording, 2026-12-12).
-fn written_text(path: &Path, kind: &str) -> String {
+fn written_text(path: &Path, kind: &str, why: &str) -> String {
     let path = path.display();
     match kind {
         "bundle" => format!("Wrote the receipt bundle to {path}"),
@@ -934,9 +1001,8 @@ fn written_text(path: &Path, kind: &str) -> String {
         "no_receipt_yet" => format!(
             "Wrote a page to {path} that says there is no receipt yet. The node has not signed a checkpoint that covers this payment; run this again later."
         ),
-        _ => format!(
-            "Wrote a page to {path} that says there is no receipt: no payment record names this request."
-        ),
+        // The node's own reason, as the page says it.
+        _ => format!("Wrote a page to {path} that says there is no receipt: {why}."),
     }
 }
 
@@ -944,6 +1010,7 @@ fn written_text(path: &Path, kind: &str) -> String {
 /// (`receipt_page`), or with `--bundle` the bundle's JSON alone.
 fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     let target = receipt_target(row);
+    let mut why = String::new();
     let (bytes, default_name, kind) = if options.bundle {
         // The bundle's exact bytes, as before: no page, and no note when there is none.
         let target = match &target {
@@ -972,6 +1039,9 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         let saved_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let key = row["exchange_key"].as_str().unwrap_or("");
         let page = crate::receipt_page::page(&source, key, &saved_at);
+        if let crate::receipt_page::Source::Note { why: said, .. } = &source {
+            why = said.clone();
+        }
         let kind = match &source {
             crate::receipt_page::Source::Bundle(_) => "receipt",
             crate::receipt_page::Source::Note { kind, .. } => kind,
@@ -987,7 +1057,11 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             if options.json {
                 println!("{}", written_json(&path, kind));
             } else {
-                println!("{}", written_text(&path, kind));
+                println!(
+                    "{}\n  request: {}",
+                    written_text(&path, kind, &why),
+                    printed_id(row)
+                );
             }
             0
         }
@@ -1087,7 +1161,12 @@ fn doctor(options: &Options) -> i32 {
 /// invoice, a delivery) and for a payer-asserted or provider-asserted
 /// settlement the wallet did not report. `counterparty` is whom this node's
 /// own exchange record names, if it is sealed yet.
-pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -> Option<String> {
+/// `shared_id` is the exchange's, when this node knows its client nonce.
+pub fn payment_line(
+    event: &PaymentLifecycleEvent,
+    counterparty: Option<&str>,
+    shared_id: Option<&str>,
+) -> Option<String> {
     if event.source != Source::WalletReported
         || !matches!(
             event.phase,
@@ -1109,11 +1188,26 @@ pub fn payment_line(event: &PaymentLifecycleEvent, counterparty: Option<&str>) -
         Some(peer) => line.push_str(&format!(" {who} {}", short(peer))),
         None => line.push_str(&format!(" {who} a node not yet recorded here")),
     }
-    line.push_str(&format!(" for request {}", event.exchange_id));
+    match shared_id {
+        Some(id) => line.push_str(&format!(" for request {id}")),
+        None => line.push_str(&format!(
+            " for request {} (no shared id)",
+            event.exchange_id
+        )),
+    }
     if let Some(segment) = event.segment.filter(|s| *s > 0) {
         line.push_str(&format!(" (payment {})", segment + 1));
     }
     Some(line)
+}
+
+/// The shared id of this node's own sealed record of `exchange_id`.
+pub fn shared_id_of(records: &[Value], exchange_id: &str) -> Option<String> {
+    records
+        .iter()
+        .rev()
+        .filter(|r| crate::evidence_panes::record_exchange_id(r) == Some(exchange_id))
+        .find_map(crate::evidence_panes::shared_id)
 }
 
 /// Whom this node's own record of `exchange_id` names: the server it asked
@@ -1150,7 +1244,7 @@ mod tests {
     }
 
     fn is_ambiguous(rows: &[Value], id: &str) -> bool {
-        matches!(lookup(rows, id), Found::Ambiguous)
+        matches!(lookup(rows, id), Found::Ambiguous(_))
     }
 
     fn wallet(amount: u64, credited: Option<u64>) -> Value {
@@ -1663,10 +1757,12 @@ mod tests {
     #[test]
     fn the_closing_line_advises_a_retry_only_where_a_retry_can_help() {
         let p = Path::new("p.html");
-        assert!(written_text(p, "no_receipt_yet").contains("run this again later"));
-        let none = written_text(p, "no_record");
+        assert!(
+            written_text(p, "no_receipt_yet", "the node's reason").contains("run this again later")
+        );
+        let none = written_text(p, "no_record", "the node's reason");
         assert!(!none.contains("again later") && !none.contains("no_record"));
-        assert!(none.contains("no payment record names this request"));
+        assert!(none.ends_with("says there is no receipt: the node's reason."));
     }
 
     #[test]
@@ -1735,17 +1831,129 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            payment_line(&event, Some("node:c5e7af08d8aa")).unwrap(),
-            "received 0.99 sats · 990 msat from c5e7af08d8 for request ex-9 (payment 2)"
+            payment_line(&event, Some("node:c5e7af08d8aa"), Some("f00d")).unwrap(),
+            "received 0.99 sats · 990 msat from c5e7af08d8 for request f00d (payment 2)"
         );
-        assert!(payment_line(&event, None)
+        assert!(payment_line(&event, None, None)
             .unwrap()
-            .contains("from a node not yet recorded here for request ex-9"));
+            .contains("from a node not yet recorded here for request ex-9 (no shared id)"));
         let mut invoice = event.clone();
         invoice.phase = Phase::InputInvoiceIssued;
-        assert!(payment_line(&invoice, None).is_none());
+        assert!(payment_line(&invoice, None, None).is_none());
         let mut asserted = event;
         asserted.source = Source::PayerAsserted;
-        assert!(payment_line(&asserted, None).is_none());
+        assert!(payment_line(&asserted, None, None).is_none());
+    }
+
+    /// One node's record of one request: `nonce` from `source`, under the
+    /// host's own exchange id `ex`. Every request has the same body.
+    fn half(id: &str, role: &str, nonce: &str, source: &str, ex: &str) -> Value {
+        json!({
+            "capsule_id": id.repeat(64), "timestamp": "2026-12-13T09:41:15Z",
+            "effect": {"request_digest": "5".repeat(64), "response_digest": "7".repeat(64)},
+            "model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+                "role": role, "client_nonce": nonce, "client_nonce_source": source,
+                "serving_provenance": {"exchange_id": ex, "served_by_node_id": "node-b"},
+            }}},
+        })
+    }
+
+    fn rows_from(records: &[Value]) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: String = records.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(dir.path().join("capsules.jsonl"), lines).unwrap();
+        rows_of(dir.path()).unwrap().0
+    }
+
+    /// Mesh-LLM/capsules-plugin#549: both nodes print one id per request, and
+    /// an id from one node never names a different request on the other.
+    #[test]
+    fn two_nodes_name_each_request_alike_and_never_each_others() {
+        let header = "host_forwarded_nonce";
+        // The same body twice, in a different order on each node.
+        let payer = rows_from(&[
+            half("a", "requested", "n-1", header, "payer-1"),
+            half("b", "requested", "n-2", header, "payer-2"),
+        ]);
+        let provider = rows_from(&[
+            half("c", "served", "n-2", header, "provider-2"),
+            half("d", "served", "n-1", header, "provider-1"),
+        ]);
+        assert_eq!((payer.len(), provider.len()), (2, 2));
+        for nonce in ["n-1", "n-2"] {
+            let id = crate::evidence_log::nonce_digest(nonce).unwrap();
+            for rows in [&payer, &provider] {
+                let row = find_row(rows, &id).unwrap();
+                assert_eq!(row["exchange_key"], json!(id));
+                assert!(show_text(row).starts_with(&format!("Request {id}\n")));
+                assert_eq!(find_row(rows, nonce).unwrap()["subject_id"], json!(id));
+            }
+        }
+        // One node's alias, and any part of it, on the other node.
+        for row in &payer {
+            let alias = local_alias(row);
+            assert!(find_row(&provider, alias).is_none(), "{alias}");
+            assert!(find_row(&provider, &alias[..80]).is_none());
+            assert_eq!(
+                find_row(&payer, alias).unwrap()["subject_id"],
+                row["subject_id"]
+            );
+        }
+        // The body alone names both requests: neither is picked.
+        let body = format!("digest:{}", "5".repeat(64));
+        for id in [body.as_str(), &body[..20]] {
+            let Found::Ambiguous(named) = lookup(&payer, id) else {
+                panic!("{id} picked a request");
+            };
+            let text = ambiguous_text(id, &named);
+            assert!(
+                payer.iter().all(|r| text.contains(local_alias(r))),
+                "{text}"
+            );
+        }
+        // With one request of that body, the bare digest still names none.
+        assert!(find_row(&payer[..1], &body).is_none());
+    }
+
+    #[test]
+    fn a_request_without_a_shared_nonce_has_only_a_local_alias() {
+        for (nonce, source) in [
+            ("minted", "plugin_generated_fallback"),
+            (
+                crate::evidence_log::HOST_SERVED_NO_NONCE,
+                "host_served_observed",
+            ),
+            ("", "host_served_observed"),
+        ] {
+            let rows = rows_from(&[half("a", "requested", nonce, source, "ex-1")]);
+            let row = &rows[0];
+            assert_eq!(row["subject_id"], Value::Null, "{source}");
+            assert_eq!(row["exchange_key"], json!(local_alias(row)));
+            let text = show_text(row);
+            assert!(
+                text.contains("no shared id: client sent no nonce"),
+                "{text}"
+            );
+            assert!(text.contains("local alias"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_nonce_used_twice_is_ambiguous_on_one_node() {
+        let header = "host_forwarded_nonce";
+        let rows = rows_from(&[
+            half("a", "requested", "n-1", header, "ex-1"),
+            half("b", "requested", "n-1", header, "ex-2"),
+        ]);
+        let id = crate::evidence_log::nonce_digest("n-1").unwrap();
+        for named in [id.as_str(), "n-1"] {
+            assert!(
+                matches!(lookup(&rows, named), Found::Ambiguous(_)),
+                "{named}"
+            );
+        }
+        for row in &rows {
+            assert_eq!(row["exchange_key"], json!(local_alias(row)));
+        }
     }
 }

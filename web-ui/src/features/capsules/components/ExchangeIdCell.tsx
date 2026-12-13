@@ -6,17 +6,17 @@ import { ArrowUpRight } from 'lucide-react'
 import { navigateHost } from '@/plugin-host/host'
 import { SEE_IN_LOGS_NOT_ON_THIS_PAGE } from '@/features/capsules/lib/tooltip-copy'
 
-/** A digest-keyed grouping fallback (`exchange_key_for`, host side) is not a
- *  real exchange join-key -- `open in Logs` must never link on one, since no
- *  Logs row can ever carry a `digest:` value as its `exchangeId`. */
+/** Whether a row key is a host request id, the one thing a Logs row carries:
+ *  not a `digest:` local alias, nor the shared id (the SHA-256 of the client
+ *  nonce, 64 hex). `open in Logs` must never link on either. */
 function isRealExchangeId(exchangeKey: string): boolean {
-  return !exchangeKey.startsWith('digest:')
+  return !exchangeKey.startsWith('digest:') && !/^[0-9a-f]{64}$/.test(exchangeKey)
 }
 
 /** "see in Logs" from an exchange row. Opening Logs at one exchange
  *  needs a host hook this page doesn't have yet (Logs carrying the exchange
- *  id), so the row says so in plain text; nothing shows for a digest-keyed
- *  row, which no Logs request can carry. */
+ *  id), so the row says so in plain text; nothing shows for a row keyed by
+ *  anything but a request id. */
 export function SeeInLogsLink({ exchangeKey }: { exchangeKey: string }) {
   if (!isRealExchangeId(exchangeKey)) return null
   return (

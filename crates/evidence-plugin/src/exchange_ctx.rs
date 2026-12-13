@@ -751,6 +751,13 @@ impl Book {
         }
     }
 
+    /// The client nonce the exchange `exchange_id` was asked with, when its
+    /// request carried one.
+    pub fn nonce_of(&self, exchange_id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.by_exchange.get(exchange_id)?.nonce.clone()
+    }
+
     /// The peer every recorded attempt of the dispatch went to. `None` when
     /// attempts named different peers (or one named none): which of them an
     /// invoice belongs to is not known here, and the host's payer events do not

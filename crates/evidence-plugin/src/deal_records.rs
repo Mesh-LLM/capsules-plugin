@@ -81,9 +81,7 @@ pub fn at(unix: i64) -> String {
 
 /// Whether the profile refused a record at its personal-data stage.
 fn refused_as_personal_data(error: &deal::Error) -> bool {
-    error
-        .stage()
-        .is_some_and(|s| s.stage == "personal_data")
+    error.stage().is_some_and(|s| s.stage == "personal_data")
 }
 
 /// Where a step stands in its deal: the step before it, and the deal's
@@ -422,7 +420,10 @@ mod tests {
                 .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model)
                 .unwrap_or_else(|e| panic!("{model}: {e}"));
             let v: Value = serde_json::from_slice(&built.payload).unwrap();
-            assert_eq!(v["body"]["terms"]["item"], v["body"]["intent"]["asked"]["item"]);
+            assert_eq!(
+                v["body"]["terms"]["item"],
+                v["body"]["intent"]["asked"]["item"]
+            );
             v["body"]["terms"]["item"].as_str().unwrap().to_string()
         };
         let pinned = |rev: &str| {
