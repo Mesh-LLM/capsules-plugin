@@ -44,6 +44,14 @@ describe('friendlyModelName', () => {
       } as unknown as CapsuleRecord)
     expect(rowModelRef(side('auto'), side('e2e-model'))).toBe('e2e-model')
     expect(rowModelRef(side('auto'), side('unknown'))).toBe('auto')
+    const unnamed = servingProvenance({
+      model_attestation: {
+        compute_attestation: {
+          'x-mesh-poc-v1': { serving_provenance: { architecture: 'llama', parameter_size: '3B' } }
+        }
+      }
+    } as unknown as CapsuleRecord)
+    expect(rowModelRef(side('auto'), unnamed)).toBeNull()
   })
 
   it('reads a hash id or a routing word as no name', () => {

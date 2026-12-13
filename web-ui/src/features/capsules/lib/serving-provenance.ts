@@ -194,11 +194,10 @@ export function rowModelName(own: ServingProvenance | null, theirs: ServingProve
 }
 
 /** The ref behind the name `rowModelName` gives, from the same side, for the
- *  row's hover text. */
+ *  row's hover text: `null` when that record carries none. */
 export function rowModelRef(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
   const name = rowModelName(own, theirs)
-  const named = [own, theirs].find((sp) => sp !== null && friendlyModelName(sp) === name)
-  return named?.model ?? own?.model ?? theirs?.model ?? null
+  return [own, theirs].find((sp) => sp !== null && friendlyModelName(sp) === name)?.model ?? null
 }
 
 /** A model ref that is a name: not a local GGUF's hash id, not a routing
