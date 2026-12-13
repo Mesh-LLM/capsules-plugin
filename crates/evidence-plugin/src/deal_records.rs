@@ -160,7 +160,8 @@ impl Deal {
         match build(item) {
             // The scan also reads `repo@revision/file.ext` as an email address
             // (evidencebook#1674). The item is then the digest of the whole
-            // name, so two revisions stay two items.
+            // name, so two revisions stay two items. Remove this once the
+            // scan no longer refuses a model ref.
             Err(Error::Deal(e)) if refused_as_personal_data(&e) => build(&format!(
                 "sha256:{}",
                 hex::encode(Sha256::digest(model.as_bytes()))

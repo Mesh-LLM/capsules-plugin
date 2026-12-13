@@ -877,6 +877,7 @@ fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
             local_alias(row)
         ));
     }
+    out.push_str("\nName one by its local alias.");
     out
 }
 
@@ -1021,7 +1022,10 @@ fn written_text(path: &Path, kind: &str, why: &str) -> String {
             "Wrote a page to {path} that says there is no receipt yet. The node has not signed a checkpoint that covers this payment; run this again later."
         ),
         // The node's own reason, as the page says it.
-        _ => format!("Wrote a page to {path} that says there is no receipt: {why}."),
+        _ => format!(
+            "Wrote a page to {path} that says there is no receipt: {}.",
+            why.trim_end_matches('.')
+        ),
     }
 }
 
@@ -2020,6 +2024,8 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("no payment record"), "{text}");
+        let stopped = written_text(Path::new("p.html"), "no_record", "a reason.");
+        assert!(stopped.ends_with("no receipt: a reason."), "{stopped}");
         assert_eq!(id_line(&row), format!("local alias: {}", local_alias(&row)));
     }
 }
