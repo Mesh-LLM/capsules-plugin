@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::receipt_page::{UNNAMED_DEAL_WHY, UNNAMED_INVOICE_WHY};
 use crate::settlement_channel::{PaymentLifecycleEvent, Phase, Role, Source};
 
 /// Exit codes, said in `--help`.
@@ -252,12 +253,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     json!({"requests": lines.iter().map(Line::json).collect::<Vec<_>>()})
                 );
             } else {
-                let unlisted = unlisted_msat(&unlisted, None);
-                if lines.is_empty() && unlisted > 0 {
-                    println!("{}", unlisted_text(unlisted));
-                } else {
-                    print!("{}", table(&lines));
-                }
+                print!("{}", list_text(&lines, unlisted_msat(&unlisted, None)));
             }
             0
         }
@@ -575,9 +571,18 @@ fn grouped(msat: u64) -> String {
     grouped
 }
 
+/// What `list` prints: the table, or with nothing to put in it the money no
+/// request lists when there is some.
+fn list_text(lines: &[Line], unlisted_msat: u64) -> String {
+    if lines.is_empty() && unlisted_msat > 0 {
+        return format!("{}\n", unlisted_text(unlisted_msat));
+    }
+    table(lines)
+}
+
 fn table(lines: &[Line]) -> String {
     if lines.is_empty() {
-        return "No payment on this node yet.\n".into();
+        return "No payments to list.\n".into();
     }
     // The header and the rows share one set of widths.
     let mut out = format!(
@@ -912,7 +917,7 @@ fn show_text(row: &Value) -> String {
             amount_text(l.msat),
             l.agree_text(),
         )),
-        None => out.push_str("  no payment: your wallet reported no payment for this request\n"),
+        None => out.push_str("  no payment amount to display for this request\n"),
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out
@@ -1022,6 +1027,10 @@ fn written_text(path: &Path, kind: &str, why: &str) -> String {
     match kind {
         "bundle" => format!("Wrote the receipt bundle to {path}"),
         "receipt" => format!("Wrote the receipt page to {path}"),
+        // The record cannot be named: no checkpoint would change that.
+        "no_receipt_yet" if [UNNAMED_DEAL_WHY, UNNAMED_INVOICE_WHY].contains(&why) => {
+            format!("Wrote a page to {path} that says there is no receipt yet: {why}.")
+        }
         "no_receipt_yet" => format!(
             "Wrote a page to {path} that says there is no receipt yet. The node has not signed a checkpoint that covers this payment; run this again later."
         ),
@@ -1422,6 +1431,30 @@ mod tests {
         assert_eq!((lines[1].side, lines[1].msat), ("received", 990));
         assert_eq!(amount_text(3100), "3.1 sats · 3,100 msat");
         assert_eq!(amount_text(1000), "1 sat · 1,000 msat");
+    }
+
+    /// Mesh-LLM/capsules-plugin#558: a request or list with no amount to
+    /// show never says that no payment was made or received.
+    #[test]
+    fn a_request_with_no_counted_amount_claims_nothing_about_payment() {
+        let credited_nothing = json!({"exchange_key": "digest:bb", "role_tag": "SERVED",
+            "provider_settlement": wallet(1000, Some(0))});
+        let mut no_amount = credited_nothing.clone();
+        no_amount["provider_settlement"]["entries"][0] =
+            json!({"source": "wallet_reported", "phase": "output_settlement_observed"});
+        for row in [credited_nothing, no_amount] {
+            let text = show_text(&row);
+            assert!(
+                text.contains("\n  no payment amount to display for this request\n"),
+                "{text}"
+            );
+            let listed = list_text(&paid_lines(std::slice::from_ref(&row)), 0);
+            assert_eq!(listed, "No payments to list.\n");
+        }
+        assert_eq!(
+            list_text(&[], 990),
+            "990 msat received that no request lists.\n"
+        );
     }
 
     #[test]
@@ -1892,6 +1925,12 @@ mod tests {
         let none = written_text(p, "no_record", "the node's reason");
         assert!(!none.contains("again later") && !none.contains("no_record"));
         assert!(none.ends_with("says there is no receipt: the node's reason."));
+        for why in [UNNAMED_DEAL_WHY, UNNAMED_INVOICE_WHY] {
+            assert_eq!(
+                written_text(p, "no_receipt_yet", why),
+                format!("Wrote a page to p.html that says there is no receipt yet: {why}.")
+            );
+        }
     }
 
     #[test]

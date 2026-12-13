@@ -67,7 +67,7 @@ describe('settlementRowView', () => {
     expect(view?.label).toBe('settled · your wallet')
     expect(view?.tone).toBe('good')
     expect(view?.providerBook).toBe('provider’s book: not available')
-    expect(settlementRowView(book('no_settlement_seen'))?.label).toBe('no payment seen')
+    expect(settlementRowView(book('no_settlement_seen'))?.label).toBe('unmatched invoice')
     expect(settlementRowView(book('unmatched_settlement'))?.tone).toBe('bad')
   })
 
@@ -135,7 +135,7 @@ describe('peerSettlementText', () => {
 
   it('counts paid and settled from your own records, and names the provider’s book as not available', () => {
     const text = peerSettlementText(counts)
-    expect(text).toBe('3 invoiced · 2 paid by your wallet · 1 no payment seen · provider’s book: not available')
+    expect(text).toBe('3 invoiced · 2 paid by your wallet · 1 with an unmatched invoice · provider’s book: not available')
     expect(text).not.toMatch(/lapsed|debt/)
   })
 
@@ -257,14 +257,59 @@ const settled_entry = () => ({
   amount_msat: 120
 })
 
+const UNMATCHED =
+  'At least one invoice has no matching wallet report in these records. These records can’t say whether it was paid.'
+
+/** Mesh-LLM/capsules-plugin#559: an invoice with no matching report is not an
+ *  invoice the wallet reported nothing for. Each book is one the node serves
+ *  where a report exists or money moved. */
+describe('an unmatched invoice never says the wallet reported nothing', () => {
+  const entry = (phase: string, payment_hash: string | null, amount_msat: number) =>
+    ({
+      phase,
+      source: phase.endsWith('_observed') ? 'wallet_reported' : 'provider_asserted',
+      segment: 0,
+      payment_hash,
+      amount_msat
+    }) as PayerBook['entries'][number]
+  const retried = [
+    entry('input_invoice_issued', 'a', 5),
+    entry('input_invoice_issued', 'b', 5),
+    entry('input_settlement_observed', null, 5)
+  ]
+
+  it.each([
+    ['a payer retry with two invoices and one report with no hash', 'outcome_not_reported', retried, null],
+    [
+      'a payer partial settlement with a final amount',
+      'no_settlement_seen',
+      [
+        entry('input_invoice_issued', 'a', 5),
+        entry('input_settlement_observed', 'a', 5),
+        { ...entry('output_invoice_issued', 'c', 7), segment: 1 }
+      ],
+      12
+    ]
+  ])('%s', (_name, state, entries, final_accounted_msat) => {
+    expect(settlementRowView({ ...book(state), entries, final_accounted_msat })?.tooltip).toBe(UNMATCHED)
+  })
+
+  it('a provider invoice beside a report with no hash', () => {
+    const view = providerSettlementView(
+      { ...book('outcome_not_reported'), observed_by: 'provider', entries: retried },
+      null
+    )
+    expect(view?.tooltip).toBe(UNMATCHED)
+  })
+})
+
 describe('the paid-exchange view: what was charged, who paid, and outcomes the host did not report', () => {
   it('an invoice with no reported outcome says so, as a warning, never as unpaid', () => {
     const view = settlementRowView({ ...book('outcome_not_reported'), final_accounted_msat: null })
     expect(view?.stateKey).toBe('outcome_not_reported')
     expect(view?.label).toBe('outcome not reported')
     expect(view?.tone).toBe('warn')
-    expect(view?.tooltip).toMatch(/uncertain/)
-    expect(view?.tooltip).toMatch(/can’t say which/)
+    expect(view?.tooltip).toBe(UNMATCHED)
     expect(view?.finalAmount).toBeNull()
     expect(view?.label).not.toMatch(/unpaid/)
     expect(`${view?.label} ${view?.tooltip}`).not.toMatch(/balance/)

@@ -371,7 +371,7 @@
     "answer": null,
     "expect": {
       "kind": "no_record",
-      "why": "this request was not paid, so this node sealed no payment record for it"
+      "why": "this node's record of this request shows no payment"
     },
     "asks": null
   },
@@ -393,7 +393,7 @@
     "answer": null,
     "expect": {
       "kind": "no_record",
-      "why": "this request was not paid, so this node sealed no payment record for it"
+      "why": "this node's record of this request shows no payment"
     },
     "asks": null
   },
@@ -418,7 +418,39 @@
     "answer": null,
     "expect": {
       "kind": "no_record",
-      "why": "this request was not paid, so this node sealed no payment record for it"
+      "why": "this node's record of this request shows no payment"
+    },
+    "asks": null
+  },
+  {
+    "name": "a wallet payment with no invoice record is paid, not a row showing no payment",
+    "row": {
+      "role_tag": "SERVED",
+      "mine": {
+        "state": "ok",
+        "capsule_id": null
+      },
+      "provider_settlement": {
+        "observed_by": "provider",
+        "state": "terms_only",
+        "terms_digests": [],
+        "entries": [
+          {
+            "source": "wallet_reported",
+            "phase": "input_settlement_observed",
+            "amount_msat": 1000,
+            "payment_hash": null
+          }
+        ],
+        "exchange_ids": [
+          "p-ex"
+        ]
+      }
+    },
+    "answer": null,
+    "expect": {
+      "kind": "no_receipt_yet",
+      "why": "this request was paid, but this node cannot yet name the one payment record it belongs to"
     },
     "asks": null
   },

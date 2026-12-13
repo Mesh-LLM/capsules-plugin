@@ -31,7 +31,9 @@ function invoiced(row: PaneCRow): boolean {
 async function receiptSource(row: PaneCRow): Promise<ReceiptSource> {
   const request = receiptRequest(row)
   if (!request) {
-    if (!invoiced(row)) return { kind: 'no_record', why: NO_PAID_DEAL_WHY }
+    // A wallet payment can have no invoice record (no payment hash): the row
+    // then reads terms only, and is not one that shows no payment.
+    if (!invoiced(row) && !walletMoved(row)) return { kind: 'no_record', why: NO_PAID_DEAL_WHY }
     return { kind: 'no_receipt_yet', why: walletMoved(row) ? UNNAMED_DEAL_WHY : UNNAMED_INVOICE_WHY }
   }
   const fetched = await fetchReceipt(request)

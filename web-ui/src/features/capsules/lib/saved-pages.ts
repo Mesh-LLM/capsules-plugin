@@ -233,9 +233,10 @@ export type ReceiptSource =
   | { kind: 'bundle'; bundleText: string }
   | { kind: 'no_record' | 'no_receipt_yet'; why: string }
 
-/** Why a receipt page holds no record for an exchange with no invoice (a
- *  free exchange, or terms only): no deal is sealed for it. */
-export const NO_PAID_DEAL_WHY = 'this request was not paid, so this node sealed no payment record for it'
+/** Why a receipt page holds no record for an exchange whose record shows no
+ *  invoice and no wallet payment (a free exchange, or terms only, among
+ *  others). It never says none was made. */
+export const NO_PAID_DEAL_WHY = "this node's record of this request shows no payment"
 
 /** Why a paid exchange's page holds no receipt yet when the row cannot name
  *  its deal (`receiptRequest` gives none: a provider book over more than one
