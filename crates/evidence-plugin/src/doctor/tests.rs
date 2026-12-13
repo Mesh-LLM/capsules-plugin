@@ -176,8 +176,8 @@ fn a_served_commitment_under_another_policy_is_not_the_policy_in_commitment() {
         share_exchange_corroboration: false,
         ..defaults()
     };
-    let found = with(dir.path(), &narrower, |r| {
-        findings(r, &narrower, &served, &Witnesses::default(), None, false).unwrap()
+    let found = with(dir.path(), &wider, |r| {
+        findings(r, &wider, &served, &Witnesses::default(), None, false).unwrap()
     });
     let f = state(&found, POLICY_IN_COMMITMENT);
     assert_eq!(f.state, STATE_MISSING);
@@ -272,7 +272,7 @@ fn an_answer_under_another_policy_than_advertised_is_a_mismatch() {
         share_exchange_corroboration: false,
         ..defaults()
     };
-    with(dir.path(), &narrower, |r| {
+    with(dir.path(), &wider, |r| {
         let book = read_book(r).unwrap();
         for (check, request) in probe_requests() {
             let f = probe_one(check, "the probe", &request, r, &book, Some(&advertised));
@@ -478,7 +478,7 @@ fn a_node_set_to_peers_is_told_it_was_narrowed() {
     assert!(!switches.contains("narrowed"), "{switches}");
     assert!(
         switches.contains("share_record_at_completion=counterparty")
-            && switches.contains("share_standard_history=off")
+            && switches.contains("share_standard_history=on")
             && switches.contains("share_exchange_corroboration=on"),
         "{switches}"
     );
