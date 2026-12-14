@@ -171,10 +171,14 @@ pub fn evaluate(record: &Value, times: &[UtcTime]) -> Evaluation {
         };
     };
     let signatures = match map["method"].as_str() {
-        Some(METHOD_DUAL_SIGNATURE) => both_signed(map, record),
-        // `dual_signature_credential/0` needs a credential format this
-        // revision does not register (CB-3), and an undefined method is
-        // one this node cannot check.
+        // Both methods sign the same way (CB §4); `well_formed` has tied the
+        // method to the claim. The credential of `dual_signature_credential/0`
+        // is a separate property, which this node does not evaluate (CB-3), so
+        // it does not hold the signatures back, as in agent-action-capsule's
+        // `signatures` (rust/evidence-request/src/controller_binding.rs at
+        // 192a4268, L689-733 against L974-989).
+        Some(METHOD_DUAL_SIGNATURE | METHOD_DUAL_SIGNATURE_CREDENTIAL) => both_signed(map, record),
+        // An undefined method is one this node cannot check.
         _ => Status::NotChecked,
     };
     let window = match (time(&map["not_before"]), time(&map["not_after"])) {
@@ -222,10 +226,12 @@ pub fn applies(record: &Value, at: UtcTime) -> Option<Applied> {
 pub const HELD_FILE: &str = "controller-binding.json";
 
 /// This node's own binding as stored, when there is one. A file that does
-/// not parse reads as JSON `null`, which [`binds_own`] refuses.
+/// not parse strictly (a duplicate member, at any depth, included, as
+/// agent-action-capsule's `strict_json` at 192a4268 refuses it) reads as JSON
+/// `null`, which [`binds_own`] refuses.
 pub fn read_held(data_dir: &std::path::Path) -> Option<Value> {
     let bytes = std::fs::read(data_dir.join(HELD_FILE)).ok()?;
-    Some(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    Some(crate::strict_json::parse(&bytes).unwrap_or(Value::Null))
 }
 
 /// This node's own binding ([`read_held`]), when it binds `own_key` and
@@ -888,8 +894,7 @@ mod tests {
     }
 
     /// AAC's Controller Binding v0 corpus, copied verbatim: every case's
-    /// binding digest, form, and, for the two claim types whose method this
-    /// node implements, its signatures and window, as the corpus states
+    /// binding digest, form, signatures and window, as the corpus states
     /// them. The window is asked at each half's `issued_at` (CB §6.1).
     /// Revocation and the credential are not evaluated (module doc), so
     /// their properties are not compared.
@@ -934,10 +939,6 @@ mod tests {
                 if id.contains("p256") {
                     p256_compared.push(id.to_string());
                 }
-                continue;
-            }
-            if binding["claim"] == CLAIM_SAME_ORGANIZATION {
-                assert_eq!(got.signatures, Some(Status::NotChecked), "{id}");
                 continue;
             }
             assert_eq!(
@@ -1066,6 +1067,82 @@ mod tests {
         std::fs::write(dir.path().join(HELD_FILE), b"not json").unwrap();
         assert_eq!(read_held(dir.path()), Some(Value::Null));
         assert!(binds_own(&Value::Null, &own, now).is_err());
+    }
+
+    /// A held file with a duplicate member, at the top level or nested, reads
+    /// as invalid content, not as the record the last member would make
+    /// (AAC's `strict_json` refuses it at parse time), while the same bytes
+    /// without the duplicate apply.
+    #[test]
+    fn a_held_file_with_a_duplicate_member_reads_as_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, operator) = (key(1), key(2));
+        let own = hex::encode(node.verifying_key().to_bytes());
+        let now = at("2026-10-28T00:00:00Z");
+        let good = bind_for_test(&node, &operator, FROM, UNTIL);
+        let raw = serde_json::to_string(&good).unwrap();
+        let file = dir.path().join(HELD_FILE);
+
+        std::fs::write(&file, &raw).unwrap();
+        let held = read_held(dir.path()).unwrap();
+        assert!(binds_own(&held, &own, now).is_ok(), "control");
+
+        // The first `nonce` is replaced by the one the signatures cover, so
+        // a lenient parser that keeps the last member still verifies.
+        let top = raw.replacen('{', r#"{"nonce":"other","#, 1);
+        let nested = raw.replacen(r#"{"key_id""#, r#"{"key_id":"x","key_id""#, 1);
+        for (why, bytes) in [("top level", top), ("nested", nested)] {
+            assert_ne!(bytes, raw, "{why}: the test edit applied");
+            assert!(
+                serde_json::from_str::<Value>(&bytes).is_ok(),
+                "{why}: serde_json merges it"
+            );
+            std::fs::write(&file, &bytes).unwrap();
+            let held = read_held(dir.path());
+            assert_eq!(held, Some(Value::Null), "{why}");
+            assert!(binds_own(&held.unwrap(), &own, now).is_err(), "{why}");
+            assert!(held_applying(dir.path(), &own, now).is_none(), "{why}");
+        }
+    }
+
+    /// `dual_signature_credential/0` signatures are checked as
+    /// `dual_signature/0`'s are, whatever the credential holds: a valid
+    /// organization binding passes, one with a damaged signature fails, and
+    /// neither applies, because only `same_controller_asserted` does.
+    #[test]
+    fn organization_binding_signatures_are_checked() {
+        let corpus = vectors();
+        let case = corpus["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "valid-same-organization-credentialed")
+            .unwrap();
+        let binding: Value =
+            serde_json::from_str(case["inputs"]["binding"]["octets_text"].as_str().unwrap())
+                .unwrap();
+        let during = at("2026-10-28T00:00:00Z");
+        let got = evaluate(&binding, &[]);
+        assert_eq!(got.signatures, Some(Status::Pass));
+        assert!(applies(&binding, during).is_none());
+
+        let mut damaged = binding.clone();
+        let sig = damaged["sigs"][0]["sig"].clone();
+        let flipped = match sig.as_str() {
+            Some(hex_sig) => {
+                let mut bytes = hex::decode(hex_sig).unwrap();
+                bytes[0] ^= 1;
+                Value::String(hex::encode(bytes))
+            }
+            None => {
+                let mut o = sig.clone();
+                o["sig"] = Value::String("00".repeat(64));
+                o
+            }
+        };
+        damaged["sigs"][0]["sig"] = flipped;
+        assert_eq!(evaluate(&damaged, &[]).signatures, Some(Status::Fail));
+        assert!(applies(&damaged, during).is_none());
     }
 
     /// A push carries the held binding only while it applies, and a
