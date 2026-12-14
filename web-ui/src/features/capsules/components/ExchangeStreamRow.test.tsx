@@ -1566,6 +1566,8 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
     // the bill outranks a count our own exchange record may hold
     expect(lineFor(billed, { usage: { prompt_tokens: 3, completion_tokens: 5 } })).toContain('38 → 0 tokens (provider')
     expect(lineFor({ ...billed, usage_source: 'payer_counted' })).not.toMatch(/→/)
+    // a request we paid for shows the bill or nothing, never an inference count
+    expect(lineFor(null, { usage: { prompt_tokens: 3, completion_tokens: 5 } })).not.toMatch(/→/)
   })
 
   it('a CLOSED row says where their record sits in their log, once our records cite it', () => {

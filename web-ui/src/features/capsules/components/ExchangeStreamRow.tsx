@@ -487,7 +487,12 @@ export function ExchangeStreamRow({
     ? tokenFlowText(theirProvenance.promptTokens, theirProvenance.completionTokens)
     : null
   const billedTokens = billedTokenText(row.raw.settlement?.billed_usage)
-  const tokens = billedTokens ?? ownTokens ?? (theirTokens ? `${theirTokens} (their count)` : null)
+  // A request this node paid for (a payer settlement book) shows the bill or
+  // nothing, never an inference count as what it was charged for.
+  const paidByThisNode = row.raw.settlement?.observed_by === 'payer'
+  const tokens = paidByThisNode
+    ? billedTokens
+    : (ownTokens ?? (theirTokens ? `${theirTokens} (their count)` : null))
   const ownDuration = ownRecord ? durationText(pocBlock(ownRecord).latency_ms) : null
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)

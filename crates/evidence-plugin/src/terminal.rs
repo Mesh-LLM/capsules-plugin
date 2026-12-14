@@ -521,11 +521,17 @@ fn exchange_tokens(row: &Value) -> Option<String> {
 /// The label a billed count carries on a person's screen.
 const BILLED_USAGE_LABEL: &str = "provider's statement of what it billed";
 
-/// What `show` prints for a request's tokens: the seller's billed counts when
-/// this node's own settlement record holds them, labelled as the provider's
-/// statement (a request this node paid for), else the exchange record's usage,
-/// else `-`. Only a record labelled `provider_billed` counts as billed.
+/// What `show` prints for a request's tokens. A request this node paid for
+/// (its row carries a payer settlement book) shows the seller's billed counts
+/// from that book, labelled as the provider's statement, and `-` when the book
+/// holds none: never an inference count presented as what it was charged for.
+/// Any other request shows the exchange record's usage, else `-`. Only a
+/// record labelled `provider_billed` counts as billed.
 fn tokens_and_source(row: &Value) -> (String, Option<&'static str>) {
+    let paid = row
+        .pointer("/settlement/observed_by")
+        .and_then(Value::as_str)
+        == Some("payer");
     let billed = row
         .pointer("/settlement/billed_usage")
         .filter(|b| b["usage_source"] == "provider_billed");
@@ -534,6 +540,9 @@ fn tokens_and_source(row: &Value) -> (String, Option<&'static str>) {
         billed.and_then(|b| b["completion_tokens"].as_u64()),
     ) {
         return (format!("{p} -> {c}"), Some(BILLED_USAGE_LABEL));
+    }
+    if paid {
+        return ("-".into(), None);
     }
     (tokens_of(row), None)
 }
@@ -1546,7 +1555,7 @@ mod tests {
     fn show_labels_the_billed_tokens_of_a_request_this_node_paid_for() {
         let paid = |billed: Value| {
             json!({"exchange_key": "digest:cc", "role_tag": "REQUESTED",
-            "settlement": {"billed_usage": billed}})
+            "settlement": {"observed_by": "payer", "billed_usage": billed}})
         };
         let billed = json!({"prompt_tokens": 38, "completion_tokens": 1,
             "usage_source": "provider_billed"});
@@ -1578,7 +1587,11 @@ mod tests {
             "usage_source": "provider_billed"}))),
             "-"
         );
+        // With no billed usage a payer row shows `-`, never the exchange count.
         served["settlement"]["billed_usage"] = Value::Null;
+        assert!(show_text(&served, None).contains("\n  tokens: -\n"));
+        // A row with no payer book (a served request) shows its own usage.
+        served["settlement"] = Value::Null;
         assert!(show_text(&served, None).contains("\n  tokens: 3 -> 5\n"));
     }
 
