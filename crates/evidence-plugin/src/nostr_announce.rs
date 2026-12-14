@@ -534,9 +534,11 @@ pub(crate) fn send_event_by(url: &str, event: &Value, send_by: Option<Instant>) 
         let left = by
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())?;
-        deadline
-            .set_write_timeout(Some(left.min(RELAY_TIMEOUT)))
-            .ok();
+        if let Err(e) = deadline.set_write_timeout(Some(left.min(RELAY_TIMEOUT))) {
+            return Some(Outcome::Unreachable(format!(
+                "could not bound the write: {e}"
+            )));
+        }
     }
     if let Err(e) = socket.send(tungstenite::Message::text(frame)) {
         return Some(Outcome::Unreachable(format!("could not send: {e}")));

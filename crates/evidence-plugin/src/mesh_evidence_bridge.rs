@@ -838,7 +838,7 @@ async fn send_once(
                 tokio::spawn(absence_when_window_closes(capsules, asked));
                 return Err(SendError::NotOpened(error.to_string()));
             }
-            Err(_) if send_by.is_some_and(|by| by < closes_at) => {
+            Err(_) if send_by.is_some_and(|by| by <= closes_at) && deadline_at.is_some() => {
                 tokio::spawn(absence_when_window_closes(capsules, asked));
                 return Err(SendError::NotSent(PastDeadline.to_string()));
             }
@@ -914,6 +914,9 @@ async fn write_unless_late(
     // its deadline.
     let written = async {
         write_half.write_all(&sent).await?;
+        if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+            return Err(std::io::Error::other(PastDeadline));
+        }
         write_half.shutdown().await
     };
     match send_by {

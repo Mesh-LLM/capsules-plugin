@@ -888,7 +888,7 @@ fn held_half_shares_nonce(ledger_dir: &std::path::Path, nonce: &str, foreign_id:
     };
     bytes
         .split(|&b| b == b'\n')
-        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter_map(|line| crate::producer::jcs::decode_record(line).ok())
         .any(|held| {
             held.get("capsule_id").and_then(|v| v.as_str()) != Some(foreign_id)
                 && crate::evidence_log::client_nonce_digest(&held).as_deref() == Some(nonce)
@@ -1941,6 +1941,28 @@ pub(crate) mod tests {
             dir.path(),
             &nonce,
             other["capsule_id"].as_str().unwrap()
+        ));
+    }
+
+    /// A held half whose body carries `serde_json`'s private number marker in a
+    /// nested object is still a held half under the nonce (#518).
+    #[test]
+    fn a_held_half_with_the_private_marker_still_shares_its_nonce() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = CapsuleState::open(dir.path(), "their-node").unwrap();
+        let mut other = half(&theirs, "nonce-marked", "e-2", "my-node");
+        let nonce = crate::evidence_log::client_nonce_digest(&other).unwrap();
+        other["odd"] =
+            crate::producer::jcs::decode_record(br#"{"$serde_json::private::Number":"x"}"#)
+                .unwrap();
+        let store = dir
+            .path()
+            .join(crate::record_push_receive::RECEIVED_CAPSULES_FILENAME);
+        std::fs::write(&store, format!("{other}\n")).unwrap();
+        assert!(held_half_shares_nonce(
+            dir.path(),
+            &nonce,
+            "some-other-half"
         ));
     }
 
