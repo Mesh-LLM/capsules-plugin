@@ -125,8 +125,9 @@ counterparty, and nowhere else. The receiver checks that it applies and
 binds the half's key, and its citing record then names the binding by its
 digest (`controller_binding_digest`) however the key was accepted. When the
 receiver holds its own binding, the record also says whether both bindings
-name the same operator key (`same_controller_as_receiver`); a binding to a
-key of another type reads "not the same", never "could not be compared". The
+name the same operator key (`same_controller_as_receiver`); a bound
+`p256` key (66 hex characters) is never the same key as a 64-character one, so
+such a pair reads "not the same", never "could not be compared". The
 record never names the operator's Nostr key or a P-256 key: a declaration
 anchored on either records no `controller_anchor_key_id`.
 

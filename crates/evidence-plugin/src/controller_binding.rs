@@ -27,8 +27,8 @@
 //! exchange's counterparty (`record_push_bridge::push_capsule_to_peer`),
 //! never in a request or an answer: the record names the operator's Nostr
 //! key. A receiver seals only the binding's digest, and whether it names
-//! the same other key as its own binding ([`same_controller`]; a key of
-//! another type is never the same key), never a published key (`bip340` or
+//! the same other key as its own binding ([`same_controller`], which compares
+//! the key strings: a 66-character `p256` key is never a 64-character one), never a published key (`bip340` or
 //! `p256`, Mesh-LLM/capsules-plugin#113).
 //!
 //! **This node's own binding** (loop step 12, Mesh-LLM/capsules-plugin#54).
@@ -158,7 +158,8 @@ impl Applied {
 /// `record` checked at each of `times` (CB §6.1): form, signatures and
 /// window. Revocation is not evaluated here (see the module doc). With no
 /// `times` the window is `PASS` where agent-action-capsule's verifier reports
-/// `NOT_CHECKED`; no caller or vector passes none to be compared.
+/// `NOT_CHECKED`; the callers that pass none read only the digest, and the
+/// vector test passes the halves' times.
 pub fn evaluate(record: &Value, times: &[UtcTime]) -> Evaluation {
     let digest = signing_input(record).map(|input| hex::encode(Sha256::digest(input)));
     let Some(map) = record.as_object().filter(|map| well_formed(map)) else {
@@ -1455,6 +1456,15 @@ mod tests {
         let real = signer.verifying_key().to_encoded_point(true);
         assert!(verify_p256(real.as_bytes(), message, &sig));
         assert!(!verify_p256(real.as_bytes(), b"another message", &sig));
+        // x = 5 decodes; x = 2^256 - 1, above the field prime p, does not: a
+        // coordinate is never reduced.
+        let at_x = |x: &[u8; 32]| {
+            p256::ecdsa::VerifyingKey::from_sec1_bytes(&[&[2u8][..], x].concat()).is_ok()
+        };
+        let mut five = [0u8; 32];
+        five[31] = 5;
+        assert!(at_x(&five));
+        assert!(!at_x(&[0xff; 32]));
         let x_over_p = [&[2u8][..], &[0xff; 32]].concat();
         // x = 2: no point on P-256 has it.
         let no_point = [&[2u8][..], &[0; 31], &[2]].concat();
