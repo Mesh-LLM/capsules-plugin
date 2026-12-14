@@ -578,7 +578,9 @@ pub(crate) fn json_lines(ledger_dir: &Path, filename: &str) -> std::io::Result<V
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match serde_json::from_slice(&line) {
+        // The producer's decoder, as every reader of a stored record uses: a
+        // body holding `serde_json`'s private number marker is a record (#518).
+        match crate::producer::jcs::decode_record(&line) {
             Ok(row) => rows.push(row),
             Err(error) => {
                 TORN_LINES_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

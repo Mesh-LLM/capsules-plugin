@@ -600,18 +600,28 @@ async fn fetched_for_ask(
         return crate::peer_commitments::pinned_unfetched(&data_dir, peer_id);
     }
     let held_before = crate::peer_commitments::held_checkpoint(&data_dir, peer_id);
-    let fetch = crate::commitment_bridge::handle_fetch(
+    let fetch = crate::commitment_bridge::fetch_checked(
         crate::commitment_bridge::MeshCommitmentFetchArgs {
             peer_id: peer_id.to_string(),
         },
         context,
-        Some(data_dir.clone()),
     );
     let wait = Duration::from_millis(requester_idle_timeout_ms());
     let fetched = tokio::time::timeout(wait, fetch)
         .await
         .map_err(|_| "no answer in time".to_string())
         .and_then(|fetched| fetched.map_err(|error| error.to_string()));
+    // Only the network phase is bounded by the wait: a commitment that was
+    // fetched and checked is the ask's even when the cache write is slow, and
+    // that write is awaited outside the bound (#535).
+    let fetched = match fetched {
+        Ok((pair, Some((held_peer, frame)))) => {
+            crate::commitment_bridge::hold_fetched(data_dir.clone(), held_peer, frame).await;
+            Ok(pair)
+        }
+        Ok((pair, None)) => Ok(pair),
+        Err(error) => Err(error),
+    };
     match fetched {
         Ok(pair) if pair["problems"].as_array().is_some_and(Vec::is_empty) => {
             if let Some(pinned) =
@@ -817,12 +827,20 @@ async fn send_once(
             verification: None,
         });
     };
+    // Opening the stream is bounded by `send_by`, which is not later than the
+    // window's close: a stream that opens after it is no use to a request that
+    // can no longer go out.
+    let open_by = send_by.map_or(closes_at, |by| by.min(closes_at));
     let stream: LocalStream =
-        match tokio::time::timeout_at(closes_at, context.connect_mesh_stream(open_request)).await {
+        match tokio::time::timeout_at(open_by, context.connect_mesh_stream(open_request)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) => {
                 tokio::spawn(absence_when_window_closes(capsules, asked));
                 return Err(SendError::NotOpened(error.to_string()));
+            }
+            Err(_) if send_by.is_some_and(|by| by < closes_at) => {
+                tokio::spawn(absence_when_window_closes(capsules, asked));
+                return Err(SendError::NotSent(PastDeadline.to_string()));
             }
             Err(_) => {
                 tokio::spawn(absence_when_window_closes(capsules, asked));
@@ -890,10 +908,26 @@ async fn write_unless_late(
     sent: Vec<u8>,
     send_by: Option<tokio::time::Instant>,
 ) -> std::io::Result<Vec<u8>> {
-    if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
-        return Err(std::io::Error::other(PastDeadline));
+    let (mut read_half, mut write_half) = stream.into_split();
+    // The write and the half-close are bounded by `send_by` too: a stream that
+    // takes the first bytes and then stalls must not finish the request after
+    // its deadline.
+    let written = async {
+        write_half.write_all(&sent).await?;
+        write_half.shutdown().await
+    };
+    match send_by {
+        Some(by) => {
+            if tokio::time::Instant::now() >= by {
+                return Err(std::io::Error::other(PastDeadline));
+            }
+            tokio::time::timeout_at(by, written)
+                .await
+                .map_err(|_| std::io::Error::other(PastDeadline))??;
+        }
+        None => written.await?,
     }
-    write_and_read(stream, sent).await
+    read_to_end_bounded(&mut read_half, "peer evidence-request response").await
 }
 
 /// Write `sent` on `stream`, half-close it, and read the reply to its end.

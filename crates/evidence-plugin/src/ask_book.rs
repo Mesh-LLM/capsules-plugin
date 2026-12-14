@@ -310,6 +310,9 @@ pub fn record_request(
     };
     let octets = evidence_request::jcs::to_string(request)
         .map_err(|e| AskError::Invalid(format!("request: {e}")))?;
+    // The nonce-reuse scan reads the book and the seal appends to it: one turn,
+    // so two asks with one nonce cannot both pass the scan (#535).
+    let _turn = capsules.hold_appends();
     let mut book = AskBook::open(capsules, now);
     let sent = evidencebook::ask::request_sent_with_commitment(
         &mut book,

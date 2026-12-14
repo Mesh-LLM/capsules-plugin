@@ -138,6 +138,27 @@ fn a_request_the_book_could_not_resolve_is_never_recorded() {
     assert_eq!(capsules.chain_head(), None);
 }
 
+/// Two asks racing with one nonce: the scan of the book and the seal are one
+/// turn, so exactly one is recorded (#535).
+#[test]
+fn two_concurrent_asks_with_one_nonce_record_once() {
+    let (capsules, _dir) = state();
+    let capsules = std::sync::Arc::new(capsules);
+    let sent = request(None);
+    let attempts: Vec<_> = (0..4)
+        .map(|_| {
+            let (capsules, sent) = (capsules.clone(), sent.clone());
+            std::thread::spawn(move || record_request(&capsules, &sent, PEER, None, ASKED_AT))
+        })
+        .collect();
+    let recorded = attempts
+        .into_iter()
+        .map(|a| a.join().unwrap())
+        .filter(Result::is_ok)
+        .count();
+    assert_eq!(recorded, 1);
+}
+
 #[test]
 fn a_nonce_is_never_used_twice() {
     let (capsules, _dir) = state();

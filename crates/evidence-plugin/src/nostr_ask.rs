@@ -470,15 +470,16 @@ pub(crate) async fn ask(
         } else {
             answer
         }),
+        // What the send phase found is told whichever way the exchange ended:
+        // the settle can have turned a late `NotSent` into a plain no-answer, or
+        // the caller's wait can end before it reports.
+        _ if too_late.load(std::sync::atomic::Ordering::SeqCst) => {
+            Err(PluginError::internal(not_sent_text()))
+        }
         Ok(Ok(Err(crate::mesh_evidence_bridge::SendError::NotSent(_)))) => {
             Err(PluginError::internal(not_sent_text()))
         }
         Ok(Ok(Err(error))) => Err(PluginError::internal(format!("no answer: {error:?}"))),
-        // The caller's wait can end before the relays have all said they were
-        // too late: what is known by now is told.
-        _ if too_late.load(std::sync::atomic::Ordering::SeqCst) => {
-            Err(PluginError::internal(not_sent_text()))
-        }
         _ => Err(PluginError::internal(format!(
             "no answer yet: the ask is recorded as {pending} and is pending until {closes}"
         ))),

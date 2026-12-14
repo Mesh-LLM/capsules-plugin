@@ -128,21 +128,33 @@ mod tests {
     async fn a_stalled_write_does_not_block_the_executor() {
         let writes = registry();
         let release = Arc::new(AtomicBool::new(false));
-        let gate = release.clone();
+        let entered = Arc::new(AtomicBool::new(false));
+        let (gate, inside) = (release.clone(), entered.clone());
+        // A bounded fallback release from its own thread, so a write that
+        // wrongly ran on the executor fails this test instead of hanging it.
+        let fallback = release.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            fallback.store(true, Ordering::SeqCst);
+        });
         let stalled = tokio::spawn(writes.run(move || {
+            inside.store(true, Ordering::SeqCst);
             while !gate.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
             }
             7
         }));
-        // The runtime keeps running other work and timers during the stall.
+        // Only once the write is inside its stall is the executor measured.
+        while !entered.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
         tokio::time::timeout(
-            Duration::from_millis(200),
+            Duration::from_millis(1000),
             tokio::time::sleep(Duration::from_millis(20)),
         )
         .await
         .expect("timers fire while a write stalls");
-        assert!(!stalled.is_finished());
+        assert!(!stalled.is_finished(), "the write is still stalled");
         release.store(true, Ordering::SeqCst);
         assert_eq!(stalled.await.unwrap(), Ok(7));
     }

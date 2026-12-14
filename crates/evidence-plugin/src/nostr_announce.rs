@@ -525,11 +525,19 @@ pub(crate) fn send_event_by(url: &str, event: &Value, send_by: Option<Instant>) 
         Ok(pair) => pair,
         Err(why) => return Some(Outcome::Unreachable(why)),
     };
-    if send_by.is_some_and(|by| Instant::now() >= by) {
-        return None;
-    }
     let wanted = event["id"].as_str().unwrap_or_default().to_string();
     let frame = json!(["EVENT", event]).to_string();
+    // After everything that takes time but the write itself, and the write
+    // bounded by what is left: a stalled socket cannot carry the frame out
+    // past `send_by`.
+    if let Some(by) = send_by {
+        let left = by
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())?;
+        deadline
+            .set_write_timeout(Some(left.min(RELAY_TIMEOUT)))
+            .ok();
+    }
     if let Err(e) = socket.send(tungstenite::Message::text(frame)) {
         return Some(Outcome::Unreachable(format!("could not send: {e}")));
     }

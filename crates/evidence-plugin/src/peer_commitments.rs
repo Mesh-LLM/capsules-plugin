@@ -91,8 +91,11 @@ static FETCH_ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 /// The newest fetch each peer's held commitment came from, under a lock held
 /// across the write, so one peer's writes are serialized and an earlier
-/// fetch's stalled write cannot replace a later one's.
-type Published = std::sync::Mutex<std::collections::HashMap<String, u64>>;
+/// fetch's stalled write cannot replace a later one's. The map's own lock is
+/// held only to find the peer's entry: another peer's write does not wait on
+/// a stalled one.
+type Published =
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<u64>>>>;
 
 fn published() -> &'static Published {
     static PUBLISHED: std::sync::OnceLock<Published> = std::sync::OnceLock::new();
@@ -109,7 +112,7 @@ pub async fn hold_ordered(
     peer_id: String,
     frame: Value,
 ) -> std::io::Result<()> {
-    let order = FETCH_ORDER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let order = FETCH_ORDER.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     crate::blocking_writes::global()
         .run(move || hold_if_newest(published(), &data_dir, &peer_id, &frame, order))
         .await
@@ -123,12 +126,20 @@ fn hold_if_newest(
     frame: &Value,
     order: u64,
 ) -> std::io::Result<()> {
-    let mut held = published.lock().unwrap_or_else(|e| e.into_inner());
-    if held.get(peer_id).is_some_and(|newest| *newest > order) {
+    let entry = published
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(peer_id.to_string())
+        .or_default()
+        .clone();
+    let mut newest = entry.lock().unwrap_or_else(|e| e.into_inner());
+    // Order 0 is a fetch's own first number, so "none yet" is told apart by
+    // the entry having been written once.
+    if *newest > order {
         return Ok(());
     }
     hold(data_dir, peer_id, frame)?;
-    held.insert(peer_id.to_string(), order);
+    *newest = order;
     Ok(())
 }
 
