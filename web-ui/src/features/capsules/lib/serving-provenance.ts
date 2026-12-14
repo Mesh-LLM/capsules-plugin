@@ -230,7 +230,7 @@ function isModelName(ref: string): boolean {
 /** Whether `friendlyModelName` names this record's model, rather than giving
  *  its "local model" placeholder. */
 function hasName(sp: ServingProvenance): boolean {
-  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || (sp.architecture ?? '').toLowerCase() in ARCH_FAMILY
+  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || Object.hasOwn(ARCH_FAMILY, (sp.architecture ?? '').toLowerCase())
 }
 
 /** A human model name: the record's own model name (the last segment of a
@@ -247,7 +247,7 @@ export function friendlyModelName(sp: ServingProvenance): string {
   }
 
   const arch = (sp.architecture ?? '').toLowerCase()
-  const family = ARCH_FAMILY[arch]
+  const family = Object.hasOwn(ARCH_FAMILY, arch) ? ARCH_FAMILY[arch] : undefined
   const size = sp.parameterSize
   if (family && size) {
     const base = `${family}-${size}`

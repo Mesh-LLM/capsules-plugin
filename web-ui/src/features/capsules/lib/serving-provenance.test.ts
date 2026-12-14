@@ -64,6 +64,30 @@ describe('friendlyModelName', () => {
   })
 })
 
+describe('an architecture is looked up by its own key only (#564)', () => {
+  const arch = (architecture: string) =>
+    servingProvenance({
+      model_attestation: {
+        model_id: 'local-gguf/abc',
+        compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: { architecture, parameter_size: '3B' } } }
+      }
+    } as unknown as CapsuleRecord)
+
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty'])('%s names no family', (inherited) => {
+    const sp = arch(inherited)
+    expect(friendlyModelName(sp)).toBe('local model')
+    // an inherited key must not make the row prefer this side as "named"
+    const named = servingProvenance({
+      model_attestation: { model_id: 'real-name', compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
+    } as unknown as CapsuleRecord)
+    expect(rowModel(sp, named)?.name).toBe('real-name')
+  })
+
+  it('still names a known family', () => {
+    expect(friendlyModelName(arch('llama'))).toBe('Llama-3B')
+  })
+})
+
 describe('billedTokenText (#569)', () => {
   const billed = { prompt_tokens: 38, completion_tokens: 1, usage_source: 'provider_billed' }
 
