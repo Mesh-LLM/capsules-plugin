@@ -756,8 +756,9 @@ async fn send_card(
             if matches!(
                 error,
                 crate::mesh_evidence_bridge::SendError::NotRecorded(_)
+                    | crate::mesh_evidence_bridge::SendError::NotSent(_)
             ) {
-                tracing::warn!(%peer, ?error, form, "admission's history card ask was not sent: it could not be sealed");
+                tracing::warn!(%peer, ?error, form, "admission's history card ask was not sent: it could not be sealed in time");
             }
             None
         }
@@ -877,7 +878,10 @@ impl ChainScan {
         let tail = tail.trim();
         let mut torn = false;
         if !tail.is_empty() {
-            match serde_json::from_str::<Value>(tail) {
+            // The producer's decoder, as every other chain-line reader uses: a
+            // whole record holding `serde_json`'s private number marker in a
+            // nested object is a record, not a torn line (#518).
+            match crate::producer::jcs::decode_record(tail.as_bytes()) {
                 Ok(value) if value.is_object() => end = rest.len(),
                 _ => torn = true,
             }

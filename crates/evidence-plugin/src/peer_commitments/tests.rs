@@ -740,6 +740,28 @@ mod through_the_adapter {
     }
 }
 
+/// A fetch whose write is stalled while a later fetch of the same peer is
+/// held must not replace the later commitment when it finally lands (#535).
+#[test]
+fn an_earlier_fetchs_late_write_does_not_replace_a_later_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let published = super::Published::default();
+    let older = built(&defaults()).to_wire();
+    let newer = built(&crate::commitment::Policy {
+        history_card_1: false,
+        ..defaults()
+    })
+    .to_wire();
+    // The later fetch (order 2) is held first; the earlier one (order 1) lands after.
+    super::hold_if_newest(&published, dir.path(), NODE, &newer, 2).unwrap();
+    let held = super::pinned(dir.path(), NODE).unwrap();
+    super::hold_if_newest(&published, dir.path(), NODE, &older, 1).unwrap();
+    assert_eq!(super::pinned(dir.path(), NODE).unwrap(), held);
+    // In order, a later fetch still replaces an earlier one.
+    super::hold_if_newest(&published, dir.path(), NODE, &older, 3).unwrap();
+    assert_ne!(super::pinned(dir.path(), NODE).unwrap(), held);
+}
+
 /// The commitment `tests/mesh_evidence_bridge_interop.rs` has its fake peer
 /// serve. `CAPSULES_WRITE_FIXTURES=1` rewrites it.
 #[test]

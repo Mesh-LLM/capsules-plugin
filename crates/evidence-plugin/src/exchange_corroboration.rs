@@ -827,6 +827,7 @@ async fn ask(
         Err(SendError::NotRecorded(e)) => {
             Reply::Nothing(format!("not sent: the request could not be recorded: {e}"))
         }
+        Err(SendError::NotSent(e)) => Reply::Nothing(format!("not sent: {e}")),
         Err(SendError::NotOpened(e)) => Reply::Nothing(format!("could not reach the peer: {e}")),
         Err(SendError::NoAnswer(e)) => Reply::Nothing(format!("no answer by the deadline{e}")),
         Err(SendError::Malformed(e)) => Reply::Malformed(format!("not an answer: {e}")),

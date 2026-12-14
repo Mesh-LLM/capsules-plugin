@@ -1122,6 +1122,25 @@ fn a_torn_last_line_leaves_the_rows_not_read_and_reads_once_it_is_whole() {
     assert_eq!(base.scan.lock().unwrap().records.len(), 3);
 }
 
+/// A whole record with no `\n` yet, holding `serde_json`'s private number
+/// marker in a nested object, reads as a record, as the producer reads it;
+/// plain `serde_json` takes it for a torn line (#518).
+#[test]
+fn an_unterminated_record_with_the_private_marker_member_is_not_torn() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = Base::new(dir.path().to_path_buf());
+    let mut record = history()[0].clone();
+    record["odd"] =
+        crate::producer::jcs::decode_record(br#"{"$serde_json::private::Number":"x"}"#).unwrap();
+    std::fs::write(dir.path().join("capsules.jsonl"), record.to_string()).unwrap();
+    base.refresh();
+    assert!(
+        facts_of(&base).is_some(),
+        "the unterminated whole record is taken, not judged torn"
+    );
+    assert_eq!(base.scan.lock().unwrap().records.len(), 1);
+}
+
 #[test]
 fn an_unparsable_complete_line_stays_unread_until_the_chain_is_read_again() {
     let dir = tempfile::tempdir().unwrap();

@@ -254,6 +254,30 @@ pub async fn handle_fetch(
     context: &mut PluginContext<'_>,
     data_dir: Option<std::path::PathBuf>,
 ) -> PluginResult<Value> {
+    let (result, passed) = fetch_checked(args, context).await?;
+    if let (Some((peer_id, frame)), Some(data_dir)) = (passed, data_dir) {
+        hold_fetched(data_dir, peer_id, frame).await;
+    }
+    Ok(result)
+}
+
+/// Hold a commitment that passed every check, off the executor and in fetch
+/// order (#535). A failure is logged: the fetch's result stands without it.
+pub(crate) async fn hold_fetched(data_dir: std::path::PathBuf, peer_id: String, frame: Value) {
+    if let Err(error) =
+        crate::peer_commitments::hold_ordered(data_dir, peer_id.clone(), frame).await
+    {
+        tracing::warn!(%error, peer_id, "a fetched commitment could not be held");
+    }
+}
+
+/// The network and checking phase of [`handle_fetch`]: the pair beside what
+/// checking it found, and, when it passed every check, the peer and the frame
+/// to hold. Nothing is written here, so a caller can bound this phase alone.
+pub(crate) async fn fetch_checked(
+    args: MeshCommitmentFetchArgs,
+    context: &mut PluginContext<'_>,
+) -> PluginResult<(Value, Option<(String, Value)>)> {
     let peer_id = args.peer_id.trim().to_ascii_lowercase();
     if peer_id.is_empty() {
         return Err(PluginError::invalid_params("peer_id must not be empty"));
@@ -294,12 +318,7 @@ pub async fn handle_fetch(
         .get("problems")
         .and_then(Value::as_array)
         .is_some_and(Vec::is_empty);
-    if let (true, Some(data_dir)) = (passed, data_dir) {
-        if let Err(error) = crate::peer_commitments::hold(&data_dir, &peer_id, &frame) {
-            tracing::warn!(%error, peer_id, "a fetched commitment could not be held");
-        }
-    }
-    Ok(result)
+    Ok((result, passed.then_some((peer_id, frame))))
 }
 
 /// What the keys this node holds say about `peer_id`'s key.

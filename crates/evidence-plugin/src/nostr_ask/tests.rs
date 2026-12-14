@@ -286,6 +286,63 @@ async fn the_mailbox_keys_reply_is_found_under_newer_events_of_other_keys() {
     assert_eq!(got, b"{\"mine\":1}");
 }
 
+/// A request whose deadline has passed by the time its record is written is
+/// not put on the relay: the caller is told it was not sent, and its record
+/// keeps its place in the book (#535).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_whose_deadline_has_passed_is_not_sent() {
+    let (asked_node, _asked_dir) = node();
+    let responder_key = hex::encode(asked_node.public_key());
+    let store = Store::with(vec![]);
+    let url = relay_store(store.clone());
+    let (me, _me_dir) = node();
+    let past = (chrono::Utc::now() - chrono::Duration::seconds(5))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let outcome = ask(
+        args(
+            &url,
+            &responder_key,
+            json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}, "deadline": past}),
+        ),
+        me.clone(),
+    )
+    .await;
+    let error = format!("{:?}", outcome.expect_err("not sent"));
+    assert!(error.contains("not sent"), "{error}");
+    let sent = store
+        .all()
+        .into_iter()
+        .filter(|e| e["kind"] == REQUEST_KIND)
+        .count();
+    assert_eq!(sent, 0, "nothing went to the relay");
+    let types: Vec<String> = crate::ask_book::entries(me.ledger_dir())
+        .iter()
+        .filter_map(|(_, h)| h["record_type"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(
+        types,
+        ["evidence_request"],
+        "recorded, awaiting its absence"
+    );
+}
+
+/// A relay connection that opens after `send_by` is not written to, and when
+/// that is true of every relay the publish says so; before `send_by`, it goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_past_its_send_by_writes_nothing() {
+    let store = Store::with(vec![]);
+    let url = relay_store(store.clone());
+    let event = request_event(&mailbox(), &mailbox_hex(), b"{}", 4_000_000_000, 1);
+    let urls = [url];
+    let late = Some(std::time::Instant::now() - Duration::from_secs(1));
+    assert_eq!(publish(&urls, &event, late).await, Published::TooLate);
+    assert!(store.all().is_empty());
+    let in_time = Some(std::time::Instant::now() + Duration::from_secs(30));
+    assert_eq!(publish(&urls, &event, in_time).await, Published::Accepted);
+    assert_eq!(store.all().len(), 1);
+}
+
 #[test]
 fn a_request_that_is_not_for_a_stranger_or_names_its_asker_is_not_sent_unless_published_on_purpose()
 {

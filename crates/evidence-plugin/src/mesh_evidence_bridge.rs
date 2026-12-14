@@ -484,6 +484,10 @@ pub(crate) async fn answer_in_process(
 pub(crate) enum SendError {
     /// The request could not be recorded, so it was not sent.
     NotRecorded(String),
+    /// The request's own deadline passed before it could go out (a stalled
+    /// disk or connection used it up), so it was not sent. Its record, when
+    /// there is one, still reaches an outcome: an absence.
+    NotSent(String),
     /// The stream to the peer's plugin could not be opened (unreachable, or
     /// it runs no plugin that takes the channel).
     NotOpened(String),
@@ -596,18 +600,28 @@ async fn fetched_for_ask(
         return crate::peer_commitments::pinned_unfetched(&data_dir, peer_id);
     }
     let held_before = crate::peer_commitments::held_checkpoint(&data_dir, peer_id);
-    let fetch = crate::commitment_bridge::handle_fetch(
+    let fetch = crate::commitment_bridge::fetch_checked(
         crate::commitment_bridge::MeshCommitmentFetchArgs {
             peer_id: peer_id.to_string(),
         },
         context,
-        Some(data_dir.clone()),
     );
     let wait = Duration::from_millis(requester_idle_timeout_ms());
     let fetched = tokio::time::timeout(wait, fetch)
         .await
         .map_err(|_| "no answer in time".to_string())
         .and_then(|fetched| fetched.map_err(|error| error.to_string()));
+    // Only the network phase is bounded by the wait: a commitment that was
+    // fetched and checked is the ask's even when the cache write is slow, and
+    // that write is awaited outside the bound (#535).
+    let fetched = match fetched {
+        Ok((pair, Some((held_peer, frame)))) => {
+            crate::commitment_bridge::hold_fetched(data_dir.clone(), held_peer, frame).await;
+            Ok(pair)
+        }
+        Ok((pair, None)) => Ok(pair),
+        Err(error) => Err(error),
+    };
     match fetched {
         Ok(pair) if pair["problems"].as_array().is_some_and(Vec::is_empty) => {
             if let Some(pinned) =
@@ -728,6 +742,10 @@ async fn send_once(
     crate::requester_auth::sign_outgoing(channel, &mut request, &peer_id);
     let request = deliverable(unsigned, request);
     let wait = Duration::from_millis(requester_idle_timeout_ms());
+    // The last moment the request may go out: its own deadline (the peer
+    // refuses a later arrival as `deadline_unmet`), fixed before the write
+    // that records it starts, so a stalled disk cannot move it.
+    let deadline_at = deadline_instant(&request);
     let asked = match asks {
         Some(capsules) if channel == crate::requester_auth::Channel::EvidenceRequest => {
             let commitment = fetched.unwrap_or_else(|| {
@@ -736,13 +754,14 @@ async fn send_once(
                     .parent()
                     .and_then(|data_dir| crate::peer_commitments::pinned(data_dir, &peer_id))
             });
-            let asked = crate::ask_book::record_request(
-                capsules,
-                &request,
-                &peer_id,
+            let asked = crate::ask_book::record_request_blocking(
+                capsules.clone(),
+                request.clone(),
+                peer_id.clone(),
                 commitment,
-                &crate::evidence_answer::now_utc(),
+                crate::evidence_answer::now_utc(),
             )
+            .await
             .map_err(|error| SendError::NotRecorded(error.to_string()))?;
             let asked = crate::ask_book::Asked {
                 this_node: this_node.map(str::to_string),
@@ -770,6 +789,13 @@ async fn send_once(
     let closes_at = asked
         .as_ref()
         .map(|(_, asked)| tokio::time::Instant::now() + until(&asked.window_closes));
+    let send_by = deadline_at.or(closes_at);
+    if let (Some(by), Some((capsules, asked))) = (send_by, asked.as_ref()) {
+        if tokio::time::Instant::now() >= by {
+            tokio::spawn(absence_when_window_closes(capsules.clone(), asked.clone()));
+            return Err(SendError::NotSent(PastDeadline.to_string()));
+        }
+    }
     let listen = closes_at.map_or(wait, |at| {
         at.saturating_duration_since(tokio::time::Instant::now())
     });
@@ -801,12 +827,20 @@ async fn send_once(
             verification: None,
         });
     };
+    // Opening the stream is bounded by `send_by`, which is not later than the
+    // window's close: a stream that opens after it is no use to a request that
+    // can no longer go out.
+    let open_by = send_by.map_or(closes_at, |by| by.min(closes_at));
     let stream: LocalStream =
-        match tokio::time::timeout_at(closes_at, context.connect_mesh_stream(open_request)).await {
+        match tokio::time::timeout_at(open_by, context.connect_mesh_stream(open_request)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) => {
                 tokio::spawn(absence_when_window_closes(capsules, asked));
                 return Err(SendError::NotOpened(error.to_string()));
+            }
+            Err(_) if send_by.is_some_and(|by| by <= closes_at) && deadline_at.is_some() => {
+                tokio::spawn(absence_when_window_closes(capsules, asked));
+                return Err(SendError::NotSent(PastDeadline.to_string()));
             }
             Err(_) => {
                 tokio::spawn(absence_when_window_closes(capsules, asked));
@@ -825,7 +859,7 @@ async fn send_once(
         asked,
         move |sent: &[u8], answer: &serde_json::Value| verify_announced(sent, answer, &peer_id),
         request_bytes.clone(),
-        write_and_read(stream, request_bytes.clone()),
+        write_unless_late(stream, request_bytes.clone(), send_by),
         closes_at,
         tx,
     ));
@@ -840,6 +874,63 @@ async fn send_once(
             " yet: the ask is recorded as {pending} and is pending until {closes}"
         ))),
     }
+}
+
+/// The request's deadline passed before it went out: raised by
+/// [`write_unless_late`] (and the Nostr publish) as the exchange's error, which
+/// [`read_answer`] reads as [`SendError::NotSent`].
+#[derive(Debug)]
+pub(crate) struct PastDeadline;
+
+impl std::fmt::Display for PastDeadline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the request's deadline passed before it could be sent")
+    }
+}
+
+impl std::error::Error for PastDeadline {}
+
+/// The instant of a request's own `deadline`, when it has one that parses.
+pub(crate) fn deadline_instant(request: &serde_json::Value) -> Option<tokio::time::Instant> {
+    let deadline = request["deadline"].as_str()?;
+    let left = chrono::DateTime::parse_from_rfc3339(deadline)
+        .ok()?
+        .to_utc()
+        - chrono::Utc::now();
+    Some(tokio::time::Instant::now() + left.to_std().unwrap_or_default())
+}
+
+/// [`write_and_read`], first checking that `send_by` has not passed: this
+/// runs as its own task, which can start late, so the check sits at the first
+/// write, after the stream is open (#535).
+async fn write_unless_late(
+    stream: LocalStream,
+    sent: Vec<u8>,
+    send_by: Option<tokio::time::Instant>,
+) -> std::io::Result<Vec<u8>> {
+    let (mut read_half, mut write_half) = stream.into_split();
+    // The write and the half-close are bounded by `send_by` too: a stream that
+    // takes the first bytes and then stalls must not finish the request after
+    // its deadline.
+    let written = async {
+        write_half.write_all(&sent).await?;
+        if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+            return Err(std::io::Error::other(PastDeadline));
+        }
+        write_half.shutdown().await
+    };
+    match send_by {
+        Some(by) => {
+            if tokio::time::Instant::now() >= by {
+                return Err(std::io::Error::other(PastDeadline));
+            }
+            tokio::time::timeout_at(by, written)
+                .await
+                .map_err(|_| std::io::Error::other(PastDeadline))??;
+        }
+        None => written.await?,
+    }
+    read_to_end_bounded(&mut read_half, "peer evidence-request response").await
 }
 
 /// Write `sent` on `stream`, half-close it, and read the reply to its end.
@@ -858,7 +949,16 @@ fn read_answer(
 ) -> Result<(Vec<u8>, serde_json::Value), SendError> {
     let bytes = result
         .map_err(|_| SendError::NoAnswer(String::new()))?
-        .map_err(|error| SendError::NoAnswer(format!(": {error}")))?;
+        .map_err(|error| {
+            if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<PastDeadline>())
+            {
+                SendError::NotSent(PastDeadline.to_string())
+            } else {
+                SendError::NoAnswer(format!(": {error}"))
+            }
+        })?;
     let answer =
         serde_json::from_slice(&bytes).map_err(|error| SendError::Malformed(error.to_string()))?;
     Ok((bytes, answer))
@@ -935,13 +1035,29 @@ pub(crate) async fn absence_when_window_closes(
     // A second past the close, so the book's whole-second clock reads it as
     // passed.
     tokio::time::sleep(until(&asked.window_closes) + Duration::from_secs(1)).await;
-    if let Err(error) = crate::ask_book::record_absence(
-        &capsules,
-        &asked.record_id,
-        &asked.window_closes,
-        &crate::evidence_answer::now_utc(),
-    ) {
-        tracing::warn!(%error, request_record = %asked.record_id, "an absence could not be recorded");
+    // On the blocking pool and registered, so a stalled disk does not stall
+    // the executor and shutdown waits for it. A write refused at shutdown is
+    // left to `ask_book::resume_asks`, which closes every ask without an
+    // outcome at the next start.
+    let record_id = asked.record_id.clone();
+    let written = crate::blocking_writes::global()
+        .run(move || {
+            crate::ask_book::record_absence(
+                &capsules,
+                &asked.record_id,
+                &asked.window_closes,
+                &crate::evidence_answer::now_utc(),
+            )
+        })
+        .await;
+    match written {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, request_record = %record_id, "an absence could not be recorded");
+        }
+        Err(refused) => {
+            tracing::warn!(%refused, request_record = %record_id, "an absence was left to the next start");
+        }
     }
 }
 
@@ -1174,6 +1290,9 @@ pub async fn handle_mesh_evidence_request(
             return Err(PluginError::internal(format!(
                 "could not record the request, so it was not sent: {error}"
             )))
+        }
+        Err(SendError::NotSent(error)) => {
+            return Err(PluginError::internal(format!("not sent: {error}")))
         }
         Err(SendError::NotOpened(error)) => {
             return Err(PluginError::internal(format!(
@@ -1932,6 +2051,38 @@ mod tests {
             br#"{"reason":"no_such_subject"}"#,
             "the reply's bytes, as read, are kept with its response"
         );
+    }
+
+    /// The deadline the request itself names is the last moment it may go out
+    /// (#535).
+    #[test]
+    fn a_requests_own_deadline_is_its_send_by_instant() {
+        let at = |secs: i64| {
+            serde_json::json!({"deadline": (chrono::Utc::now() + chrono::Duration::seconds(secs))
+                .format("%Y-%m-%dT%H:%M:%SZ").to_string()})
+        };
+        let far = deadline_instant(&at(300)).expect("a deadline");
+        assert!(far > tokio::time::Instant::now() + Duration::from_secs(290));
+        let past = deadline_instant(&at(-30)).expect("a deadline");
+        assert!(past <= tokio::time::Instant::now());
+        assert!(deadline_instant(&serde_json::json!({})).is_none());
+        assert!(deadline_instant(&serde_json::json!({"deadline": "soon"})).is_none());
+    }
+
+    /// An exchange that stopped because the deadline had passed is the local
+    /// `NotSent`, not an answer the peer failed to give (#535).
+    #[test]
+    fn a_past_deadline_is_not_sent_and_any_other_io_error_is_no_answer() {
+        let late = std::io::Error::other(PastDeadline);
+        assert!(matches!(
+            read_answer(Ok(Err(late))),
+            Err(SendError::NotSent(_))
+        ));
+        let broken = std::io::Error::other("reset");
+        assert!(matches!(
+            read_answer(Ok(Err(broken))),
+            Err(SendError::NoAnswer(_))
+        ));
     }
 
     #[tokio::test]

@@ -310,6 +310,9 @@ pub fn record_request(
     };
     let octets = evidence_request::jcs::to_string(request)
         .map_err(|e| AskError::Invalid(format!("request: {e}")))?;
+    // The nonce-reuse scan reads the book and the seal appends to it: one turn,
+    // so two asks with one nonce cannot both pass the scan (#535).
+    let _turn = capsules.hold_appends();
     let mut book = AskBook::open(capsules, now);
     let sent = evidencebook::ask::request_sent_with_commitment(
         &mut book,
@@ -322,6 +325,24 @@ pub fn record_request(
         window_closes,
         this_node: None,
     })
+}
+
+/// [`record_request`] off the async executor (#535): the ledger write runs
+/// on the blocking pool and is awaited to completion, never abandoned, so the
+/// ask is durably recorded before it is sent and a stalled disk does not stall
+/// the executor. A write refused because the plugin is shutting down, or whose
+/// task failed, is an error: the ask is not sent.
+pub async fn record_request_blocking(
+    capsules: std::sync::Arc<CapsuleState>,
+    request: Value,
+    responder: String,
+    commitment: Option<Value>,
+    now: String,
+) -> Result<Asked, AskError> {
+    crate::blocking_writes::global()
+        .run(move || record_request(&capsules, &request, &responder, commitment, &now))
+        .await
+        .map_err(|refused| AskError::Invalid(refused.to_string()))?
 }
 
 /// When the waiting window of a request recorded at `committed_at` closes:
