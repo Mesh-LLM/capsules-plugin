@@ -5276,6 +5276,52 @@ pub(crate) mod tests {
         );
     }
 
+    /// What is shared with any proven node is in the signed commitment; an
+    /// answer past it, and a settlement count, seals its own disclosure.
+    #[test]
+    fn a_disclosure_is_sealed_only_past_what_the_commitment_covers() {
+        let settled = settled_ledger();
+        let (shared_dir, settled_dir) = (node(&corpus_ledger()), node(&settled));
+        let key = key();
+        let announced = announced();
+        let history = standard_history_requests()[2].clone();
+        let sealed = |dir: &Path, asker: &str, request: &Value, shared: bool| {
+            let replay = ReplayCache::default();
+            let count = std::cell::Cell::new(0);
+            let outcome = answer_log_and_seal(
+                &signed_by(asker, request),
+                false,
+                &Responder {
+                    ledger_dir: dir,
+                    signing_key: &key,
+                    now: NOW,
+                    history_segments: "counterparties",
+                    share_standard_history: shared,
+                    share_exchange_corroboration: false,
+                    keys: Keys {
+                        announced: &announced,
+                        configured: None,
+                        own_key: None,
+                    },
+                    replay: &replay,
+                    node_id: Some(RESPONDER),
+                    policy_digest: Some("policy-digest"),
+                },
+                None,
+                Some(&|_| {
+                    count.set(count.get() + 1);
+                    Ok(())
+                }),
+            );
+            assert!(matches!(outcome, Outcome::Answered { .. }), "{outcome:?}");
+            count.get()
+        };
+        assert_eq!(sealed(shared_dir.path(), "node-z", &history, true), 0);
+        assert_eq!(sealed(shared_dir.path(), "node-a", &history, false), 1);
+        let count = count_request(&settled);
+        assert_eq!(sealed(settled_dir.path(), "node-z", &count, true), 1);
+    }
+
     #[test]
     fn a_seal_that_fails_gives_a_refusal_and_no_answer() {
         let ledger = corpus_ledger();

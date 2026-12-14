@@ -423,29 +423,29 @@ pub fn findings(
             )
         } else {
             format!(
-                "{} to anyone (commitments only, no record); share_standard_history={} and \
-                 share_exchange_corroboration={} say what else a requester that is not a \
-                 counterparty receives",
-                stranger_safe,
-                on_off(policy.share_standard_history),
-                on_off(policy.share_exchange_corroboration),
+                "{stranger_safe} to anyone (commitments only, no record); anything else \
+                 needs a signed request"
             )
         },
     ));
     out.push(Finding::new(
         IDENTIFIED_VIEW,
         STATE_ANSWERED,
-        match policy.history_segments {
-            "counterparties" => {
-                "what a stranger receives; record and exchange subjects are \
-                                 refused until a record names it as counterparty, and then it \
-                                 receives those records"
+        format!(
+            "what a stranger receives; a node that signs its request also receives what \
+             share_standard_history={}, share_exchange_corroboration={} and \
+             share_settlement_count={} allow; {}",
+            on_off(policy.share_standard_history),
+            on_off(policy.share_exchange_corroboration),
+            on_off(crate::evidence_answer::shares_settlement_count()),
+            match policy.history_segments {
+                "counterparties" => {
+                    "record and exchange subjects are refused until a record names it as \
+                     counterparty, and then it receives those records"
+                }
+                _ => "record and exchange subjects are refused (history_segments=off)",
             }
-            _ => {
-                "what a stranger receives; record and exchange subjects are refused \
-                  (history_segments=off)"
-            }
-        },
+        ),
     ));
     if probe {
         let advertised = served.as_ref().ok();
@@ -781,18 +781,6 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
         )];
     }
     let mut out = vec![Finding::new(NOSTR_ANNOUNCE, STATE_ON, n::MAILBOX_READ)];
-    if policy.share_standard_history {
-        // A mailbox asker is a stranger (nostr-mailbox-v0 §4.1: no requester
-        // authentication), so what Standard History shares to any asker is
-        // answered on the relay, readable by whoever reads it (NMB §8).
-        out.push(Finding::new(
-            NOSTR_MAILBOX,
-            STATE_ON,
-            "share_standard_history is on: Standard History is answered to any asker, so a \
-             mailbox request gets it and the answer is published on the relay, readable by \
-             everyone who reads it",
-        ));
-    }
     if let Some(note) = n::key_note() {
         out.push(Finding::new(NOSTR_ANNOUNCE, STATE_MISMATCH, note));
     }

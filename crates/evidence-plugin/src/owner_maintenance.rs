@@ -778,10 +778,16 @@ pub(crate) fn without_credentials(url: &str) -> String {
 /// (`share_policy::record_at_completion_is_off`, and the same for the other
 /// switches). Show what the plugin does.
 fn record_at_completion_status(shown: Value, plugin_is_off: bool) -> Value {
-    if plugin_is_off && shown["value"] != "off" {
-        return json!({ "value": "off", "source": "unreadable" });
+    if !plugin_is_off {
+        return shown;
     }
-    shown
+    // A word that says off keeps where it was set; anything else was not read.
+    let word = crate::share_policy::normalized(shown["value"].as_str());
+    let source = match word.as_deref() {
+        Some("off" | "0" | "false" | "no") => shown["source"].clone(),
+        _ => json!("unreadable"),
+    };
+    json!({ "value": "off", "source": source })
 }
 
 fn witness_switch() -> Value {

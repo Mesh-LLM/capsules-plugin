@@ -371,9 +371,8 @@ request that does not verify, or that this node cannot sign an answer for,
 gets no reply. The events are not encrypted: whoever reads the relay sees the
 request and the answer, so list only relays that authenticate their readers.
 Over the mailbox every asker is a stranger, and a requester signature inside
-the request proves nothing: a record or a full history is refused, and what the
-switches above give to any asker (`share_standard_history` on) is answered to a
-mailbox request and so published on the relay. With the switch off nothing is
+the request proves nothing: only the checkpoint list and the History card are
+answered, whatever the switches above say. With the switch off nothing is
 read. `doctor` shows, per relay, whether the
 mailbox could be read.
 
@@ -655,7 +654,7 @@ those pushes the same way.
   It carries no record, counterparty, deal count or service count.
   No setting turns it off or widens it. `share_standard_history` decides who
   is answered the node's L1, the Service History (`service_history/3`): a
-  proven counterparty, or anyone when it is on. `advertise_evidence_requests`
+  proven counterparty, or any node that signs its request when it is on. `advertise_evidence_requests`
   changes nothing an answer carries. Both appear only in the signed policy
   (and so in its digest), never in the staple. The Service History is never
   stapled, and anything beyond it (L2) is the operator's call, request by

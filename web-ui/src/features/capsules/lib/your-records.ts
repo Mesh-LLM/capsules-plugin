@@ -213,7 +213,7 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
       }
       return {
         state: `to ${to[value]}`,
-        whatLeaves: `Counts from your checkpoints, never records or text, go to ${to[value]}.`
+        whatLeaves: 'A node you’ve dealt with can read back your signed records of its exchanges with you, and no one else’s.'
       }
     }
     case 'adjudications':
