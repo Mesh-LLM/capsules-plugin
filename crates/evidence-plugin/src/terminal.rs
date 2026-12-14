@@ -498,16 +498,38 @@ fn model_of(row: &Value) -> String {
         .to_string()
 }
 
+/// What a person reads for a request's tokens, from this node's own sealed
+/// records only: the exchange record's usage (a request this node served), else
+/// the seller's billed counts its settlement record holds (a request this node
+/// paid for, labelled as the provider's statement), else `-`.
 fn tokens_of(row: &Value) -> String {
-    let usage = poc(row).and_then(|p| p.pointer("/serving_provenance/usage"));
-    let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
-    match (get("prompt_tokens"), get("completion_tokens")) {
-        (None, None) => "-".into(),
-        (p, c) => format!(
-            "{} -> {}",
-            p.map_or("?".into(), |n| n.to_string()),
-            c.map_or("?".into(), |n| n.to_string())
-        ),
+    tokens_and_source(row).0
+}
+
+/// The label a billed count carries on a person's screen.
+const BILLED_USAGE_LABEL: &str = "provider's statement of what it billed";
+
+fn tokens_and_source(row: &Value) -> (String, Option<&'static str>) {
+    let counts = |usage: Option<&Value>| {
+        let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
+        match (get("prompt_tokens"), get("completion_tokens")) {
+            (None, None) => None,
+            (p, c) => Some(format!(
+                "{} -> {}",
+                p.map_or("?".into(), |n| n.to_string()),
+                c.map_or("?".into(), |n| n.to_string())
+            )),
+        }
+    };
+    if let Some(text) = counts(poc(row).and_then(|p| p.pointer("/serving_provenance/usage"))) {
+        return (text, None);
+    }
+    let billed = row
+        .pointer("/settlement/billed_usage")
+        .filter(|b| b["usage_source"] == "provider_billed");
+    match counts(billed) {
+        Some(text) => (text, Some(BILLED_USAGE_LABEL)),
+        None => ("-".into(), None),
     }
 }
 
@@ -936,7 +958,10 @@ fn show_text(row: &Value, invoiced: Option<&(u64, String)>) -> String {
         row["timestamp"].as_str().unwrap_or("-"),
         row["counterparty"].as_str().map_or("-".into(), short),
         model_of(row),
-        tokens_of(row),
+        match tokens_and_source(row) {
+            (text, Some(source)) => format!("{text} ({source})"),
+            (text, None) => text,
+        },
     );
     match lines.first() {
         Some(l) => out.push_str(&format!(
@@ -1505,6 +1530,40 @@ mod tests {
             "{text}"
         );
         assert!(!show_text(&row, None).contains("invoiced when"));
+    }
+
+    /// Mesh-LLM/capsules-plugin#569: a request this node paid for shows the
+    /// seller's billed counts from its own settlement record, labelled as the
+    /// provider's statement; a stated zero shows as `0`; with no billed usage
+    /// (or one not labelled as the provider's billing) the line stays `-`, and
+    /// an exchange record's own usage is shown without that label.
+    #[test]
+    fn show_labels_the_billed_tokens_of_a_request_this_node_paid_for() {
+        let paid = |billed: Value| {
+            json!({"exchange_key": "digest:cc", "role_tag": "REQUESTED",
+            "settlement": {"billed_usage": billed}})
+        };
+        let billed = json!({"prompt_tokens": 38, "completion_tokens": 1,
+            "usage_source": "provider_billed"});
+        let line = "\n  tokens: 38 -> 1 (provider's statement of what it billed)\n";
+        assert!(show_text(&paid(billed.clone()), None).contains(line));
+        let zero = json!({"prompt_tokens": 12, "completion_tokens": 0,
+            "usage_source": "provider_billed"});
+        assert!(show_text(&paid(zero), None)
+            .contains("\n  tokens: 12 -> 0 (provider's statement of what it billed)\n"));
+        for none in [
+            Value::Null,
+            json!({"prompt_tokens": 1, "completion_tokens": 1,
+            "usage_source": "payer_counted"}),
+        ] {
+            assert!(show_text(&paid(none), None).contains("\n  tokens: -\n"));
+        }
+        assert!(show_text(&json!({"exchange_key": "digest:cc"}), None).contains("\n  tokens: -\n"));
+        let mut served = paid(billed);
+        served["mine"] = json!({"record": {"model_attestation": {"compute_attestation":
+            {"x-mesh-poc-v1": {"serving_provenance": {"usage":
+                {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}}}}}}});
+        assert!(show_text(&served, None).contains("\n  tokens: 3 -> 5\n"));
     }
 
     /// Mesh-LLM/capsules-plugin#558: a request or list with no amount to

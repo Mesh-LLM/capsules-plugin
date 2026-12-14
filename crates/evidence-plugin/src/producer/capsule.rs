@@ -1000,6 +1000,10 @@ pub const SETTLEMENT_EXTENSION_KEY: &str = "x-mesh-settlement-v1";
 pub const SETTLEMENT_BLOCK_POINTER: &str =
     "/model_attestation/compute_attestation/x-mesh-settlement-v1";
 
+/// The label a sealed billed-usage count carries: the provider's statement of
+/// what it billed (`FinalBill.usage`), as the payer's host relayed it.
+pub const USAGE_SOURCE_PROVIDER_BILLED: &str = "provider_billed";
+
 /// One observed payment lifecycle event, borrowed from the caller's parsed
 /// event. Every value is copied verbatim into the sealed record by
 /// [`seal_settlement_record`]; none is computed, summed or normalized here.
@@ -1032,6 +1036,13 @@ pub struct SettlementObservation<'a> {
     pub observed_by: &'a str,
     /// The provider's delivered-token watermark, on a `delivered` event only.
     pub tokens: Option<u64>,
+    /// The seller's billed token counts, on a `billed_usage` event only. The
+    /// bill's inclusive counters (no total); sealed with
+    /// `usage_source: "provider_billed"`, the provider's statement of what it
+    /// billed.
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
     /// A settlement's amounts as the wallet reported them: what it credited
     /// (provider side) and the fee it charged (payer: paid on top; provider:
     /// deducted). Copied when the host's event carries them and omitted
@@ -1103,6 +1114,14 @@ pub fn seal_settlement_record(
     observation.insert("amount_msat".into(), json!(ev.amount_msat));
     if let Some(tokens) = ev.tokens {
         observation.insert("tokens".into(), json!(tokens));
+    }
+    if let (Some(prompt), Some(completion)) = (ev.prompt_tokens, ev.completion_tokens) {
+        observation.insert("prompt_tokens".into(), json!(prompt));
+        observation.insert("completion_tokens".into(), json!(completion));
+        if let Some(cached) = ev.cached_tokens {
+            observation.insert("cached_tokens".into(), json!(cached));
+        }
+        observation.insert("usage_source".into(), json!(USAGE_SOURCE_PROVIDER_BILLED));
     }
     if let Some(credited) = ev.credited_msat {
         observation.insert("credited_msat".into(), json!(credited));
@@ -3835,6 +3854,9 @@ mod tests {
             amount_msat: 123457,
             observed_by: "payer",
             tokens: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            cached_tokens: None,
             credited_msat: None,
             fee_msat: None,
             preimage: None,
@@ -3842,6 +3864,48 @@ mod tests {
             input_msat_per_million: None,
             output_msat_per_million: None,
             cache_discount_percent: None,
+        }
+    }
+
+    /// A billed-usage record carries the bill's counts, zero included, with the
+    /// label that says whose statement they are; no other record carries
+    /// either, and an omitted cached count stays omitted.
+    #[test]
+    fn seal_settlement_record_carries_billed_usage_with_its_source() {
+        let key = crate::producer::keys::KeyPair::generate();
+        let block = |ev: &SettlementObservation| {
+            seal_settlement_record(ev, None, &key.signing_key).unwrap()["model_attestation"]
+                ["compute_attestation"]["x-mesh-settlement-v1"]
+                .clone()
+        };
+        let billed = SettlementObservation {
+            phase: "billed_usage",
+            source: "provider_asserted",
+            settlement: None,
+            segment: None,
+            amount_msat: 0,
+            prompt_tokens: Some(12),
+            completion_tokens: Some(0),
+            ..sample_settlement(None)
+        };
+        let b = block(&billed);
+        assert_eq!(b["prompt_tokens"], 12);
+        assert_eq!(b["completion_tokens"], 0);
+        assert!(b.get("cached_tokens").is_none());
+        assert_eq!(b["usage_source"], "provider_billed");
+        let cached = block(&SettlementObservation {
+            cached_tokens: Some(5),
+            ..billed
+        });
+        assert_eq!(cached["cached_tokens"], 5);
+        let other = block(&sample_settlement(None));
+        for key in [
+            "prompt_tokens",
+            "completion_tokens",
+            "cached_tokens",
+            "usage_source",
+        ] {
+            assert!(other.get(key).is_none(), "{key}");
         }
     }
 

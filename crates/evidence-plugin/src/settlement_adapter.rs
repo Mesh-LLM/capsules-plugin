@@ -215,6 +215,9 @@ fn lifecycle_event_ref(block: &Map<String, Value>) -> Check {
         "input_msat_per_million",
         "output_msat_per_million",
         "cache_discount_percent",
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
     ] {
         if let Some(v) = block.get(key) {
             base.insert(key.into(), v.clone());

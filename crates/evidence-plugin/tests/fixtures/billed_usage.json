@@ -1,0 +1,17 @@
+{
+  "exchange_id": "exchange",
+  "event_ref": "4e6ec2719df38d64e0b46c824f49e3efe267d541106e4a2b089f35b735896003",
+  "terms_digest": "472f08990db5fd981e4e75f4f218b0c4c9d0a0786ec20c226dd7faf161d67ed6",
+  "role": "payer",
+  "phase": "billed_usage",
+  "source": "provider_asserted",
+  "settlement": null,
+  "segment": null,
+  "payment_hash": null,
+  "amount_msat": 0,
+  "tokens": null,
+  "prompt_tokens": 12,
+  "completion_tokens": 0,
+  "target_peer_id": "seller",
+  "attempt": 1
+}
