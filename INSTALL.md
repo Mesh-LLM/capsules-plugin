@@ -4,7 +4,7 @@
 record of every exchange this node serves or asks for, on this node's disk,
 and adds an **Evidence** page to the console: the peers you exchanged with,
 each exchange, and whether this node's log still verifies. It installs and
-runs on an unmodified mesh-llm release (0.77 or newer). No other runtime is
+runs on an unmodified mesh-llm release (0.78 or newer). No other runtime is
 needed.
 
 ## What's new in 0.1.10
@@ -317,7 +317,7 @@ steps in PowerShell with a `.zip`, shown after step 3.
 and set `VERSION` to the release (without the leading `v`):
 
 ```bash
-VERSION=0.1.26
+VERSION=0.1.27
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)  TARGET=aarch64-apple-darwin ;;
   Linux-x86_64)  TARGET=x86_64-unknown-linux-gnu ;;
@@ -391,14 +391,14 @@ exchange, and the log's integrity.
 | --- | --- |
 | Install, start, the Evidence page | works |
 | Each node seals its own record of each exchange | works |
-| An exchange confirmed by the other side | works on mesh-llm 0.78 and later, once turned on (below); not on 0.77 |
+| An exchange confirmed by the other side | works on mesh-llm 0.78 and later, once turned on (below) |
 
 A confirmed exchange is the serving node's record and the requesting node's
 record, matched and each held by the other side. Since mesh-llm 0.78 the
 exchange event names both nodes: `requested_by_node_id` on the event the
 serving node sees (which peer asked), and `served_by_node_id` with the request
 and response digests on the event the requesting node sees for a request
-another peer served. mesh-llm 0.77 has neither, so there each node holds only
+another peer served. mesh-llm 0.77 (no longer supported) has neither, so there each node holds only
 its own record, and nothing is shown as confirmed.
 
 Confirmation needs each node to send its record to the other side, which

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.27
+
 ### Fixed
 
 - **A held controller binding with a duplicate JSON member is refused, and an organization binding's signatures are checked (Mesh-LLM/capsules-plugin#567).** The node's own binding file is parsed with the plugin's strict JSON parser, which, like agent-action-capsule's, refuses a repeated member at any depth, so it reads as invalid content instead of being merged before the signature check. `dual_signature_credential/0` bindings with supported key types report their signatures as PASS or FAIL (they were NOT_CHECKED; an unknown key type still is); which bindings the node applies is unchanged, and the credential is still not evaluated.
@@ -50,7 +52,7 @@
 
 - **A receipt audit records three more members, and the audited peer can read a strike or block recorded against it (Mesh-LLM/capsules-plugin#523).** `x-mesh-poc-v1.receipt_audit` keeps `receipt_no_audit_reason`, `receipt_peer_action` and `receipt_block_until_ms`, each omitted when the host sends none.
 
-- **`capsules` reads the Evidence in a terminal, and each payment adds one readable log line (Mesh-LLM/capsules-plugin#393).** `capsules ops`, `list`, `summary`, `show <id>`, `receipt <id>` and `doctor`, each with `--json`, read the node's files without opening its writer; `show` takes a request id, client nonce, exchange key, capsule id or payment hash. A paid request logs "paid 3.1 sats · 3,100 msat to c5e7af08d8 for request ...". The package carries `skills/capsules-evidence/SKILL.md` for agents. The one id both sides share waits on #190.
+- **`capsules` reads the Evidence in a terminal, and each payment adds one readable log line (Mesh-LLM/capsules-plugin#393).** `capsules ops`, `list`, `summary`, `show <id>`, `receipt <id>` and `doctor`, each with `--json`, read the node's files without opening its writer; `show` takes a request id, client nonce, exchange key, capsule id or payment hash. A paid request logs "paid 3.1 sats · 3,100 msat to c5e7af08d8 for request ...". The package carries `skills/capsules-evidence/SKILL.md` for agents.
 
 - **The commitment's `answers_within` can be set (Mesh-LLM/capsules-plugin#384).** `CAPSULES_ANSWERS_WITHIN`: an ISO 8601 duration in whole minutes and seconds from `PT1M` to `PT5M` (the longest the Nostr mailbox reads), such as `PT2M` for a peer whose client will not ask through a one-minute window. Unset promises `PT1M` as before; a value it cannot read promises `PT1M` and shows as a setting problem. No member or format changes.
 
@@ -70,16 +72,68 @@
 
 - **The rate ceiling is set in pay-lightning (Refs Mesh-LLM/capsules-plugin#396).** `INSTALL.md` no longer tells an operator to set rate caps in a `CAPSULES_ADMISSION_PROFILE` file, which on a host that sends no prices refuses every mesh peer, and `doctor`'s price-rule warning calls such a cap a second ceiling that checks nothing. The price rule is unchanged.
 
-- **The History page is capsule-viewer's one template, and the Evidence rows follow its layer order (Mesh-LLM/capsules-plugin#448, #443, #423).** The saved History page draws the checkpoint log as one chain entry, not a row per checkpoint, and says a witness is your directory's own only when its receipt verifies under that witness's key. An Evidence row reads verdict (with the payment's amount), facts, one trust line, "What this does not show", then one "Technical details" disclosure holding content, payment steps and checks, in place of the two toggles; the steps line stays. The rows have no two-column header, and a deal with no payment or agreement has no "Payment steps" heading. "Exchange" is "Deal" on the row. A record of theirs that doesn't match its own id no longer reads "Their record disagrees with yours": the verdict says their copy isn't the record they sealed.
+- **The History page is capsule-viewer's one template, and the Evidence rows follow its layer order (Mesh-LLM/capsules-plugin#448, #443, #423).** The saved History page draws the checkpoint log as one chain entry, not a row per checkpoint, and says a witness is your directory's own only when its receipt verifies under that witness's key. An Evidence row reads verdict (with the payment's amount), facts, one trust line, "What this does not show", then one "Technical details" disclosure holding content, payment steps and checks, in place of the two toggles; the steps line stays. The rows have no two-column header, and a deal with no payment or agreement has no "Payment steps" heading. A record of theirs that doesn't match its own id no longer reads "Their record disagrees with yours": the verdict says their copy isn't the record they sealed.
 - **A record is judged under the key its peer announced (#414), and the SERVED not-held line says so (#412).**
 
 - **The plugin's own TLS uses aws-lc-rs instead of ring, so a TLS 1.3 relay or witness that supports it negotiates the hybrid X25519MLKEM768 key exchange (#465).** The Nostr WebSocket, the host and referee HTTP clients and the witness status reads built rustls on `ring`, which has no ML-KEM group. The relay connection now names the aws-lc-rs provider, `main` installs it for the HTTP clients, and the witness reads use ureq 3's own. A relay without the hybrid group still negotiates a classical group, but the hybrid key share makes the first TLS message larger: a network path that drops it fails the connection, and the plugin does not retry without the hybrid group. Certificates are checked as before, against the bundled webpki roots and the host name (webpki-roots moves from 1.0.9 to 1.0.12 with this change, so a relay whose chain ends only at an anchor removed in between is refused). `ureq` moves from 2 to 3 for the plugin's own reads; ureq 3 reads proxy variables by default, so those reads set no proxy and still reach the relay or witness directly. A build now compiles aws-lc-sys, which needs a C compiler; rustls's `aws_lc_rs` feature enables aws-lc-rs's `prebuilt-nasm`, so building on Windows needs no NASM. ML-DSA record signing is a separate change (#465 step 2).
 
-- **The default seller rate caps are 100,000,000 input and 250,000,000 output msat per million tokens (Steven's ruling u334, ops evidence-network, 2026-12-02; #461).** `DEFAULT_RATE_CAPS` was 500,000 / 1,500,000. It applies when the operator sets no profile or a profile with no `rate_cap`; the default profile's digest, and so the profile commitment cited in each sealed admission, changes with it. An operator `rate_cap` still stands over it. It is the same ceiling as ln-payments-plugin's automatic-mode default (https://github.com/Mesh-LLM/ln-payments-plugin/pull/28), and the two ship in one release.
+- **The default seller rate caps are 100,000,000 input and 250,000,000 output msat per million tokens (Steven's ruling u334, ops evidence-network, 2026-12-02; #461).** `DEFAULT_RATE_CAPS` was 500,000 / 1,500,000. It applies when the operator sets no profile or a profile with no `rate_cap`; the default profile's digest, and so the profile commitment cited in each sealed admission, changes with it. An operator `rate_cap` still stands over it. It is the same ceiling as ln-payments-plugin's automatic-mode default (https://github.com/Mesh-LLM/ln-payments-plugin/pull/28), ln-payments-plugin has no release with its PR 28 yet, so a seller who wants this default needs that plugin released first; this release does not wait for it.
 
 - **mesh-llm-plugin is taken from the mesh-llm v0.80.0 release commit, so a build uses the `PROTOC` it is given (Mesh-LLM/mesh-llm#2448).** The commit pinned before predates that change, and its build script always ran its bundled protoc. Still plugin protocol 3. crates.io has no mesh-llm-plugin past 0.78.1 yet, so the git pin stays (#52).
 
 - **The agreement terms name the inference-deals 0.1.3 pack (action-state-group/evidencebook-skills#708).** `INFERENCE_DEALS_DIGEST` is now `f110746cc5be8c28509c3a6659e5876ce66be58b19bc457d7354f77261c0d958`, the `pack_source_digest` of inference-deals 0.1.3 (`inference-deals@0.1.3`) at evidencebook-skills `fcda1819`, the commit that adds `scope.kind` to every pack. Terms sealed by an earlier plugin name the old digest, so a node on an earlier release and a node on this one refuse each other's inference-deals proposals until both upgrade.
+
+### Pull requests merged since 0.1.26
+
+- Mesh-LLM/capsules-plugin#310: chore(evidence-plugin): take mesh-llm-plugin from the mesh-llm v0.80.0 release
+- Mesh-LLM/capsules-plugin#425: Add Nextra docs site mirroring the Skippy docs framework
+- Mesh-LLM/capsules-plugin#459: fix(evidence-plugin): name the inference-deals 0.1.3 pack digest in agreement terms
+- Mesh-LLM/capsules-plugin#460: feat(evidence-plugin): check SCRAPI Transparency Service receipts for a scrapi+ witness entry (#458)
+- Mesh-LLM/capsules-plugin#462: feat(evidence-plugin): raise the default seller rate caps to 100,000,000 / 250,000,000 msat per million (#461)
+- Mesh-LLM/capsules-plugin#466: feat(evidence-plugin): aws-lc-rs TLS provider for hybrid key exchange (#465 step 1)
+- Mesh-LLM/capsules-plugin#468: fix(evidence-plugin): seal the model and rates on terms_accepted (#467)
+- Mesh-LLM/capsules-plugin#470: ci: build Capsules for Windows ARM64
+- Mesh-LLM/capsules-plugin#473: docs, tests and CI: close #104 #149 #338 #402 #407 #463 #469
+- Mesh-LLM/capsules-plugin#480: test(web-ui): pick the untimed checkpoint by its receipt, not by call order
+- Mesh-LLM/capsules-plugin#482: fix(settlement-report): accept a second run when the chain ends in padding records (#471)
+- Mesh-LLM/capsules-plugin#483: fix(evidence-plugin): seal and push paid-exchange evidence (#148, #265, #472, #74, #83, #86)
+- Mesh-LLM/capsules-plugin#488: ci(deps): Dependabot version updates for the web UI's ASG packages
+- Mesh-LLM/capsules-plugin#490: fix(evidence-plugin): order leg catch-up pushes with live pushes (#476)
+- Mesh-LLM/capsules-plugin#491: ci(deps): no cooldown for the web UI's own ASG packages
+- Mesh-LLM/capsules-plugin#492: feat(evidence-plugin): let a node set the commitment's answers_within (#384)
+- Mesh-LLM/capsules-plugin#493: feat(web-ui): capsule-viewer 0.35.0, one History template and the deal layer order on Evidence rows
+- Mesh-LLM/capsules-plugin#497: feat(evidence-plugin): return the sent request octets, report unsignable requests (#71, #160)
+- Mesh-LLM/capsules-plugin#499: ci(deps): no cooldown for the ASG crates
+- Mesh-LLM/capsules-plugin#500: feat(evidence-plugin): serve a Terms Pack derivation by digest over node records
+- Mesh-LLM/capsules-plugin#501: fix(scripts): judge mutants by the failure summary; build them incrementally
+- Mesh-LLM/capsules-plugin#502: chore(deps): bump agent-action-capsule
+- Mesh-LLM/capsules-plugin#506: test(evidence-plugin): bound the policy-seal test by progress, fix empty log captures
+- Mesh-LLM/capsules-plugin#509: feat(evidence-plugin): sign adjudicate requests that carry floats (#498)
+- Mesh-LLM/capsules-plugin#511: fix(web-ui): CSV export and Evidence row texts claim only what the page knows
+- Mesh-LLM/capsules-plugin#512: feat(evidence-plugin): record each receipt audit verdict beside its exchange
+- Mesh-LLM/capsules-plugin#517: fix(web-ui): Evidence rows and cards say only what the page knows (#513)
+- Mesh-LLM/capsules-plugin#520: fix(evidence-plugin): index ledger lines with the producer's decoder
+- Mesh-LLM/capsules-plugin#523: feat(evidence-plugin): record the host's no-audit reason and peer action
+- Mesh-LLM/capsules-plugin#525: fix(evidence-plugin): write only registered citation purposes
+- Mesh-LLM/capsules-plugin#527: fix(ci): never print neutrality hits into CI logs
+- Mesh-LLM/capsules-plugin#528: feat(evidence-plugin): check a signed refusal with the stores' policy checker
+- Mesh-LLM/capsules-plugin#530: build: make the pre-push check run only what a change touches
+- Mesh-LLM/capsules-plugin#531: feat(evidence-plugin): sign a disclosure-pack/0 member in the commitment (reverted by #577; not in this release)
+- Mesh-LLM/capsules-plugin#534: fix(evidence-plugin): History page under a key with no Service History, strict chain readers, whole-second times, test upkeep
+- Mesh-LLM/capsules-plugin#537: fix(evidence-plugin)!: read a policy_declined as policy only with the checkpoint held at the ask
+- Mesh-LLM/capsules-plugin#538: fix(evidence-plugin): declare the host's maximum hook deadline so another plugin on backend_selected is not cut off (#536)
+- Mesh-LLM/capsules-plugin#539: fix(web-ui): say Payment only for a payment, show the money, confirm destructive operations, read Evidence in a terminal
+- Mesh-LLM/capsules-plugin#542: fix: count money no request lists as received, and link no other request from chat
+- Mesh-LLM/capsules-plugin#544: fix: Integrity tile and Close card at phone width, terminal id and cap gaps, tabular amounts (#543, #391, #393)
+- Mesh-LLM/capsules-plugin#545: feat(terminal): capsules receipt writes the receipt page the web view saves (#393)
+- Mesh-LLM/capsules-plugin#548: fix(web-ui): show placeholder rows while the Evidence page loads (#391)
+- Mesh-LLM/capsules-plugin#554: fix(evidence-plugin): one id per request on both nodes, and deals for pinned models (#549, #550, #552)
+- Mesh-LLM/capsules-plugin#555: feat(evidence-plugin): start the ledger after the host handshake (#547)
+- Mesh-LLM/capsules-plugin#561: fix(evidence-plugin): say only what a request's record shows about payment (#556, #558, #559)
+- Mesh-LLM/capsules-plugin#563: fix(evidence-plugin): seal the invoiced amount, name local models, and reword the unfound-payment refusal
+- Mesh-LLM/capsules-plugin#568: feat(evidence-plugin): verify a p256 controller binding as AAC does (#566)
+- Mesh-LLM/capsules-plugin#570: fix(evidence-plugin): parse a held controller binding strictly and check dual_signature_credential/0 signatures (#567)
+- Mesh-LLM/capsules-plugin#577: revert: sign a disclosure-pack/0 member in the commitment (#531) until the #532 ruling
 
 ## 0.1.26
 
