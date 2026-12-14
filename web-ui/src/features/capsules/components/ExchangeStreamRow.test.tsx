@@ -1532,6 +1532,34 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
     expect(line).toHaveTextContent('2.3 s (their measure)')
   })
 
+  it('shows the seller’s billed counts from our own settlement book, labelled, and nothing when it holds none (#569)', () => {
+    const lineFor = (billed: unknown) => {
+      const row = makeRow('closed')
+      row.raw.settlement = {
+        observed_by: 'payer',
+        state: 'settled',
+        terms_digests: [],
+        entries: [],
+        billed_usage: billed
+      } as never
+      const { unmount } = render(
+        <ExchangeStreamRow
+          {...toggleProps()}
+          localRecord={{ capsule_id: 'mine-1', model_attestation: { model_id: 'local-gguf/abc' } }}
+          rail={NO_RAIL}
+          row={row}
+        />
+      )
+      const text = (document.querySelector('[data-event-line="true"]') as HTMLElement).textContent ?? ''
+      unmount()
+      return text
+    }
+    const billed = { prompt_tokens: 38, completion_tokens: 0, usage_source: 'provider_billed' }
+    expect(lineFor(billed)).toContain("38 → 0 tokens (provider's statement of what it billed)")
+    expect(lineFor(null)).not.toMatch(/→/)
+    expect(lineFor({ ...billed, usage_source: 'payer_counted' })).not.toMatch(/→/)
+  })
+
   it('a CLOSED row says where their record sits in their log, once our records cite it', () => {
     const row = makeRow('closed')
     row.raw.theirs.in_their_log = { leaf_index: 6, checkpoint_leaves: 8 }

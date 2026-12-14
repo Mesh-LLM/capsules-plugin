@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import {
+  billedTokenText,
   formatModelIdentity,
   friendlyModelName,
   rowModel,
@@ -60,5 +61,26 @@ describe('friendlyModelName', () => {
   it('reads a hash id or a routing word as no name', () => {
     expect(named('local-gguf/sha256-abc')).toBe('local model')
     expect(named('auto')).toBe('local model')
+  })
+})
+
+describe('billedTokenText (#569)', () => {
+  const billed = { prompt_tokens: 38, completion_tokens: 1, usage_source: 'provider_billed' }
+
+  it('shows the seller\'s billed counts with their source', () => {
+    expect(billedTokenText(billed)).toBe("38 → 1 token (provider's statement of what it billed)")
+  })
+
+  it('shows a stated zero as 0, never as nothing', () => {
+    expect(billedTokenText({ ...billed, prompt_tokens: 12, completion_tokens: 0 })).toBe(
+      "12 → 0 tokens (provider's statement of what it billed)"
+    )
+  })
+
+  it('shows nothing when the book holds none, a count is missing, or the label is not the provider\'s billing', () => {
+    expect(billedTokenText(null)).toBeNull()
+    expect(billedTokenText(undefined)).toBeNull()
+    expect(billedTokenText({ ...billed, completion_tokens: undefined })).toBeNull()
+    expect(billedTokenText({ ...billed, usage_source: 'payer_counted' })).toBeNull()
   })
 })

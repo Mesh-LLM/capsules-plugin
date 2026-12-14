@@ -358,6 +358,15 @@ export type AgreementCoverage = {
   requirements?: { id: string; result: 'met' | 'not_met' | 'not_evaluable' | string }[]
 }
 
+export type BilledUsage = {
+  prompt_tokens: number
+  completion_tokens: number
+  cached_tokens?: number
+  /** Whose statement the counts are: `provider_billed`, the provider's own
+   *  statement of what it billed. */
+  usage_source: 'provider_billed' | string
+}
+
 export type PayerBook = {
   observed_by: 'payer' | 'provider'
   /** `this_node` on a payer book; `requester` on a provider book (the row's
@@ -367,6 +376,9 @@ export type PayerBook = {
    *  fees, copied from its `final_accounted` record; `null` when there is
    *  none (and always on a provider book, or a row of several exchanges). */
   final_accounted_msat?: number | null
+  /** The seller's billed token counts as this node sealed them
+   *  (`usage_source: provider_billed`); `null` when no record holds them. */
+  billed_usage?: BilledUsage | null
   /** The provider's delivered-token watermark, on a provider book. */
   delivered_tokens?: number | null
   state: PayerBookState | string

@@ -90,6 +90,20 @@ export function tokenFlowText(promptTokens: number | null, completionTokens: num
   return `${promptTokens ?? '?'} → ${completionTokens ?? '?'} ${completionTokens === 1 ? 'token' : 'tokens'}`
 }
 
+/** The words a billed count carries on screen. */
+export const BILLED_USAGE_LABEL = "provider's statement of what it billed"
+
+/** "38 → 1 tokens (provider's statement of what it billed)" from the payer
+ *  book's own sealed billed usage; `null` when the book holds none or the
+ *  record is not labelled as the provider's billing (never a placeholder). */
+export function billedTokenText(billed: unknown): string | null {
+  const usage = asRecord(billed)
+  const prompt = asNumber(usage.prompt_tokens)
+  const completion = asNumber(usage.completion_tokens)
+  if (usage.usage_source !== 'provider_billed' || prompt == null || completion == null) return null
+  return `${tokenFlowText(prompt, completion)} (${BILLED_USAGE_LABEL})`
+}
+
 /** "1.4 s" / "320 ms" from the record's `latency_ms`; `null` when absent or
  *  zero (a zero is "not measured" on this path, not an instant answer). */
 export function durationText(latencyMs: unknown): string | null {
