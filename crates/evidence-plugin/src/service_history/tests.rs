@@ -333,6 +333,25 @@ fn node() -> tempfile::TempDir {
     dir
 }
 
+/// `request` as a proven node that no record names signs it: an unsigned
+/// request gets no Service History (#532). The nonce is the request's own
+/// digest, so the same request signs to the same bytes wherever it is read.
+fn signed(request: &Value) -> Vec<u8> {
+    let mut request = request.clone();
+    if request.get("nonce").is_none() {
+        let nonce = hex::encode(Sha256::digest(request.to_string().as_bytes()));
+        request["nonce"] = json!(nonce[..32]);
+    }
+    crate::requester_auth::sign(
+        crate::requester_auth::Channel::EvidenceRequest,
+        &mut request,
+        &crate::evidence_request_parity::asker_key("node-z"),
+        chrono::DateTime::parse_from_rfc3339(NOW).unwrap().into(),
+        RESPONDER_NODE,
+    );
+    serde_json::to_vec(&request).unwrap()
+}
+
 fn ask(dir: &Path, request: &Value) -> Outcome {
     ask_sharing(dir, request, true)
 }
@@ -341,7 +360,7 @@ fn ask_sharing(dir: &Path, request: &Value, share_standard_history: bool) -> Out
     let key = key();
     let announced = announced_keys();
     evidence_answer::answer(
-        &serde_json::to_vec(request).unwrap(),
+        &signed(request),
         &Responder {
             ledger_dir: dir,
             signing_key: &key,
@@ -384,7 +403,7 @@ fn artifact_of(wire: &Value) -> Map<String, Value> {
 
 fn verified(request: &Value, wire: &Value) -> Value {
     evidence_answer::verify_response(
-        &serde_json::to_vec(request).unwrap(),
+        &signed(request),
         wire,
         &key().verifying_key(),
         &Default::default(),
@@ -752,7 +771,7 @@ fn resigned(
     verification: Vec<(String, Vec<u8>)>,
 ) -> Value {
     use evidence_request::envelope::{self, Anchor, Binding, EnvelopeParts};
-    let bytes = serde_json::to_vec(request).unwrap();
+    let bytes = signed(request);
     let req = evidence_request::request::parse_json(&bytes).unwrap();
     let profile = request["profile"]
         .as_str()
@@ -813,30 +832,6 @@ fn a_published_model_above_the_total_does_not_check() {
     assert!(why.contains("do not add up"), "{why}");
 }
 
-/// A node whose ledger has `extra` more lines than [`ledger`] and whose
-/// checkpoints are cut at `cuts`.
-fn node_cut(extra: usize, cuts: &[(usize, &str)]) -> tempfile::TempDir {
-    let mut ledger = ledger();
-    for i in 0..extra {
-        ledger.push(served(
-            "node-a",
-            "a",
-            "confirmed",
-            "10.000",
-            json!({ "nonce": format!("late-{i}") }),
-        ));
-    }
-    let dir = tempfile::tempdir().unwrap();
-    write_jsonl(&dir.path().join("capsules.jsonl"), &ledger);
-    let lines: Vec<Value> = checkpoints_cut_at(&ledger, &key(), cuts)
-        .iter()
-        .map(CorpusCheckpoint::line)
-        .collect();
-    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
-    record_for_test(dir.path(), &key());
-    dir
-}
-
 /// What the History page is given, for a node whose switch is `share`.
 fn page_given(dir: &Path, share: bool) -> Value {
     let key = key();
@@ -869,67 +864,17 @@ fn reply_of(page: &Value) -> Value {
     serde_json::from_str(page["reply"].as_str().unwrap()).unwrap()
 }
 
-/// The card by default, the Service History once `share_standard_history`
-/// is on and a boundary checkpoint exists.
+/// The History page carries the card whatever `share_standard_history` says:
+/// a stranger is given nothing else (#532).
 #[test]
-fn the_history_page_is_given_the_form_the_policy_shares() {
+fn the_history_page_carries_the_card_under_either_switch() {
     let dir = node();
-    let off = page_given(dir.path(), false);
-    assert_eq!(off["form"], "history_card/2");
-    assert_eq!(off["outcome"], "answered");
-    let on = page_given(dir.path(), true);
-    assert_eq!(on["form"], "service_history/3");
-    assert_eq!(on["outcome"], "answered");
-    assert_eq!(reply_of(&on)["responder"], on["node_key_id"]);
-}
-
-/// The Service History is pinned to the latest boundary checkpoint, not to
-/// the head: a node whose head is cut after the boundary still gives it.
-#[test]
-fn the_service_history_is_pinned_to_the_latest_boundary_not_the_head() {
-    let cuts = [
-        (6, "2026-01-07T10:00:00Z"),
-        (12, WEEK_1),
-        (20, "2026-01-14T08:00:00Z"),
-        (30, WEEK_2),
-        (34, "2026-01-20T08:00:00Z"),
-    ];
-    let dir = node_cut(4, &cuts);
-    let boundary = checkpoints_cut_at(
-        &{
-            let mut l = ledger();
-            for i in 0..4 {
-                l.push(served(
-                    "node-a",
-                    "a",
-                    "confirmed",
-                    "10.000",
-                    json!({ "nonce": format!("late-{i}") }),
-                ));
-            }
-            l
-        },
-        &key(),
-        &cuts,
-    )[3]
-    .anchor();
-    let page = page_given(dir.path(), true);
-    assert_eq!(page["form"], "service_history/3");
-    assert_eq!(page["outcome"], "answered");
-    assert_eq!(reply_of(&page)["anchor"]["digest"], boundary);
-}
-
-/// With the switch on but no checkpoint at a boundary, the page holds the
-/// card, and says so.
-#[test]
-fn without_a_boundary_checkpoint_the_page_holds_the_card() {
-    let dir = node_cut(
-        0,
-        &[(6, "2026-01-07T10:00:00Z"), (20, "2026-01-14T08:00:00Z")],
-    );
-    let page = page_given(dir.path(), true);
-    assert_eq!(page["form"], "history_card/2");
-    assert_eq!(page["outcome"], "answered");
+    for share in [false, true] {
+        let page = page_given(dir.path(), share);
+        assert_eq!(page["form"], "history_card/2");
+        assert_eq!(page["outcome"], "answered");
+        assert_eq!(reply_of(&page)["responder"], page["node_key_id"]);
+    }
 }
 
 /// The Service History reply the History page's tests open
@@ -1193,7 +1138,7 @@ fn verdict_counts_and_the_ask_by_digest_follow_share_standard_history() {
     for request in [counts, request_for(&verdict_id(0), &anchor)] {
         match ask_sharing(dir.path(), &request, false) {
             Outcome::Refused { .. } => {}
-            other => panic!("an unsigned stranger must be refused when sharing is off: {other:?}"),
+            other => panic!("a stranger must be refused when sharing is off: {other:?}"),
         }
     }
 }
@@ -1312,7 +1257,7 @@ fn only_a_key_recorded_for_revision_1_serves_and_never_the_legacy_definitions() 
         None
     );
     assert_eq!(page_given(without.path(), true)["form"], "history_card/2");
-    assert_eq!(page_given(with.path(), true)["form"], "service_history/3");
+    assert_eq!(page_given(with.path(), true)["form"], "history_card/2");
 }
 
 /// The record is honoured only for the key it names and the revision `/1`:

@@ -148,9 +148,21 @@ fn cases(node: &Node) -> Vec<Case> {
     let half = hex::encode(Sha256::digest(b"the counterparty's own half"));
     let ask = |request: Value| serde_json::to_vec(&request).unwrap();
     let plain = Setup::default();
-    let corroboration = ask(crate::exchange_corroboration::request_for(&hex::encode(
-        Sha256::digest(b"c-1"),
-    )));
+    // Signed by a proven node no record names: an unsigned request is refused
+    // (#532). A fixed nonce keeps the bytes the same every run.
+    let corroboration = {
+        let mut request =
+            crate::exchange_corroboration::request_for(&hex::encode(Sha256::digest(b"c-1")));
+        request["nonce"] = json!("c".repeat(32));
+        crate::requester_auth::sign(
+            crate::requester_auth::Channel::EvidenceRequest,
+            &mut request,
+            &crate::evidence_request_parity::asker_key("node-z"),
+            chrono::DateTime::parse_from_rfc3339(NOW).unwrap().into(),
+            crate::evidence_request_parity::RESPONDER_NODE,
+        );
+        ask(request)
+    };
     let pin = node.pin(last);
     let first = node.pin(0);
     vec![

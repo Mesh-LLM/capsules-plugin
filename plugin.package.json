@@ -21,7 +21,7 @@
         "apply_mode": "static_on_load",
         "restart_scope": "none",
         "visibility": "user",
-        "description": "Who may read your records and correlations: past counterparties (the default), any peer, or nobody. prospective is deprecated and read as counterparties. A refusal says nothing about the peer asking.",
+        "description": "Who may read your records and correlations: past counterparties (the default) or nobody. peers and prospective are read as counterparties. A refusal says nothing about the peer asking.",
         "presentation": {
           "label": "History segments",
           "category_id": "show",
@@ -46,7 +46,7 @@
         "apply_mode": "static_on_load",
         "restart_scope": "none",
         "visibility": "user",
-        "description": "Answer a node you've never dealt with when it asks what you serve. No records are included. Checkpoints and the history card go to anyone who asks, whatever this is set to.",
+        "description": "Answer a node you've never dealt with, once it signs its request, when it asks what you serve. No records are included. Checkpoints and the history card go to anyone who asks, whatever this is set to.",
         "presentation": {
           "label": "Service history to strangers",
           "category_id": "show",
@@ -71,7 +71,7 @@
         "apply_mode": "static_on_load",
         "restart_scope": "none",
         "visibility": "user",
-        "description": "Tell a stranger whether you hold your half of one exchange, by its nonce. Ids and digests only, never who was on the other side.",
+        "description": "Tell a node that signs its request whether you hold your half of one exchange, by its nonce. Ids and digests only, never who was on the other side.",
         "presentation": {
           "label": "Exchange corroboration",
           "category_id": "show",

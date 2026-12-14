@@ -151,7 +151,7 @@ export function nothingIsShared(status: RecordsStatus | null): boolean {
   // The referee switch is not one of the four rows, but with it on a prompt
   // can leave this machine, so "Local only" needs it off too.
   const referee = (sharing as Partial<Record<string, SharingSwitchState>>).adjudicate_differing_twins
-  // Corroboration answers a stranger's question and defaults to on, so
+  // Corroboration answers any proven node's question and defaults to on, so
   // "Local only" needs it off too (a status without the switch is read as on).
   const corroboration = (sharing as Partial<Record<string, SharingSwitchState>>).exchange_corroboration
   return (
@@ -205,7 +205,8 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
         counterparties: 'nodes you’ve dealt with',
         // Deprecated: read as counterparties, which it always behaved as.
         prospective: 'nodes you’ve dealt with',
-        peers: 'any node that asks'
+        // Narrowed: read as counterparties (#532).
+        peers: 'nodes you’ve dealt with'
       }
       if (value === 'off' || !value || !to[value]) {
         return { state: 'off', whatLeaves: 'Nothing is sent: requests for your log are declined.' }
