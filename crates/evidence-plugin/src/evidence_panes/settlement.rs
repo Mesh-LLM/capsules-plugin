@@ -430,6 +430,10 @@ fn payer_book(entries: &[&Value]) -> Value {
             .then(|| block.get("amount_msat").cloned())
             .flatten()
     });
+    let billed_usage = entries
+        .iter()
+        .rev()
+        .find_map(|record| billed_usage_of(settlement_block(record)?));
     let state = if !settlements.is_subset(&invoices)
         || !hashless_settlement_segments.is_subset(&invoice_segments)
     {
@@ -447,6 +451,10 @@ fn payer_book(entries: &[&Value]) -> Value {
         "observed_by": "payer",
         "who_paid": WHO_PAID_THIS_NODE,
         "final_accounted_msat": final_accounted_msat.unwrap_or(Value::Null),
+        // The seller's billed token counts as this node sealed them, with the
+        // label that says whose statement they are; `null` when no record
+        // holds them, never a count the records do not state.
+        "billed_usage": billed_usage.unwrap_or(Value::Null),
         "state": state,
         // One digest when every record agrees; all of them otherwise, so a
         // disagreement is shown rather than resolved here.
@@ -455,6 +463,26 @@ fn payer_book(entries: &[&Value]) -> Value {
         "matched_by_segment_only": matched_by_segment_only,
         "provider_book": PROVIDER_BOOK_NOT_AVAILABLE,
     })
+}
+
+/// A `billed_usage` record's counts and source label, copied. Requires both
+/// counts and the label: a record missing any is read as holding none.
+fn billed_usage_of(block: &Value) -> Option<Value> {
+    if block.get("phase").and_then(Value::as_str) != Some("billed_usage") {
+        return None;
+    }
+    let prompt = block.get("prompt_tokens").filter(|v| v.is_u64())?;
+    let completion = block.get("completion_tokens").filter(|v| v.is_u64())?;
+    let source = block.get("usage_source").filter(|v| v.is_string())?;
+    let mut usage = json!({
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "usage_source": source,
+    });
+    if let Some(cached) = block.get("cached_tokens").filter(|v| v.is_u64()) {
+        usage["cached_tokens"] = cached.clone();
+    }
+    Some(usage)
 }
 
 /// Who paid, as a book can say it: on a payer book, this node; on a provider
@@ -1005,6 +1033,60 @@ mod tests {
         assert_eq!(summary["who_paid"], "this_node");
         assert_eq!(summary["entries"].as_array().unwrap().len(), 2);
         assert_eq!(state_rank(OUTCOME_NOT_REPORTED), 3);
+    }
+
+    fn billed(exchange_id: &str, prompt: u64, completion: u64, cached: Option<u64>) -> Value {
+        let mut record = event(
+            exchange_id,
+            "billed_usage",
+            "provider_asserted",
+            None,
+            None,
+            0,
+        );
+        let block = &mut record["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"];
+        block["prompt_tokens"] = json!(prompt);
+        block["completion_tokens"] = json!(completion);
+        block["usage_source"] = json!("provider_billed");
+        if let Some(cached) = cached {
+            block["cached_tokens"] = json!(cached);
+        }
+        record
+    }
+
+    /// The seller's billed counts are copied from the payer's own record with
+    /// their label, zero included; a book with no such record says `null`.
+    #[test]
+    fn the_book_carries_the_billed_counts_with_their_source_or_none() {
+        let mut records = paid_and_settled("ex-b");
+        let none = index(records.clone()).summary_for(["ex-b"]).unwrap();
+        assert_eq!(none["billed_usage"], Value::Null);
+        records.push(billed("ex-b", 12, 0, None));
+        let summary = index(records.clone()).summary_for(["ex-b"]).unwrap();
+        assert_eq!(
+            summary["billed_usage"],
+            json!({"prompt_tokens": 12, "completion_tokens": 0, "usage_source": "provider_billed"})
+        );
+        records.push(billed("ex-b", 3, 4, Some(2)));
+        let later = index(records).summary_for(["ex-b"]).unwrap();
+        assert_eq!(later["billed_usage"]["cached_tokens"], 2);
+        assert_eq!(later["billed_usage"]["completion_tokens"], 4);
+    }
+
+    /// A billed record missing a count or its label reads as holding none.
+    #[test]
+    fn a_billed_record_missing_a_count_or_its_label_holds_none() {
+        for key in ["prompt_tokens", "completion_tokens", "usage_source"] {
+            let mut records = paid_and_settled("ex-m");
+            let mut record = billed("ex-m", 1, 1, None);
+            record["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            records.push(record);
+            let summary = index(records).summary_for(["ex-m"]).unwrap();
+            assert_eq!(summary["billed_usage"], Value::Null, "{key}");
+        }
     }
 
     /// What a completed exchange charged, as recorded: the wallet's amount and

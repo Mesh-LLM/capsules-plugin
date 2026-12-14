@@ -498,17 +498,53 @@ fn model_of(row: &Value) -> String {
         .to_string()
 }
 
+/// The tokens of a request as the exchange record states them (a served
+/// request's usage), `-` when it holds none. Lists and their JSON read this:
+/// the billed count is shown only where its label can be (`show`).
 fn tokens_of(row: &Value) -> String {
+    exchange_tokens(row).unwrap_or_else(|| "-".into())
+}
+
+fn exchange_tokens(row: &Value) -> Option<String> {
     let usage = poc(row).and_then(|p| p.pointer("/serving_provenance/usage"));
     let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
     match (get("prompt_tokens"), get("completion_tokens")) {
-        (None, None) => "-".into(),
-        (p, c) => format!(
+        (None, None) => None,
+        (p, c) => Some(format!(
             "{} -> {}",
             p.map_or("?".into(), |n| n.to_string()),
             c.map_or("?".into(), |n| n.to_string())
-        ),
+        )),
     }
+}
+
+/// The label a billed count carries on a person's screen.
+const BILLED_USAGE_LABEL: &str = "provider's statement of what it billed";
+
+/// What `show` prints for a request's tokens. A request this node paid for
+/// (its row carries a payer settlement book) shows the seller's billed counts
+/// from that book, labelled as the provider's statement, and `-` when the book
+/// holds none: never an inference count presented as what it was charged for.
+/// Any other request shows the exchange record's usage, else `-`. Only a
+/// record labelled `provider_billed` counts as billed.
+fn tokens_and_source(row: &Value) -> (String, Option<&'static str>) {
+    let paid = row
+        .pointer("/settlement/observed_by")
+        .and_then(Value::as_str)
+        == Some("payer");
+    let billed = row
+        .pointer("/settlement/billed_usage")
+        .filter(|b| b["usage_source"] == "provider_billed");
+    if let (Some(p), Some(c)) = (
+        billed.and_then(|b| b["prompt_tokens"].as_u64()),
+        billed.and_then(|b| b["completion_tokens"].as_u64()),
+    ) {
+        return (format!("{p} -> {c}"), Some(BILLED_USAGE_LABEL));
+    }
+    if paid {
+        return ("-".into(), None);
+    }
+    (tokens_of(row), None)
 }
 
 /// The rows a wallet paid on or received on, each request once.
@@ -936,7 +972,10 @@ fn show_text(row: &Value, invoiced: Option<&(u64, String)>) -> String {
         row["timestamp"].as_str().unwrap_or("-"),
         row["counterparty"].as_str().map_or("-".into(), short),
         model_of(row),
-        tokens_of(row),
+        match tokens_and_source(row) {
+            (text, Some(source)) => format!("{text} ({source})"),
+            (text, None) => text,
+        },
     );
     match lines.first() {
         Some(l) => out.push_str(&format!(
@@ -1505,6 +1544,55 @@ mod tests {
             "{text}"
         );
         assert!(!show_text(&row, None).contains("invoiced when"));
+    }
+
+    /// Mesh-LLM/capsules-plugin#569: a request this node paid for shows the
+    /// seller's billed counts from its own settlement record, labelled as the
+    /// provider's statement; a stated zero shows as `0`; with no billed usage
+    /// (or one not labelled as the provider's billing) the line stays `-`, and
+    /// an exchange record's own usage is shown without that label.
+    #[test]
+    fn show_labels_the_billed_tokens_of_a_request_this_node_paid_for() {
+        let paid = |billed: Value| {
+            json!({"exchange_key": "digest:cc", "role_tag": "REQUESTED",
+            "settlement": {"observed_by": "payer", "billed_usage": billed}})
+        };
+        let billed = json!({"prompt_tokens": 38, "completion_tokens": 1,
+            "usage_source": "provider_billed"});
+        let line = "\n  tokens: 38 -> 1 (provider's statement of what it billed)\n";
+        assert!(show_text(&paid(billed.clone()), None).contains(line));
+        let zero = json!({"prompt_tokens": 12, "completion_tokens": 0,
+            "usage_source": "provider_billed"});
+        assert!(show_text(&paid(zero), None)
+            .contains("\n  tokens: 12 -> 0 (provider's statement of what it billed)\n"));
+        for none in [
+            Value::Null,
+            json!({"prompt_tokens": 1, "completion_tokens": 1,
+            "usage_source": "payer_counted"}),
+        ] {
+            assert!(show_text(&paid(none), None).contains("\n  tokens: -\n"));
+        }
+        assert!(show_text(&json!({"exchange_key": "digest:cc"}), None).contains("\n  tokens: -\n"));
+        let mut served = paid(billed);
+        served["mine"] = json!({"record": {"model_attestation": {"compute_attestation":
+            {"x-mesh-poc-v1": {"serving_provenance": {"usage":
+                {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}}}}}}});
+        // A node that paid shows the bill, not an exchange-record count that
+        // may be inference usage, and a list never prints the billed count
+        // (it has no room for the label).
+        assert!(show_text(&served, None).contains(line));
+        assert_eq!(tokens_of(&served), "3 -> 5");
+        assert_eq!(
+            tokens_of(&paid(json!({"prompt_tokens": 38, "completion_tokens": 1,
+            "usage_source": "provider_billed"}))),
+            "-"
+        );
+        // With no billed usage a payer row shows `-`, never the exchange count.
+        served["settlement"]["billed_usage"] = Value::Null;
+        assert!(show_text(&served, None).contains("\n  tokens: -\n"));
+        // A row with no payer book (a served request) shows its own usage.
+        served["settlement"] = Value::Null;
+        assert!(show_text(&served, None).contains("\n  tokens: 3 -> 5\n"));
     }
 
     /// Mesh-LLM/capsules-plugin#558: a request or list with no amount to

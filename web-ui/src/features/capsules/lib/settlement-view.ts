@@ -328,6 +328,9 @@ export function providerSettlementView(
   }
 }
 
+/** Phases whose `amount_msat` is a placeholder next to token counts. */
+const USAGE_PHASES: ReadonlySet<string> = new Set(['delivered', 'billed_usage'])
+
 const PHASE_LABEL: Record<string, string> = {
   terms_accepted: 'Terms accepted',
   input_invoice_issued: 'Invoice for the request',
@@ -335,7 +338,8 @@ const PHASE_LABEL: Record<string, string> = {
   output_invoice_issued: 'Invoice for the answer',
   output_settlement_observed: 'Answer invoice paid',
   final_accounted: 'Final amount',
-  delivered: 'Delivered'
+  delivered: 'Delivered',
+  billed_usage: 'Billed tokens'
 }
 
 const SOURCE_LABEL: Record<keyof typeof SETTLEMENT_SOURCE_TOOLTIPS, string> = {
@@ -399,11 +403,12 @@ export function settlementEntryViews(
       sourceKey: known ? source : null,
       sourceLabel: known ? labels[source] : (source ?? 'source not recorded'),
       sourceTooltip: known ? tooltips[source] : 'Who stated this value was not recorded.',
-      // A `delivered` record is a token watermark: the host requires an
-      // `amount_msat` on every phase, and this one's is a placeholder, not an
-      // amount anyone recorded (`settlement_channel.rs` ties it to `tokens`).
+      // A `delivered` record is a token watermark and a `billed_usage` record
+      // the seller's billed counts: the host requires an `amount_msat` on
+      // every phase, and theirs is a placeholder, not an amount anyone
+      // recorded (`settlement_channel.rs` ties it to `tokens` / the counts).
       amount:
-        entry.phase !== 'delivered' && typeof entry.amount_msat === 'number'
+        !USAGE_PHASES.has(entry.phase) && typeof entry.amount_msat === 'number'
           ? `recorded ${entry.amount_msat} msat`
           : null,
       paymentHash: entry.payment_hash,

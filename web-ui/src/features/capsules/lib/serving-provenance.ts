@@ -90,6 +90,20 @@ export function tokenFlowText(promptTokens: number | null, completionTokens: num
   return `${promptTokens ?? '?'} → ${completionTokens ?? '?'} ${completionTokens === 1 ? 'token' : 'tokens'}`
 }
 
+/** The words a billed count carries on screen. */
+export const BILLED_USAGE_LABEL = "provider's statement of what it billed"
+
+/** "38 → 1 tokens (provider's statement of what it billed)" from the payer
+ *  book's own sealed billed usage; `null` when the book holds none or the
+ *  record is not labelled as the provider's billing (never a placeholder). */
+export function billedTokenText(billed: unknown): string | null {
+  const usage = asRecord(billed)
+  const prompt = asNumber(usage.prompt_tokens)
+  const completion = asNumber(usage.completion_tokens)
+  if (usage.usage_source !== 'provider_billed' || prompt == null || completion == null) return null
+  return `${tokenFlowText(prompt, completion)} (${BILLED_USAGE_LABEL})`
+}
+
 /** "1.4 s" / "320 ms" from the record's `latency_ms`; `null` when absent or
  *  zero (a zero is "not measured" on this path, not an instant answer). */
 export function durationText(latencyMs: unknown): string | null {
@@ -216,7 +230,7 @@ function isModelName(ref: string): boolean {
 /** Whether `friendlyModelName` names this record's model, rather than giving
  *  its "local model" placeholder. */
 function hasName(sp: ServingProvenance): boolean {
-  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || (sp.architecture ?? '').toLowerCase() in ARCH_FAMILY
+  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || Object.hasOwn(ARCH_FAMILY, (sp.architecture ?? '').toLowerCase())
 }
 
 /** A human model name: the record's own model name (the last segment of a
@@ -233,7 +247,7 @@ export function friendlyModelName(sp: ServingProvenance): string {
   }
 
   const arch = (sp.architecture ?? '').toLowerCase()
-  const family = ARCH_FAMILY[arch]
+  const family = Object.hasOwn(ARCH_FAMILY, arch) ? ARCH_FAMILY[arch] : undefined
   const size = sp.parameterSize
   if (family && size) {
     const base = `${family}-${size}`

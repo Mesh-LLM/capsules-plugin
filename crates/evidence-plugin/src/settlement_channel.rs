@@ -51,6 +51,9 @@ pub enum Phase {
     /// Provider side: the delivered-token watermark written when serving
     /// closed.
     Delivered,
+    /// Payer side: the token counts the seller's final bill states
+    /// (`provider_asserted`), emitted after `final_accounted`.
+    BilledUsage,
 }
 
 impl Phase {
@@ -63,6 +66,7 @@ impl Phase {
             Phase::OutputSettlementObserved => "output_settlement_observed",
             Phase::FinalAccounted => "final_accounted",
             Phase::Delivered => "delivered",
+            Phase::BilledUsage => "billed_usage",
         }
     }
 }
@@ -147,6 +151,28 @@ pub struct PaymentLifecycleEvent {
     /// `null` or absent on every other.
     #[serde(default)]
     pub tokens: Option<u64>,
+    /// The seller's billed token counts, on `billed_usage` only: the bill's
+    /// inclusive counters, so no total. `prompt_tokens` and `completion_tokens`
+    /// are always both present there (zero included); `cached_tokens` only when
+    /// nonzero. A `null` is refused (see [`present`]).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub prompt_tokens: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub completion_tokens: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cached_tokens: Option<u64>,
     /// A settlement as the provider's receiving wallet reported it: what it
     /// credited. Absent from hosts that do not pass the wallet's numbers.
     #[serde(default)]
@@ -218,6 +244,9 @@ impl PaymentLifecycleEvent {
             amount_msat: self.amount_msat,
             observed_by: self.role.unwrap_or(Role::Payer).wire(),
             tokens: self.tokens,
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            cached_tokens: self.cached_tokens,
             credited_msat: self.credited_msat,
             fee_msat: self.fee_msat,
             preimage: self.preimage.as_deref(),
@@ -305,6 +334,11 @@ pub fn parse_and_check(bytes: &[u8]) -> Result<PaymentLifecycleEvent, Settlement
 /// - `*_settlement_observed`: `wallet_reported` with a segment; the payment
 ///   hash may be `null`;
 /// - `input_*` phases are segment 0, `output_*` phases a non-zero segment;
+/// - `billed_usage`: payer side only, `provider_asserted`, no segment, no
+///   payment hash, and both `prompt_tokens` and `completion_tokens` (zero
+///   included); `cached_tokens` optional;
+/// - `prompt_tokens`, `completion_tokens` and `cached_tokens` appear on
+///   `billed_usage` only;
 /// - `tokens` appears on `delivered` only;
 /// - `preimage`, when present, is on a settlement event with a payment hash,
 ///   as 64 lowercase hex. Whether it hashes to `payment_hash` is the
@@ -326,6 +360,10 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
             return impossible("final_accounted is the payer side's");
         }
         (Delivered, Role::Payer) => return impossible("delivered is the provider side's"),
+        (BilledUsage, Role::Payer) => Source::ProviderAsserted,
+        (BilledUsage, Role::Provider) => {
+            return impossible("billed_usage is the payer side's");
+        }
         (InputInvoiceIssued | OutputInvoiceIssued, _) => Source::ProviderAsserted,
         (InputSettlementObserved | OutputSettlementObserved, _) => Source::WalletReported,
     };
@@ -334,6 +372,14 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
     }
     if (event.phase == Delivered) != event.tokens.is_some() {
         return impossible("tokens is carried by a delivered event, and only by one");
+    }
+    let billed_counts = [event.prompt_tokens, event.completion_tokens];
+    if event.phase == BilledUsage {
+        if billed_counts.iter().any(Option::is_none) {
+            return impossible("billed_usage carries both prompt_tokens and completion_tokens");
+        }
+    } else if billed_counts.iter().any(Option::is_some) || event.cached_tokens.is_some() {
+        return impossible("billed token counts are carried by a billed_usage event only");
     }
     let settlement_phase = matches!(
         event.phase,
@@ -356,10 +402,10 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
         return impossible("credited_msat is the receiving (provider) wallet's");
     }
     match event.phase {
-        TermsAccepted | FinalAccounted | Delivered => {
+        TermsAccepted | FinalAccounted | Delivered | BilledUsage => {
             if event.segment.is_some() || event.payment_hash.is_some() {
                 return impossible(
-                    "a terms, final or delivered event carries no segment or payment_hash",
+                    "a terms, final, delivered or billed_usage event carries no segment or payment_hash",
                 );
             }
         }
@@ -1109,5 +1155,72 @@ mod tests {
             with(&hashless, &"0f".repeat(32)).is_err(),
             "not without a payment_hash"
         );
+    }
+
+    /// The seller's billed counts (ln-payments-plugin#49's own fixture: zero
+    /// completion, cached omitted) pass the whole intake and reach the sealed
+    /// observation as stated; its `event_ref` covers fields this plugin does
+    /// not model (`target_peer_id`, `attempt`).
+    #[test]
+    fn a_billed_usage_event_from_the_payment_plugin_is_accepted() {
+        let fixture = include_bytes!("../tests/fixtures/billed_usage.json");
+        let event =
+            parse_and_check(fixture).expect("the #49 fixture parses and its event_ref recomputes");
+        assert_eq!(event.phase, Phase::BilledUsage);
+        assert_eq!(event.role, Some(Role::Payer));
+        let obs = event.observation();
+        assert_eq!(
+            (obs.prompt_tokens, obs.completion_tokens, obs.cached_tokens),
+            (Some(12), Some(0), None)
+        );
+    }
+
+    fn billed(prompt: Option<u64>, completion: Option<u64>, cached: Option<u64>) -> Value {
+        let mut body: Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/billed_usage.json")).unwrap();
+        let object = body.as_object_mut().unwrap();
+        for (key, value) in [
+            ("prompt_tokens", prompt),
+            ("completion_tokens", completion),
+            ("cached_tokens", cached),
+        ] {
+            match value {
+                Some(v) => object.insert(key.into(), json!(v)),
+                None => object.remove(key),
+            };
+        }
+        redigest(body)
+    }
+
+    #[test]
+    fn billed_usage_needs_both_counts_and_cached_is_optional() {
+        assert!(parse_and_check(&bytes(&billed(Some(3), Some(0), Some(2)))).is_ok());
+        assert!(parse_and_check(&bytes(&billed(Some(0), Some(0), None))).is_ok());
+        for body in [billed(None, Some(1), None), billed(Some(1), None, None)] {
+            assert!(matches!(
+                parse_and_check(&bytes(&body)),
+                Err(SettlementEventError::Impossible(_))
+            ));
+        }
+        let mut null_count = billed(Some(1), Some(1), None);
+        null_count["completion_tokens"] = Value::Null;
+        assert!(parse_and_check(&bytes(&redigest(null_count))).is_err());
+    }
+
+    #[test]
+    fn billed_counts_on_another_phase_or_side_are_refused() {
+        let mut other_phase = billed(Some(1), Some(1), None);
+        other_phase["phase"] = json!("final_accounted");
+        other_phase["source"] = json!("payer_asserted");
+        let mut provider = billed(Some(1), Some(1), None);
+        provider["role"] = json!("provider");
+        let mut wrong_source = billed(Some(1), Some(1), None);
+        wrong_source["source"] = json!("payer_asserted");
+        for body in [other_phase, provider, wrong_source] {
+            assert!(matches!(
+                parse_and_check(&bytes(&redigest(body))),
+                Err(SettlementEventError::Impossible(_))
+            ));
+        }
     }
 }
