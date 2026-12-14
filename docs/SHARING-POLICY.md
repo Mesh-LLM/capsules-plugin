@@ -659,7 +659,7 @@ those pushes the same way.
   It carries no record, counterparty, deal count or service count.
   No setting turns it off or widens it. `share_standard_history` decides who
   is answered the node's L1, the Service History (`service_history/3`): a
-  proven counterparty, or any node that signs its request when it is on. `advertise_evidence_requests`
+  proven counterparty, or any node whose signed request proves who it is when it is on. `advertise_evidence_requests`
   changes nothing an answer carries. Both appear only in the signed policy
   (and so in its digest), never in the staple. The Service History is never
   stapled, and anything beyond it (L2) is the operator's call, request by

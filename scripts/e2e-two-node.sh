@@ -221,8 +221,8 @@ export CAPSULES_CHECKPOINT_WITNESS_URLS=off
 # It cuts a checkpoint every 5 s once it has a record, so it has one to answer
 # a history card under.
 # A Service History is Standard History: with share_standard_history off it
-# goes only to a proven counterparty, and the requester is a client node whose
-# key the provider cannot hold. So the provider shares it with anyone here.
+# goes only to a proven counterparty. The provider shares it with any node
+# whose signed request proves who it is (the requester's key is bound below).
 NODE_ENV=(CAPSULES_CHECKPOINT_CADENCE_SECONDS=5 CAPSULES_SHARE_STANDARD_HISTORY=on)
 start_node provider "$PROVIDER_API" "$PROVIDER_CONSOLE" --gguf "$model" --model "$MODEL_NAME"
 wait_for 600 "the provider has loaded the model" status_field "$PROVIDER_CONSOLE" '.llama_ready == true'
@@ -233,13 +233,12 @@ echo "provider node id: $provider_id"
 # it (read per use, so no restart).
 setting provider "join_reporter = \"$provider_id\""
 # The requester accepts the provider's record under the provider's own key
-# (its raw Ed25519 public key, hex). The provider cannot be given the
-# requester's: a client node's id is new each time it starts.
+# (its raw Ed25519 public key, hex). The requester's is not known yet: a client
+# node's id is new each time it starts.
 wait_for 120 "the provider's plugin has written its key" has_key provider
 provider_key=$(node_key provider)
 CAPSULES_PEER_KEYS=$(jq -cn --arg id "$provider_id" --arg k "$provider_key" --argjson twins "$twin_keys" \
   '{($id): $k} + $twins')
-export CAPSULES_PEER_KEYS
 # The provider, as referee, names itself by its own key and checks each twin's
 # half under that twin's key (read per use, so no restart).
 setting provider "peer_keys = '$CAPSULES_PEER_KEYS'"
@@ -251,6 +250,8 @@ NODE_ENV=(CAPSULES_JOIN_REPORTER="$provider_id" CAPSULES_JOIN_TICK_MS=1000
   CAPSULES_CHECKPOINT_CADENCE_SECONDS=5)
 start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" --client --join "$token"
 wait_for 300 "the requester can route to the provider's model" lists_model "$REQUESTER_API"
+# Set on the console, not in the environment, so it can be added to below.
+setting requester "peer_keys = '$CAPSULES_PEER_KEYS'"
 requester_id=$(curl -fsS "http://127.0.0.1:$REQUESTER_CONSOLE/api/diagnostics/network" | jq -er '.node_id')
 echo "requester node id: $requester_id"
 setting requester 'join_network = "on"'
@@ -366,6 +367,22 @@ service_history_newest() {
       "$out/service-history.json"
   fi
 }
+# A Service History goes only to a node the provider can name. The requester's
+# signed ask is refused while its key is bound to no node; then the provider's
+# operator binds it (peer_keys, read per use).
+service_history_unbound() {
+  local pin at
+  read -r pin at < <(checkpoint_pin newest) || return 1
+  service_history_at "$pin" "$out/service-history-unbound.json" \
+    && jq -e '.verification.state == "refusal" and .verification.reason == "request_unauthenticated"' \
+      "$out/service-history-unbound.json"
+}
+wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
+wait_for 120 "the requester's plugin has written its key" has_key requester
+requester_key=$(node_key requester)
+provider_keys=$(jq -cn --argjson keys "$CAPSULES_PEER_KEYS" --arg r "$requester_id" \
+  --arg rk "$requester_key" '$keys + {($r): $rk}')
+setting provider "peer_keys = '$provider_keys'"
 wait_for 60 "the provider answered or declined a Service History at its newest checkpoint, signed" service_history_newest
 
 # A boundary comes within one period; the cadence cuts a checkpoint in its
@@ -457,8 +474,6 @@ wait_for 180 "the requester sealed the absence of its unanswered ask" absent
 # X's record and both nodes' keys; both nodes now run, so the requester's id
 # is known. First with the provider declining (off), then with it
 # answering.
-wait_for 120 "the requester's plugin has written its key" has_key requester
-requester_key=$(node_key requester)
 # Both defaults are on; the requester's is set anyway so the run does not
 # depend on it, and the provider's is turned off for the declined run.
 setting requester 'share_exchange_corroboration = "on"'
@@ -467,6 +482,15 @@ NODE_ENV=(CAPSULES_PEER_KEYS="$(jq -cn --arg p "$provider_id" --arg pk "$provide
   --arg r "$requester_id" --arg rk "$requester_key" '{($p): $pk, ($r): $rk}')")
 start_node corroborator "$CORROBORATOR_API" "$CORROBORATOR_CONSOLE" --client --join "$token"
 wait_for 300 "the corroborator has joined the mesh" lists_model "$CORROBORATOR_API"
+# Both sides answer the corroborator only once its key is bound to its node.
+wait_for 120 "the corroborator's plugin has written its key" has_key corroborator
+corroborator_key=$(node_key corroborator)
+corroborator_id=$(curl -fsS "http://127.0.0.1:$CORROBORATOR_CONSOLE/api/diagnostics/network" | jq -er '.node_id')
+with_corroborator() {
+  jq -cn --argjson keys "$1" --arg z "$corroborator_id" --arg zk "$corroborator_key" '$keys + {($z): $zk}'
+}
+setting provider "peer_keys = '$(with_corroborator "$provider_keys")'"
+setting requester "peer_keys = '$(with_corroborator "$CAPSULES_PEER_KEYS")'"
 # Read the whole chain first: jq's first() stops reading, and a closed pipe
 # would fail the pipeline under pipefail.
 requester_chain=$(chain requester)

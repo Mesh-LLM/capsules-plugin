@@ -1205,12 +1205,11 @@ fn a_third_node_corroborates_an_exchange_with_both_sides() {
         assert_eq!(ys[0]["independence"], json!({"state": "not_established"}));
     }
 
-    // Z's key is bound by no host, so a provider that shares nothing cannot
-    // tell Z from a stranger and refuses the unproven request
-    // (evidence-interop/1); with sharing on, the same request is answered.
+    // The operators listed Z's key, so a provider that shares nothing knows who
+    // asks and declines by policy; with sharing on, the same request is answered.
     assert_eq!(
         declined["ys"][0]["outcome"],
-        json!({"state": "signed_refusal", "reason": "request_unauthenticated"}),
+        json!({"state": "signed_refusal", "reason": "policy_declined"}),
         "{declined:#}"
     );
     let y = &agreed["ys"][0]["outcome"];
