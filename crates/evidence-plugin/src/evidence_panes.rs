@@ -435,7 +435,9 @@ fn read_received_capsules(ledger_dir: &Path) -> HashMap<String, Value> {
     };
     let mut map = HashMap::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let Ok(body) = serde_json::from_str::<Value>(line) else {
+        // The producer's decoder, so a body holding `serde_json`'s private
+        // number marker is kept as the sender's record is (#518).
+        let Ok(body) = crate::producer::jcs::decode_record(line.as_bytes()) else {
             continue;
         };
         if let Some(id) = body.get("capsule_id").and_then(Value::as_str) {
@@ -5508,6 +5510,21 @@ mod tests {
         assert_eq!(map.len(), 2);
         assert_eq!(map["foreign-1"]["effect"]["request_digest"], json!("aa"));
         assert!(map.contains_key("foreign-2"));
+    }
+
+    /// A received body holding `serde_json`'s private number marker in a
+    /// nested object is kept, as the sender's record is read by the producer
+    /// (#518); plain `serde_json` dropped its whole line.
+    #[test]
+    fn a_received_body_with_the_private_marker_member_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("received-capsules.jsonl"),
+            "{\"capsule_id\":\"foreign-1\",\"odd\":{\"$serde_json::private::Number\":\"x\"}}\n",
+        )
+        .unwrap();
+        let map = read_received_capsules(dir.path());
+        assert!(map.contains_key("foreign-1"), "{map:?}");
     }
 
     /// End-to-end assembly:
