@@ -1533,7 +1533,7 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
   })
 
   it('shows the seller’s billed counts from our own settlement book, labelled, and nothing when it holds none (#569)', () => {
-    const lineFor = (billed: unknown) => {
+    const lineFor = (billed: unknown, own?: { usage: unknown }) => {
       const row = makeRow('closed')
       row.raw.settlement = {
         observed_by: 'payer',
@@ -1545,7 +1545,13 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
       const { unmount } = render(
         <ExchangeStreamRow
           {...toggleProps()}
-          localRecord={{ capsule_id: 'mine-1', model_attestation: { model_id: 'local-gguf/abc' } }}
+          localRecord={{
+            capsule_id: 'mine-1',
+            model_attestation: {
+              model_id: 'local-gguf/abc',
+              compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: own ? { usage: own.usage } : {} } }
+            }
+          }}
           rail={NO_RAIL}
           row={row}
         />
@@ -1557,6 +1563,8 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
     const billed = { prompt_tokens: 38, completion_tokens: 0, usage_source: 'provider_billed' }
     expect(lineFor(billed)).toContain("38 → 0 tokens (provider's statement of what it billed)")
     expect(lineFor(null)).not.toMatch(/→/)
+    // the bill outranks a count our own exchange record may hold
+    expect(lineFor(billed, { usage: { prompt_tokens: 3, completion_tokens: 5 } })).toContain('38 → 0 tokens (provider')
     expect(lineFor({ ...billed, usage_source: 'payer_counted' })).not.toMatch(/→/)
   })
 

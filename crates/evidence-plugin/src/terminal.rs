@@ -498,39 +498,44 @@ fn model_of(row: &Value) -> String {
         .to_string()
 }
 
-/// What a person reads for a request's tokens, from this node's own sealed
-/// records only: the exchange record's usage (a request this node served), else
-/// the seller's billed counts its settlement record holds (a request this node
-/// paid for, labelled as the provider's statement), else `-`.
+/// The tokens of a request as the exchange record states them (a served
+/// request's usage), `-` when it holds none. Lists and their JSON read this:
+/// the billed count is shown only where its label can be (`show`).
 fn tokens_of(row: &Value) -> String {
-    tokens_and_source(row).0
+    exchange_tokens(row).unwrap_or_else(|| "-".into())
+}
+
+fn exchange_tokens(row: &Value) -> Option<String> {
+    let usage = poc(row).and_then(|p| p.pointer("/serving_provenance/usage"));
+    let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
+    match (get("prompt_tokens"), get("completion_tokens")) {
+        (None, None) => None,
+        (p, c) => Some(format!(
+            "{} -> {}",
+            p.map_or("?".into(), |n| n.to_string()),
+            c.map_or("?".into(), |n| n.to_string())
+        )),
+    }
 }
 
 /// The label a billed count carries on a person's screen.
 const BILLED_USAGE_LABEL: &str = "provider's statement of what it billed";
 
+/// What `show` prints for a request's tokens: the seller's billed counts when
+/// this node's own settlement record holds them, labelled as the provider's
+/// statement (a request this node paid for), else the exchange record's usage,
+/// else `-`. Only a record labelled `provider_billed` counts as billed.
 fn tokens_and_source(row: &Value) -> (String, Option<&'static str>) {
-    let counts = |usage: Option<&Value>| {
-        let get = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64);
-        match (get("prompt_tokens"), get("completion_tokens")) {
-            (None, None) => None,
-            (p, c) => Some(format!(
-                "{} -> {}",
-                p.map_or("?".into(), |n| n.to_string()),
-                c.map_or("?".into(), |n| n.to_string())
-            )),
-        }
-    };
-    if let Some(text) = counts(poc(row).and_then(|p| p.pointer("/serving_provenance/usage"))) {
-        return (text, None);
-    }
     let billed = row
         .pointer("/settlement/billed_usage")
         .filter(|b| b["usage_source"] == "provider_billed");
-    match counts(billed) {
-        Some(text) => (text, Some(BILLED_USAGE_LABEL)),
-        None => ("-".into(), None),
+    if let (Some(p), Some(c)) = (
+        billed.and_then(|b| b["prompt_tokens"].as_u64()),
+        billed.and_then(|b| b["completion_tokens"].as_u64()),
+    ) {
+        return (format!("{p} -> {c}"), Some(BILLED_USAGE_LABEL));
     }
+    (tokens_of(row), None)
 }
 
 /// The rows a wallet paid on or received on, each request once.
@@ -1563,6 +1568,17 @@ mod tests {
         served["mine"] = json!({"record": {"model_attestation": {"compute_attestation":
             {"x-mesh-poc-v1": {"serving_provenance": {"usage":
                 {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}}}}}}});
+        // A node that paid shows the bill, not an exchange-record count that
+        // may be inference usage, and a list never prints the billed count
+        // (it has no room for the label).
+        assert!(show_text(&served, None).contains(line));
+        assert_eq!(tokens_of(&served), "3 -> 5");
+        assert_eq!(
+            tokens_of(&paid(json!({"prompt_tokens": 38, "completion_tokens": 1,
+            "usage_source": "provider_billed"}))),
+            "-"
+        );
+        served["settlement"]["billed_usage"] = Value::Null;
         assert!(show_text(&served, None).contains("\n  tokens: 3 -> 5\n"));
     }
 

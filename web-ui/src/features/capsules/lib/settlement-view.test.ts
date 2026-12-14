@@ -442,6 +442,10 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     // #409: a delivered watermark's placeholder 0 is not an amount.
     expect(delivered.amount).toBeNull()
     expect(plain.amount).toBe('recorded 120 msat')
+    // #569: a billed_usage record's placeholder 0 is not an amount either.
+    expect(
+      settlementEntryViews([{ ...settled_entry(), phase: 'billed_usage', source: 'provider_asserted', amount_msat: 0 }])[0]
+    ).toMatchObject({ phase: 'Billed tokens', amount: null })
     // Any other phase's recorded 0 is still said.
     const [zero] = settlementEntryViews([
       {

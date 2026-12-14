@@ -485,7 +485,7 @@ export function ExchangeStreamRow({
     ? tokenFlowText(theirProvenance.promptTokens, theirProvenance.completionTokens)
     : null
   const billedTokens = billedTokenText(row.raw.settlement?.billed_usage)
-  const tokens = ownTokens ?? billedTokens ?? (theirTokens ? `${theirTokens} (their count)` : null)
+  const tokens = billedTokens ?? ownTokens ?? (theirTokens ? `${theirTokens} (their count)` : null)
   const ownDuration = ownRecord ? durationText(pocBlock(ownRecord).latency_ms) : null
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)

@@ -286,6 +286,7 @@ export type SettlementPhase =
   | 'output_settlement_observed'
   | 'final_accounted'
   | 'delivered'
+  | 'billed_usage'
 
 /** One sealed observation, values as recorded (amounts are never summed). */
 export type SettlementEntry = {
