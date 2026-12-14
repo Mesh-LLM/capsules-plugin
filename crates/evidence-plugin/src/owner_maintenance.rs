@@ -772,12 +772,13 @@ pub(crate) fn without_credentials(url: &str) -> String {
     }
 }
 
-/// `switch` reads a value that is not valid Unicode as unset, so it would show
-/// the default, on, while the plugin treats that value as off
+/// The plugin reads as off a value it cannot take: not valid Unicode (which
+/// `switch` reads as unset, so it would show the default) or a word the switch
+/// does not know, a list or table among them
 /// (`share_policy::record_at_completion_is_off`, and the same for the other
-/// switches that default to on). Show what the plugin does.
+/// switches). Show what the plugin does.
 fn record_at_completion_status(shown: Value, plugin_is_off: bool) -> Value {
-    if plugin_is_off && shown["source"] == "default" {
+    if plugin_is_off && shown["value"] != "off" {
         return json!({ "value": "off", "source": "unreadable" });
     }
     shown
@@ -811,7 +812,13 @@ fn sharing_status() -> Value {
             switch("CAPSULES_SHARE_HISTORY_SEGMENTS", Some("counterparties")),
             crate::share_policy::history_segments() == "off",
         ),
-        "standard_history": switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("off")),
+        "standard_history": record_at_completion_status(
+            switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("off")),
+            !crate::share_policy::shares_standard_history_for(
+                crate::share_policy::var_or_unreadable(crate::share_policy::ENV_STANDARD_HISTORY)
+                    .as_deref(),
+            ),
+        ),
         "advertise_evidence_requests": switch(crate::share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, Some("off")),
         "adjudications": record_at_completion_status(
             switch(crate::share_policy::ENV_ADJUDICATIONS, Some("deliver_to_subjects")),

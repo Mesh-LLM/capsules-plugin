@@ -317,6 +317,12 @@ fn next_values(
     }
 }
 
+/// What a `share_*` setting written as a list, table or date reads as: a word
+/// no switch knows, so every reader takes it as off and the settings page
+/// reports it. Dropping it instead would read as unset, which leaves a switch
+/// that is on by default on (#580).
+const MALFORMED: &str = "a list, table or date";
+
 /// This plugin's `[plugin.settings]` from a mesh config file, as strings. A
 /// file that does not parse yields nothing (the defaults stand).
 fn settings_from_config(raw: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -362,6 +368,11 @@ fn settings_from_config(raw: &str) -> Result<std::collections::BTreeMap<String, 
                         );
                     }
                     urls.join(",")
+                }
+                toml::Value::Array(_) | toml::Value::Table(_) | toml::Value::Datetime(_)
+                    if key.starts_with("share_") =>
+                {
+                    MALFORMED.to_string()
                 }
                 toml::Value::Array(items) => items
                     .iter()
@@ -851,5 +862,69 @@ witness = [
         let blank = env(&[(name, "  ")]);
         assert_eq!(var(name, &blank), Err(VarError::NotPresent));
         assert_eq!(var_os(name, &blank), None);
+    }
+
+    /// Every `share_*` switch written as a list, a table or a date reads as
+    /// off, and the settings page says so (#580): dropped, it would read as
+    /// unset and leave the switches that default to on, on.
+    #[test]
+    fn a_share_switch_of_the_wrong_type_reads_as_off_and_is_reported() {
+        use crate::share_policy as policy;
+        for written in ["[false]", "[]", "[\"on\"]", "{ x = true }", "1979-05-27"] {
+            let keys = [
+                "share_record_at_completion",
+                "share_history_segments",
+                "share_standard_history",
+                "share_exchange_corroboration",
+                "share_adjudications",
+                "share_settlement_receipts",
+                "share_settlement_count",
+            ];
+            let lines: String = keys.map(|key| format!("{key} = {written}\n")).concat();
+            let read = settings_from_config(&format!(
+                "[[plugin]]\nname = \"capsules\"\n[plugin.settings]\n{lines}"
+            ))
+            .unwrap();
+            let raw = |key: &str| read.get(key).map(String::as_str);
+            assert!(policy::record_at_completion_is_off_for(raw(
+                "share_record_at_completion"
+            )));
+            assert_eq!(
+                policy::history_segments_for(raw("share_history_segments")),
+                "off"
+            );
+            assert!(!policy::shares_standard_history_for(raw(
+                "share_standard_history"
+            )));
+            assert!(!policy::shares_exchange_corroboration_for(raw(
+                "share_exchange_corroboration"
+            )));
+            assert!(!policy::adjudications_delivered_for(raw(
+                "share_adjudications"
+            )));
+            assert!(!policy::switched_on(raw("share_settlement_receipts")));
+            assert!(!policy::shares_settlement_count_for(raw(
+                "share_settlement_count"
+            )));
+            let problems = policy::setting_problems_from(|env| {
+                console_key(env).and_then(|key| read.get(&key).cloned())
+            });
+            for key in keys {
+                let env = format!("{PREFIX}{}", key.to_ascii_uppercase());
+                assert!(
+                    problems.iter().any(|p| p.starts_with(&env)),
+                    "{key} = {written}: {problems:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrong_type_outside_the_share_switches_is_read_as_before() {
+        let read = settings_from_config(
+            "[[plugin]]\nname = \"capsules\"\n[plugin.settings]\nreferee_bar_days = [7]\nadmission_allow = [\"a\", \"b\"]\n",
+        )
+        .unwrap();
+        assert_eq!(read.get("admission_allow").map(String::as_str), Some("a,b"));
     }
 }

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The `policy` member of the signed policy file, which the commitment pins by `lcap.policy_digest`, now says for each kind of requester what this node answers, in place of one key per sharing switch, so the digest moves once at the upgrade. A peer on a plugin that does not read the new shape still verifies the commitment, but can no longer tell that a refusal withheld an answer the policy gives anyone.
+- **An unsigned asker now gets only the checkpoint list and the History card (breaking, Mesh-LLM/capsules-plugin#532, #576).** `exchange_corroboration/1`, the Service History (`service_history/3`, `/4`), `verdict_held/1` and every other derivation are refused to a request that does not prove who it is, also with `share_exchange_corroboration` or `share_standard_history` on; those switches now open them to any proven node. The History page a node saves carries the History card only.
+- **`share_history_segments = "peers"` is read as `counterparties` (breaking, #532).** Records go only to a counterparty, on the evidence request, the direct record fetch, the bundle and Terms Pack answers. A node set to `peers` logs it, and `doctor` says the setting was narrowed.
+- **An opted-in Terms Pack counts as a definition the node holds when a peer's signed refusal is checked (Mesh-LLM/capsules-plugin#526).**
+
+### Fixed
+
+- **A sharing setting written as a list, a table or a date is read as off (Mesh-LLM/capsules-plugin#580).** It was dropped, so a switch that is on by default stayed on. The settings page reports it.
+- **The admission reader and the checkpoint reader agree on bytes that are not UTF-8, and an `adjudicate` send stops at its deadline (Mesh-LLM/capsules-plugin#581).**
+
 ## 0.1.27
 
 ### Fixed
