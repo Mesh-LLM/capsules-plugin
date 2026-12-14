@@ -113,7 +113,7 @@ export const NOT_DRAWN_PAGE_LINES: readonly string[] = ['There is no receipt for
 /** The route's refusals that call a row an exchange or a deal, as the row
  *  says them (#504). The route's own words are what is matched and saved. */
 const ROW_REASONS: Record<string, string> = {
-  'this node holds no deal for that exchange': 'this node holds no payment record for that request',
+  'this node holds no deal for that exchange': 'this node holds no record that this request was paid for',
   'this node holds no single served record for that exchange': 'this node holds no single served record for that request',
   'this node found no payment record linked to that exchange': 'this node found no payment record linked to that request',
   'the deal has no report yet': 'the payment record has no report yet',

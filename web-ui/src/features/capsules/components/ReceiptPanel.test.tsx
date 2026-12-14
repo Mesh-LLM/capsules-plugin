@@ -149,7 +149,7 @@ describe('ReceiptPanel', () => {
     render(<ReceiptPanel row={paid} />)
     await check()
     expect(await screen.findByText(/Your wallet made this payment\. There is no receipt for it here/)).toBeInTheDocument()
-    expect(screen.getByText(/this node holds no payment record for that request/)).toBeInTheDocument()
+    expect(screen.getByText(/this node holds no record that this request was paid for/)).toBeInTheDocument()
     expect(screen.queryByText(/no record/i, { selector: '[data-receipt-case]:not([data-receipt-case="paid-no-record"])' })).not.toBeInTheDocument()
     expect(screen.queryByText('Receipt: no record')).not.toBeInTheDocument()
   })
