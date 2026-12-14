@@ -152,7 +152,7 @@ fn duration_seconds(s: &str) -> Option<u64> {
 /// and `checkpoint_range` are the subjects, named like the derivations; the
 /// unranged `checkpoints` leaves the list once its full answer no longer fits
 /// ([`Policy::checkpoints`]).
-pub static DERIVATIONS: std::sync::LazyLock<[&str; 8]> = std::sync::LazyLock::new(|| {
+pub static DERIVATIONS: std::sync::LazyLock<[&str; 9]> = std::sync::LazyLock::new(|| {
     [
         "checkpoints",
         evidence_request::registry::DERIVATION_HISTORY_CARD,
@@ -162,6 +162,7 @@ pub static DERIVATIONS: std::sync::LazyLock<[&str; 8]> = std::sync::LazyLock::ne
         crate::service_history::definition_digest_verdicts(),
         crate::verdict_held::DEFINITION_DIGEST,
         CHECKPOINT_RANGE,
+        crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
     ]
 });
 

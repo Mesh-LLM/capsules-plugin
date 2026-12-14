@@ -76,6 +76,8 @@
 //! The artifact is the same for every requester (-00 §5); the material and
 //! the receipts may differ, as the profile allows.
 
+pub(crate) mod settlement_count;
+
 use cll::checkpoint::{verify_checkpoint_cose_offline, DecodedCheckpointCose, WitnessRecord};
 use cll::mmr::{leaf_count, Hash};
 use ed25519_dalek::VerifyingKey;
@@ -131,6 +133,8 @@ pub struct Build<'a> {
     pub records: &'a [u64],
     pub signing_key: &'a ed25519_dalek::SigningKey,
     pub issued_at: &'a str,
+    /// This node's mesh node id, which a settlement disclosure names.
+    pub node_id: Option<&'a str>,
     /// The request names a Terms Pack this node serves (#326).
     pub pack: Option<PackAnswer<'a>>,
 }
@@ -238,11 +242,28 @@ fn signed_envelope(
         }
         _ => None,
     };
+    let disclosure = if settlement_count::is_derivation(b.request.derivation.as_ref()) {
+        let covered =
+            leaf_count(served.record.mmr_size).map_err(|_| Reason::CoverageUnsatisfiable)?;
+        let node = b.node_id.ok_or(Reason::CapacityExceeded)?;
+        Some(settlement_count::disclosure(
+            view,
+            covered,
+            node,
+            b.signing_key,
+        )?)
+    } else {
+        None
+    };
     let derive = |name: &str, _: &Subject, _: &evidencebook::substrate::StatedCheckpoint| {
         if name == crate::exchange_corroboration::DEFINITION_DIGEST {
             corroboration.clone().map(|v| ("entries".to_string(), v))
         } else if name == crate::verdict_held::DEFINITION_DIGEST {
             held.clone().map(|v| ("entries".to_string(), v))
+        } else if name == settlement_count::DEFINITION_DIGEST {
+            disclosure
+                .clone()
+                .map(|v| (settlement_count::MEMBER.to_string(), v))
         } else {
             None
         }
@@ -584,6 +605,7 @@ pub fn check_with(
     };
     env.verify_for_profile(&asked, key, sent)
         .map_err(|e| CheckError::Answer(e.to_string()))?;
+    let signer = key;
     // From here on `key` is the one that signs the checkpoints.
     let key = checkpoint_key.unwrap_or(key);
     if env.subject != request.subject || env.derivation != request.derivation {
@@ -605,6 +627,7 @@ pub fn check_with(
         Some(Derivation::Digest(d))
             if d == crate::exchange_corroboration::DEFINITION_DIGEST
                 || d == crate::verdict_held::DEFINITION_DIGEST
+                || d == settlement_count::DEFINITION_DIGEST
                 || crate::service_history::is_derivation(env.derivation.as_ref()) =>
         {
             Some(d.as_str())
@@ -736,6 +759,16 @@ pub fn check_with(
             (held, leaves) = crate::verdict_held::check_entries(&art, id, &served.cp)
                 .map_err(|why| CheckError::Answer(why.into()))?;
             (served, leaves, Vec::new())
+        }
+        (Some(d), Subject::FullHistory) if d == settlement_count::DEFINITION_DIGEST => {
+            let art = artifact_map(&env, derivation)?;
+            let served = anchor_checkpoint_only(&env, key)?;
+            check_names(&art, &served)?;
+            let covered = leaf_count(served.cp.mmr_size)
+                .map_err(|_| CheckError::Answer("the anchor's size is not an MMR size".into()))?;
+            settlement_count::check(&art, signer, covered)
+                .map_err(|why| CheckError::Answer(why.into()))?;
+            (served, Vec::new(), Vec::new())
         }
         (Some(t), Subject::Record(root)) if t == crate::bundle_answer::TOKEN => {
             let served = anchor_checkpoint_only(&env, key)?;
@@ -2977,6 +3010,7 @@ mod tests {
                         records: &[leaf],
                         signing_key: &key(),
                         issued_at: NOW,
+                        node_id: None,
                         pack: None,
                     },
                     &view,

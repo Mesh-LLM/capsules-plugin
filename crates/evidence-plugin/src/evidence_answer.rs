@@ -135,6 +135,7 @@
 //! them are still JSON, pending the deterministic CBOR frames of the
 //! draft's peer binding.
 
+use crate::evidence_artifact::settlement_count;
 use cll::mmr::leaf_count;
 use ed25519_dalek::SigningKey;
 use evidence_request::digest::request_digest;
@@ -481,6 +482,11 @@ fn needs_requester(req: &Request, responder: &Responder<'_>) -> bool {
         }
         return !responder.share_exchange_corroboration;
     }
+    // A settlement count goes to any requester that proves who it is, never
+    // to an unsigned one, whatever is shared (#565).
+    if settlement_count::is_derivation(req.derivation.as_ref()) {
+        return true;
+    }
     if carries_records(req) {
         policy_gate_applies()
     } else {
@@ -493,6 +499,7 @@ fn needs_requester(req: &Request, responder: &Responder<'_>) -> bool {
 /// node.
 fn needs_counterparty(req: &Request, responder: &Responder<'_>) -> bool {
     needs_requester(req, responder)
+        && !settlement_count::is_derivation(req.derivation.as_ref())
         && !(carries_records(req) && responder.history_segments == "peers")
 }
 
@@ -781,6 +788,8 @@ fn answer_from(
             }
             _ if matches!(&req.derivation,
                 Some(Derivation::Token(t)) if t == DERIVATION_HISTORY_CARD_2) => {}
+            // A settlement count lists no checkpoint.
+            _ if settlement_count::is_derivation(req.derivation.as_ref()) => {}
             _ if at as u64 + 1 > MAX_ANSWER_CHECKPOINTS => return Err(Reason::CapacityExceeded),
             _ => {}
         }
@@ -816,6 +825,7 @@ fn answer_from(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            node_id: responder.node_id,
             pack: None,
         },
         view,
@@ -869,6 +879,7 @@ fn corroboration_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            node_id: responder.node_id,
             pack: None,
         },
         view,
@@ -905,6 +916,7 @@ fn verdict_held_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            node_id: responder.node_id,
             pack: None,
         },
         view,
@@ -979,6 +991,7 @@ fn bundle_answer(
             records: &records,
             signing_key: responder.signing_key,
             issued_at: responder.now,
+            node_id: responder.node_id,
             pack: None,
         },
         view,
@@ -1598,6 +1611,164 @@ pub(crate) mod tests {
             Outcome::Refused { reason, .. } => Some(*reason),
             _ => None,
         }
+    }
+
+    /// A settlement record as the plugin seals one.
+    fn settled(exchange_id: &str, side: &str, source: &str, hash: Option<&str>) -> Value {
+        let mut block = json!({
+            "exchange_id": exchange_id, "observed_by": side, "source": source,
+            "phase": "input_settlement_observed", "settlement": "terminal", "segment": 0,
+            "amount_msat": 4242,
+        });
+        if let Some(hash) = hash {
+            block["payment_hash"] = json!(hash);
+        }
+        sealed(json!({
+            "action_type": "payment",
+            "model_attestation": {"compute_attestation": {"x-mesh-settlement-v1": block}},
+        }))
+    }
+
+    /// Three settlements under checkpoint 0 (one seen by both sides, one with
+    /// no hash), a record that is not one, and one after checkpoint 0.
+    fn settled_ledger() -> Vec<Value> {
+        let mut ledger = vec![
+            settled("ex-s1", "payer", "wallet_reported", Some("h1")),
+            settled("ex-s1", "provider", "wallet_reported", Some("h1")),
+            settled("ex-s2", "payer", "wallet_reported", Some("h2")),
+            settled("ex-s3", "payer", "wallet_reported", None),
+            settled("ex-s4", "payer", "provider_asserted", Some("h4")),
+        ];
+        let mut rest = corpus_ledger();
+        rest.insert(20, settled("ex-s5", "payer", "wallet_reported", Some("h5")));
+        ledger.extend(rest);
+        ledger
+    }
+
+    fn count_request(ledger: &[Value]) -> Value {
+        let cps = corpus_checkpoints(ledger, &key());
+        json!({"profile": "evidence-interop/1", "subject": {"full_history": null},
+               "coverage": {"expected_pin": cps[0].anchor()},
+               "derivation": settlement_count::DEFINITION_DIGEST})
+    }
+
+    #[test]
+    fn a_proven_stranger_gets_the_signed_settlement_count_and_its_asker_checks_it() {
+        let ledger = settled_ledger();
+        let dir = node(&ledger);
+        let sent = signed_by("node-z", &count_request(&ledger));
+        // Shared or not: the sharing switch neither opens nor closes it.
+        for share in [false, true] {
+            let outcome = ask_with(dir.path(), &sent, "off", share);
+            let Outcome::Answered { wire, .. } = outcome else {
+                panic!("not answered: {outcome:?}");
+            };
+            let request = request::parse_json(&sent).unwrap();
+            let checked =
+                evidence_artifact::check(&sent, &request, &wire, &key().verifying_key(), &|_| None);
+            assert!(checked.is_ok(), "{:?}", checked.err());
+
+            let octets = serde_json::to_vec(&wire).unwrap();
+            let Ok(evidence_request::envelope::Reply::Envelope(env)) =
+                evidence_request::envelope::parse_reply(
+                    &octets,
+                    evidence_request::envelope::Binding::Json,
+                )
+            else {
+                panic!("an envelope");
+            };
+            let art: Value = serde_json::from_slice(&env.artifact).unwrap();
+            let doc = &art[settlement_count::MEMBER];
+            assert_eq!(doc["type"], "settlement-disclosure/mesh-v1");
+            assert_eq!(doc["node"], RESPONDER);
+            assert_eq!(doc["settlements"], 3, "h1 once, h2, and the hashless one");
+            assert_eq!(doc["through_log_position"], 16);
+            assert!(crate::commitment::signature_verifies(
+                doc,
+                &key().verifying_key()
+            ));
+            let text = art.to_string();
+            for secret in ["h1", "h2", "ex-s1", "4242", "node-a"] {
+                assert!(!text.contains(&format!("\"{secret}\"")), "{secret}");
+                assert!(!text.contains(&format!(":{secret},")), "{secret}");
+            }
+
+            // A changed count does not check.
+            let mut art: Map<String, Value> = art.as_object().unwrap().clone();
+            assert!(settlement_count::check(&art, &key().verifying_key(), 16).is_ok());
+            assert!(settlement_count::check(&art, &key().verifying_key(), 15).is_err());
+            art[settlement_count::MEMBER]["settlements"] = json!(9);
+            assert!(settlement_count::check(&art, &key().verifying_key(), 16).is_err());
+        }
+    }
+
+    #[test]
+    fn a_settlement_count_is_never_given_to_an_asker_that_proves_nothing() {
+        let ledger = settled_ledger();
+        let dir = node(&ledger);
+        let request = count_request(&ledger);
+        let unsigned = serde_json::to_vec(&request).unwrap();
+        // A valid signature under a key no host announced.
+        let unbound = signed_with(&SigningKey::from_bytes(&[9; 32]), &request);
+        for share in [false, true] {
+            for bytes in [&unsigned, &unbound] {
+                let outcome = ask_with(dir.path(), bytes, "peers", share);
+                assert!(refused(&outcome).is_some(), "{outcome:?}");
+            }
+            let mut other = request.clone();
+            requester_auth::sign(
+                requester_auth::Channel::EvidenceRequest,
+                &mut other,
+                &asker_key("node-z"),
+                now(),
+                "another-node",
+            );
+            let outcome = ask_with(
+                dir.path(),
+                &serde_json::to_vec(&other).unwrap(),
+                "peers",
+                share,
+            );
+            assert!(refused(&outcome).is_some(), "wrong audience: {outcome:?}");
+        }
+        let replay = ReplayCache::default();
+        let sent = signed_by("node-z", &request);
+        let first = ask_cached(dir.path(), &sent, "peers", false, &replay);
+        assert!(refused(&first).is_none(), "{first:?}");
+        let second = ask_cached(dir.path(), &sent, "peers", false, &replay);
+        assert!(refused(&second).is_some(), "replay: {second:?}");
+    }
+
+    #[test]
+    fn a_settlement_record_that_cannot_be_read_refuses_the_count() {
+        let mut ledger = settled_ledger();
+        ledger.insert(
+            0,
+            sealed(json!({"model_attestation": {"compute_attestation": {
+                "x-mesh-settlement-v1": {"phase": "input_settlement_observed"}}}})),
+        );
+        let dir = node(&ledger);
+        let outcome = ask_with(
+            dir.path(),
+            &signed_by("node-z", &count_request(&ledger)),
+            "peers",
+            false,
+        );
+        assert_eq!(
+            refused(&outcome),
+            Some(Reason::CapacityExceeded),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn the_settlement_count_definition_is_named_by_its_digest() {
+        let document: Value = serde_json::from_str(settlement_count::DEFINITION_DOCUMENT).unwrap();
+        assert_eq!(document["name"], settlement_count::TYPE);
+        assert_eq!(
+            crate::capsule_emit::digest_json(&document).unwrap(),
+            settlement_count::DEFINITION_DIGEST
+        );
     }
 
     /// No request, however formed, panics the responder or goes unanswered:

@@ -719,14 +719,29 @@ fn two_declarations_of_one_document_serve_neither_in_either_order() {
 fn a_pack_cannot_take_over_a_definition_this_node_answers() {
     let ledger = ledger();
     let dir = node(&ledger);
-    let document: Value = serde_json::from_str(crate::verdict_held::DEFINITION_DOCUMENT).unwrap();
-    write_pack(
-        dir.path(),
-        "own.json",
-        &pack_file(1, json!({"document": document})).to_string(),
-    );
-    let derivation = Derivation::Digest(crate::verdict_held::DEFINITION_DIGEST.to_string());
-    assert!(registry_for(dir.path(), Some(&derivation)).is_none());
+    use crate::evidence_artifact::settlement_count;
+    for (i, (document, digest)) in [
+        (
+            crate::verdict_held::DEFINITION_DOCUMENT,
+            crate::verdict_held::DEFINITION_DIGEST,
+        ),
+        (
+            settlement_count::DEFINITION_DOCUMENT,
+            settlement_count::DEFINITION_DIGEST,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let document: Value = serde_json::from_str(document).unwrap();
+        write_pack(
+            dir.path(),
+            &format!("own-{i}.json"),
+            &pack_file(1, json!({"document": document})).to_string(),
+        );
+        let derivation = Derivation::Digest(digest.to_string());
+        assert!(registry_for(dir.path(), Some(&derivation)).is_none());
+    }
 }
 
 #[test]

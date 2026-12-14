@@ -1090,7 +1090,9 @@ impl Responder for LogView<'_> {
             {
                 Some(vec![SubjectForm::FullHistory, SubjectForm::Checkpoints])
             }
-            d if crate::service_history::is_derivation(Some(d)) => {
+            d if crate::service_history::is_derivation(Some(d))
+                || crate::evidence_artifact::settlement_count::is_derivation(Some(d)) =>
+            {
                 Some(vec![SubjectForm::FullHistory])
             }
             _ => None,
