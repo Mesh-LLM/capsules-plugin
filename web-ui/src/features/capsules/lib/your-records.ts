@@ -213,7 +213,7 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
       }
       return {
         state: `to ${to[value]}`,
-        whatLeaves: 'A node you’ve dealt with can read back your signed records of its exchanges with you, and no one else’s.'
+        whatLeaves: 'A node you’ve dealt with can read back your signed records of the requests between you, and no one else’s.'
       }
     }
     case 'adjudications':

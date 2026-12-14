@@ -392,6 +392,10 @@ pub fn findings(
             crate::share_policy::EXCHANGE_CORROBORATION_KEY,
             on_off(policy.share_exchange_corroboration),
         ),
+        (
+            crate::share_policy::SETTLEMENT_COUNT_KEY,
+            on_off(crate::evidence_answer::shares_settlement_count()),
+        ),
     ]
     .map(|(key, value)| format!("{key}={value}"))
     .join(", ");
@@ -405,7 +409,8 @@ pub fn findings(
         && policy.history_segments == "off"
         && !policy.adjudications_delivered
         && !policy.share_standard_history
-        && !policy.share_exchange_corroboration;
+        && !policy.share_exchange_corroboration
+        && !crate::evidence_answer::shares_settlement_count();
     out.push(Finding::new(
         SHARING,
         if sharing_off { STATE_OFF } else { STATE_ON },

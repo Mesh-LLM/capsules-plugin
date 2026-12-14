@@ -445,10 +445,22 @@ fn sharing_is_off_only_when_every_switch_is_off() {
         adjudications_delivered: false,
     };
     let served = serve(dir.path(), &off, Some(NODE));
-    let found = with(dir.path(), &off, |r| {
-        findings(r, &off, &served, &Witnesses::default(), None, false).unwrap()
-    });
-    assert_eq!(state(&found, SHARING).state, STATE_OFF);
+    let sharing = |count: &str| {
+        crate::evidence_answer::SETTLEMENT_COUNT_SETTING
+            .with(|s| *s.borrow_mut() = Some(count.to_string()));
+        let found = with(dir.path(), &off, |r| {
+            findings(r, &off, &served, &Witnesses::default(), None, false).unwrap()
+        });
+        let f = state(&found, SHARING);
+        (f.state, f.detail.clone())
+    };
+    let (state, detail) = sharing("off");
+    assert_eq!(state, STATE_OFF);
+    assert!(detail.contains("share_settlement_count=off"), "{detail}");
+    let (state, detail) = sharing("on");
+    assert_eq!(state, STATE_ON);
+    assert!(detail.contains("share_settlement_count=on"), "{detail}");
+    crate::evidence_answer::SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
 }
 
 #[test]

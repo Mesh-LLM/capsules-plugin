@@ -12,6 +12,7 @@
 ### Fixed
 
 - **A sharing setting written as a list, a table or a date is read as off (Mesh-LLM/capsules-plugin#580).** It was dropped, so a switch that is on by default stayed on. The settings page reports it.
+- **`doctor` counts the settlement count as sharing (Mesh-LLM/capsules-plugin#584).** With every other switch off it read `off` while a proven node was still given the count.
 - **The admission reader and the checkpoint reader agree on bytes that are not UTF-8, and an `adjudicate` send stops at its deadline (Mesh-LLM/capsules-plugin#581).**
 
 ## 0.1.27

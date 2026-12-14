@@ -451,7 +451,7 @@ pub(crate) fn shares_settlement_count() -> bool {
 #[cfg(test)]
 thread_local! {
     /// The setting a test answers under, so none sets a process variable.
-    static SETTLEMENT_COUNT_SETTING: std::cell::RefCell<Option<String>> =
+    pub(crate) static SETTLEMENT_COUNT_SETTING: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
 

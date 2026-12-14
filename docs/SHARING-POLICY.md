@@ -11,6 +11,7 @@ share_record_at_completion:  counterparty | off                    # default: co
 share_history_segments:      counterparties | off                  # default: counterparties
 share_standard_history:      on | off                              # default: off
 share_exchange_corroboration: on | off                             # default: on
+share_settlement_count:      on | off                              # default: on
 advertise_evidence_requests: on | off                              # default: off
 share_adjudications:         deliver_to_subjects | off             # default: deliver_to_subjects
 share_settlement_receipts:   on | off                              # default: off
@@ -25,7 +26,9 @@ Set each to `off` to send nothing. It answers anyone who asks for its
 checkpoint list (or a range of it), `history_card/1` or `history_card/2`
 (below), and nothing else to an unsigned request. A node that proves who it is
 by signing its request is also answered whether this node holds a half of one
-exchange (`share_exchange_corroboration`), and otherwise only as a
+exchange (`share_exchange_corroboration`), is given the signed count of this
+node's Lightning settlements when it asks (`share_settlement_count`), and
+otherwise only as a
 counterparty: for one of its records (`share_history_segments`) or for the
 rest of its Standard History (`share_standard_history`, which `on` opens to any
 proven node). The referee (`adjudicate_differing_twins`) is off by default
