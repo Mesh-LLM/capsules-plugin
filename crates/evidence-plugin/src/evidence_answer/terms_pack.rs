@@ -273,7 +273,8 @@ pub(super) fn answer(
     // could go to learns nothing of what this log holds.
     if policy_gate_applies()
         && (responder.history_segments == "off"
-            || (!is_counterparty(index, &principal.node_ids)
+            || (responder.history_segments != "peers"
+                && !is_counterparty(index, &principal.node_ids)
                 && !holds_a_cited_key(index, Some(&principal.key_id))))
     {
         return Err(Reason::NotAuthorized);

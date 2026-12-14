@@ -39,7 +39,9 @@
 //! `audience`, its deadline and nonce, and the key's binding before it looks
 //! anything up ([`answer`]). A record goes only to the node the signature
 //! proves, never to the `requester_id` an asker states; an unsigned request
-//! is refused before the ledger is read, under every setting.
+//! is refused before the ledger is read, under every setting (the
+//! evidencebook#114 ruling: `peers` opens records to any proven node, never
+//! to a stranger).
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -228,9 +230,11 @@ async fn bridge_inbound_ledger_fetch_stream(
 /// (`evidence_answer::may_serve_all_to`) over the same index, so the two
 /// responders never decide a record differently (#371). `off` serves
 /// nothing; a record that never leaves (a local block, an ask, a deal's
-/// report, an owner-maintenance record) is never served; any other goes only
-/// to the other side of its exchange, by the node id it names or by the key
-/// its cited half verified under (#172). A record the index does not hold (past a line the
+/// report, an owner-maintenance record) is never served; under `peers` any
+/// other record goes to any proven node, but a receipt audit verdict that
+/// says what this node did to a peer goes to that peer alone; otherwise only
+/// to the other side of its exchange, by the node id it names or by the key its cited half
+/// verified under (#172). A record the index does not hold (past a line the
 /// index stopped at) is not served, as the evidence-request path does not
 /// serve it either. `requester` and `requester_key` are what the request's
 /// signature proved ([`answer`]).
@@ -647,7 +651,7 @@ mod tests {
     }
 
     /// A verdict saying what this node did to a peer is answered to that peer
-    /// alone; one about a peer its exchange record does not
+    /// alone, under `peers` too; one about a peer its exchange record does not
     /// name is answered to nobody (capsules-plugin#280).
     #[test]
     fn a_peer_action_is_fetched_only_by_the_peer_it_was_taken_against() {
@@ -662,25 +666,10 @@ mod tests {
                 .capsule_id
         };
         let (matching, mismatched) = (verdict(ASKER), verdict("node-b"));
-        assert!(is_found(&ask(
-            &state,
-            &matching,
-            Some(ASKER),
-            "counterparties"
-        )));
-        assert!(is_refused(&ask(
-            &state,
-            &matching,
-            Some("node-b"),
-            "counterparties"
-        )));
+        assert!(is_found(&ask(&state, &matching, Some(ASKER), "peers")));
+        assert!(is_refused(&ask(&state, &matching, Some("node-b"), "peers")));
         for asker in [ASKER, "node-b"] {
-            assert!(is_refused(&ask(
-                &state,
-                &mismatched,
-                Some(asker),
-                "counterparties"
-            )));
+            assert!(is_refused(&ask(&state, &mismatched, Some(asker), "peers")));
         }
     }
 
@@ -754,10 +743,11 @@ mod tests {
                 "{other} holds no key the half verified under"
             );
         }
+        assert!(is_found(&ask(&state, &id, Some(ASKER), "peers")));
     }
 
     /// A deal's report is the owner's own keep copy: no switch serves it to
-    /// anyone, not to the deal's other side.
+    /// anyone, not to the deal's other side, not under `peers`.
     #[test]
     fn a_deal_report_is_served_under_no_switch() {
         let state = open_state("deal-report");
@@ -784,7 +774,7 @@ mod tests {
             .collect();
         assert_eq!(reports.len(), 1, "a delivered deal has one report");
         for asker in [ASKER, "node-b", "node-y"] {
-            for tier in ["off", "counterparties"] {
+            for tier in ["off", "peers", "counterparties"] {
                 assert!(
                     is_refused(&ask(&state, reports[0], Some(asker), tier)),
                     "{asker} {tier}"
@@ -844,7 +834,7 @@ mod tests {
             for asker in [ASKER, "node-b", "node-y"] {
                 let principal = vec![asker.to_string()];
                 let asker_key = hex::encode(asker_key(asker).verifying_key().to_bytes());
-                for tier in ["off", "counterparties"] {
+                for tier in ["off", "peers", "counterparties"] {
                     let rule = crate::evidence_log::with_index(state.ledger_dir(), &key_id, |i| {
                         let leaf = i.leaf_index_of(id).expect("indexed");
                         crate::evidence_answer::may_serve_all_to(
@@ -867,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sharing_switch_decides_off_serves_nothing_and_peers_serves_the_counterparty_alone() {
+    fn the_sharing_switch_decides_off_serves_nothing_and_peers_serves_any_proven_node() {
         let state = open_state("switch");
         let id = seal_one(&state);
         assert!(is_refused(&ask(&state, &id, Some(ASKER), "off")));
@@ -878,11 +868,9 @@ mod tests {
                 capsule_id: "never-sealed".into()
             }
         );
-        let peers = crate::share_policy::history_segments_for(Some("peers"));
-        assert!(is_found(&ask(&state, &id, Some(ASKER), peers)));
-        assert!(is_refused(&ask(&state, &id, Some("node-y"), peers)));
+        assert!(is_found(&ask(&state, &id, Some("node-y"), "peers")));
         // A stranger gets nothing under any setting, before the lookup.
-        for tier in ["counterparties", "off"] {
+        for tier in ["counterparties", "peers", "off"] {
             let bytes = serde_json::to_vec(&json!({ "capsule_id": id })).unwrap();
             let (response, looked) = answer_counted(&state, &bytes, tier);
             assert!(is_refused(&response), "{tier}: {response:?}");
@@ -891,7 +879,7 @@ mod tests {
     }
 
     /// A local block names no other side of an exchange: it never leaves this
-    /// node, not even to the blocked node itself.
+    /// node, not even under `peers`, not even to the blocked node itself.
     #[test]
     fn a_local_block_record_is_never_served() {
         let state = open_state("block");
@@ -904,8 +892,7 @@ mod tests {
                 None,
             )
             .expect("seal block");
-        {
-            let tier = "counterparties";
+        for tier in ["counterparties", "peers"] {
             let response = ask(&state, &block.capsule_id, Some(ASKER), tier);
             assert_eq!(
                 response,
@@ -987,8 +974,7 @@ mod tests {
             "node-x",
             json!({"capsule_id": id, "requester_id": ASKER}),
         );
-        {
-            let tier = "counterparties";
+        for tier in ["counterparties", "peers"] {
             let (response, looked) = answer_counted(&state, &relayed, tier);
             assert_eq!(
                 response,
@@ -1020,8 +1006,7 @@ mod tests {
                 RESPONDER_NODE,
             );
             let bytes = serde_json::to_vec(&request).unwrap();
-            {
-                let tier = "counterparties";
+            for tier in ["counterparties", "peers"] {
                 let (response, looked) = answer_counted(&state, &bytes, tier);
                 assert_eq!(
                     response,
@@ -1071,17 +1056,17 @@ mod tests {
         assert_eq!(lookups(), before, "the ledger was read");
     }
 
-    /// A signature that fails is refused, and so is a valid one
+    /// Under `peers` a signature that fails is refused, and so is a valid one
     /// under a key no host binds: it proves no node, so it is a stranger's,
     /// as an unsigned fetch is.
     #[test]
-    fn a_failed_signature_and_an_unbound_key_are_refused() {
-        let state = open_state("failed-signed");
+    fn under_peers_a_failed_signature_and_an_unbound_key_are_refused() {
+        let state = open_state("peers-signed");
         let id = seal_one(&state);
         let mut tampered: Value = serde_json::from_slice(&signed_by(ASKER, &id)).unwrap();
         tampered["capsule_id"] = json!("another-id");
         let tampered = serde_json::to_vec(&tampered).unwrap();
-        let (response, looked) = answer_counted(&state, &tampered, "counterparties");
+        let (response, looked) = answer_counted(&state, &tampered, "peers");
         assert!(matches!(
             response,
             LedgerFetchResponse::NotAuthorized { .. }
@@ -1092,8 +1077,7 @@ mod tests {
             RESPONDER_NODE,
             json!({"capsule_id": id}),
         );
-        {
-            let tier = "counterparties";
+        for tier in ["counterparties", "peers"] {
             let (response, looked) = answer_counted(&state, &unbound, tier);
             assert!(is_refused(&response), "{tier}: {response:?}");
             assert!(!looked, "{tier}: the ledger was read");
@@ -1106,7 +1090,7 @@ mod tests {
         let state = open_state("malformed-auth");
         let id = seal_one(&state);
         let bytes = serde_json::to_vec(&json!({"capsule_id": id, "requester_auth": "x"})).unwrap();
-        for tier in ["counterparties", "off"] {
+        for tier in ["counterparties", "peers", "off"] {
             let (response, looked) = answer_counted(&state, &bytes, tier);
             assert!(
                 matches!(response, LedgerFetchResponse::Error { .. }),

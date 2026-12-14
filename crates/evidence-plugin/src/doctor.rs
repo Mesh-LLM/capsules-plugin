@@ -367,40 +367,29 @@ pub fn findings(
                 .join(", ")
         ),
     ));
+    let body = policy.body();
     // What the policy names, which drops `history_card/1` once its full
     // answer no longer fits (the node still implements it).
-    let stranger_safe = policy.stranger_answers().join(" and ");
-    let on_off = |on: bool| if on { "on" } else { "off" };
-    let mut switches = [
-        (
-            crate::share_policy::RECORD_AT_COMPLETION_KEY,
-            policy.record_at_completion_value(),
-        ),
-        (
-            crate::share_policy::HISTORY_SEGMENTS_KEY,
-            policy.history_segments,
-        ),
-        (
-            crate::share_policy::ADJUDICATIONS_KEY,
-            policy.adjudications_value(),
-        ),
-        (
-            crate::share_policy::STANDARD_HISTORY_KEY,
-            on_off(policy.share_standard_history),
-        ),
-        (
-            crate::share_policy::EXCHANGE_CORROBORATION_KEY,
-            on_off(policy.share_exchange_corroboration),
-        ),
+    let stranger_safe = body["stranger_safe"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" and ")
+        })
+        .unwrap_or_default();
+    let switches = [
+        crate::share_policy::RECORD_AT_COMPLETION_KEY,
+        crate::share_policy::HISTORY_SEGMENTS_KEY,
+        crate::share_policy::ADJUDICATIONS_KEY,
+        crate::share_policy::STANDARD_HISTORY_KEY,
+        crate::share_policy::EXCHANGE_CORROBORATION_KEY,
     ]
-    .map(|(key, value)| format!("{key}={value}"))
+    .iter()
+    .map(|k| format!("{k}={}", body[*k].as_str().unwrap_or_default()))
+    .collect::<Vec<_>>()
     .join(", ");
-    if policy.history_segments_narrowed {
-        switches.push_str(
-            "; share_history_segments is set to peers, which is narrowed to counterparties: \
-             only a counterparty is given records",
-        );
-    }
     let sharing_off = !policy.record_at_completion
         && policy.history_segments == "off"
         && !policy.adjudications_delivered
@@ -427,8 +416,12 @@ pub fn findings(
                  share_exchange_corroboration={} say what else a requester that is not a \
                  counterparty receives",
                 stranger_safe,
-                on_off(policy.share_standard_history),
-                on_off(policy.share_exchange_corroboration),
+                body[crate::share_policy::STANDARD_HISTORY_KEY]
+                    .as_str()
+                    .unwrap_or_default(),
+                body[crate::share_policy::EXCHANGE_CORROBORATION_KEY]
+                    .as_str()
+                    .unwrap_or_default(),
             )
         },
     ));
@@ -436,6 +429,10 @@ pub fn findings(
         IDENTIFIED_VIEW,
         STATE_ANSWERED,
         match policy.history_segments {
+            "peers" => {
+                "what a stranger receives, plus the records and exchanges it asks for by \
+                        digest"
+            }
             "counterparties" => {
                 "what a stranger receives; record and exchange subjects are \
                                  refused until a record names it as counterparty, and then it \
