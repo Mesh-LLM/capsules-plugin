@@ -538,6 +538,13 @@ Set them in the console, under Configuration > Plugins > "Which peers you route 
 To refuse a peer, block it in mesh-llm's own peer blocks: a denied peer is configured in one place,
 not here.
 
+To ask more of an expensive peer, set **Settled history above this input price** or **... output
+price** (`admission_settled_above_input_msat_per_million`,
+`admission_settled_above_output_msat_per_million`; unset as shipped). A peer priced above either
+gets NO unless this node has a settled exchange with it, or holds its half of one. The price is the
+one the host sends; on a host that sends none, the rates this node last accepted from that peer for
+that model; a price still unknown asks nothing more.
+
 The plugin builds a `policy-profile/v0` from these, and capsule-engine's evaluator decides it. The
 profile holds each peer as a salted fingerprint (`sha256-install-salt-v1`), never as a node id, and
 each decision cites the profile's digest (for a profile in a file, by a salted commitment to its

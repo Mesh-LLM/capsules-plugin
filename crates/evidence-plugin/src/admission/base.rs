@@ -283,6 +283,9 @@ pub struct Read {
     pub card: Option<CardCite>,
     /// The evaluator's decision under the base pack, its rows included.
     pub decision: engine::Decision,
+    /// [`LocalFacts::rates`] from the same facts the local rows read, so the
+    /// stake threshold never pairs an old row with a newer price.
+    pub rates: HashMap<String, (u64, u64)>,
 }
 
 pub struct Base {
@@ -320,20 +323,6 @@ impl Base {
             capsules: Some(capsules.clone()),
             ..Self::new(capsules.ledger_path().to_path_buf())
         }
-    }
-
-    /// The rates this node last accepted from `peer` for `model`; `None`
-    /// when it never did, or its chain is not read.
-    pub fn accepted_rates(&self, peer: &str, model: &str) -> Option<(u64, u64)> {
-        self.facts
-            .read()
-            .expect("the facts lock is never poisoned")
-            .as_ref()?
-            .by_peer
-            .get(peer)?
-            .rates
-            .get(model)
-            .copied()
     }
 
     /// The rows for `peer` (a lowercase 64-hex node id) at `now`, and the base
@@ -376,7 +365,7 @@ impl Base {
         let key = key.map(str::to_ascii_lowercase);
         self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
-        let own = self
+        let (own, rates) = self
             .facts
             .read()
             .expect("the facts lock is never poisoned")
@@ -387,8 +376,13 @@ impl Base {
                     .as_ref()
                     .and_then(|key| facts.halves_by_key.get(key))
                     .unwrap_or(&none);
-                own_history(facts.by_peer.get(peer), held, now)
-            });
+                let book = facts.by_peer.get(peer);
+                (
+                    own_history(book, held, now),
+                    book.map(|book| book.rates.clone()).unwrap_or_default(),
+                )
+            })
+            .map_or_else(Default::default, |(own, rates)| (Some(own), rates));
         let mut inputs = engine::Inputs::at(timestamp(now));
         inputs.amount = DEAL_AMOUNT.into();
         inputs.currency = DEAL_CURRENCY.into();
@@ -407,6 +401,7 @@ impl Base {
             rows,
             card,
             decision,
+            rates,
         }
     }
 
@@ -992,7 +987,8 @@ impl ChainScan {
             }
         }
         // The rates this node accepted as payer, the last of each model
-        // winning, under the peer whose exchange they were accepted for.
+        // winning (one without both rates leaves no price, never an older
+        // one), under the peer whose exchange they were accepted for.
         let peer_of: HashMap<String, String> = facts
             .by_peer
             .iter()
@@ -1007,7 +1003,10 @@ impl ChainScan {
                 .get(exchange)
                 .and_then(|peer| facts.by_peer.get_mut(peer))
             {
-                book.rates.insert(model.to_string(), rates);
+                match rates {
+                    Some(rates) => book.rates.insert(model.to_string(), rates),
+                    None => book.rates.remove(model),
+                };
             }
         }
         let verdicts = crate::verdict_counts::fold(
@@ -1062,9 +1061,13 @@ fn own_history(
     }
 }
 
-/// `(exchange id, model, (input, output) msat per million)` of a
-/// `terms_accepted` record this node sealed as payer.
-fn accepted_terms(record: &Value) -> Option<(&str, &str, (u64, u64))> {
+/// Input and output msat per million tokens.
+pub type Rates = (u64, u64);
+
+/// `(exchange id, model, rates)` of a
+/// `terms_accepted` record this node sealed as payer; no rates when it states
+/// not both.
+fn accepted_terms(record: &Value) -> Option<(&str, &str, Option<Rates>)> {
     let block = record.pointer("/model_attestation/compute_attestation/x-mesh-settlement-v1")?;
     let text = |field: &str| block.get(field).and_then(Value::as_str);
     let rate = |field: &str| block.get(field).and_then(Value::as_u64);
@@ -1074,10 +1077,7 @@ fn accepted_terms(record: &Value) -> Option<(&str, &str, (u64, u64))> {
     Some((
         text("exchange_id")?,
         text("model")?,
-        (
-            rate("input_msat_per_million")?,
-            rate("output_msat_per_million")?,
-        ),
+        rate("input_msat_per_million").zip(rate("output_msat_per_million")),
     ))
 }
 

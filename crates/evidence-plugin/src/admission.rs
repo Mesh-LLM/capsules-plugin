@@ -594,16 +594,15 @@ impl Admission {
         // The stake threshold runs last, on a peer the lists and the price
         // rule admit.
         let mut staked = None;
-        if let (Verdict::Go, Some(threshold), Some(peer), Some(rows), Some(read)) = (
+        if let (Verdict::Go, Some(threshold), Some(rows), Some(read)) = (
             verdict,
             self.policy.as_ref().and_then(|policy| policy.stake),
-            &peer,
             &rows,
             &priced,
         ) {
             let price = stake::Price::of(read, || {
                 let model = event.get("model").and_then(Value::as_str)?;
-                self.base.accepted_rates(peer, model)
+                rows.rates.get(model).copied()
             });
             let above = threshold.exceeded_by(price);
             if above && !stake::history_of_its_own(rows.rows) {

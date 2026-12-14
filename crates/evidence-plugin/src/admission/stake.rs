@@ -22,6 +22,9 @@ use super::price;
 pub const INPUT_SETTING: &str = "CAPSULES_ADMISSION_SETTLED_ABOVE_INPUT_MSAT_PER_MILLION";
 pub const OUTPUT_SETTING: &str = "CAPSULES_ADMISSION_SETTLED_ABOVE_OUTPUT_MSAT_PER_MILLION";
 
+/// The largest whole number the policy's JCS digest takes.
+const MAX_RATE: u64 = (1 << 53) - 1;
+
 /// The operator's threshold; a rate not set is not compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Threshold {
@@ -35,11 +38,17 @@ impl Threshold {
     pub fn parse(input: Option<&str>, output: Option<&str>) -> anyhow::Result<Option<Self>> {
         let rate = |name: &str, raw: Option<&str>| match raw.map(str::trim) {
             None | Some("") => Ok(None),
-            Some(v) => v.parse::<u64>().map(Some).map_err(|_| {
-                anyhow::anyhow!(
-                    "{name} must be a whole number of msat per million tokens, not {v:?}"
-                )
-            }),
+            Some(v) => v
+                .parse::<u64>()
+                .ok()
+                .filter(|rate| *rate <= MAX_RATE)
+                .map(Some)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "{name} must be a whole number of msat per million tokens up to \
+                         {MAX_RATE}, not {v:?}"
+                    )
+                }),
         };
         let (input, output) = (rate(INPUT_SETTING, input)?, rate(OUTPUT_SETTING, output)?);
         Ok((input.is_some() || output.is_some()).then_some(Self { input, output }))
@@ -132,6 +141,8 @@ mod tests {
         );
         assert!(Threshold::parse(Some("5 sat"), None).is_err());
         assert!(Threshold::parse(None, Some("-1")).is_err());
+        assert!(Threshold::parse(Some("9007199254740991"), None).is_ok());
+        assert!(Threshold::parse(Some("9007199254740992"), None).is_err());
     }
 
     #[test]

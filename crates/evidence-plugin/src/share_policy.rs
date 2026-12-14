@@ -72,6 +72,11 @@ pub const SPLIT_MARGIN_THRESHOLD_KEY: &str = "split_margin_threshold";
 /// `admission_allow`); the plugin builds a `policy-profile/v0` from them.
 pub const ADMISSION_ALLOW_KEY: &str = "admission_allow";
 pub const ADMISSION_DEFAULT_KEY: &str = "admission_default";
+/// The stake threshold (#565, `crate::admission::stake`), unset as shipped.
+pub const ADMISSION_SETTLED_ABOVE_INPUT_KEY: &str =
+    "admission_settled_above_input_msat_per_million";
+pub const ADMISSION_SETTLED_ABOVE_OUTPUT_KEY: &str =
+    "admission_settled_above_output_msat_per_million";
 
 /// This process's own runtime env var for `share_record_at_completion` --
 /// see the module doc's "declarative only" note: no live host->plugin
@@ -565,6 +570,18 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .order(15),
         )
+        .setting(stake_setting(
+            ADMISSION_SETTLED_ABOVE_INPUT_KEY,
+            "Settled history above this input price",
+            "input",
+            16,
+        ))
+        .setting(stake_setting(
+            ADMISSION_SETTLED_ABOVE_OUTPUT_KEY,
+            "Settled history above this output price",
+            "output",
+            17,
+        ))
         .setting(
             config_setting(SETTLEMENT_REPORT_DIR_KEY, config_path())
                 .description(
@@ -580,9 +597,32 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     REPORTS_CATEGORY_SUMMARY,
                     5,
                 )
-                .order(16),
+                .order(18),
         )
         .into()
+}
+
+/// One rate of the stake threshold; no default, so none is shipped.
+fn stake_setting(
+    key: &str,
+    label: &str,
+    side: &str,
+    order: u32,
+) -> impl Into<mesh_llm_plugin::proto::PluginConfigSettingManifest> {
+    config_setting(key, config_integer())
+        .description(format!(
+            "A peer asking more than this, in msat per million {side} tokens, is routed to only \
+             once this node has a settled exchange with it or holds its half of one. Empty: no \
+             such requirement."
+        ))
+        .label(label)
+        .category(
+            ADMISSION_CATEGORY_ID,
+            ADMISSION_CATEGORY_LABEL,
+            ADMISSION_CATEGORY_SUMMARY,
+            4,
+        )
+        .order(order)
 }
 
 #[cfg(test)]
@@ -621,6 +661,8 @@ mod tests {
                 crate::network_join::JOIN_NETWORK_KEY,
                 ADMISSION_ALLOW_KEY,
                 ADMISSION_DEFAULT_KEY,
+                ADMISSION_SETTLED_ABOVE_INPUT_KEY,
+                ADMISSION_SETTLED_ABOVE_OUTPUT_KEY,
                 SETTLEMENT_REPORT_DIR_KEY,
             ]
         );
@@ -718,6 +760,16 @@ mod tests {
                     "Which peers you route to",
                     "Peers on neither list",
                     ADMISSION_DEFAULT_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Settled history above this input price",
+                    ADMISSION_SETTLED_ABOVE_INPUT_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Settled history above this output price",
+                    ADMISSION_SETTLED_ABOVE_OUTPUT_KEY
                 ),
                 row(
                     "Reports",
@@ -855,6 +907,8 @@ mod tests {
             ),
             (ADMISSION_ALLOW_KEY, None, v(&[])),
             (ADMISSION_DEFAULT_KEY, Some("\"go\""), v(&["go", "no"])),
+            (ADMISSION_SETTLED_ABOVE_INPUT_KEY, None, v(&[])),
+            (ADMISSION_SETTLED_ABOVE_OUTPUT_KEY, None, v(&[])),
             (SETTLEMENT_REPORT_DIR_KEY, None, v(&[])),
         ];
         let expected: Vec<_> = expected
