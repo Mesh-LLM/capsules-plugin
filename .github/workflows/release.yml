@@ -168,6 +168,16 @@ jobs:
             cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           fi
           export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/build --remap-path-prefix=${cargo_home}=/cargo --remap-path-prefix=${home}=/home"
+          if [ "${{ matrix.target }}" = x86_64-pc-windows-msvc ]; then
+            # rustc's remap does not reach C compiled by cl.exe: aws-lc-sys
+            # embeds its sources' __FILE__ paths (under the cargo registry),
+            # so trim the runner's home and workspace prefixes there too.
+            # Not for aarch64: aws-lc-sys builds it with clang-cl, where an
+            # unused /d1trimfile fails its -Werror feature probes.
+            export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+            export CFLAGS="${CFLAGS:-} /d1trimfile:${home}\\ /d1trimfile:${GITHUB_WORKSPACE}\\"
+            export CXXFLAGS="${CXXFLAGS:-} /d1trimfile:${home}\\ /d1trimfile:${GITHUB_WORKSPACE}\\"
+          fi
           cargo build --locked --release --target ${{ matrix.target }} --bin "$PLUGIN_NAME"
 
       - name: No build-machine paths in the executable
