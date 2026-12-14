@@ -470,7 +470,8 @@ detectable by someone other than this node. It does not make the records true.
 
 Six of the switches above are this node's disclosure policy: all but
 `witness`, `share_settlement_receipts` and `share_settlement_count` (which
-decides whether the commitment lists the count). The node signs it as a `disclosure-policy/0` document and
+decides whether the commitment's derivations list the count; the pack below
+does not, since the profile lets a member list no such digest). The node signs it as a `disclosure-policy/0` document and
 publishes it with its **commitment**, an `evidence-commitment/1` document
 signed by the same key. The commitment says how the node can be asked and
 what it can answer, never what it has done, and it carries no counts. Both

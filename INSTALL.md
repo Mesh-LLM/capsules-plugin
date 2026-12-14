@@ -259,7 +259,7 @@ exchange, to the other side of that exchange**, and, when a referee has judged a
 pair, that verdict to the nodes it judges; it also accepts that peer's record
 the same way. It sends nothing else while idle or serving, and answers a peer
 that asks it for one of its records, or whether it holds its half of one
-exchange, and signs the request. An unsigned request gets only the checkpoint
+exchange, when that peer signs its request. An unsigned request gets only the checkpoint
 list and the History card. Everything else that reaches a peer is off until you turn it on. Set `share_record_at_completion = "off"` to send
 and accept no pushed record. The public checkpoint list shows when this node's
 exchanges ended; the record itself goes only to the counterparty:

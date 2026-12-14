@@ -209,7 +209,7 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
         peers: 'nodes you’ve dealt with'
       }
       if (value === 'off' || !value || !to[value]) {
-        return { state: 'off', whatLeaves: 'Nothing is sent: requests for your log are declined.' }
+        return { state: 'off', whatLeaves: 'No node can read your records back.' }
       }
       return {
         state: `to ${to[value]}`,
