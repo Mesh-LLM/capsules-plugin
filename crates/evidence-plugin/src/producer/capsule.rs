@@ -3494,6 +3494,7 @@ mod tests {
             let mut prov = sample_prov(&foreign);
             prov.accepted_via = Some(&via);
             prov.controller_binding = Some(binding);
+            prov.same_controller_as_receiver = Some(true);
             let capsule = seal_citing_record(&prov, None, &key.signing_key).unwrap();
             capsule["model_attestation"]["compute_attestation"]["received_half"].clone()
         };
@@ -3510,6 +3511,7 @@ mod tests {
         let facts = sealed(&with_p256, &p256_hex);
         assert!(facts.get("controller_anchor_key_id").is_none(), "{facts}");
         assert_eq!(facts["controller_binding_digest"], json!("e".repeat(64)));
+        assert_eq!(facts["same_controller_as_receiver"], json!(true));
         assert!(!facts.to_string().contains(&p256_hex));
 
         let other_hex = hex::encode(other.verifying_key().to_bytes());
