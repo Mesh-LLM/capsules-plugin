@@ -320,7 +320,7 @@ steps in PowerShell with a `.zip`, shown after step 3.
 and set `VERSION` to the release (without the leading `v`):
 
 ```bash
-VERSION=0.1.27
+VERSION=0.1.28
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)  TARGET=aarch64-apple-darwin ;;
   Linux-x86_64)  TARGET=x86_64-unknown-linux-gnu ;;

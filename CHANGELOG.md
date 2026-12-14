@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.28
+
+0.1.27 was tagged but never published: its Windows x86_64 build failed the release's build-path check (Mesh-LLM/capsules-plugin#583). Everything in the 0.1.27 section below ships in 0.1.28, with the changes here.
+
+### Added
+
+- **Evidence by price and a signed settlement count (Mesh-LLM/capsules-plugin#565).** A peer priced above the operator's stake threshold must give history before it is served; the threshold is declared in the console and read from one snapshot. A proven peer is answered a signed Lightning settlement count, which the operator can switch off, and the count is declared only while it is answered. Records that do not hash to their ids are not counted, and the new settings are declared in the package manifest.
+- **The payer's billed token count is sealed and shown on its exchange row (Mesh-LLM/capsules-plugin#569).** A request this node paid for shows the bill or `-`, never an inference count.
+
 ### Changed
 
 - **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The `policy` member of the signed policy file, which the commitment pins by `lcap.policy_digest`, now says for each kind of requester what this node answers, in place of one key per sharing switch, so the digest moves once at the upgrade. A peer on a plugin that does not read the new shape still verifies the commitment, but can no longer tell that a refusal withheld an answer the policy gives anyone.
@@ -14,6 +23,17 @@
 - **A sharing setting written as a list, a table or a date is read as off (Mesh-LLM/capsules-plugin#580).** It was dropped, so a switch that is on by default stayed on. The settings page reports it.
 - **`doctor` counts the settlement count as sharing (Mesh-LLM/capsules-plugin#584).** With every other switch off it read `off` while a proven node was still given the count.
 - **The admission reader and the checkpoint reader agree on bytes that are not UTF-8, and an `adjudicate` send stops at its deadline (Mesh-LLM/capsules-plugin#581).**
+- **A no-deal receipt row reads apart from a no-payment-linked row, and a model's architecture is looked up by its own key only (Mesh-LLM/capsules-plugin#564).**
+- **An ask's ledger, cache and absence writes leave the sending task, and nothing is sent past a request's deadline (Mesh-LLM/capsules-plugin#535).** A request past its deadline is not sent and its record is closed by an absence.
+- **The release's Windows x86_64 build no longer embeds the build machine's paths (Mesh-LLM/capsules-plugin#583).** Build only; the executable's behavior is unchanged.
+
+### Pull requests merged since the 0.1.27 tag's commit
+
+- Mesh-LLM/capsules-plugin#573: feat(evidence-plugin): show the payer the token count it was billed for (#569)
+- Mesh-LLM/capsules-plugin#579: feat(evidence-plugin): evidence by price and a signed settlement count (#565)
+- Mesh-LLM/capsules-plugin#582: fix(evidence-plugin): chain readers decode with the producer's decoder (#518); the ask path's writes leave the sending task (#535)
+- Mesh-LLM/capsules-plugin#585: feat(evidence-plugin)!: disclosure pack policy; an unsigned asker gets checkpoints and the History card only
+- Mesh-LLM/capsules-plugin#587: ci(release): trim C source paths from the Windows x86_64 executable (#583)
 
 ## 0.1.27
 
@@ -131,7 +151,7 @@
 - Mesh-LLM/capsules-plugin#527: fix(ci): never print neutrality hits into CI logs
 - Mesh-LLM/capsules-plugin#528: feat(evidence-plugin): check a signed refusal with the stores' policy checker
 - Mesh-LLM/capsules-plugin#530: build: make the pre-push check run only what a change touches
-- Mesh-LLM/capsules-plugin#531: feat(evidence-plugin): sign a disclosure-pack/0 member in the commitment (reverted by #577; not in this release)
+- Mesh-LLM/capsules-plugin#531: feat(evidence-plugin): sign a disclosure-pack/0 member in the commitment (reverted by #577 before the 0.1.27 tag; re-landed by #585 in 0.1.28)
 - Mesh-LLM/capsules-plugin#534: fix(evidence-plugin): History page under a key with no Service History, strict chain readers, whole-second times, test upkeep
 - Mesh-LLM/capsules-plugin#537: fix(evidence-plugin)!: read a policy_declined as policy only with the checkpoint held at the ask
 - Mesh-LLM/capsules-plugin#538: fix(evidence-plugin): declare the host's maximum hook deadline so another plugin on backend_selected is not cut off (#536)
