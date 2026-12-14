@@ -12,8 +12,9 @@
 //! **What is used.** Only the claim `same_controller_asserted` under
 //! `dual_signature/0`, the declaration D-29 names. Each bound key signs as
 //! its key type says (CB §3.3, §4.1): an `ed25519` key with Ed25519, a
-//! `bip340` key, such as an operator's Nostr identity, with a Nostr event. A record that is
-//! malformed, signed by one key, outside its window at the time asked about,
+//! `bip340` key, such as an operator's Nostr identity, with a Nostr event, a
+//! `p256` key with ECDSA P-256/SHA-256, low-S only (agent-action-capsule PR 949).
+//! A record that is malformed, signed by one key, outside its window at the time asked about,
 //! or under a method this node does not implement does not apply (CB §6.2).
 //! No revocation statement reaches this node on any channel, so revocation
 //! is never checked: a binding is used until its window ends (CB §5 and
@@ -26,8 +27,9 @@
 //! exchange's counterparty (`record_push_bridge::push_capsule_to_peer`),
 //! never in a request or an answer: the record names the operator's Nostr
 //! key. A receiver seals only the binding's digest, and whether it names
-//! the same other key as its own binding ([`same_controller`]), never a
-//! `bip340` key (Mesh-LLM/capsules-plugin#113).
+//! the same other key as its own binding ([`same_controller`]; a key of
+//! another type is never the same key), never a published key (`bip340` or
+//! `p256`, Mesh-LLM/capsules-plugin#113).
 //!
 //! **This node's own binding** (loop step 12, Mesh-LLM/capsules-plugin#54).
 //! A node holds at most one binding of its own key to its operator's, in
@@ -154,7 +156,9 @@ impl Applied {
 }
 
 /// `record` checked at each of `times` (CB §6.1): form, signatures and
-/// window. Revocation is not evaluated here (see the module doc).
+/// window. Revocation is not evaluated here (see the module doc). With no
+/// `times` the window is `PASS` where agent-action-capsule's verifier reports
+/// `NOT_CHECKED`; no caller or vector passes none to be compared.
 pub fn evaluate(record: &Value, times: &[UtcTime]) -> Evaluation {
     let digest = signing_input(record).map(|input| hex::encode(Sha256::digest(input)));
     let Some(map) = record.as_object().filter(|map| well_formed(map)) else {
@@ -926,7 +930,7 @@ mod tests {
             if got.form == Status::Fail {
                 assert!(props.get("controller_binding_signatures").is_none(), "{id}");
                 assert!(props.get("controller_binding_window").is_none(), "{id}");
-                if id.starts_with("p256-") {
+                if id.contains("p256") {
                     p256_compared.push(id.to_string());
                 }
                 continue;
@@ -1436,14 +1440,35 @@ mod tests {
             record = serde_json::from_str(&text).unwrap();
             assert_eq!(evaluate(&record, &[at(FROM)]).form, Status::Fail, "{bad}");
         }
-        // A well-formed key that is not on the curve (x = 2^256 - 1) is form
-        // PASS and verifies nothing. It sorts after the node's key, so the
-        // record keeps its order.
-        let bogus = format!("03{}", "ff".repeat(32));
-        let mut off_curve = good.clone();
-        let text = off_curve.to_string().replace(&p256_hex, &bogus);
-        off_curve = serde_json::from_str(&text).unwrap();
-        assert_eq!(statuses(&off_curve), (Status::Pass, Some(Status::Fail)));
+    }
+
+    /// `verify_p256` on a valid signature: the key as signed verifies; the same
+    /// key with an x that is not a coordinate (x >= p), an x with no point on
+    /// the curve, an uncompressed form and a bad prefix verify nothing.
+    #[test]
+    fn verify_p256_refuses_a_key_that_is_not_a_point_and_accepts_the_real_one() {
+        use p256::ecdsa::signature::Signer;
+        let signer = p256_key(9);
+        let message = b"controller binding";
+        let sig: p256::ecdsa::Signature = signer.sign(message);
+        let sig = sig.normalize_s().unwrap_or(sig).to_bytes();
+        let real = signer.verifying_key().to_encoded_point(true);
+        assert!(verify_p256(real.as_bytes(), message, &sig));
+        assert!(!verify_p256(real.as_bytes(), b"another message", &sig));
+        let x_over_p = [&[2u8][..], &[0xff; 32]].concat();
+        // x = 2: no point on P-256 has it.
+        let no_point = [&[2u8][..], &[0; 31], &[2]].concat();
+        let uncompressed = signer.verifying_key().to_encoded_point(false);
+        let mut bad_prefix = real.as_bytes().to_vec();
+        bad_prefix[0] = 4;
+        for bad in [
+            &x_over_p[..],
+            &no_point[..],
+            uncompressed.as_bytes(),
+            &bad_prefix[..],
+        ] {
+            assert!(!verify_p256(bad, message, &sig), "{}", hex::encode(bad));
+        }
     }
 
     #[test]
@@ -1499,5 +1524,41 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("future_method/9"), "{err}");
+    }
+
+    /// "The same other key" is the same key string: a `bip340` key and a
+    /// `p256` key are never the same, so a mixed pair reads `Some(false)`
+    /// (not the same controller), never `None` (could not compare).
+    #[test]
+    fn a_p256_and_a_nostr_operator_key_are_never_the_same_controller() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        let dir = tempfile::tempdir().unwrap();
+        let (node, sender) = (key(1), key(2));
+        let own = hex::encode(node.verifying_key().to_bytes());
+        let sender_key = hex::encode(sender.verifying_key().to_bytes());
+        let now = at("2026-10-28T00:00:00Z");
+        let nostr = k256::schnorr::SigningKey::from_bytes(&[7; 32]).unwrap();
+        let mine = bind_to_nostr_for_test(&node, &nostr, nonce, FROM, UNTIL);
+        store_held(dir.path(), &mine, &own, now).unwrap();
+
+        let theirs = applies(&p256_binding(&sender, &p256_key(9)), now).unwrap();
+        assert_eq!(
+            same_controller(&theirs, &sender_key, dir.path(), &own, now),
+            Some(false)
+        );
+
+        // Two p256 bindings: the same key is the same controller, another is not.
+        let dir = tempfile::tempdir().unwrap();
+        let mine = p256_binding(&node, &p256_key(9));
+        store_held(dir.path(), &mine, &own, now).unwrap();
+        assert_eq!(
+            same_controller(&theirs, &sender_key, dir.path(), &own, now),
+            Some(true)
+        );
+        let other = applies(&p256_binding(&sender, &p256_key(11)), now).unwrap();
+        assert_eq!(
+            same_controller(&other, &sender_key, dir.path(), &own, now),
+            Some(false)
+        );
     }
 }
