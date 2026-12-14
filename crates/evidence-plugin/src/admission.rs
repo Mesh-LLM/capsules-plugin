@@ -50,6 +50,11 @@
 //! one (`witnessed_card`), and its `count` and `denominator` where it counts, and `reads` cites the pack as a
 //! `terms_pack` with `role: "base"`, beside the price rule's
 //! (`role: "price"`).
+//!
+//! Last, when the operator sets a stake threshold ([`stake`], #565), a peer
+//! whose price is above it also needs a settled or corroborated exchange
+//! (the `performed_and_settled` or `corroboration` row passing), and the
+//! record states the price read and where it came from.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -65,6 +70,7 @@ use crate::producer::capsule::peer_commitment;
 
 pub mod base;
 pub mod price;
+pub mod stake;
 #[cfg(test)]
 mod vectors;
 
@@ -142,6 +148,9 @@ pub enum Source {
     PriceRule,
     /// The operator's price profile did not read or decode.
     UnreadableProfile,
+    /// The price is above the operator's stake threshold and this node holds
+    /// neither a settled exchange with the peer nor its corroboration.
+    StakeThreshold,
 }
 
 impl Source {
@@ -154,6 +163,7 @@ impl Source {
             Self::UnreadablePolicy => "unreadable_policy",
             Self::PriceRule => "price_rule",
             Self::UnreadableProfile => "unreadable_profile",
+            Self::StakeThreshold => "stake_threshold",
         }
     }
 }
@@ -164,10 +174,12 @@ pub struct Policy {
     allow: BTreeSet<String>,
     deny: BTreeSet<String>,
     default: Verdict,
+    /// The stake threshold; `None` when unset, the shipped state.
+    stake: Option<stake::Threshold>,
 }
 
 impl Policy {
-    /// The policy the three settings give.
+    /// The policy the settings give.
     /// An unset setting takes its default; one set but unreadable (not
     /// UTF-8) is an error, never "unset".
     pub fn from_settings() -> anyhow::Result<Self> {
@@ -182,11 +194,16 @@ impl Policy {
             Err(std::env::VarError::NotPresent) => Ok(None),
             Err(error) => Err(anyhow::anyhow!("{name}: {error}")),
         };
-        Self::parse(
+        let mut policy = Self::parse(
             read(ALLOW_SETTING)?.as_deref(),
             read(DENY_SETTING)?.as_deref(),
             read(DEFAULT_SETTING)?.as_deref(),
-        )
+        )?;
+        policy.stake = stake::Threshold::parse(
+            read(stake::INPUT_SETTING)?.as_deref(),
+            read(stake::OUTPUT_SETTING)?.as_deref(),
+        )?;
+        Ok(policy)
     }
 
     pub fn parse(
@@ -204,6 +221,7 @@ impl Policy {
             allow: node_ids(ALLOW_SETTING, allow)?,
             deny: node_ids(DENY_SETTING, deny)?,
             default,
+            stake: None,
         })
     }
 
@@ -288,13 +306,17 @@ impl Policy {
             out.sort();
             out
         };
-        let policy = json!({
+        let mut policy = json!({
             "policy": POLICY,
             "default": self.default.as_str(),
             "allow": commitments(&self.allow),
             "deny": commitments(&self.deny),
             "rows": base::thresholds(),
         });
+        // Only when set, so a node without it cites the digest it always did.
+        if let Some(stake) = &self.stake {
+            policy["stake_threshold"] = stake.value();
+        }
         crate::capsule_emit::digest_json(&policy).expect("the policy is plain JSON")
     }
 }
@@ -569,6 +591,30 @@ impl Admission {
                 }
             }
         }
+        // The stake threshold runs last, on a peer the lists and the price
+        // rule admit.
+        let mut staked = None;
+        if let (Verdict::Go, Some(threshold), Some(peer), Some(rows), Some(read)) = (
+            verdict,
+            self.policy.as_ref().and_then(|policy| policy.stake),
+            &peer,
+            &rows,
+            &priced,
+        ) {
+            let price = stake::Price::of(read, || {
+                let model = event.get("model").and_then(Value::as_str)?;
+                self.base.accepted_rates(peer, model)
+            });
+            let above = threshold.exceeded_by(price);
+            if above && !stake::history_of_its_own(rows.rows) {
+                (verdict, source) = (Verdict::No, Source::StakeThreshold);
+            }
+            staked = Some(json!({
+                "threshold": threshold.value(),
+                "price": price.value(),
+                "above": above,
+            }));
+        }
         let mut block = self.block(peer.as_deref(), verdict, source, rows.as_ref(), event);
         if let Some(Value::Array(reads)) = block.get_mut("reads") {
             // The price pack is cited as read only when it ran.
@@ -587,6 +633,9 @@ impl Admission {
         }
         if let Some(read) = &priced {
             block.insert("price".into(), price::record(read));
+        }
+        if let Some(staked) = staked {
+            block.insert("stake".into(), staked);
         }
         if let Err(error) = (self.seal)(block) {
             tracing::error!(%error, reason = SEAL_FAILED, "could not seal an admission decision; answering NO");
@@ -1453,6 +1502,96 @@ mod tests {
             answer.reason.as_deref(),
             Some("admission NO (unreadable_profile)")
         );
+    }
+
+    /// A node with a stake threshold of 1,000 / 2,000 msat per million.
+    fn staked(host_prices: bool) -> (Admission, Arc<CapsuleState>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let capsules = Arc::new(CapsuleState::open(dir.path(), "node-under-test").expect("open"));
+        let mut policy = policy(None);
+        policy.stake = stake::Threshold::parse(Some("1000"), Some("2000")).expect("parses");
+        let rule = price::PriceRule::from_profile(None);
+        let admission = Admission::new(Ok(policy), rule, capsules.clone());
+        admission.set_host_prices(host_prices);
+        (admission, capsules, dir)
+    }
+
+    #[test]
+    fn a_price_above_the_stake_threshold_needs_a_settled_exchange() {
+        let (admission, capsules, _dir) = staked(true);
+        let above = priced(&remote(STRANGER), rates(1001, 1));
+        assert_eq!(
+            admission.answer(&above).reason.as_deref(),
+            Some("admission NO (stake_threshold)")
+        );
+        let block = sealed_block(&capsules);
+        assert_eq!(block["source"], "stake_threshold");
+        assert_eq!(block["stake"]["above"], true);
+        assert_eq!(block["stake"]["price"]["from"], "event");
+        assert_eq!(block["stake"]["threshold"]["input_msat_per_million"], 1000);
+        // At the threshold, and a free route: the lists and the price rule
+        // decide as without one.
+        for pricing in [rates(1000, 2000), None] {
+            let answer = admission.answer(&priced(&remote(STRANGER), pricing));
+            assert_eq!(answer.reason, None);
+            assert_eq!(sealed_block(&capsules)["stake"]["above"], false);
+        }
+        // With a settled exchange on the book, the same price is admitted.
+        admission
+            .base
+            .set_facts_for_test(STRANGER, &"ab".repeat(32), 1, 0, Vec::new());
+        assert_eq!(admission.answer(&above).reason, None);
+        assert_eq!(sealed_block(&capsules)["stake"]["above"], true);
+    }
+
+    #[test]
+    fn a_host_with_no_price_is_staked_on_the_rates_last_accepted() {
+        let (admission, capsules, _dir) = staked(false);
+        let event = priced(&remote(STRANGER), None);
+        // Never paid: unknown, which is not above the threshold.
+        assert_eq!(admission.answer(&event).reason, None);
+        assert_eq!(sealed_block(&capsules)["stake"]["price"]["from"], "unknown");
+        // Accepted, not settled, above the threshold.
+        admission
+            .base
+            .set_rates_for_test(STRANGER, "e2e-model", (1, 2001));
+        assert_eq!(
+            admission.answer(&event).reason.as_deref(),
+            Some("admission NO (stake_threshold)")
+        );
+        let block = sealed_block(&capsules);
+        assert_eq!(block["stake"]["price"]["from"], "accepted_terms");
+        // The price rule's own record is unchanged: it checked no price.
+        assert_eq!(block["price"]["reason"], "host_lacks_backend_pricing");
+    }
+
+    #[test]
+    fn a_stake_threshold_changes_nothing_the_lists_or_price_rule_refuse() {
+        let (admission, capsules, _dir) = staked(true);
+        let answer = admission.answer(&priced(&remote(DENIED), rates(5000, 5000)));
+        assert_eq!(answer.reason.as_deref(), Some("admission NO (deny_list)"));
+        assert!(sealed_block(&capsules).get("stake").is_none());
+    }
+
+    #[test]
+    fn an_unset_stake_threshold_changes_no_record_or_digest() {
+        let (admission, capsules, _dir) = priced_admission(None, true);
+        admission.answer(&priced(&remote(STRANGER), rates(1, 1)));
+        assert!(sealed_block(&capsules).get("stake").is_none());
+        let salt = [1; 32];
+        let unset = policy(None);
+        let mut set = policy(None);
+        set.stake = stake::Threshold::parse(Some("1"), None).expect("parses");
+        assert_ne!(unset.digest(&salt), set.digest(&salt));
+    }
+
+    #[test]
+    fn a_stake_setting_that_is_not_a_number_fails_closed() {
+        let read = |name: &str| match name {
+            n if n == stake::INPUT_SETTING => Ok("1 sat".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+        assert!(Policy::from_reader(read).is_err());
     }
 
     #[test]

@@ -241,6 +241,48 @@ fn verdict(verdict: &str, id: &str, at: &str) -> Value {
     }}}})
 }
 
+fn terms(exchange_id: &str, source: &str, model: &str, input: u64, output: u64) -> Value {
+    json!({"model_attestation": {"compute_attestation": {"x-mesh-settlement-v1": {
+        "v": 1, "observed_by": "payer", "exchange_id": exchange_id,
+        "phase": "terms_accepted", "source": source, "model": model,
+        "input_msat_per_million": input, "output_msat_per_million": output,
+    }}}})
+}
+
+/// The stake threshold's past price (#565): what this node accepted as payer,
+/// per peer and model, the latest winning; its terms as provider never count.
+#[test]
+fn local_facts_keep_the_rates_this_node_last_accepted_from_a_peer_by_model() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ledger(
+        dir.path(),
+        &[
+            exchange(PEER, "ex-1"),
+            terms("ex-1", "payer_asserted", "m", 1, 2),
+            exchange(PEER, "ex-2"),
+            terms("ex-2", "payer_asserted", "m", 3, 4),
+            terms("ex-2", "payer_asserted", "other-model", 5, 6),
+            exchange(PEER, "ex-served"),
+            terms("ex-served", "provider_asserted", "m", 900, 900),
+            exchange(OTHER, "ex-other"),
+            terms("ex-other", "payer_asserted", "m", 7, 8),
+        ],
+    );
+    let facts = local_facts(dir.path()).expect("the chain reads whole");
+    let rates = |peer: &str| facts.by_peer.get(peer).map(|book| book.rates.clone());
+    assert_eq!(
+        rates(PEER),
+        Some(HashMap::from([
+            ("m".to_string(), (3, 4)),
+            ("other-model".to_string(), (5, 6)),
+        ]))
+    );
+    assert_eq!(
+        rates(OTHER),
+        Some(HashMap::from([("m".to_string(), (7, 8))]))
+    );
+}
+
 #[test]
 fn local_facts_count_settled_exchanges_held_halves_and_adverse_verdicts_in_the_period() {
     let dir = tempfile::tempdir().unwrap();
@@ -281,6 +323,7 @@ fn local_facts_count_settled_exchanges_held_halves_and_adverse_verdicts_in_the_p
         Some(&LocalFacts {
             exchanges: ids(&["ex-paid", "ex-unpaid"]),
             settled: ids(&["ex-paid"]),
+            rates: HashMap::new(),
             verdicts: vec![
                 HeldVerdict {
                     at: at("2026-10-20T00:00Z"),

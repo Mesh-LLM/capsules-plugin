@@ -26,8 +26,10 @@
 //!   label. Only `witnessed` passes, and a label that does not pass decides
 //!   nothing (u1598).
 //!
-//! The rows decide nothing (Steven, 10-29): each decision seals them as read,
-//! and the verdict stays the operator's config's (the lists and the default).
+//! The rows decide nothing on their own (Steven, 10-29): each decision seals
+//! them as read, and a NO comes only from the operator's config (the lists,
+//! the default, and the stake threshold, which reads two of these rows when
+//! the operator sets it, [`super::stake`]).
 //! An adverse adjudication is a `fail` in the disputes row and never blocks on
 //! its own; the operator makes it a NO in config. A card not read yet is asked
 //! for in the background, and its rows read `not_read` until it comes. It is
@@ -255,6 +257,9 @@ pub struct LocalFacts {
     pub settled: BTreeSet<String>,
     /// Every verdict about the peer, of any kind.
     pub verdicts: Vec<HeldVerdict>,
+    /// By model: the input and output msat per million tokens this node, as
+    /// payer, last accepted from the peer.
+    pub rates: HashMap<String, (u64, u64)>,
 }
 
 /// The local rows' inputs from one read of this node's chain.
@@ -315,6 +320,20 @@ impl Base {
             capsules: Some(capsules.clone()),
             ..Self::new(capsules.ledger_path().to_path_buf())
         }
+    }
+
+    /// The rates this node last accepted from `peer` for `model`; `None`
+    /// when it never did, or its chain is not read.
+    pub fn accepted_rates(&self, peer: &str, model: &str) -> Option<(u64, u64)> {
+        self.facts
+            .read()
+            .expect("the facts lock is never poisoned")
+            .as_ref()?
+            .by_peer
+            .get(peer)?
+            .rates
+            .get(model)
+            .copied()
     }
 
     /// The rows for `peer` (a lowercase 64-hex node id) at `now`, and the base
@@ -507,10 +526,26 @@ impl Base {
                 exchanges: ids(settled.max(held_halves)),
                 settled: ids(settled),
                 verdicts,
+                rates: HashMap::new(),
             },
         );
         all.halves_by_key
             .insert(key.to_ascii_lowercase(), ids(held_halves));
+    }
+
+    /// Set the rates this node last accepted from `peer` for `model`.
+    #[cfg(test)]
+    pub fn set_rates_for_test(&self, peer: &str, model: &str, rates: (u64, u64)) {
+        let mut all = self
+            .facts
+            .write()
+            .expect("the facts lock is never poisoned");
+        all.get_or_insert_with(Facts::default)
+            .by_peer
+            .entry(peer.to_string())
+            .or_default()
+            .rates
+            .insert(model.to_string(), rates);
     }
 
     /// A decision is evaluated only once the ledger's startup is done: until
@@ -956,6 +991,25 @@ impl ChainScan {
                 facts.halves_by_key.entry(key).or_default().insert(exchange);
             }
         }
+        // The rates this node accepted as payer, the last of each model
+        // winning, under the peer whose exchange they were accepted for.
+        let peer_of: HashMap<String, String> = facts
+            .by_peer
+            .iter()
+            .flat_map(|(peer, book)| {
+                book.exchanges
+                    .iter()
+                    .map(move |exchange| (exchange.clone(), peer.clone()))
+            })
+            .collect();
+        for (exchange, model, rates) in records.iter().filter_map(accepted_terms) {
+            if let Some(book) = peer_of
+                .get(exchange)
+                .and_then(|peer| facts.by_peer.get_mut(peer))
+            {
+                book.rates.insert(model.to_string(), rates);
+            }
+        }
         let verdicts = crate::verdict_counts::fold(
             records,
             &crate::verdict_counts::read_requested(ledger_dir),
@@ -1006,6 +1060,25 @@ fn own_history(
             })
             .collect(),
     }
+}
+
+/// `(exchange id, model, (input, output) msat per million)` of a
+/// `terms_accepted` record this node sealed as payer.
+fn accepted_terms(record: &Value) -> Option<(&str, &str, (u64, u64))> {
+    let block = record.pointer("/model_attestation/compute_attestation/x-mesh-settlement-v1")?;
+    let text = |field: &str| block.get(field).and_then(Value::as_str);
+    let rate = |field: &str| block.get(field).and_then(Value::as_u64);
+    if text("phase") != Some("terms_accepted") || text("source") != Some("payer_asserted") {
+        return None;
+    }
+    Some((
+        text("exchange_id")?,
+        text("model")?,
+        (
+            rate("input_msat_per_million")?,
+            rate("output_msat_per_million")?,
+        ),
+    ))
 }
 
 /// `(the key the half verified under, the half's capsule id, this node's own
