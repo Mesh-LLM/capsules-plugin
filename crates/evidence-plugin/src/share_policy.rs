@@ -124,9 +124,16 @@ pub const ENV_HISTORY_SEGMENTS: &str = "CAPSULES_SHARE_HISTORY_SEGMENTS";
 /// it becomes an unknown value (`off`).
 const DEPRECATED_PROSPECTIVE: &str = "prospective";
 
-/// Who may read one of this node's records back: `off`, `counterparties` or
-/// `peers`. Unset is the documented default, `counterparties`; `prospective`
-/// is read as `counterparties`; an unknown value is `off`, never wider.
+/// Narrowed: record bodies are above what the disclosure pack profile lets a
+/// requester that is not a counterparty be answered (evidencebook
+/// `docs/design/117-disclosure-pack.md` §10 answer 2), so `peers` is read as
+/// `counterparties` and `doctor` says so.
+const NARROWED_PEERS: &str = "peers";
+
+/// Who may read one of this node's records back: `off` or `counterparties`.
+/// Unset is the documented default, `counterparties`; `prospective` and
+/// `peers` are read as `counterparties`; an unknown value is `off`, never
+/// wider.
 pub fn history_segments() -> &'static str {
     history_segments_for(var_or_unreadable(ENV_HISTORY_SEGMENTS).as_deref())
 }
@@ -144,11 +151,25 @@ pub(crate) fn history_segments_for(raw: Option<&str>) -> &'static str {
             });
             "counterparties"
         }
-        Some("peers") => "peers",
+        Some(NARROWED_PEERS) => {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(
+                    setting = ENV_HISTORY_SEGMENTS,
+                    "peers is narrowed to counterparties: only a counterparty is given records"
+                );
+            });
+            "counterparties"
+        }
         // "off", and anything this plugin does not know: never wider than
         // the operator could have meant (`setting_problems` says so).
         Some(_) => "off",
     }
+}
+
+/// Whether the operator's value is `peers`, read as `counterparties`.
+pub(crate) fn history_segments_is_narrowed_for(raw: Option<&str>) -> bool {
+    normalized(raw).as_deref() == Some(NARROWED_PEERS)
 }
 
 /// This process's own env var for `share_standard_history`.
@@ -239,12 +260,29 @@ pub(crate) fn switched_on(raw: Option<&str>) -> bool {
 /// The sharing switches set to a value this plugin does not know, each read
 /// as off: for the page, so a typo is seen rather than silently obeyed.
 pub fn setting_problems() -> Vec<String> {
+    setting_problems_from(|env| {
+        // An unreadable deadline is reported, not read as unset.
+        if env == crate::commitment::ENV_ANSWERS_WITHIN {
+            var_or_unreadable(env)
+        } else {
+            crate::settings::var(env).ok()
+        }
+    })
+}
+
+/// [`setting_problems`] over the settings `var` gives.
+pub(crate) fn setting_problems_from(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     const ON_OFF: &[&str] = &["on", "off", "1", "0", "true", "false", "yes", "no"];
     let known: [(&str, &[&str]); 11] = [
         (ENV_RECORD_AT_COMPLETION, &["counterparty", "off"]),
         (
             ENV_HISTORY_SEGMENTS,
-            &["counterparties", DEPRECATED_PROSPECTIVE, "peers", "off"],
+            &[
+                "counterparties",
+                DEPRECATED_PROSPECTIVE,
+                NARROWED_PEERS,
+                "off",
+            ],
         ),
         (ENV_STANDARD_HISTORY, ON_OFF),
         (ENV_EXCHANGE_CORROBORATION, ON_OFF),
@@ -260,13 +298,13 @@ pub fn setting_problems() -> Vec<String> {
         (crate::network_join::ENV_JOIN_NETWORK, ON_OFF),
     ];
     let within = crate::commitment::answers_within_for(
-        var_or_unreadable(crate::commitment::ENV_ANSWERS_WITHIN).as_deref(),
+        var(crate::commitment::ENV_ANSWERS_WITHIN).as_deref(),
     )
     .err();
     known
         .iter()
         .filter_map(|(env, values)| {
-            let value = normalized(crate::settings::var(env).ok().as_deref())?;
+            let value = normalized(var(env).as_deref())?;
             (!values.contains(&value.as_str())).then(|| {
                 format!(
                     "{env} is {value:?}, which is not one of {}; it is read as off",
@@ -363,13 +401,13 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
         .setting(
             config_setting(
                 HISTORY_SEGMENTS_KEY,
-                config_enum(["counterparties", DEPRECATED_PROSPECTIVE, "peers", "off"]),
+                config_enum(["counterparties", DEPRECATED_PROSPECTIVE, NARROWED_PEERS, "off"]),
             )
             .default_value(&"counterparties")
             .description(
                 "Who may read your records and correlations: past counterparties (the \
-                 default), any peer, or nobody. prospective is deprecated and read as \
-                 counterparties. A refusal says nothing about the peer asking.",
+                 default) or nobody. peers and prospective are read as counterparties. \
+                 A refusal says nothing about the peer asking.",
             )
             .label("History segments")
             .category(SHOW_CATEGORY_ID, SHOW_CATEGORY_LABEL, SHOW_CATEGORY_SUMMARY, 0)
@@ -379,8 +417,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
             config_setting(STANDARD_HISTORY_KEY, config_enum(["off", "on"]))
                 .default_value(&"off")
                 .description(
-                    "Answer a node you've never dealt with when it asks what you serve. No \
-                     records are included. Checkpoints and the history card go to anyone who \
+                    "Answer a node you've never dealt with, once it signs its request, when \
+                     it asks what you serve. No records are included. Checkpoints and the history card go to anyone who \
                      asks, whatever this is set to.",
                 )
                 .label("Service history to strangers")
@@ -391,8 +429,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
             config_setting(EXCHANGE_CORROBORATION_KEY, config_enum(["on", "off"]))
                 .default_value(&"on")
                 .description(
-                    "Tell a stranger whether you hold your half of one exchange, by its nonce. \
-                     Ids and digests only, never who was on the other side.",
+                    "Tell a node that signs its request whether you hold your half of one \
+                     exchange, by its nonce. Ids and digests only, never who was on the other side.",
                 )
                 .label("Exchange corroboration")
                 .category(SHOW_CATEGORY_ID, SHOW_CATEGORY_LABEL, SHOW_CATEGORY_SUMMARY, 0)
@@ -861,7 +899,7 @@ mod tests {
             text(STANDARD_HISTORY_KEY).contains("Checkpoints and the history card go to anyone")
         );
         let segments = text(HISTORY_SEGMENTS_KEY);
-        assert!(segments.contains("prospective is deprecated"));
+        assert!(segments.contains("peers and prospective are read as counterparties"));
         assert!(!segments.contains("recent"));
         for s in &schema.settings {
             let summary = s.presentation.as_ref().unwrap().category_summary.clone();
@@ -1048,16 +1086,19 @@ mod tests {
     }
 
     #[test]
-    fn history_segments_defaults_to_counterparties_reads_the_three_tiers_and_unknown_is_off() {
+    fn history_segments_defaults_to_counterparties_narrows_peers_and_unknown_is_off() {
         assert_eq!(history_segments_for(None), "counterparties");
         assert_eq!(
             history_segments_for(Some("bogus")),
             "off",
             "an unknown value never widens"
         );
-        for tier in ["off", "counterparties", "peers"] {
+        for tier in ["off", "counterparties"] {
             assert_eq!(history_segments_for(Some(tier)), tier);
         }
+        assert_eq!(history_segments_for(Some(" Peers ")), "counterparties");
+        assert!(history_segments_is_narrowed_for(Some(" Peers ")));
+        assert!(!history_segments_is_narrowed_for(Some("counterparties")));
     }
 
     /// `prospective` (R-10): still accepted, so a saved setting keeps working,

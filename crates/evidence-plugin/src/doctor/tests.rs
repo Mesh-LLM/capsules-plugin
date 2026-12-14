@@ -173,7 +173,7 @@ fn a_served_commitment_under_another_policy_is_not_the_policy_in_commitment() {
     let dir = corpus();
     let served = serve(dir.path(), &defaults(), Some(NODE));
     let wider = Policy {
-        share_standard_history: true,
+        share_exchange_corroboration: false,
         ..defaults()
     };
     let found = with(dir.path(), &wider, |r| {
@@ -264,12 +264,12 @@ fn a_book_past_the_answer_cap_names_the_issue_that_owns_it() {
 fn an_answer_under_another_policy_than_advertised_is_a_mismatch() {
     let dir = corpus();
     // The commitment advertises the defaults; the node now answers with
-    // standard history shared.
+    // exchange corroboration off.
     let advertised = with(dir.path(), &defaults(), |r| {
         commitment::build(r, NODE, &defaults(), None, None, commitment::ANSWERS_WITHIN).unwrap()
     });
     let wider = Policy {
-        share_standard_history: true,
+        share_exchange_corroboration: false,
         ..defaults()
     };
     with(dir.path(), &wider, |r| {
@@ -438,16 +438,62 @@ fn sharing_is_off_only_when_every_switch_is_off() {
         service_history: false,
         record_at_completion: false,
         history_segments: "off",
+        history_segments_narrowed: false,
         share_standard_history: false,
         share_exchange_corroboration: false,
         advertise_evidence_requests: false,
         adjudications_delivered: false,
     };
     let served = serve(dir.path(), &off, Some(NODE));
-    let found = with(dir.path(), &off, |r| {
-        findings(r, &off, &served, &Witnesses::default(), None, false).unwrap()
-    });
-    assert_eq!(state(&found, SHARING).state, STATE_OFF);
+    let sharing = |count: &str| {
+        crate::evidence_answer::SETTLEMENT_COUNT_SETTING
+            .with(|s| *s.borrow_mut() = Some(count.to_string()));
+        let found = with(dir.path(), &off, |r| {
+            findings(r, &off, &served, &Witnesses::default(), None, false).unwrap()
+        });
+        let f = state(&found, SHARING);
+        (f.state, f.detail.clone())
+    };
+    let (state, detail) = sharing("off");
+    assert_eq!(state, STATE_OFF);
+    assert!(detail.contains("share_settlement_count=off"), "{detail}");
+    let (state, detail) = sharing("on");
+    assert_eq!(state, STATE_ON);
+    assert!(detail.contains("share_settlement_count=on"), "{detail}");
+    crate::evidence_answer::SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
+}
+
+#[test]
+fn a_node_set_to_peers_is_told_it_was_narrowed() {
+    let dir = corpus();
+    let sharing = |value: &str| {
+        let policy = Policy::from_settings(|e| {
+            (e == crate::share_policy::ENV_HISTORY_SEGMENTS).then(|| value.to_string())
+        });
+        let served = serve(dir.path(), &policy, Some(NODE));
+        let found = with(dir.path(), &policy, |r| {
+            findings(r, &policy, &served, &Witnesses::default(), None, false).unwrap()
+        });
+        (
+            state(&found, SHARING).detail.clone(),
+            state(&found, IDENTIFIED_VIEW).detail.clone(),
+        )
+    };
+    let (switches, identified) = sharing("peers");
+    assert!(
+        switches.contains("share_history_segments=counterparties")
+            && switches.contains("set to peers, which is narrowed to counterparties"),
+        "{switches}"
+    );
+    assert_eq!(identified, sharing("counterparties").1);
+    let (switches, _) = sharing("counterparties");
+    assert!(!switches.contains("narrowed"), "{switches}");
+    assert!(
+        switches.contains("share_record_at_completion=counterparty")
+            && switches.contains("share_standard_history=off")
+            && switches.contains("share_exchange_corroboration=on"),
+        "{switches}"
+    );
 }
 
 #[test]
@@ -695,22 +741,4 @@ fn nostr_announce_on_says_the_mailbox_is_read() {
     let f = state(&found, NOSTR_ANNOUNCE);
     assert_eq!(f.state, STATE_ON);
     assert!(f.detail.contains("answers evidence requests") && f.detail.contains("not encrypted"));
-}
-
-#[test]
-fn sharing_standard_history_with_the_mailbox_on_says_the_answer_is_public() {
-    let policy = Policy {
-        advertise_evidence_requests: true,
-        share_standard_history: true,
-        ..defaults()
-    };
-    let dir = corpus();
-    let served = serve(dir.path(), &policy, Some(NODE));
-    let found = with(dir.path(), &policy, |r| {
-        findings(r, &policy, &served, &Witnesses::default(), None, false).unwrap()
-    });
-    let f = state(&found, NOSTR_MAILBOX);
-    assert!(
-        f.detail.contains("share_standard_history") && f.detail.contains("published on the relay")
-    );
 }

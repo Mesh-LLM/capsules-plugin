@@ -367,34 +367,52 @@ pub fn findings(
                 .join(", ")
         ),
     ));
-    let body = policy.body();
     // What the policy names, which drops `history_card/1` once its full
     // answer no longer fits (the node still implements it).
-    let stranger_safe = body["stranger_safe"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" and ")
-        })
-        .unwrap_or_default();
-    let switches = [
-        crate::share_policy::RECORD_AT_COMPLETION_KEY,
-        crate::share_policy::HISTORY_SEGMENTS_KEY,
-        crate::share_policy::ADJUDICATIONS_KEY,
-        crate::share_policy::STANDARD_HISTORY_KEY,
-        crate::share_policy::EXCHANGE_CORROBORATION_KEY,
+    let stranger_safe = policy.stranger_answers().join(" and ");
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    // Read once: the console can change a setting between two reads.
+    let settlement_count = crate::evidence_answer::shares_settlement_count();
+    let mut switches = [
+        (
+            crate::share_policy::RECORD_AT_COMPLETION_KEY,
+            policy.record_at_completion_value(),
+        ),
+        (
+            crate::share_policy::HISTORY_SEGMENTS_KEY,
+            policy.history_segments,
+        ),
+        (
+            crate::share_policy::ADJUDICATIONS_KEY,
+            policy.adjudications_value(),
+        ),
+        (
+            crate::share_policy::STANDARD_HISTORY_KEY,
+            on_off(policy.share_standard_history),
+        ),
+        (
+            crate::share_policy::EXCHANGE_CORROBORATION_KEY,
+            on_off(policy.share_exchange_corroboration),
+        ),
+        (
+            crate::share_policy::SETTLEMENT_COUNT_KEY,
+            on_off(settlement_count),
+        ),
     ]
-    .iter()
-    .map(|k| format!("{k}={}", body[*k].as_str().unwrap_or_default()))
-    .collect::<Vec<_>>()
+    .map(|(key, value)| format!("{key}={value}"))
     .join(", ");
+    if policy.history_segments_narrowed {
+        switches.push_str(
+            "; share_history_segments is set to peers, which is narrowed to counterparties: \
+             only a counterparty is given records",
+        );
+    }
     let sharing_off = !policy.record_at_completion
         && policy.history_segments == "off"
         && !policy.adjudications_delivered
         && !policy.share_standard_history
-        && !policy.share_exchange_corroboration;
+        && !policy.share_exchange_corroboration
+        && !settlement_count;
     out.push(Finding::new(
         SHARING,
         if sharing_off { STATE_OFF } else { STATE_ON },
@@ -412,37 +430,29 @@ pub fn findings(
             )
         } else {
             format!(
-                "{} to anyone (commitments only, no record); share_standard_history={} and \
-                 share_exchange_corroboration={} say what else a requester that is not a \
-                 counterparty receives",
-                stranger_safe,
-                body[crate::share_policy::STANDARD_HISTORY_KEY]
-                    .as_str()
-                    .unwrap_or_default(),
-                body[crate::share_policy::EXCHANGE_CORROBORATION_KEY]
-                    .as_str()
-                    .unwrap_or_default(),
+                "{stranger_safe} to anyone (commitments only, no record); anything else \
+                 needs a signed request"
             )
         },
     ));
     out.push(Finding::new(
         IDENTIFIED_VIEW,
         STATE_ANSWERED,
-        match policy.history_segments {
-            "peers" => {
-                "what a stranger receives, plus the records and exchanges it asks for by \
-                        digest"
+        format!(
+            "what a stranger receives; a node that signs its request also receives what \
+             share_standard_history={}, share_exchange_corroboration={} and \
+             share_settlement_count={} allow; {}",
+            on_off(policy.share_standard_history),
+            on_off(policy.share_exchange_corroboration),
+            on_off(settlement_count),
+            match policy.history_segments {
+                "counterparties" => {
+                    "record and exchange subjects are refused until a record names it as \
+                     counterparty, and then it receives those records"
+                }
+                _ => "record and exchange subjects are refused (history_segments=off)",
             }
-            "counterparties" => {
-                "what a stranger receives; record and exchange subjects are \
-                                 refused until a record names it as counterparty, and then it \
-                                 receives those records"
-            }
-            _ => {
-                "what a stranger receives; record and exchange subjects are refused \
-                  (history_segments=off)"
-            }
-        },
+        ),
     ));
     if probe {
         let advertised = served.as_ref().ok();
@@ -778,18 +788,6 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
         )];
     }
     let mut out = vec![Finding::new(NOSTR_ANNOUNCE, STATE_ON, n::MAILBOX_READ)];
-    if policy.share_standard_history {
-        // A mailbox asker is a stranger (nostr-mailbox-v0 §4.1: no requester
-        // authentication), so what Standard History shares to any asker is
-        // answered on the relay, readable by whoever reads it (NMB §8).
-        out.push(Finding::new(
-            NOSTR_MAILBOX,
-            STATE_ON,
-            "share_standard_history is on: Standard History is answered to any asker, so a \
-             mailbox request gets it and the answer is published on the relay, readable by \
-             everyone who reads it",
-        ));
-    }
     if let Some(note) = n::key_note() {
         out.push(Finding::new(NOSTR_ANNOUNCE, STATE_MISMATCH, note));
     }

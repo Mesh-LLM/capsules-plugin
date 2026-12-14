@@ -10,15 +10,6 @@
 //! The reply is not logged as a request made of this node, because nobody
 //! made one.
 //!
-//! With `share_standard_history` on, a stranger may also be given the Service
-//! History, so the page carries that instead: the same request the card gets,
-//! plus the derivation of the Service History pinned to the latest checkpoint
-//! at a period boundary, asked under `evidence-interop/1`. The page says
-//! which form it holds. A node with the switch on but no boundary checkpoint
-//! yet, or whose key serves no Service History (`service_history`, ISH §6.1
-//! item 9), gives the card, and says so in `form`. Under such a key
-//! `sharing` has no `standard_history`: the switch gives nobody anything.
-//!
 //! The route answers `{form, outcome, reply, node_key_id, sharing}`. `reply` is the
 //! reply's wire bytes as text, unchanged, which the page embeds as it got
 //! them. `outcome` is `answered` or `refused`; a node that cannot sign an
@@ -36,12 +27,9 @@ use crate::evidence_answer::{self, Outcome};
 use crate::evidence_routes::NoArgs;
 use crate::share_policy::DEFAULT_WITNESS_KEY;
 
-/// The form of answer the page carries when the node shares only its card.
+/// The form of answer the page carries: a stranger is given only the History
+/// card (#532).
 pub const FORM_HISTORY_CARD: &str = "history_card/2";
-
-/// The form it carries when `share_standard_history` is on: the Service
-/// History, which embeds the card byte for byte.
-pub const FORM_SERVICE_HISTORY: &str = "service_history/3";
 
 /// This node's answer to a stranger asking for its history card.
 pub fn served(capsules: &CapsuleState, node_id: Option<&str>) -> Result<Value, String> {
@@ -51,55 +39,11 @@ pub fn served(capsules: &CapsuleState, node_id: Option<&str>) -> Result<Value, S
     })
 }
 
-/// The anchor of the latest checkpoint whose time is a period boundary (ISH
-/// §6.1 items 2 and 5): the only anchor a Service History is answered for.
-fn latest_boundary_anchor(responder: &evidence_answer::Responder<'_>) -> Option<String> {
-    crate::evidence_log::with_index(
-        responder.ledger_dir,
-        &crate::commitment::key_id(responder.signing_key),
-        |index| {
-            index
-                .chain
-                .iter()
-                .rev()
-                .find(|c| {
-                    !crate::service_history::Definition::active()
-                        .declines_anchor(&c.record.timestamp)
-                })
-                .map(|c| c.anchor_digest())
-        },
-    )
-    .ok()
-    .flatten()
-}
-
 /// [`served`], from the responder it would use.
 pub(crate) fn serve(
     responder: &evidence_answer::Responder<'_>,
     policy: &crate::commitment::Policy,
 ) -> Result<Value, String> {
-    // Only under a key that serves Service History (ISH §6.1 item 9,
-    // `service_history`), and under `evidence-interop/1`, the only profile
-    // `inference-service-history/1` is served under.
-    if responder.share_standard_history
-        && crate::service_history::key_serves(responder.ledger_dir, responder.signing_key)
-    {
-        if let Some(pin) = latest_boundary_anchor(responder) {
-            let request = serde_json::to_vec(&json!({
-                "profile": evidence_request::envelope::PROFILE_V1,
-                "subject": {"full_history": null},
-                "coverage": {"expected_pin": pin},
-                "derivation": crate::service_history::definition_digest(),
-            }))
-            .expect("a JSON value serializes");
-            return outcome_json(
-                FORM_SERVICE_HISTORY,
-                evidence_answer::answer(&request, responder),
-                responder,
-                policy,
-            );
-        }
-    }
     let request = crate::doctor::probe_requests()
         .into_iter()
         .find(|(name, _)| *name == crate::doctor::PROBE_HISTORY_CARD)
@@ -318,6 +262,19 @@ mod tests {
             serve(&responder, &on).unwrap()["sharing"]["standard_history"],
             json!(true)
         );
+        // Sharing Standard History does not widen what a stranger gets (#532):
+        // the page still carries the card.
+        let shared = evidence_answer::Responder {
+            share_standard_history: true,
+            ..responder
+        };
+        let page = serve(&shared, &on).unwrap();
+        assert_eq!(page["form"], FORM_HISTORY_CARD);
+        assert_eq!(page["outcome"], "answered");
+        let responder = evidence_answer::Responder {
+            share_standard_history: false,
+            ..shared
+        };
         let served = serve(&responder, &policy).unwrap();
         assert_eq!(served["outcome"], "answered");
         let reply: Value = serde_json::from_str(served["reply"].as_str().unwrap()).unwrap();

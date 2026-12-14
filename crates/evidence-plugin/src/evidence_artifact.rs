@@ -1494,7 +1494,7 @@ mod tests {
                         ledger_dir: &self.ledger,
                         signing_key: &key,
                         now: NOW,
-                        history_segments: "peers",
+                        history_segments: "counterparties",
                         share_standard_history: true,
                         share_exchange_corroboration: setup.corroboration,
                         keys: crate::requester_auth::Keys {
@@ -2279,7 +2279,7 @@ mod tests {
                     ledger_dir: ledger,
                     signing_key: key,
                     now: NOW,
-                    history_segments: "peers",
+                    history_segments: "counterparties",
                     share_standard_history: true,
                     share_exchange_corroboration: false,
                     keys: crate::requester_auth::Keys {
@@ -2570,7 +2570,7 @@ mod tests {
                 ledger_dir: &ledger,
                 signing_key: &key,
                 now: NOW,
-                history_segments: "peers",
+                history_segments: "counterparties",
                 share_standard_history: true,
                 share_exchange_corroboration: false,
                 keys: crate::requester_auth::Keys {
@@ -2604,14 +2604,15 @@ mod tests {
     /// `CAPSULES_WRITE_ANSWER_FIXTURE=1` rewrites the fixture instead. Only a
     /// change that means to alter an answer rewrites it, says so, and updates
     /// the SHA-256 pinned below, so the rewrite shows in review; a move of
-    /// code alone never does. `served_summary` and `served_summary_first`
-    /// hold the `derivation_unsupported` refusals the retired served summary
-    /// gets (Mesh-LLM/capsules-plugin#106).
+    /// code alone never does. `served_summary`, `served_summary_first` and
+    /// `refused_unknown_derivation` are asked unsigned, so they hold the
+    /// `policy_declined` an unsigned asker gets for any derivation but the
+    /// History card (Mesh-LLM/capsules-plugin#532).
     #[test]
     fn every_answer_form_is_byte_for_byte_the_baseline() {
         const FIXTURE: &str = "tests/fixtures/evidence_answers_5d2d102.json";
         const FIXTURE_SHA256: &str =
-            "7aeb53c3b3f6f826cb9a8b753deb9ee34368940338753fb330712c0feeebbd7e";
+            "8715461eb86672e24329e824b2e4c5ba269e29bb79a39be2000db3a9fde08751";
         let node = node();
         let last = node.anchors.len() - 1;
         let half = hex::encode(Sha256::digest(b"the counterparty's own half"));
@@ -2851,8 +2852,18 @@ mod tests {
             }}},
         }));
         let corroborating = Node::over(&bound);
-        let request =
+        // Signed by a proven node no record names: an unsigned request is
+        // refused (#532). A fixed nonce keeps the bytes the same every run.
+        let mut request =
             crate::exchange_corroboration::request_for(&hex::encode(Sha256::digest(b"c-1")));
+        request["nonce"] = json!("c".repeat(32));
+        crate::requester_auth::sign(
+            crate::requester_auth::Channel::EvidenceRequest,
+            &mut request,
+            &crate::evidence_request_parity::asker_key("node-z"),
+            chrono::DateTime::parse_from_rfc3339(NOW).unwrap().into(),
+            RESPONDER_NODE,
+        );
         let outcome = corroborating.outcome(
             &serde_json::to_vec(&request).unwrap(),
             Setup {

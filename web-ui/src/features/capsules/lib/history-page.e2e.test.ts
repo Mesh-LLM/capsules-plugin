@@ -5,8 +5,8 @@
 //
 //   history-page-fresh.json      the requester before its first checkpoint
 //   history-page-requester.json  the requester once it has checkpoints
-//   history-page-provider.json   the provider, sharing its Service History,
-//                                once it has a checkpoint on a period boundary
+//   history-page-provider.json   the provider, sharing its Service History:
+//                                a stranger still gets only the card
 //
 // Each body is taken as the Evidence page takes it (`servedHistoryFrom`, the
 // step `fetchServedHistory` runs on the route's body, which refuses a card
@@ -56,13 +56,12 @@ describe.skipIf(!dir)('the History page from a live node’s history-page reply,
     expect(text).not.toContain("Didn't verify")
   })
 
-  it('verifies the card inside a Service History under the node’s own key', async () => {
+  it('gives a stranger only the card from a node sharing its Service History', async () => {
     const body = served('provider')
-    expect(body).toMatchObject({ form: 'service_history/3', outcome: 'answered' })
+    expect(body).toMatchObject({ form: 'history_card/2', outcome: 'answered' })
     const { text, form } = await saveAndOpen(body)
-    expect(form).toBe('service_history')
-    expect(text).toContain('Service History: exchanges served in each closed week')
-    expect(text).toContain('✓ passed: Every checkpoint is signed by the key that answered')
+    expect(form).toBe('history_card')
+    expect(text).not.toContain('Service History: exchanges served in each closed week')
     expect(text).not.toContain("Didn't verify")
   })
 

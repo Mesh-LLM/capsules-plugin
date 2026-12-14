@@ -772,15 +772,22 @@ pub(crate) fn without_credentials(url: &str) -> String {
     }
 }
 
-/// `switch` reads a value that is not valid Unicode as unset, so it would show
-/// the default, on, while the plugin treats that value as off
+/// The plugin reads as off a value it cannot take: not valid Unicode (which
+/// `switch` reads as unset, so it would show the default) or a word the switch
+/// does not know, a list or table among them
 /// (`share_policy::record_at_completion_is_off`, and the same for the other
-/// switches that default to on). Show what the plugin does.
+/// switches). Show what the plugin does.
 fn record_at_completion_status(shown: Value, plugin_is_off: bool) -> Value {
-    if plugin_is_off && shown["source"] == "default" {
-        return json!({ "value": "off", "source": "unreadable" });
+    if !plugin_is_off {
+        return shown;
     }
-    shown
+    // A word that says off keeps where it was set; anything else was not read.
+    let word = crate::share_policy::normalized(shown["value"].as_str());
+    let source = match word.as_deref() {
+        Some("off" | "0" | "false" | "no") => shown["source"].clone(),
+        _ => json!("unreadable"),
+    };
+    json!({ "value": "off", "source": source })
 }
 
 fn witness_switch() -> Value {
@@ -811,7 +818,13 @@ fn sharing_status() -> Value {
             switch("CAPSULES_SHARE_HISTORY_SEGMENTS", Some("counterparties")),
             crate::share_policy::history_segments() == "off",
         ),
-        "standard_history": switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("off")),
+        "standard_history": record_at_completion_status(
+            switch(crate::share_policy::ENV_STANDARD_HISTORY, Some("off")),
+            !crate::share_policy::shares_standard_history_for(
+                crate::share_policy::var_or_unreadable(crate::share_policy::ENV_STANDARD_HISTORY)
+                    .as_deref(),
+            ),
+        ),
         "advertise_evidence_requests": switch(crate::share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, Some("off")),
         "adjudications": record_at_completion_status(
             switch(crate::share_policy::ENV_ADJUDICATIONS, Some("deliver_to_subjects")),

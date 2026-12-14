@@ -1,14 +1,62 @@
 {
-  "advertise_evidence_requests": "off",
-  "share_adjudications": "deliver_to_subjects",
-  "share_exchange_corroboration": "on",
-  "share_history_segments": "counterparties",
-  "share_record_at_completion": "counterparty",
-  "share_standard_history": "off",
-  "stranger_safe": [
-    "checkpoints",
-    "history_card/1",
-    "history_card/2",
-    "checkpoint_range"
-  ]
+  "baseline": "disclosure-baseline@1",
+  "judged": [],
+  "max_request_bytes": 16384,
+  "private": [
+    "amounts",
+    "counterparty_identities",
+    "exact_timestamps",
+    "free_text",
+    "other_customers",
+    "payload_content",
+    "reasoning"
+  ],
+  "profile": "disclosure-pack/0",
+  "settings": {
+    "advertise_evidence_requests": "off",
+    "share_record_at_completion": "counterparty"
+  },
+  "tiers": {
+    "counterparty": {
+      "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "identified": {
+      "answers": [
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "stranger": {
+      "answers": [
+        "checkpoints",
+        "history_card/1",
+        "history_card/2",
+        "checkpoint_range"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "under_contract": {
+      "answers": []
+    }
+  }
 }

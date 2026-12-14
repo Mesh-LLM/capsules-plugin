@@ -190,7 +190,8 @@ policy, and every evidence refusal names the digest it was refused under
   artifact for every requester, so a community reporter and `doctor --probe`
   can read and verify them (#50). With `share_record_at_completion` and the
   checkpoint cadence on, each push cuts a checkpoint, so a checkpoint's time
-  can be one exchange's end time. With `share_standard_history` off, a
+  can be one exchange's end time. An unsigned request gets nothing else
+  (#532). With `share_standard_history` off, a
   requester that is not an authenticated counterparty of this node receives
   a signed `policy_declined` for `service_history/1` and every other
   derivation (`exchange_corroboration/1` has its own setting), uniformly
@@ -225,10 +226,7 @@ settlement legs, verdict bodies and any TEE quote sidecar.
   final disclosure decision**, and that binding is recorded with the request
   digest.
 - **R-13** Until R-12 is met, the responder refuses protected subjects to any
-  asker whose identity rests only on `requester_id`, except under an explicit
-  operator choice of `peers`. Today the gate trusts the stated id
-  (`may_serve_all` in `evidence_answer.rs`; SHARING-POLICY, "This trusts the id
-  the request states").
+  asker whose identity rests only on `requester_id`.
 - **R-14 Spoofed requester refused before lookup.** A request whose claimed
   principal does not match the authenticated transport principal is refused
   `not_authorized`, signed, **before** any index resolution, extending the

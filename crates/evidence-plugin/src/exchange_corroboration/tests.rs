@@ -149,6 +149,24 @@ fn wire_of(outcome: Answer) -> Value {
     }
 }
 
+/// Asked by a proven node no record names: an unsigned request is refused
+/// whatever the switch says (#532).
+fn proven(key: &str) -> Vec<u8> {
+    signed_by("node-z", key)
+}
+
+#[test]
+fn an_unsigned_asker_is_refused_whether_or_not_it_knows_the_nonce() {
+    let dir = node_with(&[served_half()], &node_key());
+    for share in [false, true] {
+        assert_eq!(
+            refused(&ask(dir.path(), &unsigned(&digest_of(NONCE)), share)),
+            Some(Reason::PolicyDeclined),
+            "share {share}"
+        );
+    }
+}
+
 const NONCE: &str = "d0e5dfbc-b97e-44e4-ac59-63b8673749d2";
 const OTHER_NONCE: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -198,7 +216,7 @@ fn a_half_is_answered_by_its_nonce_digest_with_exactly_the_derivation_members() 
         envelope_of(&by_z).verification_content
     );
 
-    let sent = unsigned(&key);
+    let sent = proven(&key);
     let wire = wire_of(ask(dir.path(), &sent, true));
     let Verified::Halves { halves, .. } = verify(
         &sent,
@@ -247,7 +265,7 @@ fn a_record_matched_only_by_exchange_id_nonce_or_binding_is_no_such_subject() {
         binding.as_str(),
     ] {
         assert_eq!(
-            refused(&ask(dir.path(), &unsigned(asked), true)),
+            refused(&ask(dir.path(), &proven(asked), true)),
             Some(Reason::NoSuchSubject),
             "{asked} must not join"
         );
@@ -271,7 +289,7 @@ fn the_raw_nonce_and_the_placeholder_find_nothing() {
         HOST_SERVED_NO_NONCE.to_string(),
     ] {
         assert_eq!(
-            refused(&ask(dir.path(), &unsigned(&asked), true)),
+            refused(&ask(dir.path(), &proven(&asked), true)),
             Some(Reason::NoSuchSubject),
             "{asked}"
         );
@@ -299,7 +317,7 @@ fn sharing_standard_history_does_not_release_corroboration() {
     let outcome = ask_as(
         dir.path(),
         &node_key(),
-        &unsigned(&digest_of(NONCE)),
+        &proven(&digest_of(NONCE)),
         false,
         true,
     );
@@ -310,7 +328,7 @@ fn sharing_standard_history_does_not_release_corroboration() {
 fn with_the_setting_on_no_match_is_no_such_subject_never_an_empty_artifact() {
     let dir = node_with(&[served_half()], &node_key());
     assert_eq!(
-        refused(&ask(dir.path(), &unsigned(&digest_of(OTHER_NONCE)), true)),
+        refused(&ask(dir.path(), &proven(&digest_of(OTHER_NONCE)), true)),
         Some(Reason::NoSuchSubject)
     );
 }
@@ -333,7 +351,7 @@ fn a_failed_half_is_not_a_half_of_the_answer() {
     let key = digest_of(NONCE);
 
     let beside = node_with(&[served_half(), failed.clone()], &node_key());
-    let sent = unsigned(&key);
+    let sent = proven(&key);
     let wire = wire_of(ask(beside.path(), &sent, true));
     let Verified::Halves { halves, .. } = verify(
         &sent,
@@ -348,7 +366,7 @@ fn a_failed_half_is_not_a_half_of_the_answer() {
 
     let alone = node_with(std::slice::from_ref(&failed), &node_key());
     assert_eq!(
-        refused(&ask(alone.path(), &unsigned(&key), true)),
+        refused(&ask(alone.path(), &proven(&key), true)),
         Some(Reason::NoSuchSubject)
     );
 
@@ -527,7 +545,7 @@ fn the_artifact_names_no_requester_counterparty_exchange_id_or_body() {
 #[test]
 fn a_tampered_inclusion_proof_is_unverifiable() {
     let dir = node_with(&[served_half()], &node_key());
-    let sent = unsigned(&digest_of(NONCE));
+    let sent = proven(&digest_of(NONCE));
     let wire = wire_of(ask(dir.path(), &sent, true));
     let mut artifact = artifact_of(&wire);
     // The proof's last octet is the last octet of its path's last hash.
@@ -577,7 +595,7 @@ fn resigned(sent: &[u8], wire: &Value, artifact: Vec<u8>, key: &SigningKey) -> V
 #[test]
 fn an_answer_under_another_key_is_unverifiable() {
     let dir = node_with(&[served_half()], &node_key());
-    let sent = unsigned(&digest_of(NONCE));
+    let sent = proven(&digest_of(NONCE));
     let wire = wire_of(ask(dir.path(), &sent, true));
     assert!(matches!(
         verify(
@@ -623,7 +641,7 @@ fn a_receipt_that_fails_under_the_configured_witness_key_is_not_evidence() {
     let impostor = SigningKey::from_bytes(&[22; 32]);
     let dir = node_with(&[served_half()], &node_key());
     witnessed_by(dir.path(), &witness);
-    let sent = unsigned(&digest_of(NONCE));
+    let sent = proven(&digest_of(NONCE));
     let wire = wire_of(ask(dir.path(), &sent, true));
     let keys_of = |k: &SigningKey| {
         [(
@@ -950,7 +968,7 @@ fn a_run_is_recorded_beside_the_ledger() {
 #[test]
 fn a_corroboration_pass_does_not_name_a_checkpoint_key_it_never_used() {
     let dir = node_with(&[served_half()], &node_key());
-    let sent = unsigned(&digest_of(NONCE));
+    let sent = proven(&digest_of(NONCE));
     let wire = wire_of(ask(dir.path(), &sent, true));
     let (ek, ck) = (node_key().verifying_key(), other_node_key().verifying_key());
     let got = crate::evidence_answer::verify_response_with(

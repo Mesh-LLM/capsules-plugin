@@ -818,8 +818,14 @@ async fn send_once(
             .connect_mesh_stream(open_request)
             .await
             .map_err(|error| SendError::NotOpened(error.to_string()))?;
+        // An `adjudicate` request is not recorded, and its own deadline holds
+        // here too (#581).
         let (_, answer) = read_answer(
-            tokio::time::timeout(wait, write_and_read(stream, request_bytes.clone())).await,
+            tokio::time::timeout(
+                wait,
+                write_unless_late(stream, request_bytes.clone(), deadline_at),
+            )
+            .await,
         )?;
         return Ok(Answered {
             sent: request_bytes,
@@ -900,28 +906,48 @@ pub(crate) fn deadline_instant(request: &serde_json::Value) -> Option<tokio::tim
     Some(tokio::time::Instant::now() + left.to_std().unwrap_or_default())
 }
 
-/// [`write_and_read`], first checking that `send_by` has not passed: this
-/// runs as its own task, which can start late, so the check sits at the first
+/// Write `sent` on `stream`, half-close it, and read the reply to its end,
+/// first checking that `send_by` has not passed: this may run as its own
+/// task, which can start late, so the check sits at the first
 /// write, after the stream is open (#535).
 async fn write_unless_late(
     stream: LocalStream,
     sent: Vec<u8>,
     send_by: Option<tokio::time::Instant>,
 ) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncWrite as _;
+
     let (mut read_half, mut write_half) = stream.into_split();
     // The write and the half-close are bounded by `send_by` too: a stream that
     // takes the first bytes and then stalls must not finish the request after
     // its deadline.
+    let late = || send_by.is_some_and(|by| tokio::time::Instant::now() >= by);
     let written = async {
-        write_half.write_all(&sent).await?;
-        if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+        let mut rest = sent.as_slice();
+        while !rest.is_empty() {
+            // Checked before every write: one that waited on a full stream
+            // goes no further once the deadline has passed, though the timer
+            // below polls the write first.
+            let n = std::future::poll_fn(|cx| {
+                if late() {
+                    return std::task::Poll::Ready(Err(std::io::Error::other(PastDeadline)));
+                }
+                std::pin::Pin::new(&mut write_half).poll_write(cx, rest)
+            })
+            .await?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            rest = &rest[n..];
+        }
+        if late() {
             return Err(std::io::Error::other(PastDeadline));
         }
         write_half.shutdown().await
     };
     match send_by {
         Some(by) => {
-            if tokio::time::Instant::now() >= by {
+            if late() {
                 return Err(std::io::Error::other(PastDeadline));
             }
             tokio::time::timeout_at(by, written)
@@ -930,15 +956,6 @@ async fn write_unless_late(
         }
         None => written.await?,
     }
-    read_to_end_bounded(&mut read_half, "peer evidence-request response").await
-}
-
-/// Write `sent` on `stream`, half-close it, and read the reply to its end.
-async fn write_and_read(stream: LocalStream, sent: Vec<u8>) -> std::io::Result<Vec<u8>> {
-    let (mut read_half, mut write_half) = stream.into_split();
-    write_half.write_all(&sent).await?;
-    write_half.shutdown().await?;
-    // Bounded: the peer's answer is peer-controlled bytes too.
     read_to_end_bounded(&mut read_half, "peer evidence-request response").await
 }
 
@@ -2067,6 +2084,51 @@ mod tests {
         assert!(past <= tokio::time::Instant::now());
         assert!(deadline_instant(&serde_json::json!({})).is_none());
         assert!(deadline_instant(&serde_json::json!({"deadline": "soon"})).is_none());
+    }
+
+    /// A request whose deadline passed while its stream opened writes no byte
+    /// (#581; `adjudicate` sends go through here too).
+    #[tokio::test]
+    async fn a_request_past_its_deadline_writes_nothing() {
+        use tokio::io::AsyncReadExt as _;
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let late = tokio::time::Instant::now() - std::time::Duration::from_secs(1);
+        let error = write_unless_late(LocalStream::Memory(ours), b"{}".to_vec(), Some(late))
+            .await
+            .expect_err("past its deadline");
+        assert!(matches!(
+            read_answer(Ok(Err(error))),
+            Err(SendError::NotSent(_))
+        ));
+        let mut received = Vec::new();
+        theirs.read_to_end(&mut received).await.unwrap();
+        assert!(received.is_empty(), "{received:?}");
+    }
+
+    /// A write waiting on a full stream writes nothing more once the deadline
+    /// has passed, even when the stream has room again by the next poll.
+    #[tokio::test]
+    async fn a_write_that_waited_past_the_deadline_goes_no_further() {
+        use std::future::Future as _;
+        use tokio::io::AsyncReadExt as _;
+        let (ours, mut theirs) = tokio::io::duplex(8);
+        let by = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        let mut write = Box::pin(write_unless_late(
+            LocalStream::Memory(ours),
+            vec![b'x'; 64],
+            Some(by),
+        ));
+        let waiting =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(write.as_mut().poll(cx).is_pending()))
+                .await;
+        assert!(waiting, "the stream takes 8 bytes and no more");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let mut first = [0; 8];
+        theirs.read_exact(&mut first).await.unwrap();
+        write.await.expect_err("past its deadline");
+        let mut rest = Vec::new();
+        theirs.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty(), "{} more bytes", rest.len());
     }
 
     /// An exchange that stopped because the deadline had passed is the local

@@ -346,16 +346,16 @@
       },
       "reply": {
         "issued_at": "2026-09-29T00:00:00Z",
-        "reason": "derivation_unsupported",
+        "reason": "policy_declined",
         "request_digest": "e061cc615719b659bc04bfe4cc2a8b7bd5f73ff2a1db271857bd5845ff1b2727",
         "key_id": "8146640f02493af4fbc54fe33388e75dc2c937ae0b7727cc2b2afb1b75199a3e",
-        "sig": "65d29b552b71c6b97b3c736a768b790cdb73028dc73a4c8f255ebc775a7032292a68562fc55653d8c5bdaf69cf318ada09496ebbe29d44781d9e450da4950309"
+        "sig": "012c1ee075ecac51f7cc8a7b6dfff208b2fa099e462ce4c7d4207d1ebaa75e1b2d187f6a5988c5256aeffd13eddb3a2ee6a2bbf4b911a09e1330bf50d107190d"
       },
       "corroborating": false,
       "expect": "REFUSED",
       "reading": "REFUSED",
       "shown": {
-        "reason": "derivation_unsupported"
+        "reason": "policy_declined"
       }
     },
     {
@@ -368,7 +368,14 @@
         "coverage": {
           "min_freshness": 1
         },
-        "derivation": "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+        "derivation": "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
+        "nonce": "cccccccccccccccccccccccccccccccc",
+        "audience": "node-r",
+        "deadline": "2026-09-29T00:02:00Z",
+        "requester_auth": {
+          "key_id": "7808d43d8cf3775d0d679359fd0771ff3090bc1d23aecc650170af8a0c5bca2d",
+          "sig": "2ee156a9f7a869dcec98f3be385726c10c9313cb0c000c697fdcfcdb4c87dfd2e2bf5b5e941bb1832b127bb8d492a585d4cc26ffdcd43aed877d19af8ba7550b"
+        }
       },
       "reply": {
         "anchor": {
@@ -380,9 +387,9 @@
         "derivation": "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "issued_at": "2026-09-29T00:00:00Z",
         "profile": "evidence-interop/0",
-        "request_digest": "a80af5699e0ff14b9d644c03b527412e37cefccd7797cc30641f44f792f68d73",
+        "request_digest": "a443e682237761d5dcf47fe1415ffddecf4a5f4f3005b2b118c7f1b8e46a9310",
         "responder": "8146640f02493af4fbc54fe33388e75dc2c937ae0b7727cc2b2afb1b75199a3e",
-        "sig": "d3958710b9c0147479e234d3f6e0591cad39117e45899e489e27b1a23f701555a1d2b56af8dcbc756ea167543c6fb21ea8d1c1cc0c17f5eabfea8fda45e18f03",
+        "sig": "850c2398891a6bdbc38be1833fc6aae395fe78c91a926f2db1ef9f8430e67d079c37ba2e100bd46f5551b89388c18ef60607a7638c83a8bb1d674ff69db03d02",
         "subject": {
           "correlation": "a6f7ef47ee8dc84af9056a3051ddc302f19581a96eb7e12f510fdf550326a399"
         },

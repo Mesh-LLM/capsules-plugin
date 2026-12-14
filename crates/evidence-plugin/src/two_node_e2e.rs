@@ -1035,7 +1035,10 @@ fn each_ask_is_sealed_before_it_is_sent_and_an_unanswered_one_ends_in_absence() 
         Some(64),
         "the ask recorded the provider's commitment it held: {pinned:#}"
     );
-    assert!(pinned["policy"]["stranger_safe"].is_array(), "{pinned:#}");
+    assert!(
+        pinned["policy"]["tiers"]["stranger"]["answers"].is_array(),
+        "{pinned:#}"
+    );
 
     let unanswered = std::env::var("E2E_UNANSWERED_PEER")
         .expect("E2E_UNANSWERED_PEER must name the peer the run asked and nobody answered for");
@@ -1093,10 +1096,7 @@ fn history_page(name: &str) -> (Value, Value) {
 /// `web-ui/src/features/capsules/lib/history-page.e2e.test.ts`, which the
 /// script runs next. This checks what that page does not: that each reply
 /// verifies under that node's own key for the request the route made (the
-/// stranger's card request; for the Service History, the request pinned to
-/// the anchor the reply names), signatures included. The Service History is
-/// checked against the run's two-minute definition, so this runs in a build
-/// with the `test-period-policy` feature, as the script runs it.
+/// stranger's card request), signatures included.
 #[test]
 #[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
 fn the_history_page_route_served_each_nodes_own_answer() {
@@ -1131,34 +1131,17 @@ fn the_history_page_route_served_each_nodes_own_answer() {
     let check = verified(&card, &run.requester);
     assert_eq!(check["state"], "artifact", "{check:#}");
 
-    let (service_page, service_history) = history_page("provider");
+    // The provider shares its Service History, and a stranger still gets only
+    // the card (#532).
+    let (provider_page, provider_card) = history_page("provider");
     assert_eq!(
-        service_page["form"],
-        crate::history_page::FORM_SERVICE_HISTORY
+        provider_page["form"],
+        crate::history_page::FORM_HISTORY_CARD
     );
-    assert_eq!(service_page["outcome"], "answered", "{service_page:#}");
-    assert_eq!(service_page["node_key_id"], json!(run.provider.key_id()));
-    assert_eq!(service_history["responder"], service_page["node_key_id"]);
-    // The request the route asked of the provider's responder
-    // (`history_page::serve`), pinned to the anchor it answered at: the one
-    // the reply names, not whichever boundary checkpoint is latest now.
-    assert_eq!(
-        service_history["derivation"],
-        json!(crate::service_history::definition_digest()),
-        "the provider's Service History is the run's definition (run with the \
-         test-period-policy feature and CAPSULES_TEST_PERIOD_LENGTH_S)"
-    );
-    let pin = service_history["anchor"]["digest"]
-        .as_str()
-        .expect("the Service History names its anchor");
-    let service_request = serde_json::to_vec(&json!({
-        "profile": evidence_request::envelope::PROFILE_V1,
-        "subject": {"full_history": null},
-        "coverage": {"expected_pin": pin},
-        "derivation": crate::service_history::definition_digest(),
-    }))
-    .unwrap();
-    let check = verified_for(&service_request, &service_history, &run.provider);
+    assert_eq!(provider_page["outcome"], "answered", "{provider_page:#}");
+    assert_eq!(provider_page["node_key_id"], json!(run.provider.key_id()));
+    assert_eq!(provider_card["responder"], provider_page["node_key_id"]);
+    let check = verified(&provider_card, &run.provider);
     assert_eq!(check["state"], "artifact", "{check:#}");
 }
 
@@ -1222,12 +1205,11 @@ fn a_third_node_corroborates_an_exchange_with_both_sides() {
         assert_eq!(ys[0]["independence"], json!({"state": "not_established"}));
     }
 
-    // Z's key is bound by no host, so a provider that shares nothing cannot
-    // tell Z from a stranger and refuses the unproven request
-    // (evidence-interop/1); with sharing on, the same request is answered.
+    // The operators listed Z's key, so a provider that shares nothing knows who
+    // asks and declines by policy; with sharing on, the same request is answered.
     assert_eq!(
         declined["ys"][0]["outcome"],
-        json!({"state": "signed_refusal", "reason": "request_unauthenticated"}),
+        json!({"state": "signed_refusal", "reason": "policy_declined"}),
         "{declined:#}"
     );
     let y = &agreed["ys"][0]["outcome"];

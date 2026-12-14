@@ -68,9 +68,9 @@ record itself, unless a deal step's header has a `statement` of its own.
 - Records that never leave the node are not selected.
 - Each answer is sealed as a disclosure before it is sent.
 
-A digest no file opts in is refused `derivation_unsupported`, as before, and so
-is any pack's digest in an unsigned request on a node that shares Standard
-History. A signed request from a node the pack does not name is refused
+A digest no file opts in is refused `derivation_unsupported`, as before. An
+unsigned request for any digest is refused `policy_declined`, as any unsigned
+request for a derivation is (#532). A signed request from a node the pack does not name is refused
 `not_authorized`, as is one from a node none of whose records it could be
 given;
 a subject form the pack does not declare is `no_such_subject`; more than 256

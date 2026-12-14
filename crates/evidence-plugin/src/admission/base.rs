@@ -874,19 +874,24 @@ impl ChainScan {
         // value.
         let complete = rest.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let mut end = complete;
-        let tail = String::from_utf8_lossy(&rest[complete..]);
-        let tail = tail.trim();
+        // Raw bytes, as the checkpoint reader reads them: a byte that is not
+        // UTF-8 is never read as U+FFFD (#581).
+        let tail = rest[complete..].trim_ascii();
         let mut torn = false;
         if !tail.is_empty() {
             // The producer's decoder, as every other chain-line reader uses: a
             // whole record holding `serde_json`'s private number marker in a
             // nested object is a record, not a torn line (#518).
-            match crate::producer::jcs::decode_record(tail.as_bytes()) {
+            match crate::producer::jcs::decode_record(tail) {
                 Ok(value) if value.is_object() => end = rest.len(),
                 _ => torn = true,
             }
         }
-        for line in String::from_utf8_lossy(&rest[..end]).lines() {
+        for line in rest[..end].split(|&b| b == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else {
+                self.unreadable = true;
+                continue;
+            };
             let line = line.trim();
             if line.is_empty() {
                 continue;
