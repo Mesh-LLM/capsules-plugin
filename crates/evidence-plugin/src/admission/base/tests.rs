@@ -1387,3 +1387,29 @@ fn only_the_anchors_registered_receipts_are_counted() {
         }
     );
 }
+
+/// A byte that is not UTF-8 inside a JSON string is refused, as the
+/// checkpoint reader refuses it, never read as U+FFFD (#581): in a complete
+/// line and in an unterminated last one.
+#[test]
+fn a_line_that_is_not_utf8_leaves_the_rows_not_read() {
+    for terminator in ["\n", ""] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = Base::new(dir.path().to_path_buf());
+        append_lines(dir.path(), &history()[..1]);
+        let mut record = history()[1].clone();
+        record["note"] = serde_json::json!("MARK");
+        let line = record.to_string();
+        let (head, tail) = line.split_once("MARK").unwrap();
+        let path = dir.path().join("capsules.jsonl");
+        let mut text = std::fs::read(&path).unwrap();
+        text.extend_from_slice(head.as_bytes());
+        text.push(0xff);
+        text.extend_from_slice(tail.as_bytes());
+        text.extend_from_slice(terminator.as_bytes());
+        std::fs::write(&path, &text).unwrap();
+        base.refresh();
+        assert_eq!(facts_of(&base), None, "terminator {terminator:?}");
+        assert_eq!(local_facts(dir.path()), None, "terminator {terminator:?}");
+    }
+}

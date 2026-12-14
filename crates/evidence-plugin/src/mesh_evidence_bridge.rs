@@ -818,8 +818,14 @@ async fn send_once(
             .connect_mesh_stream(open_request)
             .await
             .map_err(|error| SendError::NotOpened(error.to_string()))?;
+        // An `adjudicate` request is not recorded, and its own deadline holds
+        // here too (#581).
         let (_, answer) = read_answer(
-            tokio::time::timeout(wait, write_and_read(stream, request_bytes.clone())).await,
+            tokio::time::timeout(
+                wait,
+                write_unless_late(stream, request_bytes.clone(), deadline_at),
+            )
+            .await,
         )?;
         return Ok(Answered {
             sent: request_bytes,
@@ -900,8 +906,9 @@ pub(crate) fn deadline_instant(request: &serde_json::Value) -> Option<tokio::tim
     Some(tokio::time::Instant::now() + left.to_std().unwrap_or_default())
 }
 
-/// [`write_and_read`], first checking that `send_by` has not passed: this
-/// runs as its own task, which can start late, so the check sits at the first
+/// Write `sent` on `stream`, half-close it, and read the reply to its end,
+/// first checking that `send_by` has not passed: this may run as its own
+/// task, which can start late, so the check sits at the first
 /// write, after the stream is open (#535).
 async fn write_unless_late(
     stream: LocalStream,
@@ -930,15 +937,6 @@ async fn write_unless_late(
         }
         None => written.await?,
     }
-    read_to_end_bounded(&mut read_half, "peer evidence-request response").await
-}
-
-/// Write `sent` on `stream`, half-close it, and read the reply to its end.
-async fn write_and_read(stream: LocalStream, sent: Vec<u8>) -> std::io::Result<Vec<u8>> {
-    let (mut read_half, mut write_half) = stream.into_split();
-    write_half.write_all(&sent).await?;
-    write_half.shutdown().await?;
-    // Bounded: the peer's answer is peer-controlled bytes too.
     read_to_end_bounded(&mut read_half, "peer evidence-request response").await
 }
 
@@ -2067,6 +2065,25 @@ mod tests {
         assert!(past <= tokio::time::Instant::now());
         assert!(deadline_instant(&serde_json::json!({})).is_none());
         assert!(deadline_instant(&serde_json::json!({"deadline": "soon"})).is_none());
+    }
+
+    /// A request whose deadline passed while its stream opened writes no byte
+    /// (#581; `adjudicate` sends go through here too).
+    #[tokio::test]
+    async fn a_request_past_its_deadline_writes_nothing() {
+        use tokio::io::AsyncReadExt as _;
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let late = tokio::time::Instant::now() - std::time::Duration::from_secs(1);
+        let error = write_unless_late(LocalStream::Memory(ours), b"{}".to_vec(), Some(late))
+            .await
+            .expect_err("past its deadline");
+        assert!(matches!(
+            read_answer(Ok(Err(error))),
+            Err(SendError::NotSent(_))
+        ));
+        let mut received = Vec::new();
+        theirs.read_to_end(&mut received).await.unwrap();
+        assert!(received.is_empty(), "{received:?}");
     }
 
     /// An exchange that stopped because the deadline had passed is the local
