@@ -61,15 +61,9 @@ pub(crate) fn disclosure(
 ) -> Result<Value, Reason> {
     let mut records = Vec::new();
     for i in 0..covered {
-        let leaf = usize::try_from(i)
-            .ok()
-            .and_then(|i| view.index.leaves.get(i))
-            .ok_or(Reason::CapacityExceeded)?;
-        if leaf.padding {
-            continue;
-        }
         // A line that no longer hashes to its id is not the record the
-        // checkpoint covers. Only settlement records are kept.
+        // checkpoint covers, whatever it now calls itself. Only settlement
+        // records are kept.
         let line = view.record_at(i).ok_or(Reason::CapacityExceeded)?;
         if crate::evidence_log::record_digest(&line.body).as_ref() != Some(&line.digest) {
             return Err(Reason::CapacityExceeded);

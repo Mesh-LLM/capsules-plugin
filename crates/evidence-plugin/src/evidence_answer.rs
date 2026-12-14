@@ -1764,22 +1764,34 @@ pub(crate) mod tests {
     #[test]
     fn a_settlement_record_edited_under_its_id_refuses_the_count() {
         let ledger = settled_ledger();
-        let dir = node(&ledger);
-        let path = dir.path().join("capsules.jsonl");
-        let text = std::fs::read_to_string(&path).unwrap();
-        // The same length, so the index still reads the line.
-        std::fs::write(&path, text.replacen("\"h2\"", "\"h1\"", 1)).unwrap();
-        let outcome = ask_with(
-            dir.path(),
-            &signed_by("node-z", &count_request(&ledger)),
-            "peers",
-            false,
-        );
-        assert_eq!(
-            refused(&outcome),
-            Some(Reason::CapacityExceeded),
-            "{outcome:?}"
-        );
+        let edits: [fn(&str) -> String; 2] = [
+            |line| line.replace("\"h2\"", "\"h1\""),
+            // Called padding, under the same id.
+            |line| {
+                let mut record: Value = serde_json::from_str(line).unwrap();
+                record["record_type"] = json!("padding");
+                record["model_attestation"] = json!({});
+                record.to_string()
+            },
+        ];
+        for edit in edits {
+            let dir = node(&ledger);
+            let path = dir.path().join("capsules.jsonl");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let line = text.lines().find(|l| l.contains("\"h2\"")).unwrap();
+            std::fs::write(&path, text.replacen(line, &edit(line), 1)).unwrap();
+            let outcome = ask_with(
+                dir.path(),
+                &signed_by("node-z", &count_request(&ledger)),
+                "peers",
+                false,
+            );
+            assert_eq!(
+                refused(&outcome),
+                Some(Reason::CapacityExceeded),
+                "{outcome:?}"
+            );
+        }
     }
 
     #[test]
