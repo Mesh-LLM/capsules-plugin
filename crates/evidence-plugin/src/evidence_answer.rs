@@ -372,6 +372,10 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     {
         return refuse(Reason::NotAuthorized, kind);
     }
+    // ... and no settlement count when the operator switched it off.
+    if settlement_count::is_derivation(req.derivation.as_ref()) && !shares_settlement_count() {
+        return refuse(Reason::PolicyDeclined, kind);
+    }
     // 5. Who asks: the requester's signature, before anything is looked up.
     let principal = match requester(&map, form, &req, now, responder, asker, v1.get()) {
         Ok(principal) => principal,
@@ -429,6 +433,25 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
         Ok(Ok(Err(reason))) => refuse(reason, kind),
         Ok(Err(e)) | Err(e) => Outcome::Unanswerable(format!("the ledger could not be read: {e}")),
     }
+}
+
+/// `share_settlement_count` as the operator sets it.
+fn shares_settlement_count() -> bool {
+    #[cfg(test)]
+    if let Some(raw) = SETTLEMENT_COUNT_SETTING.with(|s| s.borrow().clone()) {
+        return crate::share_policy::shares_settlement_count_for(Some(&raw));
+    }
+    crate::share_policy::shares_settlement_count_for(
+        crate::share_policy::var_or_unreadable(crate::share_policy::ENV_SETTLEMENT_COUNT)
+            .as_deref(),
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The setting a test answers under, so none sets a process variable.
+    static SETTLEMENT_COUNT_SETTING: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether the answer to `req` carries record bodies. An evidence bundle
@@ -1700,6 +1723,23 @@ pub(crate) mod tests {
             art[settlement_count::MEMBER]["settlements"] = json!(9);
             assert!(settlement_count::check(&art, &key().verifying_key(), 16).is_err());
         }
+    }
+
+    #[test]
+    fn an_operator_who_switches_the_settlement_count_off_gives_it_to_no_one() {
+        let ledger = settled_ledger();
+        let dir = node(&ledger);
+        let sent = signed_by("node-z", &count_request(&ledger));
+        for (raw, given) in [("off", false), ("offf", false), ("on", true), ("", true)] {
+            SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = Some(raw.to_string()));
+            let outcome = ask_with(dir.path(), &sent, "peers", true);
+            assert_eq!(
+                refused(&outcome),
+                (!given).then_some(Reason::PolicyDeclined),
+                "{raw:?}: {outcome:?}"
+            );
+        }
+        SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
     }
 
     #[test]
