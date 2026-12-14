@@ -1130,8 +1130,8 @@ fn an_unterminated_record_with_the_private_marker_member_is_not_torn() {
     let dir = tempfile::tempdir().unwrap();
     let base = Base::new(dir.path().to_path_buf());
     let mut record = history()[0].clone();
-    record["odd"] = crate::producer::jcs::decode_record(br#"{"$serde_json::private::Number":"x"}"#)
-        .unwrap();
+    record["odd"] =
+        crate::producer::jcs::decode_record(br#"{"$serde_json::private::Number":"x"}"#).unwrap();
     std::fs::write(dir.path().join("capsules.jsonl"), record.to_string()).unwrap();
     base.refresh();
     assert!(

@@ -295,7 +295,9 @@ pub async fn handle_fetch(
         .and_then(Value::as_array)
         .is_some_and(Vec::is_empty);
     if let (true, Some(data_dir)) = (passed, data_dir) {
-        if let Err(error) = crate::peer_commitments::hold(&data_dir, &peer_id, &frame) {
+        if let Err(error) =
+            crate::peer_commitments::hold_ordered(data_dir, peer_id.clone(), frame).await
+        {
             tracing::warn!(%error, peer_id, "a fetched commitment could not be held");
         }
     }

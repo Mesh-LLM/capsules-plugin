@@ -756,8 +756,9 @@ async fn send_card(
             if matches!(
                 error,
                 crate::mesh_evidence_bridge::SendError::NotRecorded(_)
+                    | crate::mesh_evidence_bridge::SendError::NotSent(_)
             ) {
-                tracing::warn!(%peer, ?error, form, "admission's history card ask was not sent: it could not be sealed");
+                tracing::warn!(%peer, ?error, form, "admission's history card ask was not sent: it could not be sealed in time");
             }
             None
         }

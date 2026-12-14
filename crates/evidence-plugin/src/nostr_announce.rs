@@ -513,15 +513,25 @@ fn relay_limit(url: &str) -> Option<usize> {
 
 /// One `["EVENT", event]` and the relay's `["OK", ...]` for it.
 pub(crate) fn send_event(url: &str, event: &Value) -> Outcome {
+    send_event_by(url, event, None).unwrap_or_else(|| Outcome::Unreachable("too late".into()))
+}
+
+/// [`send_event`] that writes nothing once `send_by` has passed, checked after
+/// the relay is connected and before the frame goes out (a slow connection
+/// can use the time up): `None` then (#535).
+pub(crate) fn send_event_by(url: &str, event: &Value, send_by: Option<Instant>) -> Option<Outcome> {
     let started = Instant::now();
     let (mut socket, deadline) = match connect(url) {
         Ok(pair) => pair,
-        Err(why) => return Outcome::Unreachable(why),
+        Err(why) => return Some(Outcome::Unreachable(why)),
     };
+    if send_by.is_some_and(|by| Instant::now() >= by) {
+        return None;
+    }
     let wanted = event["id"].as_str().unwrap_or_default().to_string();
     let frame = json!(["EVENT", event]).to_string();
     if let Err(e) = socket.send(tungstenite::Message::text(frame)) {
-        return Outcome::Unreachable(format!("could not send: {e}"));
+        return Some(Outcome::Unreachable(format!("could not send: {e}")));
     }
     let outcome = loop {
         if started.elapsed() > RELAY_TIMEOUT {
@@ -562,7 +572,7 @@ pub(crate) fn send_event(url: &str, event: &Value) -> Outcome {
         }
     };
     let _ = socket.close(None);
-    outcome
+    Some(outcome)
 }
 
 pub(crate) type Socket = tungstenite::WebSocket<Box<dyn Stream>>;

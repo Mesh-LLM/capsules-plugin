@@ -36,7 +36,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::nostr_announce::{is_xonly_key, relay_error, send_event, signed_event, Outcome};
+use crate::nostr_announce::{is_xonly_key, relay_error, send_event_by, signed_event, Outcome};
 use crate::nostr_mailbox::{fetch, verify_event, Event, MEDIA, REPLY_KIND, REQUEST_KIND};
 
 /// The tool name a local client calls
@@ -217,27 +217,56 @@ pub fn reply_octets(event: &Event, request_id: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// Publish `event` to every relay (all at once), true when at least one
-/// accepted it (NMB §4.3).
-async fn publish(relays: &[String], event: &Value) -> bool {
+/// How a publish to the relays ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Published {
+    /// At least one relay accepted the event (NMB §4.3).
+    Accepted,
+    /// The event went out, or a relay could not be reached, and none accepted.
+    NotAccepted,
+    /// No relay was written to: the event's `send_by` had passed by the time
+    /// each connection was open, so nothing was sent (#535).
+    TooLate,
+}
+
+/// Publish `event` to every relay (all at once). A relay's connection that
+/// finishes after `send_by` is not written to.
+async fn publish(
+    relays: &[String],
+    event: &Value,
+    send_by: Option<std::time::Instant>,
+) -> Published {
     let sends: Vec<_> = relays
         .iter()
         .map(|url| {
             let (url, event) = (url.clone(), event.clone());
-            tokio::task::spawn_blocking(move || send_event(&url, &event))
+            tokio::task::spawn_blocking(move || send_event_by(&url, &event, send_by))
         })
         .collect();
     let mut accepted = false;
+    let mut wrote = false;
     for send in sends {
         match send.await {
-            Ok(Outcome::Accepted) => accepted = true,
-            Ok(Outcome::Rejected(why) | Outcome::Unreachable(why)) => {
+            Ok(Some(Outcome::Accepted)) => {
+                accepted = true;
+                wrote = true;
+            }
+            Ok(Some(Outcome::Rejected(why) | Outcome::Unreachable(why))) => {
+                wrote = true;
                 tracing::warn!(%why, "a mailbox request was not accepted by a relay");
             }
-            Err(e) => tracing::warn!(error = %e, "a mailbox publish failed"),
+            Ok(None) => {}
+            Err(e) => {
+                wrote = true;
+                tracing::warn!(error = %e, "a mailbox publish failed");
+            }
         }
     }
-    accepted
+    match (accepted, wrote) {
+        (true, _) => Published::Accepted,
+        (false, true) => Published::NotAccepted,
+        (false, false) => Published::TooLate,
+    }
 }
 
 /// Read the replies to `request_id` on every relay until one is taken
@@ -293,6 +322,13 @@ async fn wait_for_reply(
     }
 }
 
+fn not_sent_text() -> String {
+    format!(
+        "not sent: {}; the request is recorded and will close as an absence",
+        crate::mesh_evidence_bridge::PastDeadline
+    )
+}
+
 /// How long the caller waits for the outcome before hearing "pending": the
 /// ask settles in the background either way.
 fn caller_wait() -> Duration {
@@ -329,13 +365,17 @@ pub(crate) async fn ask(
     let sent = evidence_request::jcs::to_string(&request)
         .map_err(|e| PluginError::invalid_params(e.to_string()))?
         .into_bytes();
-    let asked = crate::ask_book::record_request(
-        &capsules,
-        &request,
-        &args.responder_key,
+    // The last moment the request may go out: its own deadline, fixed before
+    // the write that records it starts.
+    let deadline_at = crate::mesh_evidence_bridge::deadline_instant(&request);
+    let asked = crate::ask_book::record_request_blocking(
+        capsules.clone(),
+        request.clone(),
+        args.responder_key.clone(),
         None,
-        &crate::evidence_answer::now_utc(),
+        crate::evidence_answer::now_utc(),
     )
+    .await
     .map_err(|e| {
         PluginError::internal(format!(
             "could not record the request, so it was not sent: {e}"
@@ -343,6 +383,13 @@ pub(crate) async fn ask(
     })?;
     let closes_at =
         tokio::time::Instant::now() + crate::mesh_evidence_bridge::until(&asked.window_closes);
+    let send_by = deadline_at.unwrap_or(closes_at);
+    if tokio::time::Instant::now() >= send_by {
+        tokio::spawn(crate::mesh_evidence_bridge::absence_when_window_closes(
+            capsules, asked,
+        ));
+        return Err(PluginError::internal(not_sent_text()));
+    }
     let deadline = chrono::DateTime::parse_from_rfc3339(&asked.window_closes)
         .map_or(now.timestamp() + DEFAULT_WINDOW, |t| t.timestamp());
     let carriage = carriage_key();
@@ -368,6 +415,7 @@ pub(crate) async fn ask(
             )
         }
     };
+    let too_late = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exchange = {
         let (relays, mailbox_key, sent) =
             (args.relays.clone(), args.mailbox_key.clone(), sent.clone());
@@ -382,10 +430,20 @@ pub(crate) async fn ask(
                 })
             }
         };
+        let too_late = too_late.clone();
         async move {
-            if !publish(&relays, &event).await {
-                // Nothing was sent, so none will come: the window runs out.
-                std::future::pending::<()>().await;
+            match publish(&relays, &event, Some(send_by.into_std())).await {
+                Published::Accepted => {}
+                // The deadline passed with every connection still opening:
+                // nothing went out, which the caller is told.
+                Published::TooLate => {
+                    too_late.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Err(std::io::Error::other(
+                        crate::mesh_evidence_bridge::PastDeadline,
+                    ));
+                }
+                // Nothing was accepted, so none will come: the window runs out.
+                Published::NotAccepted => std::future::pending::<()>().await,
             }
             wait_for_reply(relays, mailbox_key, request_id, proves).await
         }
@@ -412,7 +470,15 @@ pub(crate) async fn ask(
         } else {
             answer
         }),
+        Ok(Ok(Err(crate::mesh_evidence_bridge::SendError::NotSent(_)))) => {
+            Err(PluginError::internal(not_sent_text()))
+        }
         Ok(Ok(Err(error))) => Err(PluginError::internal(format!("no answer: {error:?}"))),
+        // The caller's wait can end before the relays have all said they were
+        // too late: what is known by now is told.
+        _ if too_late.load(std::sync::atomic::Ordering::SeqCst) => {
+            Err(PluginError::internal(not_sent_text()))
+        }
         _ => Err(PluginError::internal(format!(
             "no answer yet: the ask is recorded as {pending} and is pending until {closes}"
         ))),

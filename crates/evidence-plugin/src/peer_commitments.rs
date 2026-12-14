@@ -85,6 +85,53 @@ pub fn hold(data_dir: &Path, peer_id: &str, frame: &Value) -> std::io::Result<()
     })
 }
 
+/// The order fetches of one peer's commitment finished in: [`hold_ordered`]
+/// takes a number from it when the fetch completes.
+static FETCH_ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The newest fetch each peer's held commitment came from, under a lock held
+/// across the write, so one peer's writes are serialized and an earlier
+/// fetch's stalled write cannot replace a later one's.
+type Published = std::sync::Mutex<std::collections::HashMap<String, u64>>;
+
+fn published() -> &'static Published {
+    static PUBLISHED: std::sync::OnceLock<Published> = std::sync::OnceLock::new();
+    PUBLISHED.get_or_init(Default::default)
+}
+
+/// [`hold`] off the async executor and in fetch order (#535): the number is
+/// taken now, when the fetch has completed; the write waits on the blocking
+/// pool, and is skipped when a later fetch of the same peer has already been
+/// held, so a stalled earlier write never replaces a newer commitment. The
+/// write is awaited to completion even when the caller's own wait lapses.
+pub async fn hold_ordered(
+    data_dir: std::path::PathBuf,
+    peer_id: String,
+    frame: Value,
+) -> std::io::Result<()> {
+    let order = FETCH_ORDER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    crate::blocking_writes::global()
+        .run(move || hold_if_newest(published(), &data_dir, &peer_id, &frame, order))
+        .await
+        .map_err(|refused| std::io::Error::other(refused.to_string()))?
+}
+
+fn hold_if_newest(
+    published: &Published,
+    data_dir: &Path,
+    peer_id: &str,
+    frame: &Value,
+    order: u64,
+) -> std::io::Result<()> {
+    let mut held = published.lock().unwrap_or_else(|e| e.into_inner());
+    if held.get(peer_id).is_some_and(|newest| *newest > order) {
+        return Ok(());
+    }
+    hold(data_dir, peer_id, frame)?;
+    held.insert(peer_id.to_string(), order);
+    Ok(())
+}
+
 /// What an ask of `peer_id` records of the commitment held for it:
 /// `{digest, policy_digest, policy, subjects}`. `None` when none is held, or
 /// the held one no longer checks or names another node.

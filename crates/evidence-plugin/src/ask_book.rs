@@ -324,6 +324,24 @@ pub fn record_request(
     })
 }
 
+/// [`record_request`] off the async executor (#535): the ledger write runs
+/// on the blocking pool and is awaited to completion, never abandoned, so the
+/// ask is durably recorded before it is sent and a stalled disk does not stall
+/// the executor. A write refused because the plugin is shutting down, or whose
+/// task failed, is an error: the ask is not sent.
+pub async fn record_request_blocking(
+    capsules: std::sync::Arc<CapsuleState>,
+    request: Value,
+    responder: String,
+    commitment: Option<Value>,
+    now: String,
+) -> Result<Asked, AskError> {
+    crate::blocking_writes::global()
+        .run(move || record_request(&capsules, &request, &responder, commitment, &now))
+        .await
+        .map_err(|refused| AskError::Invalid(refused.to_string()))?
+}
+
 /// When the waiting window of a request recorded at `committed_at` closes:
 /// the later of its `deadline` and the crate's minimum after `committed_at`,
 /// in whole seconds, rounded up. It depends on the record alone, so a node

@@ -440,6 +440,7 @@ pub(crate) async fn call_referee(
             // Never for an adjudicate request, which is not put in the book.
             Err(
                 error @ (SendError::NotRecorded(_)
+                | SendError::NotSent(_)
                 | SendError::NoAnswer(_)
                 | SendError::Malformed(_)),
             ) => {

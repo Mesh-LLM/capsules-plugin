@@ -3,6 +3,7 @@ mod admission;
 mod agreement;
 mod agreement_bridge;
 mod ask_book;
+mod blocking_writes;
 mod bundle_answer;
 // Library-shaped: the split-stage verifier, the frame fold and a few record
 // kinds are exercised by their own tests and the split-stage fixtures, not
@@ -2986,7 +2987,12 @@ async fn main() -> anyhow::Result<()> {
     })
     .build();
 
-    PluginRuntime::run(plugin).await
+    let ran = PluginRuntime::run(plugin).await;
+    // Before the data-directory lock drops: a write of the ask path that is
+    // still on the blocking pool (its caller may have given up on it) must end
+    // first, or a restarted node could write beside it (#535).
+    let _ = tokio::task::spawn_blocking(|| blocking_writes::global().close_and_drain()).await;
+    ran
 }
 
 /// A test seam of debug builds: while the file named by
