@@ -853,7 +853,8 @@ pub struct ReceivedHalfProvenance<'a> {
     /// The controller binding the push carried, when it applies and binds
     /// `sender_key_id` (`peer_keys::Accepted::binding`), however the key was
     /// accepted. Only its digest is sealed: a `bip340` key in it is an
-    /// operator's Nostr identity, which the book never names (Steven's loop
+    /// operator's Nostr identity, which the book never names, and a `p256` key
+    /// is treated the same (`Applied::is_published_key`) (Steven's loop
     /// step 12 ruling, Mesh-LLM/capsules-plugin#113).
     pub controller_binding: Option<&'a crate::controller_binding::Applied>,
     /// Whether that binding binds the sender's key to the same other key
@@ -948,7 +949,7 @@ pub fn seal_citing_record(
             received_half.insert("controller_binding_digest".into(), json!(binding_digest));
             if !prov
                 .controller_binding
-                .is_some_and(|binding| binding.is_bip340(anchor_key))
+                .is_some_and(|binding| binding.is_published_key(anchor_key))
             {
                 received_half.insert("controller_anchor_key_id".into(), json!(anchor_key));
             }
@@ -3465,6 +3466,62 @@ mod tests {
             same_controller_as_receiver: None,
             own_half_capsule_id: None,
         }
+    }
+
+    /// A binding whose anchor key is a published one (`bip340` or `p256`)
+    /// seals only its digest: the anchor key itself is never named
+    /// (Mesh-LLM/capsules-plugin#113); an ed25519 anchor still is.
+    #[test]
+    fn a_published_anchor_key_is_never_sealed_in_the_citing_record() {
+        use p256::ecdsa::SigningKey as P256Key;
+        let key = crate::producer::keys::KeyPair::generate();
+        let foreign = "d".repeat(64);
+        let node = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let p256 = P256Key::from_slice(&[9; 32]).unwrap();
+        let p256_hex = hex::encode(p256.verifying_key().to_encoded_point(true).as_bytes());
+        let node_hex = hex::encode(node.verifying_key().to_bytes());
+        let applied = |keys: [String; 2], types: [&str; 2]| crate::controller_binding::Applied {
+            keys,
+            key_types: types.map(str::to_string),
+            digest: "e".repeat(64),
+        };
+        let sealed = |binding: &crate::controller_binding::Applied, anchor: &str| {
+            let via = crate::peer_keys::AcceptedVia::ControllerDeclaration {
+                binding_digest: binding.digest.clone(),
+                anchor_key: anchor.to_string(),
+            };
+            let mut prov = sample_prov(&foreign);
+            prov.accepted_via = Some(&via);
+            prov.controller_binding = Some(binding);
+            prov.same_controller_as_receiver = Some(true);
+            let capsule = seal_citing_record(&prov, None, &key.signing_key).unwrap();
+            capsule["model_attestation"]["compute_attestation"]["received_half"].clone()
+        };
+        let mut pair = [node_hex.clone(), p256_hex.clone()];
+        pair.sort();
+        let types = |keys: &[String; 2]| {
+            if keys[0] == node_hex {
+                ["ed25519", "p256"]
+            } else {
+                ["p256", "ed25519"]
+            }
+        };
+        let with_p256 = applied(pair.clone(), types(&pair));
+        let facts = sealed(&with_p256, &p256_hex);
+        assert!(facts.get("controller_anchor_key_id").is_none(), "{facts}");
+        assert_eq!(facts["controller_binding_digest"], json!("e".repeat(64)));
+        assert_eq!(facts["same_controller_as_receiver"], json!(true));
+        assert!(!facts.to_string().contains(&p256_hex));
+
+        let other_hex = hex::encode(other.verifying_key().to_bytes());
+        let mut ed_pair = [node_hex.clone(), other_hex.clone()];
+        ed_pair.sort();
+        let ed = applied(ed_pair, ["ed25519", "ed25519"]);
+        assert_eq!(
+            sealed(&ed, &other_hex)["controller_anchor_key_id"],
+            json!(other_hex)
+        );
     }
 
     /// A citing record is a well-formed format-4 capsule whose recomputed

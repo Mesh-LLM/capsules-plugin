@@ -12,8 +12,9 @@
 //! **What is used.** Only the claim `same_controller_asserted` under
 //! `dual_signature/0`, the declaration D-29 names. Each bound key signs as
 //! its key type says (CB §3.3, §4.1): an `ed25519` key with Ed25519, a
-//! `bip340` key, such as an operator's Nostr identity, with a Nostr event. A record that is
-//! malformed, signed by one key, outside its window at the time asked about,
+//! `bip340` key, such as an operator's Nostr identity, with a Nostr event, a
+//! `p256` key with ECDSA P-256/SHA-256, low-S only (agent-action-capsule PR 949).
+//! A record that is malformed, signed by one key, outside its window at the time asked about,
 //! or under a method this node does not implement does not apply (CB §6.2).
 //! No revocation statement reaches this node on any channel, so revocation
 //! is never checked: a binding is used until its window ends (CB §5 and
@@ -26,8 +27,9 @@
 //! exchange's counterparty (`record_push_bridge::push_capsule_to_peer`),
 //! never in a request or an answer: the record names the operator's Nostr
 //! key. A receiver seals only the binding's digest, and whether it names
-//! the same other key as its own binding ([`same_controller`]), never a
-//! `bip340` key (Mesh-LLM/capsules-plugin#113).
+//! the same other key as its own binding ([`same_controller`], which compares
+//! the key strings: a 66-character `p256` key is never a 64-character one), never a published key (`bip340` or
+//! `p256`, Mesh-LLM/capsules-plugin#113).
 //!
 //! **This node's own binding** (loop step 12, Mesh-LLM/capsules-plugin#54).
 //! A node holds at most one binding of its own key to its operator's, in
@@ -68,6 +70,11 @@ const METHOD_DUAL_SIGNATURE_CREDENTIAL: &str = "dual_signature_credential/0";
 const KEY_TYPES: &str = "key_types";
 const KEY_TYPE_ED25519: &str = "ed25519";
 const KEY_TYPE_BIP340: &str = "bip340";
+/// A P-256 key in the SEC 1 compressed form (CB §3.3, agent-action-capsule
+/// PR 949); it signs with ECDSA/SHA-256 over the signed octets (CB §4.1).
+const KEY_TYPE_P256: &str = "p256";
+/// The one revocation method CB §3.1 defines.
+const REVOCATION_METHOD: &str = "revocation_statement/0";
 /// The kind of the Nostr event a `bip340` key signs with (CB §4.1, CB-8).
 const NOSTR_KIND: u64 = 3374;
 /// The largest `created_at` CB §4.1 allows, 2^53 - 1.
@@ -126,17 +133,33 @@ impl Applied {
     }
 
     /// Whether `key` is one of this binding's keys and of type `bip340`,
-    /// such as an operator's Nostr identity.
+    /// such as an operator's Nostr identity. Tests only; the book's rule is
+    /// [`Self::is_published_key`].
+    #[cfg(test)]
     pub fn is_bip340(&self, key: &str) -> bool {
         self.keys
             .iter()
             .zip(&self.key_types)
             .any(|(k, t)| k == key && t == KEY_TYPE_BIP340)
     }
+
+    /// Whether `key` is one of this binding's keys and of a type that is
+    /// often a published key (`bip340` or `p256`, CB §9.3, §9.5): such a key
+    /// is never sealed, only the binding's digest is
+    /// (Mesh-LLM/capsules-plugin#113).
+    pub fn is_published_key(&self, key: &str) -> bool {
+        self.keys
+            .iter()
+            .zip(&self.key_types)
+            .any(|(k, t)| k == key && is_published_type(t))
+    }
 }
 
 /// `record` checked at each of `times` (CB §6.1): form, signatures and
-/// window. Revocation is not evaluated here (see the module doc).
+/// window. Revocation is not evaluated here (see the module doc). With no
+/// `times` the window is `PASS` where agent-action-capsule's verifier reports
+/// `NOT_CHECKED`; the callers that pass none read only the digest, and the
+/// vector test passes the halves' times.
 pub fn evaluate(record: &Value, times: &[UtcTime]) -> Evaluation {
     let digest = signing_input(record).map(|input| hex::encode(Sha256::digest(input)));
     let Some(map) = record.as_object().filter(|map| well_formed(map)) else {
@@ -256,7 +279,7 @@ pub fn binds_own(record: &Value, own_key: &str, at: UtcTime) -> Result<Applied, 
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .find(|t| *t != KEY_TYPE_ED25519 && *t != KEY_TYPE_BIP340);
+                .find(|t| !is_known_type(t));
             return Err(match unknown {
                 Some(kind) => format!("its key type {kind} is one this node does not check"),
                 None => format!(
@@ -517,11 +540,23 @@ fn well_formed(map: &Map<String, Value>) -> bool {
         Some(METHOD_DUAL_SIGNATURE | METHOD_DUAL_SIGNATURE_CREDENTIAL) | None => return false,
         Some(_) => {}
     }
+    // `key_types` first, then each key in the form of the type at its
+    // position (CB §3.1).
+    let types: [&str; 2] = match map.get(KEY_TYPES) {
+        None => [KEY_TYPE_ED25519; 2],
+        Some(types) => match types.as_array().map(Vec::as_slice) {
+            Some([Value::String(a), Value::String(b)]) => [a, b],
+            _ => return false,
+        },
+    };
     let keys: Vec<&str> = match map["keys"].as_array() {
         Some(keys) if keys.len() == 2 => keys.iter().filter_map(Value::as_str).collect(),
         _ => return false,
     };
-    if keys.len() != 2 || !keys.iter().all(|k| is_key(k)) || keys[0] >= keys[1] {
+    if keys.len() != 2
+        || !keys.iter().zip(types).all(|(k, t)| is_key_of(k, t))
+        || keys[0] >= keys[1]
+    {
         return false;
     }
     let (Some(issued), Some(from), Some(until)) = (
@@ -534,27 +569,30 @@ fn well_formed(map: &Map<String, Value>) -> bool {
     if from.seconds > issued.seconds || until.seconds <= issued.seconds {
         return false;
     }
-    if !map["revocation"].is_string() || !map["nonce"].is_string() || !map["sigs"].is_array() {
+    if map["revocation"] != REVOCATION_METHOD || !map["nonce"].is_string() {
         return false;
     }
-    if let Some(types) = map.get(KEY_TYPES) {
-        match types.as_array() {
-            Some(types) if types.len() == 2 && types.iter().all(Value::is_string) => {
-                // CB §3.1, §9.3: a record that binds a Nostr key carries a
-                // nonce long enough to be drawn from 128 random bits.
-                let nostr = types.iter().any(|t| t == KEY_TYPE_BIP340);
-                let nonce = map["nonce"].as_str().unwrap_or_default();
-                if nostr
-                    && !(nonce.len() >= 32
-                        && nonce
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
-                {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
+    // CB §3.1, §9.3, §9.5: a record that binds a published key (Nostr or
+    // P-256) carries a nonce long enough to be drawn from 128 random bits.
+    let nonce = map["nonce"].as_str().unwrap_or_default();
+    if types.iter().any(|t| is_published_type(t))
+        && !(nonce.len() >= 32
+            && nonce
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    {
+        return false;
+    }
+    // Each `sigs` entry is `{key_id, sig}` and nothing else; what it holds
+    // is the signatures property.
+    let Some(sigs) = map["sigs"].as_array() else {
+        return false;
+    };
+    if !sigs.iter().all(|e| {
+        e.as_object()
+            .is_some_and(|e| e.len() == 2 && e.contains_key("key_id") && e.contains_key("sig"))
+    }) {
+        return false;
     }
     match claim {
         Some(CLAIM_DELEGATED_BY) => map["delegator"].as_str().is_some_and(|d| keys.contains(&d)),
@@ -581,10 +619,7 @@ fn both_signed(map: &Map<String, Value>, record: &Value) -> Status {
             .collect(),
         None => vec![KEY_TYPE_ED25519; 2],
     };
-    if !types
-        .iter()
-        .all(|t| *t == KEY_TYPE_ED25519 || *t == KEY_TYPE_BIP340)
-    {
+    if !types.iter().all(|t| is_known_type(t)) {
         return Status::NotChecked;
     }
     let (Some(keys), Some(sigs), Some(input)) = (
@@ -606,6 +641,7 @@ fn both_signed(map: &Map<String, Value>, record: &Value) -> Status {
                 entry.get("key_id") == Some(key)
                     && match *kind {
                         KEY_TYPE_BIP340 => nostr_signed(key, entry.get("sig"), VERSION, &input),
+                        KEY_TYPE_P256 => p256_signed(key, entry.get("sig"), &input),
                         _ => verifies(key, entry.get("sig"), &input),
                     }
             });
@@ -681,6 +717,65 @@ fn time(value: &Value) -> Option<UtcTime> {
 
 fn is_key(text: &str) -> bool {
     is_lower_hex(text, 64)
+}
+
+fn is_published_type(key_type: &str) -> bool {
+    key_type == KEY_TYPE_BIP340 || key_type == KEY_TYPE_P256
+}
+
+/// A key type this node checks signatures of (CB §3.3).
+fn is_known_type(key_type: &str) -> bool {
+    key_type == KEY_TYPE_ED25519 || is_published_type(key_type)
+}
+
+/// A `p256` key identifier: the SEC 1 compressed point, 66 lowercase hex
+/// characters starting `02` or `03` (CB §3.3).
+fn is_p256_key(text: &str) -> bool {
+    is_lower_hex(text, 66) && (text.starts_with("02") || text.starts_with("03"))
+}
+
+/// `key` in the form of `key_type` (CB §3.1, §3.3): a `p256` key as
+/// [`is_p256_key`], 64 lowercase hex characters for every other type.
+fn is_key_of(key: &str, key_type: &str) -> bool {
+    if key_type == KEY_TYPE_P256 {
+        is_p256_key(key)
+    } else {
+        is_key(key)
+    }
+}
+
+/// CB §4.1: ECDSA on P-256 with SHA-256 over `message`, under the SEC 1
+/// compressed `key` (33 octets, first `02` or `03`), with `sig` r || s in 64
+/// octets, 1 <= r, s < n and s <= n/2: low-S only, which the `p256` crate
+/// does not require. Mirrors `verify_p256` in agent-action-capsule's
+/// `evidence-request` `controller_binding` (192a4268, PR 949); no published
+/// release carries it yet.
+fn verify_p256(key: &[u8], message: &[u8], sig: &[u8]) -> bool {
+    use p256::ecdsa::signature::Verifier as _;
+    if key.len() != 33 || !matches!(key[0], 2 | 3) {
+        return false;
+    }
+    let (Ok(public), Ok(parsed)) = (
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(key),
+        p256::ecdsa::Signature::from_slice(sig),
+    ) else {
+        return false;
+    };
+    parsed.normalize_s().is_none() && public.verify(message, &parsed).is_ok()
+}
+
+/// A `p256` key's `sig`: 128 lowercase hex characters, r || s (CB §4.1).
+fn p256_signed(key: &Value, sig: Option<&Value>, input: &[u8]) -> bool {
+    let (Some(key), Some(sig)) = (
+        key.as_str().filter(|k| is_p256_key(k)),
+        sig.and_then(Value::as_str).filter(|s| is_lower_hex(s, 128)),
+    ) else {
+        return false;
+    };
+    match (hex::decode(key), hex::decode(sig)) {
+        (Ok(key), Ok(sig)) => verify_p256(&key, input, &sig),
+        _ => false,
+    }
 }
 
 fn is_lower_hex(text: &str, len: usize) -> bool {
@@ -804,6 +899,7 @@ mod tests {
         let cases = corpus["cases"].as_array().unwrap();
         assert_eq!(cases.len(), corpus["count"].as_u64().unwrap() as usize);
         let mut compared = 0;
+        let mut p256_compared: Vec<String> = Vec::new();
         for case in cases {
             let id = case["id"].as_str().unwrap();
             let binding: Value =
@@ -834,6 +930,10 @@ mod tests {
             );
             if got.form == Status::Fail {
                 assert!(props.get("controller_binding_signatures").is_none(), "{id}");
+                assert!(props.get("controller_binding_window").is_none(), "{id}");
+                if id.contains("p256") {
+                    p256_compared.push(id.to_string());
+                }
                 continue;
             }
             if binding["claim"] == CLAIM_SAME_ORGANIZATION {
@@ -851,8 +951,22 @@ mod tests {
                 "{id}: window"
             );
             compared += 1;
+            if id.contains("p256") {
+                p256_compared.push(id.to_string());
+            }
         }
         assert!(compared >= 8, "only {compared} cases compared in full");
+        // Every p256 case of the corpus (CB §3.3, §4.1) was compared, by id,
+        // none skipped as a credential case.
+        let p256_ids: Vec<&str> = cases
+            .iter()
+            .filter_map(|c| c["id"].as_str())
+            .filter(|id| id.contains("p256"))
+            .collect();
+        assert!(p256_ids.len() >= 20, "{p256_ids:?}");
+        for id in &p256_ids {
+            assert!(p256_compared.iter().any(|c| c == id), "{id} not compared");
+        }
     }
 
     fn key(seed: u8) -> SigningKey {
@@ -1194,5 +1308,267 @@ mod tests {
         for bad in [own.clone(), "zz".repeat(32), "ab".to_string()] {
             assert!(draft(&node, &bad, now).is_err(), "{bad}");
         }
+    }
+
+    /// A `same_controller_asserted` binding of the Ed25519 `node` key and the
+    /// P-256 `other` key, signed by both (CB §3.3, §4.1), the P-256
+    /// signature low-S as the spec requires.
+    fn p256_binding(node: &SigningKey, other: &p256::ecdsa::SigningKey) -> Value {
+        let node_key = hex::encode(node.verifying_key().to_bytes());
+        let other_key = hex::encode(other.verifying_key().to_encoded_point(true).as_bytes());
+        let mut pair = [(node_key, true), (other_key, false)];
+        pair.sort_by(|a, b| a.0.cmp(&b.0));
+        let types: Vec<&str> = pair
+            .iter()
+            .map(|(_, ed)| if *ed { KEY_TYPE_ED25519 } else { KEY_TYPE_P256 })
+            .collect();
+        let mut record = serde_json::json!({
+            "binding_version": VERSION,
+            "claim": CLAIM_SAME_CONTROLLER,
+            "method": METHOD_DUAL_SIGNATURE,
+            "keys": [pair[0].0, pair[1].0],
+            "key_types": types,
+            "issued_at": FROM,
+            "not_before": FROM,
+            "not_after": UNTIL,
+            "revocation": REVOCATION_METHOD,
+            "nonce": "00112233445566778899aabbccddeeff",
+        });
+        resign_p256(&mut record, node, other);
+        record
+    }
+
+    /// `record`'s `sigs` rebuilt over its current signing input, the P-256
+    /// signature normalized to low-S.
+    fn resign_p256(record: &mut Value, node: &SigningKey, other: &p256::ecdsa::SigningKey) {
+        use ed25519_dalek::Signer;
+        let input = signing_input(record).unwrap();
+        let node_key = hex::encode(node.verifying_key().to_bytes());
+        let sigs: Vec<Value> = record["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                let sig = if k.as_str() == Some(node_key.as_str()) {
+                    hex::encode(node.sign(&input).to_bytes())
+                } else {
+                    let sig: p256::ecdsa::Signature = other.sign(&input);
+                    hex::encode(sig.normalize_s().unwrap_or(sig).to_bytes())
+                };
+                serde_json::json!({ "key_id": k, "sig": sig })
+            })
+            .collect();
+        record["sigs"] = Value::Array(sigs);
+    }
+
+    fn p256_key(seed: u8) -> p256::ecdsa::SigningKey {
+        p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap()
+    }
+
+    fn statuses(record: &Value) -> (Status, Option<Status>) {
+        let got = evaluate(record, &[at(FROM)]);
+        (got.form, got.signatures)
+    }
+
+    #[test]
+    fn a_binding_to_a_p256_key_applies_and_its_tampered_forms_do_not() {
+        let (node, other) = (key(7), p256_key(9));
+        let good = p256_binding(&node, &other);
+        let applied = applies(&good, at(FROM)).expect("applies");
+        let p256_hex = hex::encode(other.verifying_key().to_encoded_point(true).as_bytes());
+        assert!(applied.is_published_key(&p256_hex));
+        assert!(!applied.is_published_key(&hex::encode(node.verifying_key().to_bytes())));
+        assert_eq!(statuses(&good), (Status::Pass, Some(Status::Pass)));
+
+        // A changed signed member: both signatures cover the old octets.
+        let mut moved = good.clone();
+        moved["not_after"] = "2027-11-01T00:00:00Z".into();
+        assert_eq!(statuses(&moved), (Status::Pass, Some(Status::Fail)));
+        assert!(applies(&moved, at(FROM)).is_none());
+
+        // A flipped bit in the P-256 signature.
+        let mut flipped = good.clone();
+        for entry in flipped["sigs"].as_array_mut().unwrap() {
+            if entry["key_id"] == p256_hex.as_str() {
+                let mut sig = hex::decode(entry["sig"].as_str().unwrap()).unwrap();
+                sig[40] ^= 1;
+                entry["sig"] = hex::encode(sig).into();
+            }
+        }
+        assert_eq!(statuses(&flipped), (Status::Pass, Some(Status::Fail)));
+
+        // A signature by another P-256 key.
+        let mut other_signer = good.clone();
+        let stranger = p256_key(11);
+        resign_p256(&mut other_signer, &node, &stranger);
+        assert_eq!(statuses(&other_signer), (Status::Pass, Some(Status::Fail)));
+    }
+
+    #[test]
+    fn a_high_s_p256_signature_is_refused() {
+        use ed25519_dalek::Signer;
+        let (node, other) = (key(7), p256_key(9));
+        let mut record = p256_binding(&node, &other);
+        let input = signing_input(&record).unwrap();
+        let sig: p256::ecdsa::Signature = other.sign(&input);
+        let low = sig.normalize_s().unwrap_or(sig);
+        // n - s: the same signature with s above n/2.
+        let high = p256::ecdsa::Signature::from_scalars(low.r(), -*low.s()).unwrap();
+        assert!(high.normalize_s().is_some());
+        let p256_hex = hex::encode(other.verifying_key().to_encoded_point(true).as_bytes());
+        for entry in record["sigs"].as_array_mut().unwrap() {
+            if entry["key_id"] == p256_hex.as_str() {
+                entry["sig"] = hex::encode(high.to_bytes()).into();
+            }
+        }
+        assert_eq!(statuses(&record), (Status::Pass, Some(Status::Fail)));
+    }
+
+    #[test]
+    fn a_p256_key_that_is_not_a_compressed_point_makes_the_record_malformed() {
+        let (node, other) = (key(7), p256_key(9));
+        let good = p256_binding(&node, &other);
+        let p256_hex = hex::encode(other.verifying_key().to_encoded_point(true).as_bytes());
+        // Uncompressed form, a prefix other than 02 or 03, and upper case.
+        let uncompressed = hex::encode(other.verifying_key().to_encoded_point(false).as_bytes());
+        for bad in [
+            uncompressed,
+            format!("04{}", &p256_hex[2..]),
+            p256_hex.to_uppercase(),
+        ] {
+            let mut record = good.clone();
+            let text = record.to_string().replace(&p256_hex, &bad);
+            record = serde_json::from_str(&text).unwrap();
+            assert_eq!(evaluate(&record, &[at(FROM)]).form, Status::Fail, "{bad}");
+        }
+    }
+
+    /// `verify_p256` on a valid signature: the key as signed verifies; the same
+    /// key with an x that is not a coordinate (x >= p), an x with no point on
+    /// the curve, an uncompressed form and a bad prefix verify nothing.
+    #[test]
+    fn verify_p256_refuses_a_key_that_is_not_a_point_and_accepts_the_real_one() {
+        use p256::ecdsa::signature::Signer;
+        let signer = p256_key(9);
+        let message = b"controller binding";
+        let sig: p256::ecdsa::Signature = signer.sign(message);
+        let sig = sig.normalize_s().unwrap_or(sig).to_bytes();
+        let real = signer.verifying_key().to_encoded_point(true);
+        assert!(verify_p256(real.as_bytes(), message, &sig));
+        assert!(!verify_p256(real.as_bytes(), b"another message", &sig));
+        // x = 5 decodes; x = 2^256 - 1, above the field prime p, does not: a
+        // coordinate is never reduced.
+        let at_x = |x: &[u8; 32]| {
+            p256::ecdsa::VerifyingKey::from_sec1_bytes(&[&[2u8][..], x].concat()).is_ok()
+        };
+        let mut five = [0u8; 32];
+        five[31] = 5;
+        assert!(at_x(&five));
+        assert!(!at_x(&[0xff; 32]));
+        let x_over_p = [&[2u8][..], &[0xff; 32]].concat();
+        // x = 2: no point on P-256 has it.
+        let no_point = [&[2u8][..], &[0; 31], &[2]].concat();
+        let uncompressed = signer.verifying_key().to_encoded_point(false);
+        let mut bad_prefix = real.as_bytes().to_vec();
+        bad_prefix[0] = 4;
+        for bad in [
+            &x_over_p[..],
+            &no_point[..],
+            uncompressed.as_bytes(),
+            &bad_prefix[..],
+        ] {
+            assert!(!verify_p256(bad, message, &sig), "{}", hex::encode(bad));
+        }
+    }
+
+    #[test]
+    fn a_published_key_needs_a_long_hex_nonce_and_every_key_type_needs_the_revocation_method() {
+        let (node, other) = (key(7), p256_key(9));
+        let mut short = p256_binding(&node, &other);
+        short["nonce"] = "test-ceremony".into();
+        resign_p256(&mut short, &node, &other);
+        assert_eq!(evaluate(&short, &[at(FROM)]).form, Status::Fail);
+
+        // Re-signed, so only the form check refuses it: an ed25519 pair with
+        // another revocation string is not a valid binding (CB §3.1).
+        let (a, b) = (key(1), key(2));
+        let mut record = bind_for_test(&a, &b, FROM, UNTIL);
+        assert_eq!(statuses(&record), (Status::Pass, Some(Status::Pass)));
+        record["revocation"] = "some_other_method".into();
+        use ed25519_dalek::Signer;
+        let input = signing_input(&record).unwrap();
+        for (entry, signer) in record["sigs"].as_array_mut().unwrap().iter_mut().zip(
+            [&a, &b]
+                .into_iter()
+                .map(|k| (hex::encode(k.verifying_key().to_bytes()), k))
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_values(),
+        ) {
+            entry["sig"] = hex::encode(signer.sign(&input).to_bytes()).into();
+        }
+        assert_eq!(evaluate(&record, &[at(FROM)]).form, Status::Fail);
+    }
+
+    #[test]
+    fn a_sig_entry_with_a_missing_or_extra_member_is_a_form_failure() {
+        let (node, other) = (key(7), p256_key(9));
+        let good = p256_binding(&node, &other);
+        let mut no_sig = good.clone();
+        no_sig["sigs"][0].as_object_mut().unwrap().remove("sig");
+        assert_eq!(evaluate(&no_sig, &[at(FROM)]).form, Status::Fail);
+        let mut extra = good;
+        extra["sigs"][0]["x"] = 1.into();
+        assert_eq!(evaluate(&extra, &[at(FROM)]).form, Status::Fail);
+    }
+
+    #[test]
+    fn an_unknown_key_type_is_reported_as_unchecked_and_a_known_one_under_an_unknown_method_as_the_method(
+    ) {
+        let (node, other) = (key(7), p256_key(9));
+        let mut record = p256_binding(&node, &other);
+        record["method"] = "future_method/9".into();
+        let err = binds_own(
+            &record,
+            &hex::encode(node.verifying_key().to_bytes()),
+            at(FROM),
+        )
+        .unwrap_err();
+        assert!(err.contains("future_method/9"), "{err}");
+    }
+
+    /// "The same other key" is the same key string: a `bip340` key and a
+    /// `p256` key are never the same, so a mixed pair reads `Some(false)`
+    /// (not the same controller), never `None` (could not compare).
+    #[test]
+    fn a_p256_and_a_nostr_operator_key_are_never_the_same_controller() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        let dir = tempfile::tempdir().unwrap();
+        let (node, sender) = (key(1), key(2));
+        let own = hex::encode(node.verifying_key().to_bytes());
+        let sender_key = hex::encode(sender.verifying_key().to_bytes());
+        let now = at("2026-10-28T00:00:00Z");
+        let nostr = k256::schnorr::SigningKey::from_bytes(&[7; 32]).unwrap();
+        let mine = bind_to_nostr_for_test(&node, &nostr, nonce, FROM, UNTIL);
+        store_held(dir.path(), &mine, &own, now).unwrap();
+
+        let theirs = applies(&p256_binding(&sender, &p256_key(9)), now).unwrap();
+        assert_eq!(
+            same_controller(&theirs, &sender_key, dir.path(), &own, now),
+            Some(false)
+        );
+
+        // Two p256 bindings: the same key is the same controller, another is not.
+        let dir = tempfile::tempdir().unwrap();
+        let mine = p256_binding(&node, &p256_key(9));
+        store_held(dir.path(), &mine, &own, now).unwrap();
+        assert_eq!(
+            same_controller(&theirs, &sender_key, dir.path(), &own, now),
+            Some(true)
+        );
+        let other = applies(&p256_binding(&sender, &p256_key(11)), now).unwrap();
+        assert_eq!(
+            same_controller(&other, &sender_key, dir.path(), &own, now),
+            Some(false)
+        );
     }
 }
