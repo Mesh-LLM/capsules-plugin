@@ -721,7 +721,11 @@ mod through_the_adapter {
     }
 
     /// A history card is not answered over a checkpoint range, so refusing
-    /// one keeps the policy (capsule-evidence#820).
+    /// one is no `MISMATCH` (capsule-evidence#820). A policy member of the
+    /// earlier shape, which this node signs until #531 re-lands, cannot say
+    /// the refusal is its own, so it reads `NOT_CHECKED`; the disclosure-pack
+    /// shape's `MATCH` is the shared check cases'
+    /// (`the_shared_check_cases_give_their_statuses_through_the_adapter`).
     #[test]
     fn refusing_a_history_card_over_a_checkpoint_range_is_not_a_mismatch() {
         let commitment = fetched();
@@ -731,7 +735,7 @@ mod through_the_adapter {
                                  "subject": {"checkpoint_range": [0, 1]},
                                  "coverage": {"expected_pin": pin}, "derivation": card});
             let check = sealed(commitment.clone(), &request, Reason::NoSuchSubject);
-            assert_eq!(check["status"], "MATCH", "{card}: {check}");
+            assert_eq!(check["status"], "NOT_CHECKED", "{card}: {check}");
         }
     }
 }
