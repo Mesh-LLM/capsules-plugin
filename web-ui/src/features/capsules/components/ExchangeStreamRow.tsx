@@ -469,6 +469,8 @@ export function ExchangeStreamRow({
   // A requester's own record often carries no model details, usage or
   // latency; the other side's sealed record does. Ours first, theirs
   // labelled as theirs -- never a count presented as our own.
+  // The seller's billed count, from our own settlement book (labelled as the
+  // provider's statement), outranks both: it is what this node was charged for.
   const theirRecord = (row.raw.theirs.record as CapsuleRecord | undefined) ?? null
   const trust = rowTrust({
     checks: checksRows,
