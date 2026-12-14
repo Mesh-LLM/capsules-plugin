@@ -435,8 +435,9 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     }
 }
 
-/// `share_settlement_count` as the operator sets it.
-fn shares_settlement_count() -> bool {
+/// `share_settlement_count` as the operator sets it: what is answered and
+/// what the commitment declares.
+pub(crate) fn shares_settlement_count() -> bool {
     #[cfg(test)]
     if let Some(raw) = SETTLEMENT_COUNT_SETTING.with(|s| s.borrow().clone()) {
         return crate::share_policy::shares_settlement_count_for(Some(&raw));
@@ -1725,6 +1726,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// Any proven node may ask, so a size is read whole once.
+    #[test]
+    fn a_settlement_count_is_read_once_for_each_checkpoint() {
+        let ledger = settled_ledger();
+        let dir = node(&ledger);
+        let request = count_request(&ledger);
+        let ask = || ask_with(dir.path(), &signed_by("node-z", &request), "peers", false);
+        assert_eq!(refused(&ask()), None);
+        // Edited under its id, a first read refuses it (see above): a second
+        // answer means the line was not read again.
+        let path = dir.path().join("capsules.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replacen("\"h2\"", "\"h1\"", 1)).unwrap();
+        assert_eq!(refused(&ask()), None);
+    }
+
     #[test]
     fn an_operator_who_switches_the_settlement_count_off_gives_it_to_no_one() {
         let ledger = settled_ledger();
@@ -1738,6 +1755,20 @@ pub(crate) mod tests {
                 (!given).then_some(Reason::PolicyDeclined),
                 "{raw:?}: {outcome:?}"
             );
+        }
+        SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_switched_off_settlement_count_is_not_declared() {
+        let declared = || {
+            crate::commitment::Policy::from_settings(|_| None)
+                .derivations()
+                .contains(&settlement_count::DEFINITION_DIGEST)
+        };
+        for (raw, listed) in [("off", false), ("on", true)] {
+            SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = Some(raw.to_string()));
+            assert_eq!(declared(), listed, "{raw}");
         }
         SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
     }

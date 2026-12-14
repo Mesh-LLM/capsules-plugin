@@ -308,6 +308,11 @@ impl Policy {
             {
                 self.service_history
             }
+            // The reader the answer gate asks, so a count switched off is
+            // not declared either.
+            d if d == crate::evidence_artifact::settlement_count::DEFINITION_DIGEST => {
+                crate::evidence_answer::shares_settlement_count()
+            }
             _ => true,
         }
     }

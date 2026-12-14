@@ -51,14 +51,9 @@ pub fn is_derivation(derivation: Option<&Derivation>) -> bool {
     matches!(derivation, Some(Derivation::Digest(d)) if d == DEFINITION_DIGEST)
 }
 
-/// The signed disclosure of the first `covered` records of `view`, by the
-/// node `node` under `key`.
-pub(crate) fn disclosure(
-    view: &LogView<'_>,
-    covered: u64,
-    node: &str,
-    key: &SigningKey,
-) -> Result<Value, Reason> {
+/// The distinct terminal settlements among the first `covered` records,
+/// read whole once for each size asked at.
+fn count(view: &LogView<'_>, covered: u64) -> Result<u64, Reason> {
     let mut records = Vec::new();
     for i in 0..covered {
         // A line that no longer hashes to its id is not the record the
@@ -81,9 +76,32 @@ pub(crate) fn disclosure(
     if report["settlement_records_unread"] != 0 {
         return Err(Reason::CapacityExceeded);
     }
-    let settlements = report["disclosed_count"]["settlements"]
+    report["disclosed_count"]["settlements"]
         .as_u64()
-        .ok_or(Reason::CapacityExceeded)?;
+        .ok_or(Reason::CapacityExceeded)
+}
+
+/// The signed disclosure of the first `covered` records of `view`, by the
+/// node `node` under `key`.
+pub(crate) fn disclosure(
+    view: &LogView<'_>,
+    covered: u64,
+    node: &str,
+    key: &SigningKey,
+) -> Result<Value, Reason> {
+    let mut counts = view
+        .index
+        .settlement_counts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let settlements = match counts.get(&covered) {
+        Some(&counted) => counted,
+        None => {
+            let counted = count(view, covered)?;
+            counts.insert(covered, counted);
+            counted
+        }
+    };
     Ok(crate::commitment::sign(
         json!({
             "type": TYPE,

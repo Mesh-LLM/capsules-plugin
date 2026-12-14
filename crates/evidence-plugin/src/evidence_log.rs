@@ -380,6 +380,11 @@ pub struct LedgerIndex {
     pub chain: Vec<ChainCheckpoint>,
     /// Why the chain ended, if it did.
     chain_stopped: Option<String>,
+    /// The settlement count at each record count already counted
+    /// ([`crate::evidence_artifact::settlement_count`]): records under a
+    /// checkpoint never change, and a ledger that is not a continuation of
+    /// what was read gets a new index.
+    pub(crate) settlement_counts: std::sync::Mutex<std::collections::BTreeMap<u64, u64>>,
 }
 
 impl LedgerIndex {
@@ -396,6 +401,7 @@ impl LedgerIndex {
             nodes: MemoryNodeStore::new(),
             by_id: HashMap::new(),
             correlations: HashMap::new(),
+            settlement_counts: Default::default(),
             client_nonces: HashMap::new(),
             citations: HashMap::new(),
             capsules_stopped: None,
