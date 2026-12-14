@@ -29,6 +29,7 @@ pub const RECORD_AT_COMPLETION_KEY: &str = "share_record_at_completion";
 pub const HISTORY_SEGMENTS_KEY: &str = "share_history_segments";
 pub const ADJUDICATIONS_KEY: &str = "share_adjudications";
 pub const SETTLEMENT_RECEIPTS_KEY: &str = "share_settlement_receipts";
+pub const SETTLEMENT_COUNT_KEY: &str = "share_settlement_count";
 pub const WITNESS_KEY: &str = "witness";
 
 /// Action State's hosted witness, the greyed suggestion in the Witnesses
@@ -72,6 +73,11 @@ pub const SPLIT_MARGIN_THRESHOLD_KEY: &str = "split_margin_threshold";
 /// `admission_allow`); the plugin builds a `policy-profile/v0` from them.
 pub const ADMISSION_ALLOW_KEY: &str = "admission_allow";
 pub const ADMISSION_DEFAULT_KEY: &str = "admission_default";
+/// The stake threshold (#565, `crate::admission::stake`), unset as shipped.
+pub const ADMISSION_SETTLED_ABOVE_INPUT_KEY: &str =
+    "admission_settled_above_input_msat_per_million";
+pub const ADMISSION_SETTLED_ABOVE_OUTPUT_KEY: &str =
+    "admission_settled_above_output_msat_per_million";
 
 /// This process's own runtime env var for `share_record_at_completion` --
 /// see the module doc's "declarative only" note: no live host->plugin
@@ -179,6 +185,17 @@ pub(crate) fn shares_exchange_corroboration_for(raw: Option<&str>) -> bool {
 /// This process's own env var for `share_exchange_corroboration`.
 pub const ENV_EXCHANGE_CORROBORATION: &str = "CAPSULES_SHARE_EXCHANGE_CORROBORATION";
 
+/// This process's own env var for `share_settlement_count`.
+pub const ENV_SETTLEMENT_COUNT: &str = "CAPSULES_SHARE_SETTLEMENT_COUNT";
+
+/// Whether a requester that proves who it is gets this node's signed
+/// settlement count (`settlement-disclosure/mesh-v1`, #565): on by default
+/// (unset or empty), off when the operator turned it off or set a value this
+/// plugin does not know. It never opens the count to an unsigned asker.
+pub(crate) fn shares_settlement_count_for(raw: Option<&str>) -> bool {
+    normalized(raw).is_none() || switched_on(raw)
+}
+
 /// This process's own env var for `share_settlement_receipts`.
 pub const ENV_SETTLEMENT_RECEIPTS: &str = "CAPSULES_SHARE_SETTLEMENT_RECEIPTS";
 
@@ -223,7 +240,7 @@ pub(crate) fn switched_on(raw: Option<&str>) -> bool {
 /// as off: for the page, so a typo is seen rather than silently obeyed.
 pub fn setting_problems() -> Vec<String> {
     const ON_OFF: &[&str] = &["on", "off", "1", "0", "true", "false", "yes", "no"];
-    let known: [(&str, &[&str]); 10] = [
+    let known: [(&str, &[&str]); 11] = [
         (ENV_RECORD_AT_COMPLETION, &["counterparty", "off"]),
         (
             ENV_HISTORY_SEGMENTS,
@@ -233,6 +250,7 @@ pub fn setting_problems() -> Vec<String> {
         (ENV_EXCHANGE_CORROBORATION, ON_OFF),
         (ENV_ADVERTISE_EVIDENCE_REQUESTS, ON_OFF),
         (ENV_SETTLEMENT_RECEIPTS, ON_OFF),
+        (ENV_SETTLEMENT_COUNT, ON_OFF),
         (ENV_ADJUDICATIONS, &["deliver_to_subjects", "off"]),
         (
             crate::referee::request::ENV_ADJUDICATE_DIFFERING_TWINS,
@@ -412,6 +430,18 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
         )
         // When answers differ.
         .setting(
+            config_setting(SETTLEMENT_COUNT_KEY, config_enum(["on", "off"]))
+                .default_value(&"on")
+                .description(
+                    "Give a node that proves who it is your signed count of Lightning \
+                     settlements when it asks: the count and your log's size, never an amount or \
+                     a peer. On (the default) or off. Unsigned askers never get it.",
+                )
+                .label("Settlement count to signed peers")
+                .category(SHOW_CATEGORY_ID, SHOW_CATEGORY_LABEL, SHOW_CATEGORY_SUMMARY, 0)
+                .order(5),
+        )
+        .setting(
             config_setting(ADJUDICATE_DIFFERING_TWINS_KEY, config_enum(["off", "on"]))
                 .default_value(&"off")
                 .description(
@@ -420,7 +450,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Ask a referee")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(5),
+                .order(6),
         )
         .setting(
             config_setting(STOP_ROUTING_AFTER_KEY, config_integer())
@@ -432,7 +462,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Stop routing after N contradictions")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(6),
+                .order(7),
         )
         .setting(
             config_setting(STOP_ROUTING_WINDOW_KEY, config_integer())
@@ -440,7 +470,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .description("The window, in days, the contradictions must fall in (default 30).")
                 .label("In D days")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(7),
+                .order(8),
         )
         .setting(
             config_setting(REFEREE_BAR_DAYS_KEY, config_integer())
@@ -451,7 +481,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Bar a contradicted referee for")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(8),
+                .order(9),
         )
         .setting(
             config_setting(SPLIT_MARGIN_THRESHOLD_KEY, config_float())
@@ -469,7 +499,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Referee's least margin to name a twin")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(9),
+                .order(10),
         )
         .setting(
             config_setting(ADJUDICATIONS_KEY, config_enum(["deliver_to_subjects", "off"]))
@@ -480,7 +510,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Deliver verdicts to the nodes judged")
                 .category(DIFFER_CATEGORY_ID, DIFFER_CATEGORY_LABEL, DIFFER_CATEGORY_SUMMARY, 1)
-                .order(10),
+                .order(11),
         )
         // Keeping records.
         .setting(
@@ -495,7 +525,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 )
                 .label("Send your record to the other side")
                 .category(RECORDS_CATEGORY_ID, RECORDS_CATEGORY_LABEL, RECORDS_CATEGORY_SUMMARY, 2)
-                .order(11),
+                .order(12),
         )
         .setting(
             config_setting(
@@ -525,7 +555,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .placeholder(DEFAULT_WITNESS_URL)
                 .renderer_id("set-value")
                 .category(RECORDS_CATEGORY_ID, RECORDS_CATEGORY_LABEL, RECORDS_CATEGORY_SUMMARY, 2)
-                .order(12),
+                .order(13),
         )
         .setting(
             // The statement, byte for byte, as Steven approved it (loop's
@@ -535,7 +565,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                 .description(crate::network_join::SWITCH_CONSENT)
                 .label(JOIN_NETWORK_LABEL)
                 .category(NETWORK_CATEGORY_ID, NETWORK_CATEGORY_LABEL, NETWORK_CATEGORY_SUMMARY, 3)
-                .order(13),
+                .order(14),
         )
         .setting(
             config_setting(ADMISSION_ALLOW_KEY, config_string())
@@ -550,7 +580,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     ADMISSION_CATEGORY_SUMMARY,
                     4,
                 )
-                .order(14),
+                .order(15),
         )
         .setting(
             config_setting(ADMISSION_DEFAULT_KEY, config_enum(["go", "no"]))
@@ -563,8 +593,20 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     ADMISSION_CATEGORY_SUMMARY,
                     4,
                 )
-                .order(15),
+                .order(16),
         )
+        .setting(stake_setting(
+            ADMISSION_SETTLED_ABOVE_INPUT_KEY,
+            "Settled history above this input price",
+            "input",
+            17,
+        ))
+        .setting(stake_setting(
+            ADMISSION_SETTLED_ABOVE_OUTPUT_KEY,
+            "Settled history above this output price",
+            "output",
+            18,
+        ))
         .setting(
             config_setting(SETTLEMENT_REPORT_DIR_KEY, config_path())
                 .description(
@@ -580,9 +622,32 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     REPORTS_CATEGORY_SUMMARY,
                     5,
                 )
-                .order(16),
+                .order(19),
         )
         .into()
+}
+
+/// One rate of the stake threshold; no default, so none is shipped.
+fn stake_setting(
+    key: &str,
+    label: &str,
+    side: &str,
+    order: u32,
+) -> impl Into<mesh_llm_plugin::proto::PluginConfigSettingManifest> {
+    config_setting(key, config_integer())
+        .description(format!(
+            "A peer asking more than this, in msat per million {side} tokens, is routed to only \
+             once this node has a settled exchange with it or holds its half of one. Empty: no \
+             such requirement."
+        ))
+        .label(label)
+        .category(
+            ADMISSION_CATEGORY_ID,
+            ADMISSION_CATEGORY_LABEL,
+            ADMISSION_CATEGORY_SUMMARY,
+            4,
+        )
+        .order(order)
 }
 
 #[cfg(test)]
@@ -610,6 +675,7 @@ mod tests {
                 EXCHANGE_CORROBORATION_KEY,
                 ADVERTISE_EVIDENCE_REQUESTS_KEY,
                 SETTLEMENT_RECEIPTS_KEY,
+                SETTLEMENT_COUNT_KEY,
                 ADJUDICATE_DIFFERING_TWINS_KEY,
                 STOP_ROUTING_AFTER_KEY,
                 STOP_ROUTING_WINDOW_KEY,
@@ -621,6 +687,8 @@ mod tests {
                 crate::network_join::JOIN_NETWORK_KEY,
                 ADMISSION_ALLOW_KEY,
                 ADMISSION_DEFAULT_KEY,
+                ADMISSION_SETTLED_ABOVE_INPUT_KEY,
+                ADMISSION_SETTLED_ABOVE_OUTPUT_KEY,
                 SETTLEMENT_REPORT_DIR_KEY,
             ]
         );
@@ -673,6 +741,11 @@ mod tests {
                     SETTLEMENT_RECEIPTS_KEY
                 ),
                 row(
+                    "What you show others",
+                    "Settlement count to signed peers",
+                    SETTLEMENT_COUNT_KEY
+                ),
+                row(
                     "When answers differ",
                     "Ask a referee",
                     ADJUDICATE_DIFFERING_TWINS_KEY
@@ -718,6 +791,16 @@ mod tests {
                     "Which peers you route to",
                     "Peers on neither list",
                     ADMISSION_DEFAULT_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Settled history above this input price",
+                    ADMISSION_SETTLED_ABOVE_INPUT_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Settled history above this output price",
+                    ADMISSION_SETTLED_ABOVE_OUTPUT_KEY
                 ),
                 row(
                     "Reports",
@@ -828,6 +911,7 @@ mod tests {
                 v(&["off", "on"]),
             ),
             (SETTLEMENT_RECEIPTS_KEY, Some("\"off\""), v(&["off", "on"])),
+            (SETTLEMENT_COUNT_KEY, Some("\"on\""), v(&["on", "off"])),
             (
                 ADJUDICATE_DIFFERING_TWINS_KEY,
                 Some("\"off\""),
@@ -855,6 +939,8 @@ mod tests {
             ),
             (ADMISSION_ALLOW_KEY, None, v(&[])),
             (ADMISSION_DEFAULT_KEY, Some("\"go\""), v(&["go", "no"])),
+            (ADMISSION_SETTLED_ABOVE_INPUT_KEY, None, v(&[])),
+            (ADMISSION_SETTLED_ABOVE_OUTPUT_KEY, None, v(&[])),
             (SETTLEMENT_REPORT_DIR_KEY, None, v(&[])),
         ];
         let expected: Vec<_> = expected
@@ -915,7 +1001,7 @@ mod tests {
             );
             checked += 1;
         }
-        assert_eq!(checked, 10, "the ten choice settings were checked");
+        assert_eq!(checked, 11, "the eleven choice settings were checked");
     }
 
     #[test]
@@ -1009,6 +1095,7 @@ mod tests {
             (ADMISSION_ALLOW_KEY, "ADMISSION_ALLOW"),
             (ADMISSION_DEFAULT_KEY, "ADMISSION_DEFAULT"),
             (SETTLEMENT_RECEIPTS_KEY, "SHARE_SETTLEMENT_RECEIPTS"),
+            (SETTLEMENT_COUNT_KEY, "SHARE_SETTLEMENT_COUNT"),
         ];
         for (key, suffix) in expected_env_suffix {
             assert_eq!(

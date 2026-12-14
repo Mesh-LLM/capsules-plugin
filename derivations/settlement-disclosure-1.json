@@ -1,0 +1,27 @@
+{
+  "name": "settlement-disclosure/mesh-v1",
+  "kind": "projection",
+  "embeds": [],
+  "members": [
+    {"name": "type", "required": true, "reads": [], "unit": "text"},
+    {"name": "node", "required": true, "reads": ["the node's mesh node id"], "unit": "text"},
+    {"name": "key_id", "required": true, "reads": ["the node's signing key"], "unit": "text"},
+    {"name": "rail", "required": true, "reads": [], "unit": "text"},
+    {"name": "through_log_position", "required": true, "reads": ["the record count under the resolved anchor"], "unit": "count"},
+    {"name": "settlements", "required": true, "reads": ["model_attestation.compute_attestation.x-mesh-settlement-v1"], "unit": "count"},
+    {"name": "sig", "required": true, "reads": ["Ed25519 by key_id over the RFC 8785 form of the other members"], "unit": "signature"}
+  ],
+  "reads": [
+    "model_attestation.compute_attestation.x-mesh-settlement-v1"
+  ],
+  "counts": "distinct settlements the node's wallet reported terminal, on either side, by payment hash; one without a payment hash counts once per record",
+  "excludes": [
+    "record bodies, payloads, artifact text and any free text",
+    "amounts, payment references, preimages and exchange ids",
+    "counterparty identity",
+    "any count across rails",
+    "any member naming the requester"
+  ],
+  "differs_from": "settlement-disclosure/v1 counts against a rail's ledger sequence. Lightning has no public ledger, so this form states the node's own log position instead, and a check that compares a v1 count with a rail ledger (the loop's step 06) does not apply to it.",
+  "spec": "https://github.com/Mesh-LLM/capsules-plugin/blob/main/derivations/settlement-disclosure-1.json"
+}

@@ -31,6 +31,9 @@ use serde_json::{json, Value};
 /// The setting naming the operator's `policy-profile/v0` file.
 pub const PROFILE_SETTING: &str = "CAPSULES_ADMISSION_PROFILE";
 
+/// The [`Read`] reason on a host that sends no price at all.
+pub const HOST_SENDS_NO_PRICE: &str = "host_lacks_backend_pricing";
+
 /// The `fp_alg` of the peer fingerprints in a profile the plugin builds: the
 /// algorithm (SHA-256 over salt then node id) and the key scope (a salt
 /// derived from this install's signing key, so only this operator can say
@@ -362,7 +365,7 @@ impl PriceRule {
                 ),
             }
         } else {
-            return unpriced("host_lacks_backend_pricing");
+            return unpriced(HOST_SENDS_NO_PRICE);
         };
         let mut action = json!({
             "operator": crate::settings::PLUGIN_NAME,

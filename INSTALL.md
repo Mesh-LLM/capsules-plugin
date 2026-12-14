@@ -274,6 +274,7 @@ exchanges ended; the record itself goes only to the counterparty:
 | This node's Service History (`service_history/3`: exchanges served per model and week, a count under 5 withheld), when a node asks; only under a key minted by a release that serves `service_history/3`, so a node upgraded with its old key serves none ([SERVICE-HISTORY.md](docs/SERVICE-HISTORY.md)) | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` |
 | The verdicts referees delivered to this node about its exchanges (`service_history/4`: per week and model hash, how many `corroborated`, `contradicted`, `inconclusive` and `not_comparable`; a count under 5 withheld; counted from this node's own log, never from a list it curates), when a node asks | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` (the same switch as `service_history/3`; `/4` is listed in the commitment beside it) |
 | Whether this node holds a given referee verdict (`verdict_held/1`, asked by the verdict's id: the record's digest and an inclusion proof, or a signed "not held", which says only that the node holds no record counting that verdict about itself; never the ruling or who asked), when a node asks | a counterparty always; any other node only when on | **off** for any other node | `share_standard_history = "on"` |
+| A signed count of this node's Lightning settlements (`settlement-disclosure/mesh-v1`: the count and this node's log size, never an amount, payment hash or peer), when a node asks | any node whose signed request proves who it is; never an unsigned one | **on**: an answer, never a push | `share_settlement_count = "off"` |
 | A signed checkpoint of the log | the witness services you name (checkpoint hashes, sizes and times; Action State's witness is a suggestion in the field, not a default) | **off**: no witness is contacted until you name one | name a witness under **Witnesses** |
 
 The value this node is acting on is written to `sharing-effective.json` in
@@ -537,6 +538,13 @@ Set them in the console, under Configuration > Plugins > "Which peers you route 
 
 To refuse a peer, block it in mesh-llm's own peer blocks: a denied peer is configured in one place,
 not here.
+
+To ask more of an expensive peer, set **Settled history above this input price** or **... output
+price** (`admission_settled_above_input_msat_per_million`,
+`admission_settled_above_output_msat_per_million`; unset as shipped). A peer priced above either
+gets NO unless this node has a settled exchange with it, or holds its half of one. The price is the
+one the host sends; on a host that sends none, the rates this node last accepted from that peer for
+that model; a price still unknown asks nothing more.
 
 The plugin builds a `policy-profile/v0` from these, and capsule-engine's evaluator decides it. The
 profile holds each peer as a salted fingerprint (`sha256-install-salt-v1`), never as a node id, and

@@ -26,8 +26,10 @@
 //!   label. Only `witnessed` passes, and a label that does not pass decides
 //!   nothing (u1598).
 //!
-//! The rows decide nothing (Steven, 10-29): each decision seals them as read,
-//! and the verdict stays the operator's config's (the lists and the default).
+//! The rows decide nothing on their own (Steven, 10-29): each decision seals
+//! them as read, and a NO comes only from the operator's config (the lists,
+//! the default, and the stake threshold, which reads two of these rows when
+//! the operator sets it, [`super::stake`]).
 //! An adverse adjudication is a `fail` in the disputes row and never blocks on
 //! its own; the operator makes it a NO in config. A card not read yet is asked
 //! for in the background, and its rows read `not_read` until it comes. It is
@@ -255,6 +257,9 @@ pub struct LocalFacts {
     pub settled: BTreeSet<String>,
     /// Every verdict about the peer, of any kind.
     pub verdicts: Vec<HeldVerdict>,
+    /// By model: the input and output msat per million tokens this node, as
+    /// payer, last accepted from the peer.
+    pub rates: HashMap<String, (u64, u64)>,
 }
 
 /// The local rows' inputs from one read of this node's chain.
@@ -278,6 +283,9 @@ pub struct Read {
     pub card: Option<CardCite>,
     /// The evaluator's decision under the base pack, its rows included.
     pub decision: engine::Decision,
+    /// [`LocalFacts::rates`] from the same facts the local rows read, so the
+    /// stake threshold never pairs an old row with a newer price.
+    pub rates: HashMap<String, (u64, u64)>,
 }
 
 pub struct Base {
@@ -357,7 +365,7 @@ impl Base {
         let key = key.map(str::to_ascii_lowercase);
         self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
-        let own = self
+        let (own, rates) = self
             .facts
             .read()
             .expect("the facts lock is never poisoned")
@@ -368,8 +376,13 @@ impl Base {
                     .as_ref()
                     .and_then(|key| facts.halves_by_key.get(key))
                     .unwrap_or(&none);
-                own_history(facts.by_peer.get(peer), held, now)
-            });
+                let book = facts.by_peer.get(peer);
+                (
+                    own_history(book, held, now),
+                    book.map(|book| book.rates.clone()).unwrap_or_default(),
+                )
+            })
+            .map_or_else(Default::default, |(own, rates)| (Some(own), rates));
         let mut inputs = engine::Inputs::at(timestamp(now));
         inputs.amount = DEAL_AMOUNT.into();
         inputs.currency = DEAL_CURRENCY.into();
@@ -388,6 +401,7 @@ impl Base {
             rows,
             card,
             decision,
+            rates,
         }
     }
 
@@ -507,10 +521,26 @@ impl Base {
                 exchanges: ids(settled.max(held_halves)),
                 settled: ids(settled),
                 verdicts,
+                rates: HashMap::new(),
             },
         );
         all.halves_by_key
             .insert(key.to_ascii_lowercase(), ids(held_halves));
+    }
+
+    /// Set the rates this node last accepted from `peer` for `model`.
+    #[cfg(test)]
+    pub fn set_rates_for_test(&self, peer: &str, model: &str, rates: (u64, u64)) {
+        let mut all = self
+            .facts
+            .write()
+            .expect("the facts lock is never poisoned");
+        all.get_or_insert_with(Facts::default)
+            .by_peer
+            .entry(peer.to_string())
+            .or_default()
+            .rates
+            .insert(model.to_string(), rates);
     }
 
     /// A decision is evaluated only once the ledger's startup is done: until
@@ -956,6 +986,29 @@ impl ChainScan {
                 facts.halves_by_key.entry(key).or_default().insert(exchange);
             }
         }
+        // The rates this node accepted as payer, the last of each model
+        // winning (one without both rates leaves no price, never an older
+        // one), under the peer whose exchange they were accepted for.
+        let peer_of: HashMap<String, String> = facts
+            .by_peer
+            .iter()
+            .flat_map(|(peer, book)| {
+                book.exchanges
+                    .iter()
+                    .map(move |exchange| (exchange.clone(), peer.clone()))
+            })
+            .collect();
+        for (exchange, model, rates) in records.iter().filter_map(accepted_terms) {
+            if let Some(book) = peer_of
+                .get(exchange)
+                .and_then(|peer| facts.by_peer.get_mut(peer))
+            {
+                match rates {
+                    Some(rates) => book.rates.insert(model.to_string(), rates),
+                    None => book.rates.remove(model),
+                };
+            }
+        }
         let verdicts = crate::verdict_counts::fold(
             records,
             &crate::verdict_counts::read_requested(ledger_dir),
@@ -1006,6 +1059,26 @@ fn own_history(
             })
             .collect(),
     }
+}
+
+/// Input and output msat per million tokens.
+pub type Rates = (u64, u64);
+
+/// `(exchange id, model, rates)` of a
+/// `terms_accepted` record this node sealed as payer; no rates when it states
+/// not both.
+fn accepted_terms(record: &Value) -> Option<(&str, &str, Option<Rates>)> {
+    let block = record.pointer("/model_attestation/compute_attestation/x-mesh-settlement-v1")?;
+    let text = |field: &str| block.get(field).and_then(Value::as_str);
+    let rate = |field: &str| block.get(field).and_then(Value::as_u64);
+    if text("phase") != Some("terms_accepted") || text("source") != Some("payer_asserted") {
+        return None;
+    }
+    Some((
+        text("exchange_id")?,
+        text("model")?,
+        rate("input_msat_per_million").zip(rate("output_msat_per_million")),
+    ))
 }
 
 /// `(the key the half verified under, the half's capsule id, this node's own

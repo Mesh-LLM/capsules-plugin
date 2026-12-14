@@ -99,6 +99,7 @@ pub fn known_definitions(request: &Value) -> Vec<String> {
     let derivation = Derivation::Digest(digest.to_string());
     let held = digest == crate::exchange_corroboration::DEFINITION_DIGEST
         || digest == crate::verdict_held::DEFINITION_DIGEST
+        || digest == crate::evidence_artifact::settlement_count::DEFINITION_DIGEST
         || crate::service_history::is_derivation(Some(&derivation));
     held.then(|| digest.to_string()).into_iter().collect()
 }

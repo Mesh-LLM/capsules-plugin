@@ -281,6 +281,7 @@ fn narrowest() -> std::collections::BTreeMap<String, String> {
         "advertise_evidence_requests",
         "share_adjudications",
         "share_settlement_receipts",
+        "share_settlement_count",
         "adjudicate_differing_twins",
         crate::network_join::JOIN_NETWORK_KEY,
         crate::share_policy::WITNESS_KEY,
@@ -746,6 +747,7 @@ witness = [
             "advertise_evidence_requests",
             "share_adjudications",
             "share_settlement_receipts",
+            "share_settlement_count",
             "adjudicate_differing_twins",
         ] {
             assert_eq!(first.get(key).map(String::as_str), Some("off"), "{key}");
