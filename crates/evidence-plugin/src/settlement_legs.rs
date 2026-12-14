@@ -458,6 +458,9 @@ impl Legs {
                 .cited_hash
                 .insert(exchange_id.clone(), hash.to_string());
         }
+        capsules
+            .deals()
+            .on_invoice_seen(capsules, &exchange_id, hash, unix_now());
         let Some(sealed) = seal(capsules, "terms", leg) else {
             return Vec::new();
         };

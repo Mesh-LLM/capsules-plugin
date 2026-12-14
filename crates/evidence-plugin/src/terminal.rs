@@ -295,10 +295,25 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                 }
             };
             if command == "show" {
+                // Asked of this node's own record, whatever the row's payment
+                // books hold: the deal is read from the log.
+                let invoiced = row
+                    .pointer("/mine/capsule_id")
+                    .and_then(Value::as_str)
+                    .filter(|_| row["role_tag"] == json!("ASKED"))
+                    .and_then(|capsule| {
+                        let key_id = crate::deal_receipt::read_node_key_id(&data_dir).ok()?;
+                        crate::deal_receipt::invoiced_when_agreed(&ledger_dir, &key_id, capsule)
+                    });
                 if options.json {
+                    let mut row = row.clone();
+                    if let Some((msat, at)) = &invoiced {
+                        row["invoiced_when_deal_agreed"] =
+                            json!({"msat": msat, "record_sealed_at": at});
+                    }
                     println!("{row}");
                 } else {
-                    print!("{}", show_text(row));
+                    print!("{}", show_text(row, invoiced.as_ref()));
                 }
                 0
             } else {
@@ -455,13 +470,30 @@ fn poc(row: &Value) -> Option<&Value> {
     row.pointer("/mine/record/model_attestation/compute_attestation/x-mesh-poc-v1")
 }
 
+/// The model this node's own record names: the canonical ref, else the model
+/// the request named (a local GGUF's hash id and "auto" are no name). `-`
+/// when the record names none.
 fn model_of(row: &Value) -> String {
-    poc(row)
-        .and_then(|p| {
-            p.pointer("/serving_provenance/model_canonical_ref")
-                .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
-        })
+    // The request's own string is printed, so one with control characters (a
+    // newline forging a line, a terminal escape) is no name.
+    let canonical = poc(row).and_then(|p| {
+        p.pointer("/serving_provenance/model_canonical_ref")
+            .or_else(|| p.pointer("/serving_provenance/model/canonical_ref"))
+    });
+    let asked = row
+        .pointer("/mine/record/model_attestation/model_id")
+        .filter(|m| {
+            m.as_str().is_some_and(|m| {
+                !matches!(m, "" | "auto" | "unknown") && !m.starts_with("local-gguf/")
+            })
+        });
+    // A record states an unknown canonical ref as `null`.
+    canonical
         .and_then(Value::as_str)
+        .filter(|m| !m.chars().any(char::is_control))
+        .or(asked
+            .and_then(Value::as_str)
+            .filter(|m| !m.chars().any(char::is_control)))
         .unwrap_or("-")
         .to_string()
 }
@@ -890,7 +922,7 @@ fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
     out
 }
 
-fn show_text(row: &Value) -> String {
+fn show_text(row: &Value, invoiced: Option<&(u64, String)>) -> String {
     let lines = paid_lines(std::slice::from_ref(row));
     let ids = if row["subject_id"].is_string() {
         format!("  local alias: {}\n", local_alias(row))
@@ -918,6 +950,12 @@ fn show_text(row: &Value) -> String {
             l.agree_text(),
         )),
         None => out.push_str("  no payment amount to display for this request\n"),
+    }
+    if let Some((msat, at)) = invoiced {
+        out.push_str(&format!(
+            "  amount invoiced when the deal was agreed: {} (this node's deal record, sealed {at})\n",
+            amount_text(*msat),
+        ));
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out
@@ -1433,6 +1471,42 @@ mod tests {
         assert_eq!(amount_text(1000), "1 sat · 1,000 msat");
     }
 
+    /// Mesh-LLM/capsules-plugin#560: a local GGUF served by a name is shown
+    /// by that name; its hash id and "auto" are not names.
+    #[test]
+    fn show_names_the_model_the_record_asked_for() {
+        let row = |model_id: &str| {
+            json!({"mine": {"record": {"model_attestation": {"model_id": model_id,
+                "compute_attestation": {"x-mesh-poc-v1": {"serving_provenance":
+                    {"model": {"canonical_ref": null}}}}}}}})
+        };
+        assert_eq!(model_of(&row("e2e-model")), "e2e-model");
+        for none in [
+            "local-gguf/sha256-abc",
+            "auto",
+            "unknown",
+            "",
+            "m\n  role: SERVED",
+            "\u{1b}[2J",
+        ] {
+            assert_eq!(model_of(&row(none)), "-", "{none}");
+        }
+    }
+
+    /// Mesh-LLM/capsules-plugin#557: the deal's invoiced amount is shown only
+    /// where a record states it, never worded as paid or as a total.
+    #[test]
+    fn show_states_the_amount_invoiced_when_the_deal_was_agreed() {
+        let row = payer_row();
+        let at = "2026-10-21T00:00:00Z".to_string();
+        let text = show_text(&row, Some(&(1000, at)));
+        assert!(
+            text.contains("\n  amount invoiced when the deal was agreed: 1 sat · 1,000 msat (this node's deal record, sealed 2026-10-21T00:00:00Z)\n"),
+            "{text}"
+        );
+        assert!(!show_text(&row, None).contains("invoiced when"));
+    }
+
     /// Mesh-LLM/capsules-plugin#558: a request or list with no amount to
     /// show never says that no payment was made or received.
     #[test]
@@ -1443,7 +1517,7 @@ mod tests {
         no_amount["provider_settlement"]["entries"][0] =
             json!({"source": "wallet_reported", "phase": "output_settlement_observed"});
         for row in [credited_nothing, no_amount] {
-            let text = show_text(&row);
+            let text = show_text(&row, None);
             assert!(
                 text.contains("\n  no payment amount to display for this request\n"),
                 "{text}"
@@ -2053,7 +2127,7 @@ mod tests {
             for rows in [&payer, &provider] {
                 let row = find_row(rows, &id).unwrap();
                 assert_eq!(row["exchange_key"], json!(id));
-                assert!(show_text(row).starts_with(&format!("Request {id}\n")));
+                assert!(show_text(row, None).starts_with(&format!("Request {id}\n")));
                 assert_eq!(find_row(rows, nonce).unwrap()["subject_id"], json!(id));
             }
         }
@@ -2097,7 +2171,7 @@ mod tests {
             let row = &rows[0];
             assert_eq!(row["subject_id"], Value::Null, "{source}");
             assert_eq!(row["exchange_key"], json!(local_alias(row)));
-            let text = show_text(row);
+            let text = show_text(row, None);
             assert!(
                 text.contains("no shared id: client sent no nonce"),
                 "{text}"

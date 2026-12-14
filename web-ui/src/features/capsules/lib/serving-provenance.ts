@@ -186,20 +186,48 @@ export function formatModelIdentity(modelRef: string | null): string | null {
   return `${family}/${shortDigest}`
 }
 
-/** The model a row names: the friendliest name either side's record gives,
- *  ours first. `null` when neither record names one. */
-export function rowModelName(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
-  const names = [own, theirs].filter((sp): sp is ServingProvenance => sp !== null).map(friendlyModelName)
-  return names.find((name) => !name.startsWith('local model')) ?? names[0] ?? null
+export interface RowModel {
+  name: string
+  /** The naming record's own ref, for hover text; `null` when it has none. */
+  ref: string | null
+  /** The name came from their record, so the row says so. */
+  theirs: boolean
 }
 
-/** A human model name derived from architecture + parameter_size (+ quant) --
- * NEVER the raw local-gguf/sha256 id or model_identity_hash. */
+/** The model a row names, chosen from one side: the friendliest name either
+ *  side's record gives, ours first. `null` when neither record names one. */
+export function rowModel(own: ServingProvenance | null, theirs: ServingProvenance | null): RowModel | null {
+  const sides = [own, theirs]
+    .map((sp, i) => sp && { model: { name: friendlyModelName(sp), ref: sp.model, theirs: i === 1 }, named: hasName(sp) })
+    .filter((side) => side !== null)
+  return (sides.find((side) => side.named) ?? sides[0])?.model ?? null
+}
+
+export function rowModelName(own: ServingProvenance | null, theirs: ServingProvenance | null): string | null {
+  return rowModel(own, theirs)?.name ?? null
+}
+
+/** A model ref that is a name: not a local GGUF's hash id, not a routing
+ *  word ("auto") or a placeholder. */
+function isModelName(ref: string): boolean {
+  return ref !== '' && ref !== 'auto' && ref !== 'unknown' && !ref.startsWith('local-gguf/')
+}
+
+/** Whether `friendlyModelName` names this record's model, rather than giving
+ *  its "local model" placeholder. */
+function hasName(sp: ServingProvenance): boolean {
+  return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || (sp.architecture ?? '').toLowerCase() in ARCH_FAMILY
+}
+
+/** A human model name: the record's own model name (the last segment of a
+ * canonical ref, else the model the request named), else one derived from
+ * architecture + parameter_size (+ quant) -- NEVER the raw local-gguf/sha256
+ * id or model_identity_hash. */
 export function friendlyModelName(sp: ServingProvenance): string {
   const ref = sp.modelCanonicalRef ?? sp.model ?? ''
   const quant = sp.quantization && sp.quantization !== 'unknown' ? sp.quantization : null
 
-  if (ref && !ref.startsWith('local-gguf/') && ref.includes('/')) {
+  if (isModelName(ref)) {
     const human = ref.split('/').at(-1)!
     return quant ? `${human} · ${quant}` : human
   }

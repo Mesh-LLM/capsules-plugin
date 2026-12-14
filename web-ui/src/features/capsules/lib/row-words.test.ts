@@ -99,7 +99,7 @@ describe('what the provider earned (#386)', () => {
 describe("the route's refusals, as a row says them", () => {
   it.each([
     ['this node holds no deal for that exchange', 'this node holds no payment record for that request'],
-    ['this node noted no payment received for that exchange', 'this node noted no payment received for that request'],
+    ['this node found no payment record linked to that exchange', 'this node found no payment record linked to that request'],
     ['the payload of deal record abc is not kept', 'the payload of record abc is not kept'],
     ['no signed checkpoint covers the records yet', 'no signed checkpoint covers the records yet'],
     ['__proto__', '__proto__']
@@ -116,7 +116,7 @@ const NOT_A_ROW: Record<string, readonly string[]> = {
   'lib/receipt-view.ts': [
     'this node holds no deal for that exchange',
     'this node holds no single served record for that exchange',
-    'this node noted no payment received for that exchange',
+    'this node found no payment record linked to that exchange',
     'the deal has no report yet',
     'no signed checkpoint covers the deal yet',
     '^the payload of deal record',

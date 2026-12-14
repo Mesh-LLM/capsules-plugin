@@ -379,6 +379,44 @@ pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
         })
 }
 
+/// What the baseline of `exchange_capsule_id`'s deal states was invoiced when
+/// the deal was agreed (msat), and when that record was sealed. Only a baseline
+/// the log holds is read: the journal is written before the append, so a line
+/// with no record behind it states nothing. `None` where the baseline states no
+/// price; never the sum of later invoices or of payments.
+pub fn invoiced_when_agreed(
+    ledger_dir: &Path,
+    node_key_id: &str,
+    exchange_capsule_id: &str,
+) -> Option<(u64, String)> {
+    let sealed: Vec<String> = evidence_log::with_index(ledger_dir, node_key_id, |index| {
+        index
+            .deal_capsules_of(exchange_capsule_id)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    })
+    .ok()?;
+    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
+    journal
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .find(|v| {
+            v["record_type"].as_str() == Some(deal::TYPE_BASELINE)
+                && v["capsule_id"]
+                    .as_str()
+                    .is_some_and(|id| sealed.iter().any(|s| s == id))
+        })
+        .and_then(|v| {
+            let record = &v["payload"];
+            (record["body"]["terms"]["currency"] == "BTC").then_some(())?;
+            Some((
+                record["body"]["terms"]["price_minor"].as_u64()?,
+                record["x-deal-v0"]["at"].as_str()?.to_string(),
+            ))
+        })
+}
+
 /// The receipt bundle for `exchange_capsule_id`, over the log at `ledger_dir`.
 pub fn bundle(
     ledger_dir: &Path,
@@ -640,7 +678,7 @@ pub(crate) fn receipt_lines(
 
 /// The node's own key id, read from `<data_dir>/keys/node-key.pem` without
 /// creating anything: a wrong `--data-dir` is an error, never a new key.
-fn read_node_key_id(data_dir: &Path) -> Result<String, String> {
+pub(crate) fn read_node_key_id(data_dir: &Path) -> Result<String, String> {
     let path = data_dir.join("keys").join("node-key.pem");
     let pem = std::fs::read_to_string(&path)
         .map_err(|e| format!("the node's key is not readable at {}: {e}", path.display()))?;
@@ -1184,6 +1222,15 @@ pub(crate) mod tests {
         want.sort_unstable();
         got.sort_unstable();
         assert_eq!(got, want, "the deal's records and no others");
+        // The baseline carries the invoiced amount to the payer's copy.
+        let stated: Vec<&Value> = carried
+            .iter()
+            .map(|id| &bundle["disclosures"][*id]["agent_input"]["body"]["terms"])
+            .filter(|terms| !terms.is_null())
+            .collect();
+        assert_eq!(stated.len(), 1);
+        assert_eq!(stated[0]["price_minor"], 1000);
+        assert_eq!(stated[0]["currency"], "BTC");
 
         let report = bundle["extensions"]["x-deal-v0"]["sealed_report"]
             .as_str()

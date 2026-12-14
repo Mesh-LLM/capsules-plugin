@@ -56,6 +56,16 @@ pub struct Deal {
     pub local_values: Vec<String>,
 }
 
+/// The baseline's `terms`: the item, and the price only where one is known.
+fn terms(item: &str, invoiced_msat: Option<u64>) -> Value {
+    let mut terms = json!({"item": item});
+    if let Some(msat) = invoiced_msat {
+        terms["price_minor"] = json!(msat);
+        terms["currency"] = json!("BTC");
+    }
+    terms
+}
+
 fn digest_ref(digest: &str) -> Value {
     json!({"type": deal::RECORD_REF, "digest_alg": "SHA-256", "digest": digest})
 }
@@ -109,8 +119,9 @@ impl Deal {
     /// The baseline: what was asked (a request, known by its digest and the
     /// model it named, committed under `nonce`), of whom (the serving peer,
     /// fingerprinted), and the way back (a Lightning payment, not
-    /// refundable). No price: an invoice's amount is msat, which the profile
-    /// has no unit for.
+    /// refundable). `invoiced_msat` is the amount invoiced when the deal was
+    /// agreed, stated as the price (currency `BTC`, which the profile counts
+    /// in millisatoshi); `None` states none, never a guess or a paid sum.
     pub fn baseline(
         &self,
         at: &str,
@@ -118,6 +129,7 @@ impl Deal {
         nonce: &str,
         asked_text: &str,
         model: &str,
+        invoiced_msat: Option<u64>,
     ) -> Result<Encoded, Error> {
         let ids = |kinds: &[&str]| -> Result<Value, Error> {
             let mut m = Map::new();
@@ -135,7 +147,7 @@ impl Deal {
         let item = model.strip_prefix("local-gguf/sha256-").unwrap_or(model);
         let counterparty = ids(&["payee", "profile_id"])?;
         let commitment = deal::commit_text(nonce, asked_text);
-        let build = |item: &str| {
+        let build = |asked: &str, item: &str| {
             let mut b = block(&self.deal_id, deal::TYPE_BASELINE, 1, at);
             b.insert("channel".into(), json!(CHANNEL));
             b.insert(
@@ -149,23 +161,27 @@ impl Deal {
                     "deal_type": DEAL_TYPE,
                     "intent": {
                         "verbatim_commitment": commitment,
-                        "asked": {"item": item},
+                        "asked": {"item": asked},
                     },
-                    "terms": {"item": item},
+                    "terms": terms(item, invoiced_msat),
                     "recourse": {"rail": RAIL, "refundable": false},
                 },
             });
             self.encode(deal::TYPE_BASELINE, at, record)
         };
-        match build(item) {
+        match build(item, item) {
             // The scan also reads `repo@revision/file.ext` as an email address
-            // (evidencebook#1674). The item is then the digest of the whole
-            // name, so two revisions stay two items. Remove this once the
-            // scan no longer refuses a model ref.
-            Err(Error::Deal(e)) if refused_as_personal_data(&e) => build(&format!(
-                "sha256:{}",
-                hex::encode(Sha256::digest(model.as_bytes()))
-            )),
+            // (evidencebook#1674). What was asked is then the digest of the
+            // whole ref, so two revisions stay two items; the terms name the
+            // model by the ref's file name, which the scan passes (else by the
+            // digest too). Remove this once the scan no longer refuses a ref.
+            Err(Error::Deal(e)) if refused_as_personal_data(&e) => {
+                let digest = format!("sha256:{}", hex::encode(Sha256::digest(model.as_bytes())));
+                let name = model.rsplit('/').next().unwrap_or(model);
+                // Any stage may refuse the bare name (its wording too): the
+                // digest is then stated for both, as before.
+                build(&digest, name).or_else(|_| build(&digest, &digest))
+            }
             built => built,
         }
     }
@@ -344,6 +360,7 @@ mod tests {
                 &nonce,
                 "inference request d for m",
                 "model-x",
+                Some(1000),
             )
             .unwrap();
         let mut after = After {
@@ -406,40 +423,51 @@ mod tests {
         }
         // A baseline builds for each of them.
         for id in ids {
-            d.baseline(&at(1_790_000_000), id, &"ab".repeat(32), "t", "model-x")
-                .unwrap();
+            d.baseline(
+                &at(1_790_000_000),
+                id,
+                &"ab".repeat(32),
+                "t",
+                "model-x",
+                None,
+            )
+            .unwrap();
         }
     }
 
     /// Mesh-LLM/capsules-plugin#550: a model named `repo@revision/file` was
     /// read as an email address, so no deal was ever sealed.
+    /// The ref the scan refuses is asked by its digest; the terms name it by
+    /// its file name where the scan passes that, else by the digest too.
     #[test]
     fn a_model_the_personal_data_scan_refuses_is_named_by_its_digest() {
         let d = deal();
-        let item = |model: &str| -> String {
+        // `(asked.item, terms.item)`.
+        let items = |model: &str| -> (String, String) {
             let built = d
-                .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model)
+                .baseline(&at(1_790_000_000), PEER, &"ab".repeat(32), "t", model, None)
                 .unwrap_or_else(|e| panic!("{model}: {e}"));
             let v: Value = serde_json::from_slice(&built.payload).unwrap();
-            assert_eq!(
-                v["body"]["terms"]["item"],
-                v["body"]["intent"]["asked"]["item"]
-            );
-            v["body"]["terms"]["item"].as_str().unwrap().to_string()
+            let text = |p: &str| v.pointer(p).unwrap().as_str().unwrap().to_string();
+            (text("/body/intent/asked/item"), text("/body/terms/item"))
         };
-        let pinned = |rev: &str| {
-            format!("Qwen/Qwen2.5-0.5B-Instruct-GGUF@{rev}/qwen2.5-0.5b-instruct-q4_k_m.gguf")
-        };
+        let file = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
+        let pinned = |rev: &str| format!("Qwen/Qwen2.5-0.5B-Instruct-GGUF@{rev}/{file}");
         let digest = |m: &str| format!("sha256:{}", hex::encode(Sha256::digest(m.as_bytes())));
-        for model in [
-            pinned("9217f5db"),
-            "org/model@main/file.gguf".to_string(),
-            "org/model-2024-12-31-0101".to_string(),
+        for (model, name) in [
+            (pinned("9217f5db"), file),
+            ("org/model@main/file.gguf".to_string(), "file.gguf"),
         ] {
-            assert_eq!(item(&model), digest(&model));
+            assert_eq!(items(&model), (digest(&model), name.to_string()));
         }
-        assert_ne!(item(&pinned("9217f5db")), item(&pinned("abcdef01")));
-        assert_eq!(item("Qwen/Qwen2.5-0.5B"), "Qwen/Qwen2.5-0.5B");
+        // The scan refuses the ref, the wording stage its file name.
+        let banned = "org/model@main/score.gguf";
+        assert_eq!(items(banned), (digest(banned), digest(banned)));
+        let dated = "org/model-2024-12-31-0101";
+        assert_eq!(items(dated), (digest(dated), digest(dated)));
+        assert_ne!(items(&pinned("9217f5db")).0, items(&pinned("abcdef01")).0);
+        let plain = "Qwen/Qwen2.5-0.5B".to_string();
+        assert_eq!(items(&plain), (plain.clone(), plain));
     }
 
     #[test]

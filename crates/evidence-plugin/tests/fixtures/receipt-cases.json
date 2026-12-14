@@ -277,11 +277,11 @@
     },
     "answer": {
       "state": "refused",
-      "why": "this node noted no payment received for that exchange"
+      "why": "this node found no payment record linked to that exchange"
     },
     "expect": {
       "kind": "no_receipt_yet",
-      "why": "this node noted no payment received for that exchange"
+      "why": "this node found no payment record linked to that exchange"
     },
     "asks": {
       "route": "http/provider-receipt-bundle",
@@ -314,7 +314,7 @@
     },
     "answer": {
       "state": "refused",
-      "why": "this node noted no payment received for that exchange"
+      "why": "this node found no payment record linked to that exchange"
     },
     "expect": {
       "kind": "no_receipt_yet",

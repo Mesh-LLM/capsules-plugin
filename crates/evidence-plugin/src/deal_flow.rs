@@ -122,6 +122,11 @@ struct Entry {
     model: Option<String>,
     /// Capsule ids of this node's settlement legs for the exchange.
     terms_legs: Vec<String>,
+    /// Payment hashes of the invoices seen, noted before their terms leg is
+    /// sealed: one that failed to seal still counts. `None` for a deal saved
+    /// before they were kept, which never states a price.
+    #[serde(default)]
+    invoices: Option<Vec<String>>,
     paid_legs: Vec<String>,
     delivered_leg: Option<String>,
     billed_msat: u64,
@@ -272,6 +277,23 @@ impl Deals {
             if !e.terms_legs.iter().any(|l| l == leg) {
                 e.terms_legs.push(leg.to_string());
                 e.billed_msat = e.billed_msat.saturating_add(amount_msat);
+            }
+        });
+    }
+
+    /// An invoice for the exchange was seen, before its terms leg is sealed.
+    pub fn on_invoice_seen(
+        &self,
+        sealer: &dyn Sealer,
+        exchange_id: &str,
+        payment_hash: &str,
+        now: i64,
+    ) {
+        self.update(sealer, exchange_id, now, true, |e| {
+            if let Some(seen) = &mut e.invoices {
+                if !seen.iter().any(|h| h == payment_hash) {
+                    seen.push(payment_hash.to_string());
+                }
             }
         });
     }
@@ -496,8 +518,21 @@ impl Deals {
             if entry.terms_legs.is_empty() {
                 return;
             }
+            // One invoice known: its amount is what was invoiced when the
+            // deal was agreed. More than one and none of them is that figure.
+            let invoiced = (entry.terms_legs.len() == 1
+                && entry.invoices.as_ref().is_some_and(|seen| seen.len() <= 1)
+                && entry.billed_msat > 0)
+                .then_some(entry.billed_msat);
             let Ok(enc) = d
-                .baseline(&records::at(now), &peer, &entry.nonce, &asked, &model)
+                .baseline(
+                    &records::at(now),
+                    &peer,
+                    &entry.nonce,
+                    &asked,
+                    &model,
+                    invoiced,
+                )
                 .inspect_err(|error| tracing::warn!(%error, "deal baseline not built"))
             else {
                 return;
@@ -817,6 +852,7 @@ fn new_entry(now: i64) -> Option<Entry> {
         deal_id: format!("deal-{}", &random_hex()?[..32]),
         nonce: random_hex()?,
         started: now,
+        invoices: Some(Vec::new()),
         ..Entry::default()
     })
 }
@@ -1073,6 +1109,91 @@ mod tests {
                 .any(|l| l["capsule_id"] == c["capsule_id"]
                     && l["exchange_capsule_id"] == hex64('e')));
         }
+    }
+
+    #[test]
+    fn the_baseline_states_the_one_invoiced_amount_as_its_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        // A later invoice seals no second baseline and changes nothing.
+        state
+            .deals()
+            .on_invoice(&state, EXCHANGE, &hex64('f'), 500, 1_790_000_010);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms["price_minor"], 1000);
+        assert_eq!(terms["currency"], "BTC");
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(
+                &ledger(dir.path()),
+                &crate::commitment::key_id(state.signing_key()),
+                &hex64('e')
+            ),
+            Some((1000, records::at(1_790_000_001)))
+        );
+    }
+
+    #[test]
+    fn a_journaled_baseline_the_log_never_took_states_no_amount() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        // An append that failed leaves its journal line ahead of the retry's.
+        let mut stale: Value = serde_json::from_str(sealed.lines().next().unwrap()).unwrap();
+        stale["capsule_id"] = json!(hex64('9'));
+        stale["payload"]["body"]["terms"]["price_minor"] = json!(7);
+        std::fs::write(&path, format!("{stale}\n{sealed}")).unwrap();
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('e')),
+            Some((1000, records::at(1_790_000_001)))
+        );
+    }
+
+    #[test]
+    fn a_baseline_with_two_invoices_known_states_no_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice(&state, EXCHANGE, &hex64('a'), 1000, 1_790_000_000);
+        deals.on_invoice(&state, EXCHANGE, &hex64('f'), 500, 1_790_000_000);
+        deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms, json!({"item": "model-x"}));
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(
+                &ledger(dir.path()),
+                &crate::commitment::key_id(state.signing_key()),
+                &hex64('e')
+            ),
+            None
+        );
+    }
+
+    /// A second invoice whose terms leg was never counted (its seal failed, or
+    /// the process stopped before counting it) still leaves no one figure.
+    #[test]
+    fn a_second_invoice_seen_without_a_counted_leg_states_no_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice_seen(&state, EXCHANGE, &hex64('1'), 1_790_000_000);
+        deals.on_invoice(&state, EXCHANGE, &hex64('a'), 1000, 1_790_000_000);
+        deals.on_invoice_seen(&state, EXCHANGE, &hex64('2'), 1_790_000_000);
+        deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
+        let terms = nth(dir.path(), 0)["body"]["terms"].clone();
+        assert_eq!(terms, json!({"item": "model-x"}));
+    }
+
+    #[test]
+    fn a_deal_saved_before_invoices_were_noted_states_no_price() {
+        let mut entry = new_entry(1_790_000_000).unwrap();
+        entry.invoices = None;
+        let saved = serde_json::to_string(&entry).unwrap();
+        let loaded: Entry = serde_json::from_str(&saved.replace(",\"invoices\":null", "")).unwrap();
+        assert_eq!(loaded.invoices, None);
     }
 
     #[test]

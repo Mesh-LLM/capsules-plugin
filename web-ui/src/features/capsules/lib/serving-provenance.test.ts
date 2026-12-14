@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatModelIdentity } from '@/features/capsules/lib/serving-provenance'
+import type { CapsuleRecord } from '@/features/capsules/api/types'
+import {
+  formatModelIdentity,
+  friendlyModelName,
+  rowModel,
+  servingProvenance
+} from '@/features/capsules/lib/serving-provenance'
 
 describe('formatModelIdentity', () => {
   it('shortens the digest half of a family/digest ref, design §3A verbatim example', () => {
@@ -16,5 +22,43 @@ describe('formatModelIdentity', () => {
 
   it('null (no model ref on the record) -> null, never a placeholder', () => {
     expect(formatModelIdentity(null)).toBeNull()
+  })
+})
+
+describe('friendlyModelName', () => {
+  const named = (modelId: string) =>
+    friendlyModelName(
+      servingProvenance({
+        model_attestation: { model_id: modelId, compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
+      } as unknown as CapsuleRecord)
+    )
+
+  it('names a local GGUF served by a name (#560)', () => {
+    expect(named('e2e-model')).toBe('e2e-model')
+  })
+
+  it('takes the name, hover ref and source from one side', () => {
+    const side = (modelId: string) =>
+      servingProvenance({
+        model_attestation: { model_id: modelId, compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }
+      } as unknown as CapsuleRecord)
+    expect(rowModel(side('e2e-model'), side('other'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: false })
+    expect(rowModel(side('auto'), side('e2e-model'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: true })
+    expect(rowModel(side('auto'), side('unknown'))).toEqual({ name: 'local model', ref: 'auto', theirs: false })
+    // A model whose own name reads like the placeholder is still our name.
+    expect(rowModel(side('local model experimental'), side('other'))?.theirs).toBe(false)
+    const unnamed = servingProvenance({
+      model_attestation: {
+        compute_attestation: {
+          'x-mesh-poc-v1': { serving_provenance: { architecture: 'llama', parameter_size: '3B' } }
+        }
+      }
+    } as unknown as CapsuleRecord)
+    expect(rowModel(side('auto'), unnamed)).toEqual({ name: 'Llama-3B', ref: null, theirs: true })
+  })
+
+  it('reads a hash id or a routing word as no name', () => {
+    expect(named('local-gguf/sha256-abc')).toBe('local model')
+    expect(named('auto')).toBe('local model')
   })
 })

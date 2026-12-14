@@ -63,7 +63,7 @@ import { usePeerLedgerRecompute, useRecomputedIdentity } from '@/features/capsul
 import {
   durationText,
   pocBlock,
-  rowModelName,
+  rowModel,
   servingProvenance,
   tokenFlowText
 } from '@/features/capsules/lib/serving-provenance'
@@ -478,8 +478,7 @@ export function ExchangeStreamRow({
     theirRecord: (judged.evidence?.peerRecord as CapsuleRecord | null | undefined) ?? theirRecord
   })
   const theirProvenance = theirRecord ? servingProvenance(theirRecord) : null
-  const modelRef = provenance?.model ?? theirProvenance?.model ?? null
-  const modelIdentity = rowModelName(provenance, theirProvenance)
+  const model = rowModel(provenance, theirProvenance)
   const ownTokens = provenance ? tokenFlowText(provenance.promptTokens, provenance.completionTokens) : null
   const theirTokens = theirProvenance
     ? tokenFlowText(theirProvenance.promptTokens, theirProvenance.completionTokens)
@@ -785,12 +784,13 @@ export function ExchangeStreamRow({
               ) : (
                 <span className="text-fg-dim">other side not recorded</span>
               )}
-              {modelIdentity ? (
+              {model ? (
                 <>
                   <span className="text-fg-faint"> · </span>
-                  <span className="font-mono" title={modelRef ?? undefined}>
-                    {modelIdentity}
+                  <span className="font-mono" title={model.ref ?? undefined}>
+                    {model.name}
                   </span>
+                  {model.theirs ? ' (their record)' : null}
                 </>
               ) : null}
               {tokens ? (
