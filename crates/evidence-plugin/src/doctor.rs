@@ -371,6 +371,8 @@ pub fn findings(
     // answer no longer fits (the node still implements it).
     let stranger_safe = policy.stranger_answers().join(" and ");
     let on_off = |on: bool| if on { "on" } else { "off" };
+    // Read once: the console can change a setting between two reads.
+    let settlement_count = crate::evidence_answer::shares_settlement_count();
     let mut switches = [
         (
             crate::share_policy::RECORD_AT_COMPLETION_KEY,
@@ -394,7 +396,7 @@ pub fn findings(
         ),
         (
             crate::share_policy::SETTLEMENT_COUNT_KEY,
-            on_off(crate::evidence_answer::shares_settlement_count()),
+            on_off(settlement_count),
         ),
     ]
     .map(|(key, value)| format!("{key}={value}"))
@@ -410,7 +412,7 @@ pub fn findings(
         && !policy.adjudications_delivered
         && !policy.share_standard_history
         && !policy.share_exchange_corroboration
-        && !crate::evidence_answer::shares_settlement_count();
+        && !settlement_count;
     out.push(Finding::new(
         SHARING,
         if sharing_off { STATE_OFF } else { STATE_ON },
@@ -442,7 +444,7 @@ pub fn findings(
              share_settlement_count={} allow; {}",
             on_off(policy.share_standard_history),
             on_off(policy.share_exchange_corroboration),
-            on_off(crate::evidence_answer::shares_settlement_count()),
+            on_off(settlement_count),
             match policy.history_segments {
                 "counterparties" => {
                     "record and exchange subjects are refused until a record names it as \

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Sharing policy
 
-Every sharing decision the plugin makes is one of eight switches, and every
+Every sharing decision the plugin makes is one of nine switches, and every
 default keys on **relationship** (whether this node has exchanged with the
 other node), never on proximity, latency, or any computed standing. Nothing
 here is a score, and nothing here ranks anyone.
@@ -57,7 +57,7 @@ on the page, for every counterparty on it; it is never on while
 disclosure policy, and the owner's own copy of a receipt on the local
 `deal-receipt-bundle` route is not gated by it.
 
-The plugin declares the eight switches in its `config_schema`
+The plugin declares the nine switches in its `config_schema`
 (`crates/evidence-plugin/src/share_policy.rs`), so the console shows them under
 Configuration › Plugins › Capsules. mesh-llm keeps what you save there in
 its config file and does not pass it to the plugin, so the plugin reads it
@@ -468,8 +468,9 @@ detectable by someone other than this node. It does not make the records true.
 
 ## The signed policy and the commitment
 
-The seven switches above, all but `witness`, are this node's
-disclosure policy. The node signs it as a `disclosure-policy/0` document and
+Six of the switches above are this node's disclosure policy: all but
+`witness`, `share_settlement_receipts` and `share_settlement_count` (which
+decides whether the commitment lists the count). The node signs it as a `disclosure-policy/0` document and
 publishes it with its **commitment**, an `evidence-commitment/1` document
 signed by the same key. The commitment says how the node can be asked and
 what it can answer, never what it has done, and it carries no counts. Both
