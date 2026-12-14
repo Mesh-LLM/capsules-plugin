@@ -68,11 +68,20 @@ pub(crate) fn disclosure(
         if leaf.padding {
             continue;
         }
-        let record = view
-            .record_at(i)
-            .and_then(|r| crate::producer::jcs::decode_record(&r.body).ok())
-            .ok_or(Reason::CapacityExceeded)?;
-        records.push(record);
+        // A line that no longer hashes to its id is not the record the
+        // checkpoint covers. Only settlement records are kept.
+        let line = view.record_at(i).ok_or(Reason::CapacityExceeded)?;
+        if crate::evidence_log::record_digest(&line.body).as_ref() != Some(&line.digest) {
+            return Err(Reason::CapacityExceeded);
+        }
+        let record = crate::producer::jcs::decode_record(&line.body)
+            .map_err(|_| Reason::CapacityExceeded)?;
+        if record
+            .pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER)
+            .is_some()
+        {
+            records.push(record);
+        }
     }
     let report = crate::settlement_adapter::report(records, None, None);
     if report["settlement_records_unread"] != 0 {

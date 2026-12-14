@@ -406,6 +406,46 @@
         }
       },
       {
+        "key": "admission_settled_above_input_msat_per_million",
+        "value_schema": {
+          "kind": "integer",
+          "allow_additional_properties": false
+        },
+        "required": false,
+        "apply_mode": "static_on_load",
+        "restart_scope": "none",
+        "visibility": "user",
+        "description": "A peer asking more than this, in msat per million input tokens, is routed to only once this node has a settled exchange with it or holds its half of one. Empty: no such requirement.",
+        "presentation": {
+          "label": "Settled history above this input price",
+          "category_id": "admission",
+          "category_label": "Which peers you route to",
+          "category_summary": "Before this node sends a request to a mesh peer it decides go or no from these. Each decision is sealed in this node's capsule record. A sealed decision names a peer only by a salted fingerprint, never by its node id. To refuse a peer, block it in mesh-llm's peer blocks. Takes effect when mesh-llm is restarted.",
+          "category_order": 4,
+          "setting_order": 16
+        }
+      },
+      {
+        "key": "admission_settled_above_output_msat_per_million",
+        "value_schema": {
+          "kind": "integer",
+          "allow_additional_properties": false
+        },
+        "required": false,
+        "apply_mode": "static_on_load",
+        "restart_scope": "none",
+        "visibility": "user",
+        "description": "A peer asking more than this, in msat per million output tokens, is routed to only once this node has a settled exchange with it or holds its half of one. Empty: no such requirement.",
+        "presentation": {
+          "label": "Settled history above this output price",
+          "category_id": "admission",
+          "category_label": "Which peers you route to",
+          "category_summary": "Before this node sends a request to a mesh peer it decides go or no from these. Each decision is sealed in this node's capsule record. A sealed decision names a peer only by a salted fingerprint, never by its node id. To refuse a peer, block it in mesh-llm's peer blocks. Takes effect when mesh-llm is restarted.",
+          "category_order": 4,
+          "setting_order": 17
+        }
+      },
+      {
         "key": "settlement_report_dir",
         "value_schema": {
           "kind": "path",
@@ -422,7 +462,7 @@
           "category_label": "Reports",
           "category_summary": "Where the Evidence page finds the reports you make from this node's records. Nothing here is sent anywhere.",
           "category_order": 5,
-          "setting_order": 16
+          "setting_order": 18
         }
       }
     ]

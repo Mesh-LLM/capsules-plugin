@@ -1762,6 +1762,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_settlement_record_edited_under_its_id_refuses_the_count() {
+        let ledger = settled_ledger();
+        let dir = node(&ledger);
+        let path = dir.path().join("capsules.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        // The same length, so the index still reads the line.
+        std::fs::write(&path, text.replacen("\"h2\"", "\"h1\"", 1)).unwrap();
+        let outcome = ask_with(
+            dir.path(),
+            &signed_by("node-z", &count_request(&ledger)),
+            "peers",
+            false,
+        );
+        assert_eq!(
+            refused(&outcome),
+            Some(Reason::CapacityExceeded),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
     fn the_settlement_count_definition_is_named_by_its_digest() {
         let document: Value = serde_json::from_str(settlement_count::DEFINITION_DOCUMENT).unwrap();
         assert_eq!(document["name"], settlement_count::TYPE);
