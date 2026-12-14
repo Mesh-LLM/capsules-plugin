@@ -46,6 +46,8 @@
 
 ### Added
 
+- **A controller binding to a `p256` key verifies as agent-action-capsule's verifier does (Mesh-LLM/capsules-plugin#566).** The binding check mirrors AAC PR 949 (192a4268): a P-256 key in the SEC 1 compressed form signs with ECDSA/SHA-256, low-S only, and a record that binds one needs a nonce of at least 32 lowercase hex characters. A binding record must now carry `revocation_statement/0` as its revocation method and `{key_id, sig}` entries, for every key type, as the spec requires; a record that does not is no longer a valid binding. A `p256` key is never sealed as an anchor key, only the binding's digest is, as for a Nostr key. The refreshed AAC vectors in `vectors/controller-binding-v0/` pass.
+
 - **A receipt audit records three more members, and the audited peer can read a strike or block recorded against it (Mesh-LLM/capsules-plugin#523).** `x-mesh-poc-v1.receipt_audit` keeps `receipt_no_audit_reason`, `receipt_peer_action` and `receipt_block_until_ms`, each omitted when the host sends none.
 
 - **`capsules` reads the Evidence in a terminal, and each payment adds one readable log line (Mesh-LLM/capsules-plugin#393).** `capsules ops`, `list`, `summary`, `show <id>`, `receipt <id>` and `doctor`, each with `--json`, read the node's files without opening its writer; `show` takes a request id, client nonce, exchange key, capsule id or payment hash. A paid request logs "paid 3.1 sats · 3,100 msat to c5e7af08d8 for request ...". The package carries `skills/capsules-evidence/SKILL.md` for agents. The one id both sides share waits on #190.
