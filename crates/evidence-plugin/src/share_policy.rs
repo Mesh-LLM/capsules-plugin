@@ -118,16 +118,9 @@ pub const ENV_HISTORY_SEGMENTS: &str = "CAPSULES_SHARE_HISTORY_SEGMENTS";
 /// it becomes an unknown value (`off`).
 const DEPRECATED_PROSPECTIVE: &str = "prospective";
 
-/// Narrowed: record bodies are above what the disclosure pack profile lets a
-/// requester that is not a counterparty be answered (evidencebook
-/// `docs/design/117-disclosure-pack.md` §10 answer 2), so `peers` is read as
-/// `counterparties` and `doctor` says so.
-const NARROWED_PEERS: &str = "peers";
-
-/// Who may read one of this node's records back: `off` or `counterparties`.
-/// Unset is the documented default, `counterparties`; `prospective` and
-/// `peers` are read as `counterparties`; an unknown value is `off`, never
-/// wider.
+/// Who may read one of this node's records back: `off`, `counterparties` or
+/// `peers`. Unset is the documented default, `counterparties`; `prospective`
+/// is read as `counterparties`; an unknown value is `off`, never wider.
 pub fn history_segments() -> &'static str {
     history_segments_for(var_or_unreadable(ENV_HISTORY_SEGMENTS).as_deref())
 }
@@ -145,25 +138,11 @@ pub(crate) fn history_segments_for(raw: Option<&str>) -> &'static str {
             });
             "counterparties"
         }
-        Some(NARROWED_PEERS) => {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                tracing::warn!(
-                    setting = ENV_HISTORY_SEGMENTS,
-                    "peers is narrowed to counterparties: only a counterparty is given records"
-                );
-            });
-            "counterparties"
-        }
+        Some("peers") => "peers",
         // "off", and anything this plugin does not know: never wider than
         // the operator could have meant (`setting_problems` says so).
         Some(_) => "off",
     }
-}
-
-/// Whether the operator's value is `peers`, read as `counterparties`.
-pub(crate) fn history_segments_is_narrowed_for(raw: Option<&str>) -> bool {
-    normalized(raw).as_deref() == Some(NARROWED_PEERS)
 }
 
 /// This process's own env var for `share_standard_history`.
@@ -248,12 +227,7 @@ pub fn setting_problems() -> Vec<String> {
         (ENV_RECORD_AT_COMPLETION, &["counterparty", "off"]),
         (
             ENV_HISTORY_SEGMENTS,
-            &[
-                "counterparties",
-                DEPRECATED_PROSPECTIVE,
-                NARROWED_PEERS,
-                "off",
-            ],
+            &["counterparties", DEPRECATED_PROSPECTIVE, "peers", "off"],
         ),
         (ENV_STANDARD_HISTORY, ON_OFF),
         (ENV_EXCHANGE_CORROBORATION, ON_OFF),
@@ -371,13 +345,13 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
         .setting(
             config_setting(
                 HISTORY_SEGMENTS_KEY,
-                config_enum(["counterparties", DEPRECATED_PROSPECTIVE, NARROWED_PEERS, "off"]),
+                config_enum(["counterparties", DEPRECATED_PROSPECTIVE, "peers", "off"]),
             )
             .default_value(&"counterparties")
             .description(
                 "Who may read your records and correlations: past counterparties (the \
-                 default) or nobody. peers and prospective are read as counterparties. \
-                 A refusal says nothing about the peer asking.",
+                 default), any peer, or nobody. prospective is deprecated and read as \
+                 counterparties. A refusal says nothing about the peer asking.",
             )
             .label("History segments")
             .category(SHOW_CATEGORY_ID, SHOW_CATEGORY_LABEL, SHOW_CATEGORY_SUMMARY, 0)
@@ -804,7 +778,7 @@ mod tests {
             text(STANDARD_HISTORY_KEY).contains("Checkpoints and the history card go to anyone")
         );
         let segments = text(HISTORY_SEGMENTS_KEY);
-        assert!(segments.contains("peers and prospective are read as counterparties"));
+        assert!(segments.contains("prospective is deprecated"));
         assert!(!segments.contains("recent"));
         for s in &schema.settings {
             let summary = s.presentation.as_ref().unwrap().category_summary.clone();
@@ -988,19 +962,16 @@ mod tests {
     }
 
     #[test]
-    fn history_segments_defaults_to_counterparties_narrows_peers_and_unknown_is_off() {
+    fn history_segments_defaults_to_counterparties_reads_the_three_tiers_and_unknown_is_off() {
         assert_eq!(history_segments_for(None), "counterparties");
         assert_eq!(
             history_segments_for(Some("bogus")),
             "off",
             "an unknown value never widens"
         );
-        for tier in ["off", "counterparties"] {
+        for tier in ["off", "counterparties", "peers"] {
             assert_eq!(history_segments_for(Some(tier)), tier);
         }
-        assert_eq!(history_segments_for(Some(" Peers ")), "counterparties");
-        assert!(history_segments_is_narrowed_for(Some(" Peers ")));
-        assert!(!history_segments_is_narrowed_for(Some("counterparties")));
     }
 
     /// `prospective` (R-10): still accepted, so a saved setting keeps working,

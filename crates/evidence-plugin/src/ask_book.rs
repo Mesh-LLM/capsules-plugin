@@ -443,7 +443,7 @@ fn with_policy_check(
         request,
         verification["reason"].as_str().unwrap_or_default(),
         crate::peer_commitments::evidence::gather(capsules, statement, reply, this_node),
-        crate::peer_commitments::evidence::known_definitions(capsules.ledger_dir(), request),
+        crate::peer_commitments::evidence::known_definitions(request),
         &hex::encode(Sha256::digest(reply)),
     );
     verification
