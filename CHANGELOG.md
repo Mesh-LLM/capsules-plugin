@@ -118,7 +118,7 @@
 - Mesh-LLM/capsules-plugin#527: fix(ci): never print neutrality hits into CI logs
 - Mesh-LLM/capsules-plugin#528: feat(evidence-plugin): check a signed refusal with the stores' policy checker
 - Mesh-LLM/capsules-plugin#530: build: make the pre-push check run only what a change touches
-- Mesh-LLM/capsules-plugin#531: feat(evidence-plugin): sign a disclosure-pack/0 member in the commitment
+- Mesh-LLM/capsules-plugin#531: feat(evidence-plugin): sign a disclosure-pack/0 member in the commitment (reverted by #577; not in this release)
 - Mesh-LLM/capsules-plugin#534: fix(evidence-plugin): History page under a key with no Service History, strict chain readers, whole-second times, test upkeep
 - Mesh-LLM/capsules-plugin#537: fix(evidence-plugin)!: read a policy_declined as policy only with the checkpoint held at the ask
 - Mesh-LLM/capsules-plugin#538: fix(evidence-plugin): declare the host's maximum hook deadline so another plugin on backend_selected is not cut off (#536)
@@ -133,6 +133,7 @@
 - Mesh-LLM/capsules-plugin#563: fix(evidence-plugin): seal the invoiced amount, name local models, and reword the unfound-payment refusal
 - Mesh-LLM/capsules-plugin#568: feat(evidence-plugin): verify a p256 controller binding as AAC does (#566)
 - Mesh-LLM/capsules-plugin#570: fix(evidence-plugin): parse a held controller binding strictly and check dual_signature_credential/0 signatures (#567)
+- Mesh-LLM/capsules-plugin#577: revert: sign a disclosure-pack/0 member in the commitment (#531) until the #532 ruling
 
 ## 0.1.26
 
