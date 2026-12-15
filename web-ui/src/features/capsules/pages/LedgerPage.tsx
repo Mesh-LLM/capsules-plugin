@@ -1741,7 +1741,11 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
         className="mx-auto flex w-full max-w-[1440px] flex-col gap-[calc(var(--shell-normal)*2)] pb-20"
         data-page-root="true"
       >
+        {/* Stacked below sm: beside the buttons the hero text got ~130px at 393px
+            wide and wrapped every two or three words (tester, PR 600). */}
         <InfoBanner
+          actionClassName="justify-start sm:justify-end"
+          className="flex-col items-stretch sm:flex-row sm:items-center"
           description={hero.description}
           status={
             <div className="flex flex-wrap items-center gap-2">
