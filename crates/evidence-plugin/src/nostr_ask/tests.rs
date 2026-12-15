@@ -20,7 +20,10 @@ fn dir() -> std::path::PathBuf {
     d
 }
 
-fn node() -> (Arc<crate::capsule_evidence::CapsuleState>, std::path::PathBuf) {
+fn node() -> (
+    Arc<crate::capsule_evidence::CapsuleState>,
+    std::path::PathBuf,
+) {
     let d = dir();
     (
         Arc::new(crate::capsule_evidence::CapsuleState::open(&d, "node-under-test").unwrap()),

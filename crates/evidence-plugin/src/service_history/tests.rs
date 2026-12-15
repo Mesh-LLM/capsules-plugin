@@ -1450,3 +1450,241 @@ fn a_key_serves_the_revision_its_record_names() {
     let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
     assert_eq!(key_revision(dir.path(), &other), None);
 }
+
+// ---------------------------------------------------------------------
+// inference-service-history/3 (ISH §5.2, §8.2, §8.4)
+// ---------------------------------------------------------------------
+
+/// A node whose key serves `/3`, and which kept `named` as its witness
+/// configuration when it cut every checkpoint (`None`: it kept none).
+fn node_rev3(named: Option<bool>) -> tempfile::TempDir {
+    let dir = node();
+    record_for_test_at(dir.path(), &key(), Revision::Three);
+    if let Some(named) = named {
+        crate::witness_named::record_start(dir.path(), 0, named).unwrap();
+    }
+    dir
+}
+
+fn rev3_request() -> Value {
+    let mut request = history_request(&checkpoints()[3].anchor());
+    request["derivation"] = json!(DEFINITION_DIGEST_REV3);
+    request
+}
+
+fn lines_of(v: &Value) -> Vec<String> {
+    v["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A `/3` History states `witness_named` as the node held it when it cut the
+/// anchor's checkpoint, and a requester's check reads it back; a reply with
+/// no receipt beside it reads "witness named, no receipt yet", or "no witness
+/// named" where the node named none.
+#[test]
+fn a_revision_3_history_states_witness_named_and_checks() {
+    for (named, line) in [
+        (true, "witness receipts: witness named, no receipt yet"),
+        (false, "witness receipts: no witness named"),
+    ] {
+        let dir = node_rev3(Some(named));
+        let request = rev3_request();
+        let mut wire = answered(ask(dir.path(), &request));
+        let art = artifact_of(&wire);
+        assert_eq!(art["derivation"], json!(DEFINITION_DIGEST_REV3));
+        assert_eq!(art["witness_named"], json!(named));
+        assert_eq!(art["declared"], json!(["history_card", "period_counts"]));
+        // The reply's receipts are unsigned: with none beside it, the
+        // History carries none.
+        wire.as_object_mut().unwrap().remove("witness_receipts");
+        let v = verified(&request, &wire);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(lines_of(&v).contains(&line.to_string()), "{named}: {v}");
+    }
+}
+
+/// `witness_named` is a signed member: a `/3` artifact without it, or with
+/// a value that is not a boolean, does not check.
+#[test]
+fn witness_named_is_a_member_a_revision_3_artifact_cannot_lack() {
+    let dir = node_rev3(Some(true));
+    let anchor = checkpoints()[3].anchor();
+    let art = artifact_of(&answered(ask(dir.path(), &rev3_request())));
+    let times: Vec<(String, u64)> = checkpoints()
+        .iter()
+        .map(|c| {
+            (
+                c.record.timestamp.clone(),
+                cll::mmr::leaf_count(c.record.mmr_size).unwrap(),
+            )
+        })
+        .collect();
+    let chain: Vec<Cut<'_>> = times
+        .iter()
+        .map(|(timestamp, leaves)| Cut {
+            timestamp,
+            leaves: *leaves,
+        })
+        .collect();
+    let check = |a: &Map<String, Value>| {
+        check_artifact(
+            Definition::active_rev3(),
+            a,
+            &chain,
+            &anchor,
+            "corpus-node-log",
+        )
+    };
+    assert_eq!(check(&art).unwrap().witness_named, Some(true));
+    let mut lacking = art.clone();
+    lacking.remove("witness_named");
+    assert!(check(&lacking).is_err());
+    let mut not_boolean = art.clone();
+    not_boolean.insert("witness_named".into(), json!("yes"));
+    assert!(check(&not_boolean).is_err());
+    // A `/1` definition has no such member.
+    assert!(check_artifact(
+        Definition::active(),
+        &art,
+        &chain,
+        &anchor,
+        "corpus-node-log"
+    )
+    .is_err());
+}
+
+/// A node that holds no `witness_named` value for the anchor's checkpoint
+/// (one cut before it kept the value) refuses `policy_declined`, and never
+/// guesses it from its configuration now (ISH §8.4).
+#[test]
+fn a_node_with_no_value_for_the_anchor_declines_a_revision_3_history() {
+    let none = node_rev3(None);
+    assert_eq!(
+        refusal_for(
+            none.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+    // A start recorded after the anchor's checkpoint holds nothing for it.
+    let late = node_rev3(None);
+    crate::witness_named::record_start(late.path(), u64::MAX - 1, true).unwrap();
+    assert_eq!(
+        refusal_for(
+            late.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+    let held = node_rev3(Some(false));
+    assert_eq!(
+        refusal_for(
+            held.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        None
+    );
+}
+
+/// A key serves one revision (ISH §6.1 item 10): a `/1` key refuses the
+/// `/3` definitions, a `/3` key the `/1` ones, and an unrecorded key all.
+#[test]
+fn a_key_serves_only_the_definitions_of_its_own_revision() {
+    let one = node_rev3(Some(true));
+    record_for_test(one.path(), &key());
+    let three = node_rev3(Some(true));
+    for (dir, serves, refuses) in [
+        (one.path(), DEFINITION_DIGEST, DEFINITION_DIGEST_REV3),
+        (
+            one.path(),
+            DEFINITION_DIGEST_VERDICTS,
+            DEFINITION_DIGEST_VERDICTS_REV3,
+        ),
+        (three.path(), DEFINITION_DIGEST_REV3, DEFINITION_DIGEST),
+        (
+            three.path(),
+            DEFINITION_DIGEST_VERDICTS_REV3,
+            DEFINITION_DIGEST_VERDICTS,
+        ),
+    ] {
+        assert_eq!(
+            refusal_for(dir, serves, Some("evidence-interop/1")),
+            None,
+            "{serves}"
+        );
+        assert_eq!(
+            refusal_for(dir, refuses, Some("evidence-interop/1")),
+            Some(Reason::DerivationUnsupported),
+            "{refuses}"
+        );
+    }
+    // Asked under `evidence-interop/0`, `/3` is `policy_declined` as `/1` is.
+    assert_eq!(
+        refusal_for(
+            three.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/0")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+}
+
+/// Receipts beside a `/3` History are unsigned: one that does not verify,
+/// covers no checkpoint of the card, or repeats a counted one is shown, not
+/// counted, and fails nothing. Under `/1` the same receipts fail the answer.
+#[test]
+fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
+    let dir = node_rev3(Some(true));
+    let request = rev3_request();
+    let wire = answered(ask(dir.path(), &request));
+    let receipts = wire["witness_receipts"].as_array().unwrap().clone();
+    assert_eq!(receipts.len(), 3);
+
+    // Covers no checkpoint of the card.
+    let mut unrelated = receipts.clone();
+    unrelated[0]["checkpoint"] = json!("e".repeat(64));
+    // Not a stub, not for its checkpoint, and not verifiable.
+    let mut unverified = receipts.clone();
+    unverified[1]["witness"]["is_stub"] = json!(false);
+    unverified[1]["witness"]["receipt_b64"] = json!("AAAA");
+    let mut repeated = receipts.clone();
+    repeated.push(receipts[2].clone());
+    for (carried, line) in [
+        (
+            unrelated,
+            "1 not counted: it covers no checkpoint of this History",
+        ),
+        (
+            unverified,
+            "1 not counted: it does not verify under its witness's key",
+        ),
+    ] {
+        let mut wire = wire.clone();
+        wire["witness_receipts"] = json!(carried);
+        let v = verified(&request, &wire);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(lines_of(&v).contains(&line.to_string()), "{v}");
+        assert!(lines_of(&v).contains(&"witness receipts counted: 0 of 3".to_string()));
+    }
+    // Stubs are never counted, so a repeated one is not a verified repeat.
+    let mut wire_repeated = wire.clone();
+    wire_repeated["witness_receipts"] = json!(repeated);
+    assert_eq!(
+        verified(&request, &wire_repeated)["state"],
+        json!("artifact")
+    );
+
+    // The same unrelated receipt fails a `/1` History's answer.
+    let one = node();
+    let request_1 = history_request(&checkpoints()[3].anchor());
+    let mut wire_1 = answered(ask(one.path(), &request_1));
+    wire_1["witness_receipts"][0]["checkpoint"] = json!("e".repeat(64));
+    assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
+}

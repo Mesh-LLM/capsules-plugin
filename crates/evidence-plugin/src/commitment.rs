@@ -417,8 +417,10 @@ impl Policy {
             }
             // The other revision's definitions are never named, whatever the
             // key: a key serves one revision (ISH §6.1 item 10).
-            d if crate::service_history::definition_digests(crate::service_history::Revision::One)
-                .contains(&d)
+            d if crate::service_history::definition_digests(
+                crate::service_history::Revision::One,
+            )
+            .contains(&d)
                 || crate::service_history::definition_digests(
                     crate::service_history::Revision::Three,
                 )

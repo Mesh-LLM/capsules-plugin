@@ -139,6 +139,7 @@ fn the_served_only_artifact_is_the_generators_bytes() {
         want["coverage_declaration"]["live_set"][0]["count"]
             .as_u64()
             .unwrap(),
+        None,
     )
     .unwrap();
     let generated = {

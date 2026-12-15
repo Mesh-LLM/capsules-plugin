@@ -198,7 +198,13 @@ impl AnchorReceipts {
         let (mut counted, mut presented) = (0, 0);
         for receipt in on_anchor {
             match receipt.status {
-                ReceiptStatus::Stub => {}
+                // Shown, never counted or presented: a placeholder, or a
+                // receipt beside a `/3` History that does not verify, covers
+                // no checkpoint of it, or repeats one already counted.
+                ReceiptStatus::Stub
+                | ReceiptStatus::Unverified
+                | ReceiptStatus::NotForCard
+                | ReceiptStatus::Repeated => {}
                 ReceiptStatus::Verified => {
                     counted += 1;
                     presented += 1;

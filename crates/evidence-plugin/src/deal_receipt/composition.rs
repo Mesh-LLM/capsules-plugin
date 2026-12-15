@@ -538,7 +538,10 @@ pub(crate) fn block(
 
 /// The provider's half, as the exchange record names it: the capsule id the
 /// provider asserted (`peer_asserted`), or `None` when it names none.
-fn provider_half(capsules: &crate::capsule_evidence::CapsuleState, exchange: &str) -> Option<String> {
+fn provider_half(
+    capsules: &crate::capsule_evidence::CapsuleState,
+    exchange: &str,
+) -> Option<String> {
     let record = capsules.lookup(exchange).ok()??.capsule;
     let sp = record
         .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance")?;

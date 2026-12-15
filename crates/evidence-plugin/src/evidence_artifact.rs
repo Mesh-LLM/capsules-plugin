@@ -137,6 +137,11 @@ pub struct Build<'a> {
     pub node_id: Option<&'a str>,
     /// The request names a Terms Pack this node serves (#326).
     pub pack: Option<PackAnswer<'a>>,
+    /// The `witness_named` value this node held when it cut the anchor's
+    /// checkpoint (`witness_named::named_at`), `None` when it kept none. Read
+    /// only by an `inference-service-history/3` History, which a node that
+    /// does not hold it declines (ISH §8.4).
+    pub witness_named: Option<bool>,
 }
 
 /// The registry a pack is served from, and the identity it is granted to.
@@ -373,6 +378,14 @@ fn service_history_envelope(
     })?;
     let log_size = cuts.last().map_or(0, |c| c.leaves);
     let anchor = served.anchor_digest();
+    // Under `/3` the artifact states `witness_named`, the value held when the
+    // anchor's checkpoint was cut; a node that holds none declines, and never
+    // reads its configuration now (ISH §8.2, §8.4).
+    let witness_named = if def.is_revision_3() {
+        Some(b.witness_named.ok_or(Reason::PolicyDeclined)?)
+    } else {
+        None
+    };
     let artifact = if def.has_verdict_counts() {
         // The verdicts this node holds about itself, in the leaves the anchor
         // covers: each (referee, pair) once, in log order.
@@ -393,9 +406,18 @@ fn service_history_envelope(
             &anchor,
             &served.record.log_id,
             log_size,
+            witness_named,
         )?
     } else {
-        crate::service_history::artifact(&card, counts, &anchor, &served.record.log_id, log_size)?
+        crate::service_history::artifact_for(
+            def,
+            &card,
+            counts,
+            &anchor,
+            &served.record.log_id,
+            log_size,
+            witness_named,
+        )?
     };
     envelope::sign_with_profile(
         &profile_of(b.request_bytes),
@@ -497,6 +519,16 @@ pub enum ReceiptStatus {
     NoKey,
     /// A placeholder that was never registered.
     Stub,
+    /// A receipt beside a `/3` History that is malformed or does not verify
+    /// under its witness key: shown, not counted, and the History is not
+    /// failed (ISH §5.2).
+    Unverified,
+    /// A receipt beside a `/3` History that covers no checkpoint of its card:
+    /// shown, not counted.
+    NotForCard,
+    /// A receipt that verifies but repeats one already counted for the same
+    /// checkpoint and witness key: taken once.
+    Repeated,
 }
 
 /// Why a received answer is not evidence.
@@ -638,6 +670,9 @@ pub fn check_with(
     let mut halves = Vec::new();
     let mut held = Vec::new();
     let mut history = None;
+    // Receipts ride beside the signed envelope of an `inference-service-history/3`
+    // History, which the node did not sign (ISH §5.2).
+    let mut beside_receipts = false;
     let (served, records, listed) = match (derivation, &env.subject) {
         (None, Subject::Record(digest)) => {
             let report = cll_material::check_anchor_inclusion(&env, &ResponderLogKey(*key));
@@ -702,14 +737,15 @@ pub fn check_with(
             }
             let def = crate::service_history::definition_for(env.derivation.as_ref())
                 .ok_or_else(|| CheckError::Answer("not a Service History".into()))?;
-            // `inference-service-history/1` is served under
+            // `inference-service-history/1` and `/3` are served under
             // `evidence-interop/1` only (ISH, Interop profile revision).
-            if def.is_revision_1() && env.profile != evidence_request::envelope::PROFILE_V1 {
-                return fail("an inference-service-history/1 History is answered only under evidence-interop/1");
+            if def.revision().is_some() && env.profile != evidence_request::envelope::PROFILE_V1 {
+                return fail("an inference-service-history/1 or /3 History is answered only under evidence-interop/1");
             }
             if !env.verification.is_empty() {
                 return fail("a Service History carries no verification material");
             }
+            beside_receipts = def.is_revision_3();
             let art = artifact_map(&env, derivation)?;
             let card = art
                 .get("history_card")
@@ -813,7 +849,12 @@ pub fn check_with(
     } else {
         listed.iter().collect()
     };
-    let receipts = check_receipts(response.get(WITNESS_RECEIPTS), &carried, witness_key)?;
+    let receipts = check_receipts(
+        response.get(WITNESS_RECEIPTS),
+        &carried,
+        witness_key,
+        beside_receipts,
+    )?;
     Ok(Checked {
         anchor: served.digest,
         records,
@@ -1309,12 +1350,20 @@ fn hex_member(value: &Value, member: &str) -> Result<Vec<u8>, CheckError> {
 /// When a key is configured for its witness, its proof and signature must
 /// cover that entry under the key. Stubs were never registered and are
 /// never verified.
+///
+/// A receipt that fails is an error, unless `beside` (an
+/// `inference-service-history/3` History, whose receipts ride beside the
+/// signed envelope, ISH §5.2): the node did not sign them, so one that does
+/// not verify or covers no checkpoint of the card is shown, not counted, and
+/// fails nothing. A receipt that verifies counts once per checkpoint and
+/// witness key, however often it is carried (`beside` only: an earlier
+/// revision's list is taken as it stands).
 fn check_receipts(
     carried: Option<&Value>,
     checkpoints: &[&Stated],
     witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
+    beside: bool,
 ) -> Result<Vec<ReceiptCheck>, CheckError> {
-    use base64::Engine as _;
     let Some(carried) = carried else {
         return Ok(Vec::new());
     };
@@ -1323,77 +1372,165 @@ fn check_receipts(
         .filter(|l| l.len() <= MAX_ITEMS)
         .ok_or(CheckError::ReceiptMalformed)?;
     let mut out = Vec::with_capacity(list.len());
+    let mut counted: std::collections::BTreeSet<(String, String)> = Default::default();
     for item in list {
-        let checkpoint = item
+        let named = item
             .get("checkpoint")
             .and_then(Value::as_str)
-            .and_then(|d| checkpoints.iter().find(|cp| cp.digest == d))
-            .ok_or(CheckError::ReceiptMalformed)?;
-        let w: WitnessRecord = item
-            .get("witness")
-            .and_then(|w| serde_json::from_value(w.clone()).ok())
-            .ok_or(CheckError::ReceiptMalformed)?;
-        let check = |status| ReceiptCheck {
-            checkpoint: checkpoint.digest.clone(),
-            ts_url: w.ts_url.clone(),
-            status,
+            .unwrap_or_default()
+            .to_string();
+        let ts_url = item
+            .pointer("/witness/ts_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let checked = check_receipt(item, checkpoints, witness_key);
+        let (checkpoint, status) = match checked {
+            Ok((checkpoint, status, who)) => {
+                let status = if beside {
+                    counted_once(&mut counted, &checkpoint, who, status)
+                } else {
+                    status
+                };
+                (checkpoint, status)
+            }
+            Err(error) if beside => (
+                named,
+                match error {
+                    ReceiptFailure::NoCheckpoint => ReceiptStatus::NotForCard,
+                    ReceiptFailure::Error(_) => ReceiptStatus::Unverified,
+                },
+            ),
+            Err(ReceiptFailure::NoCheckpoint) => return Err(CheckError::ReceiptMalformed),
+            Err(ReceiptFailure::Error(error)) => return Err(error),
         };
-        if w.is_stub {
-            out.push(check(ReceiptStatus::Stub));
-            continue;
-        }
-        if crate::witness_status::is_scrapi(&w.ts_url) {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(&w.receipt_b64)
-                .map_err(|_| CheckError::ReceiptMalformed)?;
-            evidence_request::receipt::check_form(&bytes)
-                .map_err(|_| CheckError::ReceiptMalformed)?;
-            let key = witness_key(&w.ts_url).map(|k| hex::encode(k.as_bytes()));
-            match crate::witness_status::check_scrapi_receipt(
-                &checkpoint.statement,
-                &w.entry_hash,
-                &bytes,
-                key.as_deref(),
-            ) {
-                crate::witness_status::Check::Checked => out.push(check(ReceiptStatus::Verified)),
-                crate::witness_status::Check::NoKey => out.push(check(ReceiptStatus::NoKey)),
-                crate::witness_status::Check::Failed(_) => return Err(CheckError::ReceiptBinding),
-            }
-            continue;
-        }
-        let digest = hex::decode(checkpoint.cp.to_checkpoint_record().digest())
-            .map_err(|_| CheckError::ReceiptMalformed)?;
-        let entry: [u8; 32] = Sha256::digest(&digest).into();
-        if w.entry_hash != hex::encode(entry) {
-            return Err(CheckError::ReceiptBinding);
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&w.receipt_b64)
-            .map_err(|_| CheckError::ReceiptMalformed)?;
-        match witness_key(&w.ts_url) {
-            Some(key) => match evidence_request::receipt::verify(&bytes, &entry, &key) {
-                Ok(()) => out.push(check(ReceiptStatus::Verified)),
-                Err(evidence_request::receipt::ReceiptError::Malformed(_)) => {
-                    return Err(CheckError::ReceiptMalformed)
-                }
-                Err(evidence_request::receipt::ReceiptError::NotForThisLeaf) => {
-                    return Err(CheckError::ReceiptBinding)
-                }
-            },
-            None => {
-                evidence_request::receipt::check_form(&bytes)
-                    .map_err(|_| CheckError::ReceiptMalformed)?;
-                out.push(check(ReceiptStatus::NoKey));
-            }
-        }
+        out.push(ReceiptCheck {
+            checkpoint,
+            ts_url,
+            status,
+        });
     }
     Ok(out)
+}
+
+/// A verified receipt counts once per checkpoint and witness key, however
+/// often it is carried (ISH §5.2): a second one is `Repeated`. Any other
+/// standing is unchanged.
+fn counted_once(
+    counted: &mut std::collections::BTreeSet<(String, String)>,
+    checkpoint: &str,
+    witness_key: String,
+    status: ReceiptStatus,
+) -> ReceiptStatus {
+    if status == ReceiptStatus::Verified && !counted.insert((checkpoint.to_string(), witness_key)) {
+        ReceiptStatus::Repeated
+    } else {
+        status
+    }
+}
+
+/// Why one receipt failed.
+enum ReceiptFailure {
+    /// It names none of the checkpoints the answer carries.
+    NoCheckpoint,
+    /// It is malformed, or does not verify.
+    Error(CheckError),
+}
+
+/// One receipt, as [`check_receipts`] reads it: the checkpoint digest it is
+/// for, its standing, and the witness key it counts under (the configured key
+/// in hex, else the witness's URL).
+fn check_receipt(
+    item: &Value,
+    checkpoints: &[&Stated],
+    witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
+) -> Result<(String, ReceiptStatus, String), ReceiptFailure> {
+    use base64::Engine as _;
+    let malformed = || ReceiptFailure::Error(CheckError::ReceiptMalformed);
+    let binding = || ReceiptFailure::Error(CheckError::ReceiptBinding);
+    let checkpoint = item
+        .get("checkpoint")
+        .and_then(Value::as_str)
+        .and_then(|d| checkpoints.iter().find(|cp| cp.digest == d))
+        .ok_or(ReceiptFailure::NoCheckpoint)?;
+    let w: WitnessRecord = item
+        .get("witness")
+        .and_then(|w| serde_json::from_value(w.clone()).ok())
+        .ok_or_else(malformed)?;
+    let key = witness_key(&w.ts_url);
+    let who = key
+        .as_ref()
+        .map_or_else(|| w.ts_url.clone(), |k| hex::encode(k.as_bytes()));
+    let done = |status| Ok((checkpoint.digest.clone(), status, who.clone()));
+    if w.is_stub {
+        return done(ReceiptStatus::Stub);
+    }
+    if crate::witness_status::is_scrapi(&w.ts_url) {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&w.receipt_b64)
+            .map_err(|_| malformed())?;
+        evidence_request::receipt::check_form(&bytes).map_err(|_| malformed())?;
+        let key = key.map(|k| hex::encode(k.as_bytes()));
+        return match crate::witness_status::check_scrapi_receipt(
+            &checkpoint.statement,
+            &w.entry_hash,
+            &bytes,
+            key.as_deref(),
+        ) {
+            crate::witness_status::Check::Checked => done(ReceiptStatus::Verified),
+            crate::witness_status::Check::NoKey => done(ReceiptStatus::NoKey),
+            crate::witness_status::Check::Failed(_) => Err(binding()),
+        };
+    }
+    let digest =
+        hex::decode(checkpoint.cp.to_checkpoint_record().digest()).map_err(|_| malformed())?;
+    let entry: [u8; 32] = Sha256::digest(&digest).into();
+    if w.entry_hash != hex::encode(entry) {
+        return Err(binding());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&w.receipt_b64)
+        .map_err(|_| malformed())?;
+    match key {
+        Some(key) => match evidence_request::receipt::verify(&bytes, &entry, &key) {
+            Ok(()) => done(ReceiptStatus::Verified),
+            Err(evidence_request::receipt::ReceiptError::Malformed(_)) => Err(malformed()),
+            Err(evidence_request::receipt::ReceiptError::NotForThisLeaf) => Err(binding()),
+        },
+        None => {
+            evidence_request::receipt::check_form(&bytes).map_err(|_| malformed())?;
+            done(ReceiptStatus::NoKey)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::evidence_answer::{self, Outcome, Responder};
+
+    /// A receipt that verifies counts once per checkpoint and witness key:
+    /// the same key on another checkpoint, or another key on the same one,
+    /// is a second receipt; a repeat is not, and a receipt that does not
+    /// verify is never a repeat of one that does (ISH §5.2).
+    #[test]
+    fn a_verified_receipt_counts_once_per_checkpoint_and_witness_key() {
+        let mut counted = Default::default();
+        let mut take = |checkpoint: &str, key: &str, status| {
+            counted_once(&mut counted, checkpoint, key.to_string(), status)
+        };
+        use ReceiptStatus::*;
+        assert_eq!(take("cp1", "k1", Verified), Verified);
+        assert_eq!(take("cp1", "k1", Verified), Repeated);
+        assert_eq!(take("cp1", "k2", Verified), Verified);
+        assert_eq!(take("cp2", "k1", Verified), Verified);
+        assert_eq!(take("cp1", "k1", Verified), Repeated);
+        assert_eq!(take("cp1", "k1", NoKey), NoKey);
+        assert_eq!(take("cp1", "k1", Stub), Stub);
+        assert_eq!(take("cp3", "k1", Unverified), Unverified);
+        assert_eq!(take("cp3", "k1", Verified), Verified);
+    }
+
     use crate::evidence_request_parity::{
         announced_keys, asker_key, corpus_ledger, corpus_ledger_dir, NODE_KEY_SEED, RESPONDER_NODE,
     };
@@ -2221,7 +2358,8 @@ mod tests {
     ) {
         use crate::producer::anchor::AnchorClient;
         let dir = tempfile::tempdir().unwrap();
-        let state = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let state =
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let ledger = state.ledger_dir().to_path_buf();
         let (mut checkpoints, _) =
             crate::chain_store::test_load(&ledger, "node-under-test").unwrap();
@@ -3026,6 +3164,7 @@ mod tests {
                         issued_at: NOW,
                         node_id: None,
                         pack: None,
+                        witness_named: None,
                     },
                     &view,
                 )

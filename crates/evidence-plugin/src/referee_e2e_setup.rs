@@ -115,7 +115,8 @@ fn twin_half(template: &Value, twin: &str, request: &Value, response: &Value) ->
     half["key_id"] = json!(hex::encode(key.verifying_key().to_bytes()));
     let id = capsule_evidence_lib::jcs::compute_capsule_id(&half).expect("recompute capsule_id");
     half["capsule_id"] = json!(id);
-    capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, &key).expect("sign the half");
+    capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, &key)
+        .expect("sign the half");
     half
 }
 

@@ -341,7 +341,9 @@ pub(crate) mod tests {
         let (state, exchange) = provider(dir.path());
         // A later, unrelated record is not carried.
         state
-            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("someone-else"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(
+                "someone-else",
+            ))
             .unwrap();
         cut(&state);
         let bundle = bundle(state.ledger_dir(), &key(&state), HOST_EXCHANGE)

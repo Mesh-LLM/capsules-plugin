@@ -623,6 +623,20 @@ pub fn start(
         }
     }
     state.set_padding_sink(Box::new(LedgerPadder(capsules.clone())));
+    // What this process offers its checkpoints to is fixed for its run: keep
+    // it, so a History at any anchor it cuts states the value it held
+    // (`witness_named`, ISH §8.2).
+    if let Err(err) = crate::witness_named::record_start(
+        &ledger_dir,
+        state.last_checkpoint().map_or(0, |c| c.mmr_size),
+        !witness_urls.is_empty(),
+    ) {
+        tracing::warn!(
+            %err,
+            "could not keep the witness configuration; a History declines witness_named for the \
+             checkpoints this run cuts"
+        );
+    }
     // Witness delivery is a network round trip (up to the witness client's
     // request timeout per send): the cadence runs it outside the state lock
     // (`deliver_witnesses`), so an unreachable witness never stalls a push
@@ -985,7 +999,8 @@ mod tests {
         let (sealer, live) = (capsules.clone(), handle.clone());
         let seal = std::thread::spawn(move || {
             let sealed = live.seal_and_cover(&sealer, 1, None, |capsules| {
-                capsules.emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("someone"))
+                capsules
+                    .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("someone"))
             });
             done_tx
                 .send(sealed.map(|(emitted, coverage)| (emitted, coverage.is_some())))

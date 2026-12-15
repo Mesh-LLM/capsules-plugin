@@ -2840,7 +2840,10 @@ fn attach_adjudications(
                 .enumerate()
             {
                 if let Some(half) = half.as_str() {
-                    received.entry(half.to_string()).or_default().push((block, i));
+                    received
+                        .entry(half.to_string())
+                        .or_default()
+                        .push((block, i));
                 }
             }
         }
@@ -2870,13 +2873,16 @@ fn attach_adjudications(
                 .flatten()
             {
                 let text = |key: &str| block.get(key).and_then(Value::as_str);
-                let pair = |key: &str| match block.get(key).and_then(Value::as_array).map(Vec::as_slice) {
-                    Some([a, b]) => Some([a.as_str()?, b.as_str()?]),
-                    _ => None,
-                };
-                let (Some(referee), Some([na, nb]), Some([ha, hb])) =
-                    (text("referee_node_id"), pair("half_node_ids"), pair("halves"))
-                else {
+                let pair =
+                    |key: &str| match block.get(key).and_then(Value::as_array).map(Vec::as_slice) {
+                        Some([a, b]) => Some([a.as_str()?, b.as_str()?]),
+                        _ => None,
+                    };
+                let (Some(referee), Some([na, nb]), Some([ha, hb])) = (
+                    text("referee_node_id"),
+                    pair("half_node_ids"),
+                    pair("halves"),
+                ) else {
                     continue;
                 };
                 if na == nb || ha == hb || referee == na || referee == nb {
@@ -2895,7 +2901,12 @@ fn attach_adjudications(
         let contradicts = |(block, index): (&Value, usize)| {
             let nodes = block.get("half_node_ids").and_then(Value::as_array);
             let node_at = |i: usize| nodes.and_then(|n| n.get(i)).and_then(Value::as_str);
-            match (node_at(index), node_at(0), node_at(1), block["verdict"].as_str()) {
+            match (
+                node_at(index),
+                node_at(0),
+                node_at(1),
+                block["verdict"].as_str(),
+            ) {
                 (Some(judged), Some(a), Some(b), Some(verdict)) => {
                     crate::verdict_counts::ruling_about(verdict, [a, b], judged)
                         == Some(crate::verdict_counts::CONTRADICTED)
@@ -4695,10 +4706,7 @@ mod tests {
                 2,
             ),
             (
-                vec![
-                    seal("r2", &id2, "corroborated"),
-                    seal("r2", &id3, against),
-                ],
+                vec![seal("r2", &id2, "corroborated"), seal("r2", &id3, against)],
                 &id2,
                 1,
             ),

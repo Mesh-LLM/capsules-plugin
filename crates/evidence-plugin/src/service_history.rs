@@ -217,7 +217,10 @@ impl Revision {
     pub(crate) fn definitions(self) -> [&'static Definition; 2] {
         match self {
             Revision::One => [Definition::active(), Definition::active_verdicts()],
-            Revision::Three => [Definition::active_rev3(), Definition::active_verdicts_rev3()],
+            Revision::Three => [
+                Definition::active_rev3(),
+                Definition::active_verdicts_rev3(),
+            ],
         }
     }
 }
@@ -304,6 +307,7 @@ impl Definition {
     /// Whether this node serves this definition under a key whose revision
     /// record names `/1`: only an `inference-service-history/1` one (ISH
     /// §6.1 item 9).
+    #[cfg(test)]
     pub(crate) fn is_revision_1(&self) -> bool {
         self.0.profile() == ish::PROFILE_1
     }
@@ -541,6 +545,7 @@ pub(crate) fn verdict_counts(
 }
 
 /// [`artifact_for`] for a definition that carries `verdict_counts`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn artifact_with_verdicts(
     def: &Definition,
     card: &[u8],
@@ -549,27 +554,30 @@ pub(crate) fn artifact_with_verdicts(
     anchor: &str,
     stream: &str,
     log_size: u64,
+    witness_named: Option<bool>,
 ) -> Result<Vec<u8>, Reason> {
-    ish::artifact_with_verdicts(&def.0, card, counts, verdicts, anchor, stream, log_size)
-        .map_err(reason)
+    if def.is_revision_3() {
+        ish::artifact_with_verdicts_witnessed(
+            &def.0,
+            card,
+            counts,
+            verdicts,
+            witness_named,
+            anchor,
+            stream,
+            log_size,
+        )
+    } else {
+        ish::artifact_with_verdicts(&def.0, card, counts, verdicts, anchor, stream, log_size)
+    }
+    .map_err(reason)
 }
 
-/// The artifact's octets under this node's definition: `card` is the direct
-/// `history_card/1` artifact's octets at `anchor`, `counts` the
-/// `period_counts` member. `capacity_exceeded` when the card's octets are not
+/// The artifact's octets under `def`, which names the History's `derivation`:
+/// `card` is the direct `history_card/1` artifact's octets at `anchor`,
+/// `counts` the `period_counts` member, `witness_named` the `/3` member (`None`
+/// for an earlier revision). `capacity_exceeded` when the card's octets are not
 /// its own canonical form, so the embedded card could not be the direct one.
-pub(crate) fn artifact(
-    card: &[u8],
-    counts: Value,
-    anchor: &str,
-    stream: &str,
-    log_size: u64,
-) -> Result<Vec<u8>, Reason> {
-    artifact_for(Definition::active(), card, counts, anchor, stream, log_size)
-}
-
-/// [`artifact`] under `def`, which names the History's `derivation`; a test
-/// builds the artifacts of other definitions, such as the vectors', with it.
 pub(crate) fn artifact_for(
     def: &Definition,
     card: &[u8],
@@ -577,6 +585,7 @@ pub(crate) fn artifact_for(
     anchor: &str,
     stream: &str,
     log_size: u64,
+    witness_named: Option<bool>,
 ) -> Result<Vec<u8>, Reason> {
     // Deliberately broken in one CI build: the card is rebuilt from its
     // checkpoint list, without the consistency proofs.
@@ -595,7 +604,20 @@ pub(crate) fn artifact_for(
     };
     #[cfg(feature = "mutant-service-history-card-rebuilt")]
     let card = rebuilt.as_slice();
-    ish::artifact(&def.0, card, counts, anchor, stream, log_size).map_err(reason)
+    if def.is_revision_3() {
+        ish::artifact_witnessed(
+            &def.0,
+            card,
+            counts,
+            witness_named,
+            anchor,
+            stream,
+            log_size,
+        )
+    } else {
+        ish::artifact(&def.0, card, counts, anchor, stream, log_size)
+    }
+    .map_err(reason)
 }
 
 /// Check a Service History artifact `art` (already checked to name this
@@ -645,6 +667,11 @@ pub fn render(
         count(ReceiptStatus::Verified),
         count(ReceiptStatus::NoKey),
         count(ReceiptStatus::Stub),
+    );
+    let (unverified, not_for_card, repeated) = (
+        count(ReceiptStatus::Unverified),
+        count(ReceiptStatus::NotForCard),
+        count(ReceiptStatus::Repeated),
     );
     let policy = *Definition::active().0.policy();
     let floor = policy.floor;
@@ -705,7 +732,14 @@ pub fn render(
     }
     lines.push(format!("{checkpoints} checkpoints of this node's own log"));
     if receipts.is_empty() {
-        lines.push("witness receipts: no witness named".to_string());
+        // `witness_named` is the node's own statement of its configuration
+        // when it cut the anchor's checkpoint: never a receipt, and never
+        // shown as a witness having done anything (ISH §5.2).
+        lines.push(if counts.witness_named == Some(true) {
+            "witness receipts: witness named, no receipt yet".to_string()
+        } else {
+            "witness receipts: no witness named".to_string()
+        });
     } else {
         lines.push(format!(
             "witness receipts counted: {verified} of {}",
@@ -725,6 +759,21 @@ pub fn render(
         if stub > 0 {
             lines.push(format!(
                 "{stub} not counted: a placeholder the witness never registered"
+            ));
+        }
+        if unverified > 0 {
+            lines.push(format!(
+                "{unverified} not counted: it does not verify under its witness's key"
+            ));
+        }
+        if not_for_card > 0 {
+            lines.push(format!(
+                "{not_for_card} not counted: it covers no checkpoint of this History"
+            ));
+        }
+        if repeated > 0 {
+            lines.push(format!(
+                "{repeated} not counted: it repeats a receipt already counted for that checkpoint and witness key"
             ));
         }
     }

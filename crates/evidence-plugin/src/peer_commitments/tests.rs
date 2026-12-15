@@ -429,10 +429,8 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
         // The case's log evidence: the inclusion proofs the asker verified
         // and whether the carriage authenticated it. This node shows
         // neither (`policy_check`), so only these cases carry them.
-        let log: evidencebook::policy_check::PolicyLogEvidence = serde_json::from_value(
-            case["evidence"].clone(),
-        )
-        .unwrap_or_default();
+        let log: evidencebook::policy_check::PolicyLogEvidence =
+            serde_json::from_value(case["evidence"].clone()).unwrap_or_default();
         let sealed = super::policy_check_with_log(
             pinned,
             request,

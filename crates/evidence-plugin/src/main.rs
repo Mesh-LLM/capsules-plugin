@@ -95,6 +95,7 @@ mod two_node_e2e;
 mod verdict_counts;
 mod verdict_held;
 mod web_ui_manifest;
+mod witness_named;
 mod witness_status;
 
 use crate::producer::capsule::TokenUsage;
@@ -4011,8 +4012,10 @@ mod payer_deal_tests {
                 &self,
                 _: &dyn Fn(
                     Option<&str>,
-                )
-                    -> Result<capsule_evidence_lib::produce::BuiltPayload, deal_records::Error>,
+                ) -> Result<
+                    capsule_evidence_lib::produce::BuiltPayload,
+                    deal_records::Error,
+                >,
                 _: &dyn Fn(&str) -> std::io::Result<()>,
             ) -> anyhow::Result<String> {
                 anyhow::bail!("the ledger is read-only")

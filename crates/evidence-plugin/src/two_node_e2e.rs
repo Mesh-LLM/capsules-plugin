@@ -93,7 +93,8 @@ impl Node {
     fn signing_key(&self) -> SigningKey {
         let pem = std::fs::read_to_string(self.data_dir.join("keys").join("node-key.pem"))
             .expect("the node's signing key");
-        capsule_evidence_lib::keys::load_signing_key_pem(&pem).expect("parse the node's signing key")
+        capsule_evidence_lib::keys::load_signing_key_pem(&pem)
+            .expect("parse the node's signing key")
     }
 
     /// The raw Ed25519 public key, lowercase hex: the `key_id` a record

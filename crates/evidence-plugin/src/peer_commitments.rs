@@ -328,7 +328,9 @@ pub fn policy_check_with_log(
         known_definitions,
         refusal_digest: response_digest.to_string(),
     };
-    let mut sealed = json!(evidencebook::policy_check::policy_check_with_log(&input, log));
+    let mut sealed = json!(evidencebook::policy_check::policy_check_with_log(
+        &input, log
+    ));
     if pinned[FETCH_FAILED] == true && reason == "policy_declined" {
         not_read(&mut sealed, NOT_FETCHED);
     }

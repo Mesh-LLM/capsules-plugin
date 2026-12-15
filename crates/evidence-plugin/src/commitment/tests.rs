@@ -489,7 +489,8 @@ fn history_card_1_is_named_until_its_full_answer_would_not_fit() {
 #[test]
 fn the_responder_policy_follows_the_log() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     let named = |capsules: &crate::capsule_evidence::CapsuleState| {
         with_responder(capsules, NOW, None, |_, policy| {
             (
@@ -538,7 +539,8 @@ fn the_responder_policy_follows_the_log() {
 #[test]
 fn a_measurement_at_another_receipt_count_is_measured_again() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
@@ -561,7 +563,8 @@ fn a_measurement_at_another_receipt_count_is_measured_again() {
 #[test]
 fn a_busy_request_reads_no_ledger_for_the_policy() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
@@ -1656,7 +1659,8 @@ fn the_published_commitment_follows_the_answers_within_setting() {
 #[ignore = "run by the_published_commitment_follows_the_answers_within_setting"]
 fn answers_within_child() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),

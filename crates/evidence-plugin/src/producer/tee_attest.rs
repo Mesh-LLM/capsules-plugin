@@ -1419,7 +1419,8 @@ mod tests {
     /// Give a changed record a fresh id and sign it again with `key`, so the
     /// only thing wrong with it is the change under test.
     fn reseal(record: &mut Value, key: &ed25519_dalek::SigningKey) {
-        record["capsule_id"] = json!(capsule_evidence_lib::jcs::compute_capsule_id(record).unwrap());
+        record["capsule_id"] =
+            json!(capsule_evidence_lib::jcs::compute_capsule_id(record).unwrap());
         capsule_evidence_lib::capsule::attach_producer_envelope(record, key).unwrap();
     }
 

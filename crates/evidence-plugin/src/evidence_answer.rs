@@ -732,16 +732,16 @@ fn answer_from(
     // for every requester, before anything is resolved (ISH §6.1 item 5).
     let definition = crate::service_history::definition_for(req.derivation.as_ref());
     if let Some(def) = definition {
-        // Only `inference-service-history/1`, and only under a key minted
-        // for it: never `/0` beside or before `/1` under one key (ISH §6.1
-        // item 9, `service_history`).
-        if !def.is_revision_1()
-            || !crate::service_history::key_serves(responder.ledger_dir, responder.signing_key)
-        {
+        // Only the revision the key's record names (`/1` or `/3`), never one
+        // beside another or `/0` beside either under one key (ISH §6.1 items
+        // 9 and 10, `service_history`).
+        let key_revision =
+            crate::service_history::key_revision(responder.ledger_dir, responder.signing_key);
+        if def.revision().is_none() || def.revision() != key_revision {
             return Err(Reason::DerivationUnsupported);
         }
-        // `/1` is served under `evidence-interop/1` only (ISH, Interop
-        // profile revision).
+        // `/1` and `/3` are served under `evidence-interop/1` only (ISH,
+        // Interop profile revision).
         if !asks_v1(request_bytes) {
             return Err(Reason::PolicyDeclined);
         }
@@ -839,7 +839,10 @@ fn answer_from(
         return Err(Reason::CapacityExceeded);
     }
 
-    // 10. Build and sign.
+    // 10. Build and sign. What the node's witness configuration was when it
+    // cut the anchor's checkpoint, which a `/3` History states (ISH §8.2).
+    let witness_named =
+        crate::witness_named::named_at(responder.ledger_dir, index.chain[at].record.mmr_size);
     evidence_artifact::build(
         &Build {
             request: req,
@@ -851,6 +854,7 @@ fn answer_from(
             issued_at: responder.now,
             node_id: responder.node_id,
             pack: None,
+            witness_named,
         },
         view,
     )
@@ -906,6 +910,7 @@ fn corroboration_answer(
             issued_at: responder.now,
             node_id: responder.node_id,
             pack: None,
+            witness_named: None,
         },
         view,
     )
@@ -943,6 +948,7 @@ fn verdict_held_answer(
             issued_at: responder.now,
             node_id: responder.node_id,
             pack: None,
+            witness_named: None,
         },
         view,
     )
@@ -1018,6 +1024,7 @@ fn bundle_answer(
             issued_at: responder.now,
             node_id: responder.node_id,
             pack: None,
+            witness_named: None,
         },
         view,
     )
@@ -1481,6 +1488,9 @@ fn verify_response_inner(
                                 ReceiptStatus::Verified => "verified",
                                 ReceiptStatus::NoKey => "no_key",
                                 ReceiptStatus::Stub => "stub",
+                                ReceiptStatus::Unverified => "unverified",
+                                ReceiptStatus::NotForCard => "not_for_card",
+                                ReceiptStatus::Repeated => "repeated",
                             },
                         })
                     })

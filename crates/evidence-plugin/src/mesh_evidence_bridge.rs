@@ -1877,7 +1877,8 @@ mod tests {
     #[test]
     fn the_stream_checks_an_adjudicate_requests_signature() {
         let dir = tempfile::tempdir().unwrap();
-        let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "referee-door").unwrap();
+        let capsules =
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "referee-door").unwrap();
         let request = serde_json::json!({
             "subject": {"kind": "adjudicate"},
             "selection_tier": 2,
