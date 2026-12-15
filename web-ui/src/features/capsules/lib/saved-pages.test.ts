@@ -137,7 +137,9 @@ describe('the History page, opened offline', () => {
     expect(text).toContain("Only with the other side of an exchange, when they ask: that exchange's record.")
     const off = { ...NODE, sharing: { ...NODE.sharing, standard_history: false, history_segments: 'off' as const } }
     const { text: offText } = await open(historyPage(served, SAVED, off).html)
-    expect(offText).toContain('(how many exchanges it served in each closed week): only the other side of an exchange gets it')
+    // #594: the sentence says the rule once, in plain words, without the old "(off for anyone else on this node)" aside.
+    expect(offText).toContain('Only with the other side of an exchange: the Service History, how many exchanges it served in each closed week.')
+    expect(offText).not.toContain('off for anyone else on this node')
     expect(offText).toContain("The other side of an exchange can't ask for its record (off on this node).")
   })
 
@@ -337,7 +339,7 @@ describe('the receipt page, opened offline', () => {
     // The viewer's receipt is drawn under the lines, its L0 region first.
     const top = doc.querySelector('#result .receipt [data-region="L0"]')?.textContent ?? ''
     expect(top).toContain(
-      "Checked in this browser by the page's verifier (agent-action-capsule): Every record these records point to is included (verified), No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
+      "Checked in this browser by the page's verifier (agent-action-capsule): Every record another record links to is included (verified), No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
     // A page for anyone: the viewer's "page" carrier, not the owner's copy

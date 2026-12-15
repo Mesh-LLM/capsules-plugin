@@ -24,6 +24,7 @@ import {
   SHARING_GOVERNS,
   lastCheckpointFact,
   recordsLocationFact,
+  signingKeyFact,
   sharingRows
 } from '@/features/capsules/lib/your-records'
 
@@ -85,6 +86,14 @@ export function YourRecordsDialog({
             <Fact term="How many">
               {recordCount} record{recordCount === 1 ? '' : 's'}
             </Fact>
+            {signingKeyFact(status) ? (
+              <Fact term="Signing key">
+                <span className="font-mono text-xs" data-testid="your-records-signing-key">
+                  {signingKeyFact(status)}
+                </span>{' '}
+                <span className="text-fg-dim">The History page’s title shows the first 12 characters of this key. This node’s node id, which the mesh uses, is a different id.</span>
+              </Fact>
+            ) : null}
             <Fact term="Last checkpoint">{lastCheckpointFact(coveredRecords, checkpointNoLaterThan)}</Fact>
           </dl>
           {status?.new_history_pending ? (

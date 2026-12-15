@@ -67,6 +67,7 @@ vi.mock('@/features/capsules/api/recordsClient', async (importOriginal) => {
     ...actual,
     fetchRecordsStatus: vi.fn().mockResolvedValue({
       records_path: '/data/capsules/ledger',
+      signing_key_id: '5f51dfeada3e',
       record_count: 5,
       head: null,
       log_id: 'capsules',
@@ -191,6 +192,22 @@ describe('LedgerPageContent', () => {
     expect(await screen.findByTestId('hero-history-note')).toHaveTextContent(
       'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers can differ.'
     )
+  })
+
+  // #591: 96 entries in the sealed log, 4 covered records, 5 rows now (one sealed after the checkpoint).
+  it('the hero names the padding behind History’s number from the checkpoint, not from the row count', async () => {
+    const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{}, {}, {}, {}, {}] as never,
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { covered_leaf_count: 96, covered_record_count: 4 }
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    const note = await screen.findByTestId('hero-history-note')
+    expect(note).toHaveTextContent('The History page counts 96 entries in this node’s sealed log, up to its latest checkpoint.')
+    expect(note).toHaveTextContent('4 of them are records. The other 92 are padding: empty filler entries')
+    expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
   })
 
   it('"Clean up records" opens the three-choice dialog, and Close shuts it without acting', async () => {
@@ -652,6 +669,9 @@ describe('LedgerPageContent', () => {
     const facts = await screen.findByTestId('your-records-facts')
     expect(await within(facts).findByText('/data/capsules/ledger')).toBeInTheDocument()
     expect(facts).toHaveTextContent('5 records')
+    // #591: the key History names the node by, told apart from the node id.
+    expect(within(facts).getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
+    expect(facts).toHaveTextContent('This node’s node id, which the mesh uses, is a different id.')
     expect(facts).toHaveTextContent(
       `Covers 3 records, made no later than ${formatExchangeTimestamp('2026-09-28T16:16:00.000Z')}.`
     )

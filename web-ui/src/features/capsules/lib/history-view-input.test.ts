@@ -65,7 +65,7 @@ describe('historyViewInput', () => {
     expect(input.rows_shared).toBe(false)
     expect(input.chain).toEqual({ entries: 3, last_sealed_at: '2026-11-03T01:00:00Z', anchor: 'ab'.repeat(32), witness: { state: 'not_checked' } })
     const html = textOf(historyViewHtml(input))
-    expect(html).toContain('3 entries sealed')
+    expect(html).toContain("3 entries in this node's sealed log")
     expect(html).not.toContain('No deals yet')
   })
 

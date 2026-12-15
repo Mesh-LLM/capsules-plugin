@@ -8,6 +8,9 @@ import {
   cleanupResultMessage,
   exchangeTextNotice,
   heroStatusLine,
+  signingKeyFact,
+  historyCountNote,
+  HISTORY_COUNT_NOTE,
   lastCheckpointFact,
   nothingIsShared,
   WITNESS_RESTART_SAVED,
@@ -295,5 +298,54 @@ describe('exchangeTextNotice', () => {
     expect(exchangeTextNotice({ ...base, stored_text_count: 2 })).toBeNull()
     expect(exchangeTextNotice(base)).toBeNull()
     expect(exchangeTextNotice(null)).toBeNull()
+  })
+})
+
+describe('historyCountNote (#591)', () => {
+  it('says what the entries beyond the records are, singular and plural', () => {
+    expect(historyCountNote({ covered_leaf_count: 96, covered_record_count: 4 })).toContain(
+      '4 of them are records. The other 92 are padding: empty filler entries the node adds so a checkpoint does not show exactly how many records it holds. They are not records.'
+    )
+    expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 1 })).toContain(
+      '1 of them is a record. The other one is padding: an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds. It is not a record.'
+    )
+  })
+  it('says all entries are records when there is no padding', () => {
+    expect(historyCountNote({ covered_leaf_count: 3, covered_record_count: 3 })).toContain(
+      '3 entries in this node’s sealed log, up to its latest checkpoint: all of them are records.'
+    )
+  })
+  it('reads right for one entry and for a node with only padding', () => {
+    expect(historyCountNote({ covered_leaf_count: 1, covered_record_count: 1 })).toContain(
+      '1 entry in this node’s sealed log, up to its latest checkpoint: it is a record.'
+    )
+    expect(historyCountNote({ covered_leaf_count: 5, covered_record_count: 0 })).toContain(
+      'None of them are records. All 5 are padding: empty filler entries'
+    )
+    expect(historyCountNote({ covered_leaf_count: 1, covered_record_count: 0 })).toContain(
+      'It is padding, not a record: an empty filler entry'
+    )
+  })
+  it('falls back when either figure is missing or impossible', () => {
+    expect(historyCountNote(null)).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_record_count: 3 })).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 5 })).toBe(HISTORY_COUNT_NOTE)
+  })
+  it('does not call the difference padding when the node counted an unreadable line', () => {
+    // The node's own fixture: 3 covered leaves, 2 records, 1 unreadable line, no padding.
+    expect(
+      historyCountNote({ covered_leaf_count: 3, covered_record_count: 2, unparsable_line_count: 1 })
+    ).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_leaf_count: 96, covered_record_count: 4, unparsable_line_count: 0 })).toContain(
+      'The other 92 are padding'
+    )
+  })
+})
+
+describe('signingKeyFact (#591)', () => {
+  it('gives the key History names the node by, and nothing when the node did not say', () => {
+    expect(signingKeyFact({ records_path: '/d', signing_key_id: '5f51dfeada3e' } as RecordsStatus)).toBe('5f51dfeada3e')
+    expect(signingKeyFact({ records_path: '/d' } as RecordsStatus)).toBeNull()
+    expect(signingKeyFact(null)).toBeNull()
   })
 })
