@@ -358,6 +358,29 @@ describe('unlistedRecordsNote (#597)', () => {
     )
   })
 
+  it('names the kind when every unlisted record is the node’s own sharing-settings record', () => {
+    const one = { unlisted_records: { total: 1, reasons: [{ reason: 'policy_version', count: 1 }] } }
+    expect(unlistedRecordsNote(one, 7)).toBe(
+      'Peers and Requests list 6 of these 7 records. The other one records this node’s sharing settings, not a request.'
+    )
+    const two = { unlisted_records: { total: 2, reasons: [{ reason: 'policy_version', count: 2 }] } }
+    expect(unlistedRecordsNote(two, 7)).toBe(
+      'Peers and Requests list 5 of these 7 records. The other 2 record this node’s sharing settings, not requests.'
+    )
+    const mixed = {
+      unlisted_records: {
+        total: 2,
+        reasons: [
+          { reason: 'settlement', count: 1 },
+          { reason: 'policy_version', count: 1 }
+        ]
+      }
+    }
+    expect(unlistedRecordsNote(mixed, 7)).toBe(
+      'Peers and Requests list 5 of these 7 records. The other 2 are not requests.'
+    )
+  })
+
   it('uses the singular for one record', () => {
     expect(unlistedRecordsNote({ unlisted_records: { total: 1, reasons: [] } }, 7)).toBe(
       'Peers and Requests list 6 of these 7 records. The other one is not a request.'

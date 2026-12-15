@@ -111,22 +111,26 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
 
 /** Under the hero line (#597): the hero counts `rows` records, but Peers and
  *  Requests list only the requests among them. Says how many are listed and
- *  how many are not, so a reader who counts rows finds the difference
- *  explained. Counts only: no reason is named until each record type is read
- *  off a real node. `null` when the node reports none unlisted, or does not
- *  report it. Wording is Sherlock2's twin's, pending Sherlock2. */
+ *  how many are not and, when every one that is not is this node's own
+ *  `disclosure_policy` record (the one kind read off a real node), what they
+ *  are. `null` when the node reports none unlisted, or does not report it.
+ *  Sherlock2's wording (Buzz, 2026-12-15). */
 export function unlistedRecordsNote(
   card: Record<string, unknown> | null | undefined,
   rows: number
 ): string | null {
-  const unlisted = card?.unlisted_records as { total?: unknown } | undefined
+  const unlisted = card?.unlisted_records as { total?: unknown; reasons?: unknown } | undefined
   const missing = unlisted?.total
   if (typeof missing !== 'number' || missing <= 0 || missing > rows) return null
-  const listed = rows - missing
-  const head = `Peers and Requests list ${listed} of these ${rows} records.`
-  return missing === 1
-    ? `${head} The other one is not a request.`
-    : `${head} The other ${missing} are not requests.`
+  const reasons = Array.isArray(unlisted?.reasons) ? (unlisted.reasons as { reason?: unknown }[]) : []
+  const onlySharingSettings = reasons.length === 1 && reasons[0]?.reason === 'policy_version'
+  const head = `Peers and Requests list ${rows - missing} of these ${rows} records.`
+  if (onlySharingSettings) {
+    return missing === 1
+      ? `${head} The other one records this node’s sharing settings, not a request.`
+      : `${head} The other ${missing} record this node’s sharing settings, not requests.`
+  }
+  return missing === 1 ? `${head} The other one is not a request.` : `${head} The other ${missing} are not requests.`
 }
 
 // ---------------------------------------------------------------------------

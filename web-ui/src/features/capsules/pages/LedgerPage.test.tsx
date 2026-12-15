@@ -221,7 +221,7 @@ describe('LedgerPageContent', () => {
     })
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(await screen.findByTestId('hero-unlisted-note')).toHaveTextContent(
-      'Peers and Requests list 6 of these 7 records. The other one is not a request.'
+      'Peers and Requests list 6 of these 7 records. The other one records this node’s sharing settings, not a request.'
     )
   })
 

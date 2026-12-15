@@ -6035,6 +6035,34 @@ mod tests {
         assert_eq!(pane_a["rows"].as_array().unwrap().len(), 5);
     }
 
+    /// The case Sherlock2 asked for (#597): a receipt audit is sealed and in
+    /// the checkpoint's record count, but is no Pane A row, so the hero does
+    /// not count it. The two pages differ by exactly the audits.
+    #[test]
+    fn a_receipt_audit_is_in_the_checkpoint_record_count_but_no_hero_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut audit = fixture_record("cap-audit", "2026-09-01T00:01:00Z", "req-a", None);
+        audit["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"] =
+            json!({ "receipt_audit": { "verdict": "ok" } });
+        write_fixture_ledger(
+            dir.path(),
+            &[
+                fixture_record("cap-1", "2026-09-01T00:00:00Z", "req-1", None),
+                audit,
+            ],
+        );
+        // A checkpoint over both leaves (MMR of 2 leaves = 3 nodes).
+        std::fs::write(
+            dir.path().join("checkpoints.jsonl"),
+            "{\"kind\":\"mmr_checkpoint\",\"mmr_size\":3,\"root\":\"aa\",\"timestamp\":\"2026-09-01T00:02:00Z\",\"witnesses\":[]}\n",
+        )
+        .unwrap();
+        let pane_a = build_pane_json("pane-a", dir.path(), None).unwrap();
+        assert_eq!(pane_a["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(pane_a["card"]["covered_record_count"], json!(2));
+        assert_eq!(pane_a["card"]["unlisted_records"]["total"], json!(0));
+    }
+
     /// A ledger of exchanges only reports nothing unlisted.
     #[test]
     fn a_ledger_of_exchanges_has_no_unlisted_records() {
