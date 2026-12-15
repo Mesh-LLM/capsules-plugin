@@ -610,6 +610,7 @@ impl Provider {
                 history_segments: "counterparties",
                 share_standard_history: true,
                 share_exchange_corroboration: true,
+                share_settlement_count: true,
                 keys: crate::requester_auth::Keys {
                     announced: &announced,
                     configured: None,

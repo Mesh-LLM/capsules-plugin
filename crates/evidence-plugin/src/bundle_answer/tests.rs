@@ -101,6 +101,7 @@ impl Node {
                 history_segments,
                 share_standard_history: true,
                 share_exchange_corroboration: true,
+                share_settlement_count: true,
                 keys: Keys {
                     announced: &announced,
                     configured: None,

@@ -245,6 +245,9 @@ pub struct Policy {
     pub history_segments_narrowed: bool,
     pub share_standard_history: bool,
     pub share_exchange_corroboration: bool,
+    /// `share_settlement_count`, read once with the other switches so the
+    /// signed pack, the derivations list and the answer gate agree.
+    pub share_settlement_count: bool,
     pub advertise_evidence_requests: bool,
     pub adjudications_delivered: bool,
 }
@@ -276,6 +279,9 @@ impl Policy {
             ),
             share_exchange_corroboration: share_policy::shares_exchange_corroboration_for(
                 raw(share_policy::ENV_EXCHANGE_CORROBORATION).as_deref(),
+            ),
+            share_settlement_count: share_policy::shares_settlement_count_for(
+                raw(share_policy::ENV_SETTLEMENT_COUNT).as_deref(),
             ),
             advertise_evidence_requests: share_policy::advertises_evidence_requests_for(
                 raw(share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS).as_deref(),
@@ -327,6 +333,12 @@ impl Policy {
         }
         if self.share_standard_history && self.service_history {
             identified.extend(service_history);
+        }
+        // The count is answered to any proven node while the switch is on, so
+        // the signed pack states it (profile §3, identified ceiling). It
+        // comes from the switch, not the profile's default column.
+        if self.share_settlement_count {
+            identified.push(crate::evidence_artifact::settlement_count::DEFINITION_DIGEST);
         }
         let mut counterparty = Vec::new();
         if self.history_segments != "off" {
@@ -398,10 +410,10 @@ impl Policy {
             {
                 self.service_history
             }
-            // The reader the answer gate asks, so a count switched off is
+            // The switch the answer gate reads, so a count switched off is
             // not declared either.
             d if d == crate::evidence_artifact::settlement_count::DEFINITION_DIGEST => {
-                crate::evidence_answer::shares_settlement_count()
+                self.share_settlement_count
             }
             _ => true,
         }
@@ -574,6 +586,7 @@ pub fn with_responder_for<T>(
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
+        share_settlement_count: policy.share_settlement_count,
         keys: crate::requester_auth::Keys {
             announced: &announced,
             configured: configured.as_deref(),
@@ -684,6 +697,7 @@ pub fn answers_fit(ledger_dir: &std::path::Path, key: &SigningKey, now: &str) ->
         history_segments: "off",
         share_standard_history: false,
         share_exchange_corroboration: false,
+        share_settlement_count: false,
         keys: crate::requester_auth::Keys {
             announced: &announced,
             configured: None,

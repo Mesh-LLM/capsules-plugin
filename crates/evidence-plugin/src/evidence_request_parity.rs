@@ -1166,6 +1166,7 @@ fn run() -> (BTreeMap<String, Value>, Vec<String>) {
             ),
             share_standard_history: case["share_standard_history"] == json!("on"),
             share_exchange_corroboration: case["share_exchange_corroboration"] == json!("on"),
+            share_settlement_count: true,
             keys: crate::requester_auth::Keys {
                 announced: &announced,
                 configured: None,
@@ -1288,6 +1289,7 @@ fn answer_openly(dir: &Path, bytes: &[u8]) -> Outcome {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: crate::requester_auth::Keys {
                 announced: &announced,
                 configured: None,

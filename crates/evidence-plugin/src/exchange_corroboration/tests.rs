@@ -103,6 +103,7 @@ fn ask_as(
             history_segments: "counterparties",
             share_standard_history,
             share_exchange_corroboration: share,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,

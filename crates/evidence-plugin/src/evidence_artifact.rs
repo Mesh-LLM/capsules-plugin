@@ -1497,6 +1497,7 @@ mod tests {
                         history_segments: "counterparties",
                         share_standard_history: true,
                         share_exchange_corroboration: setup.corroboration,
+                        share_settlement_count: true,
                         keys: crate::requester_auth::Keys {
                             announced: &announced,
                             configured: None,
@@ -2282,6 +2283,7 @@ mod tests {
                     history_segments: "counterparties",
                     share_standard_history: true,
                     share_exchange_corroboration: false,
+                    share_settlement_count: true,
                     keys: crate::requester_auth::Keys {
                         announced: &announced,
                         configured: None,
@@ -2573,6 +2575,7 @@ mod tests {
                 history_segments: "counterparties",
                 share_standard_history: true,
                 share_exchange_corroboration: false,
+                share_settlement_count: true,
                 keys: crate::requester_auth::Keys {
                     announced: &announced,
                     configured: None,

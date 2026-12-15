@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The signed disclosure pack lists the settlement count while `share_settlement_count` is on (Mesh-LLM/capsules-plugin#586, action-state-group/evidencebook#1870).** `settlement-disclosure/mesh-v1`, named by its definition digest, is in the `identified` tier of the signed policy, so the policy states the count the node already answers to any proven node. A default node lists it; a node with the switch off does not. The policy digest moves once more at the upgrade, so a peer that cached the node's earlier signed policy reads the new one.
+
 ## 0.1.28
 
 0.1.27 was tagged but never published: its Windows x86_64 build failed the release's build-path check (Mesh-LLM/capsules-plugin#583). Everything in the 0.1.27 section below ships in 0.1.28, with the changes here.
