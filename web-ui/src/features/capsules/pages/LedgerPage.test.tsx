@@ -181,7 +181,15 @@ describe('LedgerPageContent', () => {
     // The default pane A mock carries no card: the node did not say whether a
     // witness is set, so the line does not say it is off.
     expect(await screen.findByTestId('hero-status-line')).toHaveTextContent(
-      /^0 records · 0 saved as confirmed · 0 disagreements · no outside witness$/
+      /^0 records · 0 saved as confirmed · 0 disagreements · no outside witness/
+    )
+  })
+
+  // #591: History counts the whole sealed log, so its number is larger than the records here.
+  it('the hero says the History page counts more than the records listed', async () => {
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(await screen.findByTestId('hero-history-note')).toHaveTextContent(
+      'The History page counts every entry in this node’s sealed log, which holds more than the records listed here.'
     )
   })
 

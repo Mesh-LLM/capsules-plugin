@@ -66,6 +66,11 @@ export function heroStatusLine(counts: HeroCounts): string {
   ].join(' · ')
 }
 
+/** Under the hero line (#591): the History page counts every entry in this
+ *  node's sealed log, not the records listed here, so its number is larger. */
+export const HISTORY_COUNT_NOTE =
+  'The History page counts every entry in this node’s sealed log, which holds more than the records listed here.'
+
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
 // ---------------------------------------------------------------------------
