@@ -589,6 +589,37 @@ describe('peerFacts — left something out', () => {
     expect(peerFacts(row).leftOut).toMatchObject({ text: '1 of 2 differ', tone: 'bad' })
   })
 
+  it('reads neutral "no peer record yet" when their exchanges hold no counterparty half, never an amber 0/N (#601)', () => {
+    const none = (key: string) => ({
+      ...pairRow(key, 'node:test-peer', { bracket_id: `b-${key}` }),
+      mine: { state: 'present' as const, capsule_id: `${key}-mine` },
+      theirs: { state: 'absent' as const },
+      twin_bracket_id: undefined,
+      twin: undefined
+    })
+    const rows = [none('x1'), none('x2'), none('x3')] as unknown as PaneCRow[]
+    expect(peerFacts(baseRow({ exchange_count: 3 }), rows).leftOut).toMatchObject({
+      text: 'no peer record yet',
+      tone: 'muted',
+      matched: 0,
+      total: 3
+    })
+    // Without the exchange rows nothing says no record came: the count stays.
+    expect(peerFacts(baseRow({ exchange_count: 3 })).leftOut.text).toBe('0/3 matched')
+    // A peer with confirmed requests never reads "no peer record yet", whatever its rows say.
+    expect(
+      peerFacts(baseRow({ exchange_count: 3, confirmed_siblings: [confirmedSibling()] }), rows).leftOut
+    ).toMatchObject({ text: '1/3 matched', tone: 'warn' })
+    // A refused record is still a disagreement, not an absent comparison.
+    expect(peerFacts(baseRow({ exchange_count: 3, claims_refused: 1 }), rows).leftOut).toMatchObject({ tone: 'bad' })
+    // A half that came (any state but "not asked") is compared: the count, amber, as the card shows it.
+    const came = { ...none('x4'), theirs: { state: 'present' as const, capsule_id: 'x4-theirs' } } as unknown as PaneCRow
+    expect(peerFacts(baseRow({ exchange_count: 3 }), [...rows.slice(0, 2), came]).leftOut).toMatchObject({
+      text: '0/3 matched',
+      tone: 'warn'
+    })
+  })
+
   it('reads not checked with no exchanges, never 0 / 0', () => {
     expect(peerFacts(baseRow()).leftOut.text).toBe('not checked')
   })

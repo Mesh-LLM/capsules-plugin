@@ -3110,6 +3110,8 @@ pub(crate) fn build_pane_json(
             card["unlisted_records"] =
                 unlisted_records(&our_records, &pane_bc_records, &received_provenance);
             card["receipt_audit_count"] = json!(receipt_audit_count);
+            card["verdicts_about_this_node"] =
+                crate::verdict_counts::held_about_self_json(&our_records);
             card
         })),
         "pane-b" => {

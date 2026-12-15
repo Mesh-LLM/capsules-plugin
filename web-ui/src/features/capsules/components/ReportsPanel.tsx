@@ -73,7 +73,8 @@ export function ReportsPanel() {
   return (
     <section aria-labelledby="reports-heading" className="flex flex-col gap-1.5" data-testid="reports-panel">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-xs font-medium text-fg-dim" id="reports-heading">
+        {/* Its own line below sm, so wrapped buttons start under the first button's left edge, not the label (#601). */}
+        <h2 className="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading">
           Reports
         </h2>
         <Button

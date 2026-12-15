@@ -160,4 +160,53 @@ describe('the page speaks for its role (#388)', () => {
     expect(buying[2].summary).toBe('A peer serves a cheaper model or quant than it advertised.')
     expect(selling.map((card) => card.title)).toEqual(buying.map((card) => card.title))
   })
+  describe('referee verdicts about this node (#601 item 1)', () => {
+    const zero = { count: 0, verdict_capsule_ids: [] as string[] }
+    const counts = (over: Record<string, { count: number; verdict_capsule_ids: string[] }> = {}) =>
+      ({ corroborated: zero, contradicted: zero, inconclusive: zero, not_comparable: zero, ...over }) as never
+    const swappedRows = (aboutThisNode?: never | null) =>
+      buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode })[2].rows
+
+    it('shows no row when the plugin does not report them, never a guessed "none"', () => {
+      expect(swappedRows().map((r) => r.label)).toEqual(['Same request to two machines', 'Referee re-answered'])
+      expect(swappedRows(null).length).toBe(2)
+    })
+
+    it('reads "none received" when none are held, with the tip, and leaves the badge alone', () => {
+      const cards = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode: counts() })
+      const row = cards[2].rows.at(-1)
+      expect(row).toMatchObject({ label: 'Referee verdicts about this node', value: 'none received', tone: 'muted' })
+      expect(row?.tip).toMatch(/doesn’t prove this node swapped its model/)
+      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+    })
+
+    it('shows the non-zero counts and the records they are made of', () => {
+      const row = swappedRows(
+        counts({
+          contradicted: { count: 1, verdict_capsule_ids: ['v1'] },
+          corroborated: { count: 2, verdict_capsule_ids: ['v2', 'v3'] }
+        })
+      ).at(-1)
+      expect(row).toMatchObject({ value: '1 contradicted · 2 corroborated', tone: 'bad' })
+      expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
+      expect(row?.note).toBeUndefined()
+    })
+
+    it('keeps the badge unchanged with a contradicted verdict held, and caps the links at three', () => {
+      const cards = buildAttackCards({
+        records: 1,
+        covered: 1,
+        witness: 'off',
+        rows: [],
+        aboutThisNode: counts({
+          contradicted: { count: 1, verdict_capsule_ids: ['v1'] },
+          corroborated: { count: 3, verdict_capsule_ids: ['v2', 'v3', 'v4'] }
+        })
+      })
+      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      const row = cards[2].rows.at(-1)
+      expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
+      expect(row?.note).toBe('The others are in this node’s records.')
+    })
+  })
 })
