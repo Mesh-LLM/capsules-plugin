@@ -21,6 +21,8 @@ export type SharingSwitchState = {
 
 export type RecordsStatus = {
   records_path: string
+  /** The key this node signs its History with: what the History page calls "signing key" (absent on an older node). */
+  signing_key_id?: string
   record_count: number
   head: string | null
   log_id: string

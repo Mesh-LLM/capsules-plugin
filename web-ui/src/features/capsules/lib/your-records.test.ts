@@ -8,6 +8,7 @@ import {
   cleanupResultMessage,
   exchangeTextNotice,
   heroStatusLine,
+  signingKeyFact,
   historyCountNote,
   HISTORY_COUNT_NOTE,
   lastCheckpointFact,
@@ -318,5 +319,13 @@ describe('historyCountNote (#591)', () => {
     expect(historyCountNote(null)).toBe(HISTORY_COUNT_NOTE)
     expect(historyCountNote({ covered_record_count: 3 })).toBe(HISTORY_COUNT_NOTE)
     expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 5 })).toBe(HISTORY_COUNT_NOTE)
+  })
+})
+
+describe('signingKeyFact (#591)', () => {
+  it('gives the key History names the node by, and nothing when the node did not say', () => {
+    expect(signingKeyFact({ records_path: '/d', signing_key_id: '5f51dfeada3e' } as RecordsStatus)).toBe('5f51dfeada3e')
+    expect(signingKeyFact({ records_path: '/d' } as RecordsStatus)).toBeNull()
+    expect(signingKeyFact(null)).toBeNull()
   })
 })

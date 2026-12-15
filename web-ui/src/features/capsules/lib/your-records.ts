@@ -327,6 +327,13 @@ export function recordsLocationFact(status: RecordsStatus | null, sample: boolea
   return sample ? 'Not shown on sample data.' : 'Not shown: this node didn’t say.'
 }
 
+/** The key History names this node by (its title reads "signing key <id>"), so
+ *  a reader can match the two pages; `null` when the node did not say, so no
+ *  line is drawn. Not the node id: that is the mesh id, a different value. */
+export function signingKeyFact(status: RecordsStatus | null): string | null {
+  return status?.signing_key_id ? status.signing_key_id : null
+}
+
 export function lastCheckpointFact(coveredRecords: number | null, noLaterThan: string | null): string {
   if (coveredRecords === null || coveredRecords === 0) return 'No checkpoint yet.'
   const covers = `Covers ${plural(coveredRecords, 'record')}`

@@ -549,6 +549,10 @@ impl Maintenance {
         let pending = read_pending(&self.data_dir);
         json!({
             "records_path": self.ledger_dir().display().to_string(),
+            // The key this node signs its History with: what the History page
+            // names the node by. Same derivation as `history_page::served`'s
+            // `node_key_id`, so one value has one source.
+            "signing_key_id": crate::commitment::key_id(self.capsules.signing_key()),
             "record_count": ids.len(),
             // The ledger's last line was torn when it was opened (a write cut
             // short) and was cut back to the last whole record.
@@ -1267,6 +1271,18 @@ mod tests {
             status["exchange_text"]["retention_days"],
             json!(crate::exchange_text::configured_retention_days())
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The status names the key History calls this node by (#591), the same
+    /// value `history_page::served` gives as `node_key_id`.
+    #[test]
+    fn status_names_the_signing_key_history_uses() {
+        let dir = temp_dir("status-signing-key");
+        let (m, _ids) = maintenance(&dir, 1);
+        let want = crate::commitment::key_id(m.capsules.signing_key());
+        assert_eq!(m.status()["signing_key_id"], json!(want));
+        assert!(!want.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

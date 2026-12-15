@@ -67,6 +67,7 @@ vi.mock('@/features/capsules/api/recordsClient', async (importOriginal) => {
     ...actual,
     fetchRecordsStatus: vi.fn().mockResolvedValue({
       records_path: '/data/capsules/ledger',
+      signing_key_id: '5f51dfeada3e',
       record_count: 5,
       head: null,
       log_id: 'capsules',
@@ -668,6 +669,9 @@ describe('LedgerPageContent', () => {
     const facts = await screen.findByTestId('your-records-facts')
     expect(await within(facts).findByText('/data/capsules/ledger')).toBeInTheDocument()
     expect(facts).toHaveTextContent('5 records')
+    // #591: the key History names the node by, told apart from the node id.
+    expect(within(facts).getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
+    expect(facts).toHaveTextContent('The node id shown elsewhere is a different id.')
     expect(facts).toHaveTextContent(
       `Covers 3 records, made no later than ${formatExchangeTimestamp('2026-09-28T16:16:00.000Z')}.`
     )
