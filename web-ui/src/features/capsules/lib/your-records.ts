@@ -159,7 +159,7 @@ export function nothingIsShared(status: RecordsStatus | null): boolean {
     sharing.record_at_completion?.value === 'off' &&
     sharing.history_segments?.value === 'off' &&
     sharing.adjudications?.value === 'off' &&
-    !sharing.witness?.value &&
+    !witnessIsSet(sharing.witness?.value) &&
     (referee === undefined || referee.value === 'off' || referee.value === null)
   )
 }
@@ -221,10 +221,17 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
         ? { state: 'off', whatLeaves: 'Nothing is sent: verdicts you seal stay on this machine.' }
         : { state: 'to the node it’s about', whatLeaves: 'A verdict you seal goes to each node it is about.' }
     case 'witness':
-      return value
+      return witnessIsSet(value)
         ? { state: 'on', whatLeaves: `Your checkpoints, never records or text, go to ${witnessDisplay(value)}.` }
         : { state: 'off', whatLeaves: `Nothing is sent: ${WITNESS_OFF}.` }
   }
+}
+
+/** Whether the node names a witness. A node with none reports the value
+ *  `off` (any letter case, as the plugin reads it), not an empty one (#590). */
+export function witnessIsSet(value: string | null | undefined): value is string {
+  const v = value?.trim()
+  return !!v && v.toLowerCase() !== 'off'
 }
 
 /** A witness URL as it may be shown: scheme://host/path only. Credentials

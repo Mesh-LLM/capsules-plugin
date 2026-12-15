@@ -105,6 +105,15 @@ describe('What you share', () => {
     expect(rows[3].whatLeaves).toBe('Your checkpoints, never records or text, go to https://w.example.')
   })
 
+  // #590: a node with no witness reports the string "off" (any letter case), which is not a witness.
+  it.each(['off', 'OFF', ' Off ', '', null])('a witness value of %j reads off and ends in no destination', (value) => {
+    const s = status({ sharing: { ...status().sharing, witness: { value, source: 'default' } } })
+    const row = sharingRows(s)[3]
+    expect(row.state).toBe('off')
+    expect(row.whatLeaves).toBe('Nothing is sent: witness off — your choice.')
+    expect(row.whatLeaves).not.toMatch(/go to/)
+  })
+
   it('without a status, no setting is claimed', () => {
     const rows = sharingRows(null)
     expect(rows.every((r) => r.state === null && r.source === null)).toBe(true)
@@ -165,6 +174,11 @@ describe('Local only', () => {
       exchange_corroboration: off,
       witness: { value: null, source: 'default' }
     } as ReturnType<typeof status>['sharing']
+  })
+
+  // #590: a node with no witness reports "off", in any letter case.
+  it.each(['off', 'OFF'])('holds when the witness value is %j', (value) => {
+    expect(nothingIsShared({ ...allOff, sharing: { ...allOff.sharing!, witness: { value, source: 'default' } } })).toBe(true)
   })
 
   it('holds only when every switch is off', () => {

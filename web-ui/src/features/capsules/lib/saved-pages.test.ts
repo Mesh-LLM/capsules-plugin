@@ -141,6 +141,14 @@ describe('the History page, opened offline', () => {
     expect(offText).toContain("The other side of an exchange can't ask for its record (off on this node).")
   })
 
+  // #591: a node that names no witness reports an empty list; the page says none is named, not that the settings don't say.
+  it('says no witness is named when the node reports an empty witness list', async () => {
+    const none = { ...NODE, sharing: { ...NODE.sharing, witnesses: [] as string[] } }
+    const { text } = await open(historyPage(served, SAVED, none).html)
+    expect(text).toContain("No witnesses named in this node's settings")
+    expect(text).not.toContain('which witnesses get its checkpoints')
+  })
+
   it('refers to nothing outside itself', () => {
     const { html } = historyPage(served, SAVED, NODE)
     expect(html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i)
