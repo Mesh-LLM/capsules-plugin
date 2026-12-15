@@ -48,7 +48,7 @@ describe.skipIf(!dir)('the History page from a live node’s history-page reply,
     expect(body).toMatchObject({ form: 'history_card/2', outcome: 'answered' })
     const { text, form } = await saveAndOpen(body)
     expect(form).toBe('history_card')
-    expect(text).toContain(`History · node ${body.node_key_id.slice(0, 12)}`)
+    expect(text).toContain(`History · signing key ${body.node_key_id.slice(0, 12)}`)
     expect(text).toContain('Locked as it happened.')
     expect(text).toContain('✓ passed: Every checkpoint is signed by the key that answered')
     expect(text).toContain("entries in this node's log, last sealed")

@@ -92,7 +92,7 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
     records === 1 ? 'is a record' : 'are records'
   } listed here; the other ${padding} ${
     padding === 1 ? 'is a padding entry' : 'are padding entries'
-  }, which this node adds before a checkpoint and which carry no exchange. Records sealed after that checkpoint are not in its number yet.`
+  }, which this node adds before a checkpoint to fill it out; they are not records. Records sealed after that checkpoint are not in its number yet.`
 }
 
 // ---------------------------------------------------------------------------
