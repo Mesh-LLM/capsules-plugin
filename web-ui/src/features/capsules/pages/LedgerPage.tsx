@@ -172,7 +172,7 @@ import {
   EXCHANGES_INTRO,
   SETTLEMENT_REFUSED_NOTE
 } from '@/features/capsules/lib/tooltip-copy'
-import type { PaneCRow, PaymentsPresence } from '@/features/capsules/api/sidecarTypes'
+import type { PaneCRow, PaymentsPresence, RefereeVerdictCounts } from '@/features/capsules/api/sidecarTypes'
 import { NOT_ADJUDICATED_LINES } from '@/features/capsules/lib/referee-row'
 import {
   settlementCloseCounts,
@@ -1731,7 +1731,8 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
           covered: coveredRecordCount(paneACard),
           witness: checkpointRegistration(paneACard).witnessState,
           rows: paneCHeroQuery.data.rows,
-          role
+          role,
+          aboutThisNode: (paneACard?.verdicts_about_this_node as RefereeVerdictCounts | undefined) ?? null
         })
       : null
 

@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { VerdictRecordDialog } from '@/features/capsules/components/VerdictRecordDialog'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/cn'
@@ -30,7 +32,7 @@ export function AttackCards({
       {cards.map((card) => (
         <Card
           className={cn(
-            'grid content-start gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none',
+            'flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none',
             card.tone === 'bad' && 'border-bad/40'
           )}
           data-attack={card.id}
@@ -47,15 +49,21 @@ export function AttackCards({
           <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint">Would show up as</p>
           <dl className="grid gap-1 text-sm">
             {card.rows.map((row) => (
-              <div className="flex items-baseline justify-between gap-3" key={row.label}>
-                <dt className="text-foreground">{row.label}</dt>
-                <dd className={cn('font-mono text-xs', TONE_TEXT[row.tone ?? 'muted'])}>{row.value}</dd>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3" key={row.label}>
+                <dt className="inline-flex items-center gap-1 text-foreground">
+                  {row.label}
+                  {row.tip ? <InfoHover describes={row.label} label={row.tip} /> : null}
+                </dt>
+                <dd className={cn('font-mono text-xs', TONE_TEXT[row.tone ?? 'muted'])}>
+                  {row.value}
+                  {row.recordIds && row.recordIds.length > 0 ? <VerdictLinks ids={row.recordIds} /> : null}
+                </dd>
               </div>
             ))}
           </dl>
           {card.action ? (
             <button
-              className="justify-self-start text-sm text-accent underline underline-offset-2"
+              className="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2"
               onClick={() => onAction(card.action!.target)}
               type="button"
             >
@@ -65,5 +73,25 @@ export function AttackCards({
         </Card>
       ))}
     </section>
+  )
+}
+
+/** One "View the verdict" link per record a count is made of. */
+function VerdictLinks({ ids }: { ids: readonly string[] }) {
+  const [openId, setOpenId] = useState<string | null>(null)
+  return (
+    <span className="ml-2 inline-flex flex-wrap gap-x-2 font-sans">
+      {ids.map((id, index) => (
+        <button
+          className="text-accent underline underline-offset-2"
+          key={id}
+          onClick={() => setOpenId(id)}
+          type="button"
+        >
+          {ids.length === 1 ? 'View the verdict' : `View verdict ${index + 1}`}
+        </button>
+      ))}
+      {openId ? <VerdictRecordDialog capsuleId={openId} onOpenChange={(open) => setOpenId(open ? openId : null)} open /> : null}
+    </span>
   )
 }

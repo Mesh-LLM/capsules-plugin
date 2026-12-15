@@ -2,7 +2,7 @@
 // ways a stranger can cheat, how each would show up here, and whether any did. Pure: every number is
 // one the page already reads (pane A rows and card, pane C rows, their right-cell states, the twin
 // facts); a number with no source today reads "not checked", never a guess.
-import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
+import type { PaneCRow, RefereeVerdictBucketKey, RefereeVerdictCounts } from '@/features/capsules/api/sidecarTypes'
 import { deriveRightCellState } from '@/features/capsules/lib/exchange-row-state'
 import { parseVerdict } from '@/features/capsules/lib/adjudication-view'
 import type { WitnessState } from '@/features/capsules/lib/integrity-view'
@@ -10,7 +10,15 @@ import type { PageRole } from '@/features/capsules/lib/tooltip-copy'
 
 export type AttackTone = 'good' | 'warn' | 'bad' | 'muted'
 
-export type AttackRow = { label: string; value: string; tone?: AttackTone }
+export type AttackRow = {
+  label: string
+  value: string
+  tone?: AttackTone
+  /** The honest sentence behind the row, shown on an (i). */
+  tip?: string
+  /** Verdict records the row's count is made of, each openable. */
+  recordIds?: readonly string[]
+}
 
 export type AttackCard = {
   id: 'rewrote' | 'left_out' | 'swapped'
@@ -34,6 +42,36 @@ export type AttackCardInputs = {
   /** The page's role (#388): a node that only sells reads the swapped-model
    *  card from the seller's side. */
   role?: PageRole | null
+  /** The referee verdicts this node holds about itself (pane A card's `verdicts_about_this_node`); `null`
+   *  when the plugin does not report them, so no row is shown rather than a guessed "none". */
+  aboutThisNode?: RefereeVerdictCounts | null
+}
+
+// Sherlock2's wording (Buzz, 2026-12-15, capsules-plugin#601 item 1).
+const ABOUT_THIS_NODE_LABEL = 'Referee verdicts about this node'
+const ABOUT_THIS_NODE_NONE = 'none received'
+const ABOUT_THIS_NODE_TIP =
+  'A referee compared this node’s answer with another node’s answer to the same request. Each verdict is about one pair of answers; it doesn’t prove this node swapped its model. A verdict that wasn’t delivered here doesn’t show.'
+const ABOUT_BUCKETS: ReadonlyArray<readonly [RefereeVerdictBucketKey, string]> = [
+  ['contradicted', 'contradicted'],
+  ['corroborated', 'corroborated'],
+  ['inconclusive', 'inconclusive'],
+  ['not_comparable', 'not comparable']
+]
+
+function aboutThisNodeRow(counts: RefereeVerdictCounts | null | undefined): AttackRow | null {
+  if (!counts) return null
+  const shown = ABOUT_BUCKETS.filter(([key]) => (counts[key]?.count ?? 0) > 0)
+  if (shown.length === 0) {
+    return { label: ABOUT_THIS_NODE_LABEL, value: ABOUT_THIS_NODE_NONE, tone: 'muted', tip: ABOUT_THIS_NODE_TIP }
+  }
+  return {
+    label: ABOUT_THIS_NODE_LABEL,
+    value: shown.map(([key, word]) => `${counts[key].count} ${word}`).join(' · '),
+    tone: (counts.contradicted?.count ?? 0) > 0 ? 'bad' : undefined,
+    tip: ABOUT_THIS_NODE_TIP,
+    recordIds: shown.flatMap(([key]) => counts[key].verdict_capsule_ids)
+  }
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -70,7 +108,7 @@ function askedVerdicts(rows: readonly PaneCRow[]): ReadonlyMap<string, string | 
 }
 
 export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[] {
-  const { records, covered, witness, rows, role = null } = input
+  const { records, covered, witness, rows, role = null, aboutThisNode = null } = input
   const derived = rows.map((row) => deriveRightCellState(row))
   const states = derived.map((state) => state.kind)
   // Rows with a counterparty by the page's own right-cell state: a half the door refused is one even though no record arrived.
@@ -151,6 +189,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     action: { label: 'Ask a peer for their history', target: 'peers' }
   }
 
+  const aboutRow = aboutThisNodeRow(aboutThisNode)
   const swapped: AttackCard = {
     id: 'swapped',
     title: 'Swapped the model',
@@ -162,7 +201,8 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good',
     rows: [
       { label: 'Same request to two machines', value: plural(pairs.size, 'pair'), tone: pairs.size > 0 ? undefined : 'muted' },
-      { label: 'Referee re-answered', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' }
+      { label: 'Referee re-answered', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' },
+      ...(aboutRow ? [aboutRow] : [])
     ],
     action: caught > 0 ? { label: 'Open the verdict', target: 'exchanges' } : null
   }

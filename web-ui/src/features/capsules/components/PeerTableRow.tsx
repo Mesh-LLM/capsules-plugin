@@ -56,7 +56,10 @@ export function PeerTableRow({
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const inspectable = view.row !== null
   const openInspector = () => setInspectorOpen(true)
-  const nodeId = view.row ? peerIdentityAliases(view.row).nodeId : null
+  const rawNodeId = view.row ? peerIdentityAliases(view.row).nodeId : null
+  // The "node <id>" label only when the name above does not already stand for that node (#601 item 6): a peer
+  // named by its node id would print the same id twice.
+  const nodeId = rawNodeId && !shownName.includes(rawNodeId.slice(0, 10)) ? rawNodeId : null
   const { facts } = view
   // The two states with no column of their own; a disagreement and a differing
   // answer are the Left-something-out and Swapped columns.
@@ -83,7 +86,7 @@ export function PeerTableRow({
         }
         tabIndex={inspectable ? 0 : undefined}
       >
-        <TableCell>
+        <TableCell className="min-w-44">
           <div className="flex flex-col items-start gap-1.5">
             <span className="truncate font-mono text-sm font-medium text-foreground" title={view.displayId}>
               {shownName}
@@ -124,17 +127,17 @@ export function PeerTableRow({
           </TableCell>
         ) : null}
         {visibleColumns.has('rewrote') ? (
-          <TableCell>
+          <TableCell className="whitespace-nowrap">
             <Badge badge={facts.rewrote} />
           </TableCell>
         ) : null}
         {visibleColumns.has('leftOut') ? (
-          <TableCell>
+          <TableCell className="whitespace-nowrap">
             <Badge badge={facts.leftOut} />
           </TableCell>
         ) : null}
         {visibleColumns.has('swapped') ? (
-          <TableCell>
+          <TableCell className="whitespace-nowrap">
             <div className="flex flex-col items-start gap-1">
               <Badge badge={facts.swapped} />
               {/* The denominator always travels with the count. */}

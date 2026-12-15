@@ -275,6 +275,32 @@ pub fn counted_in_order(held: &[Option<HeldVerdict>]) -> Vec<Option<(String, Str
         .collect()
 }
 
+/// The verdicts this node holds about itself, in the page's shape ([`counts_json`]):
+/// every bucket present, zero included, each with the capsule ids that make up its
+/// count. Counted as the History counts them (each (referee, pair) once, in chain
+/// order), so the Evidence page and a Service History agree. A receipt audit is
+/// never one of these: it stays with the node that ran it.
+pub fn held_about_self_json(our_records: &[Value]) -> Value {
+    let held: Vec<Option<HeldVerdict>> = our_records.iter().map(held_about_self).collect();
+    let counted = counted_in_order(&held);
+    let mut out = serde_json::Map::new();
+    for bucket in BUCKETS {
+        let ids: Vec<&str> = held
+            .iter()
+            .zip(&counted)
+            .filter_map(|(h, c)| match (h, c) {
+                (Some(h), Some(_)) if h.result == bucket => Some(h.verdict_capsule_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        out.insert(
+            bucket.to_string(),
+            json!({ "count": ids.len(), "verdict_capsule_ids": ids }),
+        );
+    }
+    Value::Object(out)
+}
+
 /// A two-string array member, or `[None, None]` when it is not exactly that.
 fn pair<'a>(block: &'a Value, key: &str) -> [Option<&'a str>; 2] {
     match block.get(key).and_then(Value::as_array).map(Vec::as_slice) {
@@ -873,5 +899,40 @@ mod tests {
             rows[3].get("referee_verdicts").is_none(),
             "the unattributed residual names no peer"
         );
+    }
+    fn judged_record(verdict: &str, id: &str, referee: &str, held: &str) -> Value {
+        json!({ "model_attestation": { "compute_attestation": { "adjudication_received": {
+            "held_as": "judged", "verdict": verdict, "verdict_capsule_id": id,
+            "referee_node_id": referee, "held_half_capsule_id": held,
+            "halves": ["ha", "hb"], "half_node_ids": ["a", "b"],
+        }}}})
+    }
+
+    #[test]
+    fn verdicts_held_about_this_node_are_counted_once_per_referee_and_pair() {
+        // Node b holds the half "hb". Zero is a fact: every bucket is present.
+        let none = held_about_self_json(&[json!({ "capsule_id": "x" })]);
+        for bucket in BUCKETS {
+            assert_eq!(none[bucket]["count"], 0, "{bucket}");
+        }
+        let records = vec![
+            judged_record("contradicted:b", "v1", "ref", "hb"),
+            // The same (referee, pair) again counts nowhere.
+            judged_record("contradicted:b", "v1b", "ref", "hb"),
+            // A contradiction naming the other twin corroborates this node.
+            judged_record("contradicted:a", "v2", "ref2", "hb"),
+            // Held without the judged mark: not about this node.
+            json!({ "model_attestation": { "compute_attestation": { "adjudication_received": {
+                "verdict": "contradicted:b", "verdict_capsule_id": "v3", "referee_node_id": "ref3",
+                "held_half_capsule_id": "hb", "halves": ["ha", "hb"], "half_node_ids": ["a", "b"],
+            }}}}),
+        ];
+        let counts = held_about_self_json(&records);
+        assert_eq!(counts[CONTRADICTED]["count"], 1);
+        assert_eq!(counts[CONTRADICTED]["verdict_capsule_ids"], json!(["v1"]));
+        assert_eq!(counts[CORROBORATED]["count"], 1);
+        assert_eq!(counts[CORROBORATED]["verdict_capsule_ids"], json!(["v2"]));
+        assert_eq!(counts[INCONCLUSIVE]["count"], 0);
+        assert_eq!(counts[NOT_COMPARABLE]["count"], 0);
     }
 }

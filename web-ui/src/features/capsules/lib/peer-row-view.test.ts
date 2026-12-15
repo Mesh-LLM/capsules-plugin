@@ -589,6 +589,15 @@ describe('peerFacts — left something out', () => {
     expect(peerFacts(row).leftOut).toMatchObject({ text: '1 of 2 differ', tone: 'bad' })
   })
 
+  it('reads neutral "no peer record yet" when exchanges exist but none of their records came, never an amber 0/N (#601)', () => {
+    const none = peerFacts(baseRow({ exchange_count: 3 })).leftOut
+    expect(none).toMatchObject({ text: 'no peer record yet', tone: 'muted', matched: 0, total: 3 })
+    // A refused record is still a disagreement, not an absent comparison.
+    expect(peerFacts(baseRow({ exchange_count: 3, claims_refused: 1 })).leftOut).toMatchObject({ tone: 'bad' })
+    // A record that came but is not confirmed stays a count, amber.
+    expect(peerFacts(baseRow({ exchange_count: 3, confirmed_siblings: [confirmedSibling()] })).leftOut.tone).toBe('warn')
+  })
+
   it('reads not checked with no exchanges, never 0 / 0', () => {
     expect(peerFacts(baseRow()).leftOut.text).toBe('not checked')
   })

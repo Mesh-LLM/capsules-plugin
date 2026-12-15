@@ -590,7 +590,11 @@ export function peerFacts(row: PaneBRow, exchangeRows: readonly PaneCRow[] = [])
         ? { text: 'not checked', tone: 'muted', matched, total, differ }
         : differ > 0
           ? { text: `${differ} of ${total} differ`, tone: 'bad', matched, total, differ }
-          : { text: `${matched}/${total} matched`, tone: matched === total ? 'good' : 'warn', matched, total, differ },
+          : // No half from them yet (and none refused): nothing was compared, so it reads as the Evidence card
+            // reads it, neutral, not an amber "0/N matched" (#601 item 2).
+            (row.confirmed_siblings ?? []).length === 0
+            ? { text: 'no peer record yet', tone: 'muted', matched, total, differ }
+            : { text: `${matched}/${total} matched`, tone: matched === total ? 'good' : 'warn', matched, total, differ },
     swapped: peerSwappedFacts(ids, exchangeRows),
     actedAsReferee: refereed
   }
