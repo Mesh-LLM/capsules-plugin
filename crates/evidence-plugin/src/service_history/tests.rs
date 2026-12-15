@@ -368,6 +368,7 @@ fn ask_sharing(dir: &Path, request: &Value, share_standard_history: bool) -> Out
             history_segments: "counterparties",
             share_standard_history,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -846,6 +847,7 @@ fn page_given(dir: &Path, share: bool) -> Value {
             history_segments: "counterparties",
             share_standard_history: share,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,

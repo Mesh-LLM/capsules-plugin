@@ -147,6 +147,7 @@ fn with_responder<T>(dir: &Path, segments: &str, f: impl FnOnce(&Responder<'_>) 
         history_segments: segments,
         share_standard_history: true,
         share_exchange_corroboration: true,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,

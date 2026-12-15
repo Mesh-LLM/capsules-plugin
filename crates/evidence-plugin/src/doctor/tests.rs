@@ -25,6 +25,7 @@ fn with<T>(dir: &Path, policy: &Policy, f: impl FnOnce(&Responder<'_>) -> T) -> 
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,
@@ -174,6 +175,7 @@ fn a_served_commitment_under_another_policy_is_not_the_policy_in_commitment() {
     let served = serve(dir.path(), &defaults(), Some(NODE));
     let wider = Policy {
         share_exchange_corroboration: false,
+        share_settlement_count: true,
         ..defaults()
     };
     let found = with(dir.path(), &wider, |r| {
@@ -270,6 +272,7 @@ fn an_answer_under_another_policy_than_advertised_is_a_mismatch() {
     });
     let wider = Policy {
         share_exchange_corroboration: false,
+        share_settlement_count: true,
         ..defaults()
     };
     with(dir.path(), &wider, |r| {
@@ -441,6 +444,7 @@ fn sharing_is_off_only_when_every_switch_is_off() {
         history_segments_narrowed: false,
         share_standard_history: false,
         share_exchange_corroboration: false,
+        share_settlement_count: true,
         advertise_evidence_requests: false,
         adjudications_delivered: false,
     };

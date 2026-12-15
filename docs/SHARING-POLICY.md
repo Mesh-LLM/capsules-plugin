@@ -468,10 +468,11 @@ detectable by someone other than this node. It does not make the records true.
 
 ## The signed policy and the commitment
 
-Six of the switches above are this node's disclosure policy: all but
-`witness`, `share_settlement_receipts` and `share_settlement_count` (which
-decides whether the commitment's derivations list the count; the pack below
-does not, since the profile lets a member list no such digest). The node signs it as a `disclosure-policy/0` document and
+Seven of the switches above are this node's disclosure policy: all but
+`witness` and `share_settlement_receipts`. `share_settlement_count` decides
+whether the commitment's derivations list the count and whether the pack below
+lists its definition digest in the identified tier (the profile lets a member
+list `settlement-disclosure/mesh-v1` there, for `full_history`). The node signs it as a `disclosure-policy/0` document and
 publishes it with its **commitment**, an `evidence-commitment/1` document
 signed by the same key. The commitment says how the node can be asked and
 what it can answer, never what it has done, and it carries no counts. Both
@@ -522,7 +523,8 @@ checkpoint list each fit one answer (below), it is exactly
     },
     "identified": {
       "answers": [
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
+        "4bb371d34b195831017aff7da15cec952f0dbdb053da323b762fe44a839103db"
       ],
       "budget": {
         "asks": null,
@@ -553,8 +555,11 @@ checkpoint list each fit one answer (below), it is exactly
 - `tiers.stranger.answers` is what anyone is answered.
 - `tiers.identified.answers` is what a proven node is answered beyond that:
   `exchange_corroboration/1` (by its definition digest) while
-  `share_exchange_corroboration` is on, and the Service History digests while
-  `share_standard_history` is on.
+  `share_exchange_corroboration` is on, the Service History digests while
+  `share_standard_history` is on, and the settlement count
+  (`settlement-disclosure/mesh-v1`, `4bb371d3...`) while `share_settlement_count`
+  is on, which it is by default. The profile's own default column gives a node
+  only `exchange_corroboration/1`; the plugin lists the count from its switch.
 - `tiers.counterparty.answers` is what a counterparty is answered beyond that:
   `record`, `exchange` and `correlation` unless `share_history_segments` is
   `off`; `deal_half` (the push of its record at completion) unless

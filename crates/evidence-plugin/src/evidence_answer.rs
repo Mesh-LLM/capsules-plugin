@@ -183,6 +183,8 @@ pub struct Responder<'a> {
     pub share_standard_history: bool,
     /// `share_exchange_corroboration` (`commitment::Policy`).
     pub share_exchange_corroboration: bool,
+    /// `share_settlement_count` (`commitment::Policy`).
+    pub share_settlement_count: bool,
     /// The keys a requester's signature is bound through
     /// (`requester_auth::bound_node`).
     pub keys: requester_auth::Keys<'a>,
@@ -373,7 +375,8 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
         return refuse(Reason::NotAuthorized, kind);
     }
     // ... and no settlement count when the operator switched it off.
-    if settlement_count::is_derivation(req.derivation.as_ref()) && !shares_settlement_count() {
+    if settlement_count::is_derivation(req.derivation.as_ref()) && !responder.share_settlement_count
+    {
         return refuse(Reason::PolicyDeclined, kind);
     }
     // 5. Who asks: the requester's signature, before anything is looked up.
@@ -1598,6 +1601,7 @@ pub(crate) mod tests {
                 history_segments: segments,
                 share_standard_history,
                 share_exchange_corroboration: false,
+                share_settlement_count: shares_settlement_count(),
                 keys: Keys {
                     announced: &announced,
                     configured: None,
@@ -1647,6 +1651,7 @@ pub(crate) mod tests {
         let policy = crate::commitment::Policy {
             share_standard_history: true,
             share_exchange_corroboration: true,
+            share_settlement_count: true,
             service_history: true,
             ..crate::commitment::Policy::from_settings(|_| None)
         };
@@ -1665,6 +1670,7 @@ pub(crate) mod tests {
                     history_segments: "counterparties",
                     share_standard_history: true,
                     share_exchange_corroboration: true,
+                    share_settlement_count: true,
                     keys: Keys {
                         announced: &announced,
                         configured: None,
@@ -1888,16 +1894,18 @@ pub(crate) mod tests {
 
     #[test]
     fn a_switched_off_settlement_count_is_not_declared() {
-        let declared = || {
-            crate::commitment::Policy::from_settings(|_| None)
-                .derivations()
-                .contains(&settlement_count::DEFINITION_DIGEST)
-        };
         for (raw, listed) in [("off", false), ("on", true)] {
-            SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = Some(raw.to_string()));
-            assert_eq!(declared(), listed, "{raw}");
+            let policy = crate::commitment::Policy::from_settings(|k| {
+                (k == crate::share_policy::ENV_SETTLEMENT_COUNT).then(|| raw.to_string())
+            });
+            assert_eq!(
+                policy
+                    .derivations()
+                    .contains(&settlement_count::DEFINITION_DIGEST),
+                listed,
+                "{raw}"
+            );
         }
-        SETTLEMENT_COUNT_SETTING.with(|s| *s.borrow_mut() = None);
     }
 
     #[test]
@@ -2193,6 +2201,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -2271,6 +2280,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -2413,6 +2423,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -3231,6 +3242,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: false,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -3718,6 +3730,7 @@ pub(crate) mod tests {
                 history_segments: crate::share_policy::history_segments_for(None),
                 share_standard_history: crate::share_policy::shares_standard_history_for(None),
                 share_exchange_corroboration: false,
+                share_settlement_count: true,
                 keys: Keys {
                     announced,
                     configured,
@@ -3909,6 +3922,7 @@ pub(crate) mod tests {
                     history_segments: crate::share_policy::history_segments_for(None),
                     share_standard_history: crate::share_policy::shares_standard_history_for(None),
                     share_exchange_corroboration: false,
+                    share_settlement_count: true,
                     keys: Keys {
                         announced: &announced,
                         configured: None,
@@ -4138,6 +4152,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -4185,6 +4200,7 @@ pub(crate) mod tests {
                 history_segments: "counterparties",
                 share_standard_history: shared,
                 share_exchange_corroboration: false,
+                share_settlement_count: true,
                 keys: Keys {
                     announced: &announced,
                     configured: None,
@@ -4391,6 +4407,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: true,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -4526,6 +4543,7 @@ pub(crate) mod tests {
                     history_segments: segments,
                     share_standard_history: false,
                     share_exchange_corroboration: false,
+                    share_settlement_count: true,
                     keys: Keys {
                         announced: &announced,
                         configured: None,
@@ -5139,6 +5157,7 @@ pub(crate) mod tests {
             history_segments: "counterparties",
             share_standard_history: false,
             share_exchange_corroboration: false,
+            share_settlement_count: true,
             keys: Keys {
                 announced: &announced,
                 configured: None,
@@ -5237,6 +5256,7 @@ pub(crate) mod tests {
                 history_segments: crate::share_policy::history_segments_for(None),
                 share_standard_history: crate::share_policy::shares_standard_history_for(None),
                 share_exchange_corroboration: false,
+                share_settlement_count: true,
                 keys: Keys {
                     announced: &announced,
                     configured: None,
@@ -5298,6 +5318,7 @@ pub(crate) mod tests {
                     history_segments: "counterparties",
                     share_standard_history: shared,
                     share_exchange_corroboration: false,
+                    share_settlement_count: true,
                     keys: Keys {
                         announced: &announced,
                         configured: None,

@@ -42,6 +42,7 @@ fn over<T>(dir: &std::path::Path, policy: &Policy, f: impl FnOnce(&Responder<'_>
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,
@@ -179,6 +180,9 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
                     share_policy::ADVERTISE_EVIDENCE_REQUESTS_KEY
                 }
                 share_policy::ENV_ADJUDICATIONS => share_policy::ADJUDICATIONS_KEY,
+                // The earlier member predates the settlement count, which
+                // the profile's migration table does not read.
+                share_policy::ENV_SETTLEMENT_COUNT => return Some("off".to_string()),
                 _ => return None,
             };
             earlier[key].as_str().map(str::to_string)
@@ -200,6 +204,48 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
         }
     }
     assert_eq!(read, 2, "the plugin's two shapes");
+}
+
+/// The settlement count (`settlement-disclosure/mesh-v1`) is listed in the
+/// identified tier while the plugin's own `share_settlement_count` is on, a
+/// default node included, and never when it is off (#586). The profile's
+/// default column gives a node only `exchange_corroboration/1`.
+#[test]
+fn the_settlement_count_is_listed_in_identified_while_the_switch_is_on() {
+    let digest = crate::evidence_artifact::settlement_count::DEFINITION_DIGEST;
+    let lists = |p: &Policy| {
+        let tiers = p.pack().tiers;
+        let has = |a: &[String]| a.iter().any(|a| a == digest);
+        (
+            has(&tiers.identified.answers),
+            has(&tiers.stranger.answers),
+            has(&tiers.counterparty.answers),
+        )
+    };
+    assert!(defaults().share_settlement_count, "on by default");
+    assert_eq!(lists(&defaults()), (true, false, false));
+    for raw in ["on", "off"] {
+        let policy = Policy::from_settings(|env| {
+            (env == share_policy::ENV_SETTLEMENT_COUNT).then(|| raw.to_string())
+        });
+        assert_eq!(lists(&policy).0, raw == "on", "{raw}");
+        assert_eq!(policy.derivations().contains(&digest), raw == "on", "{raw}");
+        // The signed member and the body a peer reads change together.
+        assert_eq!(
+            policy.body()["tiers"]["identified"]["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == digest),
+            raw == "on"
+        );
+    }
+    // Service History's switches do not move it.
+    let no_history = Policy {
+        share_standard_history: false,
+        ..defaults()
+    };
+    assert!(lists(&no_history).0);
 }
 
 /// Service History is listed only under a key that serves it: for a
@@ -243,6 +289,7 @@ fn every_policy_gives_a_member_the_profile_reads() {
             history_segments: if on(4) { "counterparties" } else { "off" },
             share_standard_history: on(5),
             share_exchange_corroboration: on(6),
+            share_settlement_count: true,
             adjudications_delivered: on(7),
             ..defaults()
         };
@@ -675,6 +722,7 @@ fn no_checkpoint_means_no_commitment() {
         history_segments: policy.history_segments,
         share_standard_history: false,
         share_exchange_corroboration: false,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,
@@ -836,6 +884,7 @@ fn a_refusal_names_the_digest_of_the_policy_it_was_refused_under() {
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,
@@ -1014,6 +1063,7 @@ fn real_history_card_1(dir: &std::path::Path) -> Vec<u8> {
         history_segments: policy.history_segments,
         share_standard_history: policy.share_standard_history,
         share_exchange_corroboration: policy.share_exchange_corroboration,
+        share_settlement_count: true,
         keys: Keys {
             announced: &announced,
             configured: None,
@@ -1213,6 +1263,7 @@ fn past_the_cap_the_range_and_the_second_card_are_still_answered() {
         history_segments: "off",
         share_standard_history: false,
         share_exchange_corroboration: false,
+        share_settlement_count: true,
         keys: crate::requester_auth::Keys {
             announced: &announced,
             configured: None,
