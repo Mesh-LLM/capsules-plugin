@@ -342,6 +342,65 @@ fn read_checkpoint_card_with(
     card
 }
 
+/// Why a sealed record is in no list of exchanges (Peers, Requests): the
+/// records a reader counts that are not an exchange (#597).
+const UNLISTED_REASONS: [&str; 5] = [
+    "citation",
+    "settlement",
+    "routing_choice",
+    "policy_version",
+    "subject_root",
+];
+
+/// The reason `record` is in no list of exchanges, or `None` when it is an
+/// exchange half a list shows. A record that is neither a known non-exchange
+/// kind nor correlated to an exchange reads `other`, never dropped from the
+/// count.
+fn unlisted_reason(record: &Value) -> Option<&'static str> {
+    if is_settlement_record(record) || is_settlement_leg(record) {
+        return Some("settlement");
+    }
+    if is_local_routing_choice(record) {
+        return Some("routing_choice");
+    }
+    if is_citing_record(record) || is_inclusion_citing_record(record) {
+        return Some("citation");
+    }
+    if crate::policy_seal::version_of(record).is_some() {
+        return Some("policy_version");
+    }
+    if crate::subject_seal::root_subject_id(record).is_some() {
+        return Some("subject_root");
+    }
+    if exchange_key_for(record).is_none() {
+        return Some("other");
+    }
+    None
+}
+
+/// The Pane A rows (the hero's records) that no list of exchanges shows,
+/// with why: `{total, reasons: [{reason, count}]}`, reasons with no record
+/// left out. A receipt audit is no Pane A row, so the hero does not count it
+/// and it is not here; padding is never a record.
+fn unlisted_records(our_records: &[Value]) -> Value {
+    let mut counts: HashMap<&'static str, u64> = HashMap::new();
+    for record in our_records {
+        if let Some(reason) = unlisted_reason(record) {
+            *counts.entry(reason).or_default() += 1;
+        }
+    }
+    let reasons: Vec<Value> = UNLISTED_REASONS
+        .iter()
+        .chain(std::iter::once(&"other"))
+        .filter_map(|reason| {
+            counts
+                .get(reason)
+                .map(|count| json!({ "reason": reason, "count": count }))
+        })
+        .collect();
+    json!({ "total": counts.values().sum::<u64>(), "reasons": reasons })
+}
+
 /// The leaves a checkpoint line covers: a leaf count it carries
 /// (`covered_leaf_count`/`leaf_count`), else its MMR node count (`mmr_size`)
 /// inverted by [`mmr_leaf_count`]; `None` when neither is a valid figure.
@@ -3017,6 +3076,7 @@ pub(crate) fn build_pane_json(
         "pane-a" => Some(build_pane_a(&our_records, {
             let mut card = read_checkpoint_card(ledger_dir);
             card["witness_configured"] = json!(crate::checkpoint_cadence::witness_configured());
+            card["unlisted_records"] = unlisted_records(&our_records);
             card
         })),
         "pane-b" => {
@@ -5915,6 +5975,84 @@ mod tests {
             "epistemic_type": "producer_claim",
             "store_nonce": format!("{:064x}", n + 1_000),
         })
+    }
+
+    fn book_record(id: &str, record_type: &str, statement: Value) -> Value {
+        json!({
+            "capsule_id": id,
+            "timestamp": "2026-09-01T00:00:00Z",
+            "model_attestation": { "compute_attestation": {
+                crate::ask_book::BLOCK: { "record_type": record_type, "statement": statement }
+            }},
+        })
+    }
+
+    /// #597: a record no list of exchanges shows is counted by its reason, so
+    /// a reader who counts rows is told why the number is higher. Padding is
+    /// never a record. The figure is the hero's scope (Pane A's rows): a
+    /// receipt audit is no row, so it is not in it, and a record sealed after
+    /// the checkpoint counts the same (no checkpoint scope).
+    #[test]
+    fn records_no_list_shows_are_counted_by_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut audit = fixture_record("cap-audit", "2026-09-01T00:03:00Z", "req-a", None);
+        audit["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"] =
+            json!({ "receipt_audit": { "verdict": "ok" } });
+        let mut lines = vec![
+            fixture_record("cap-1", "2026-09-01T00:00:00Z", "req-1", None),
+            fixture_record("cap-2", "2026-09-01T00:01:00Z", "req-2", Some("cap-1")),
+            citing_fixture("their-half", "node-b", true),
+            book_record(
+                "cap-policy",
+                crate::policy_seal::RECORD_TYPE,
+                json!({
+                    "policy": { crate::share_policy::RECORD_AT_COMPLETION_KEY: "off" },
+                    "policy_digest": "dd",
+                }),
+            ),
+            book_record(
+                "cap-root",
+                crate::subject_seal::ROOT_RECORD_TYPE,
+                json!({ "subject_id": "subj-1" }),
+            ),
+            audit,
+        ];
+        lines.extend((0..3).map(padding_line));
+        write_fixture_ledger(dir.path(), &lines);
+
+        let pane_a = build_pane_json("pane-a", dir.path(), None).unwrap();
+        let unlisted = &pane_a["card"]["unlisted_records"];
+        assert_eq!(unlisted["total"], json!(3));
+        assert_eq!(
+            unlisted["reasons"],
+            json!([
+                { "reason": "citation", "count": 1 },
+                { "reason": "policy_version", "count": 1 },
+                { "reason": "subject_root", "count": 1 },
+            ])
+        );
+        // Pane A's rows are the hero's figure: the audit is not among them.
+        assert_eq!(pane_a["rows"].as_array().unwrap().len(), 5);
+    }
+
+    /// A ledger of exchanges only reports nothing unlisted.
+    #[test]
+    fn a_ledger_of_exchanges_has_no_unlisted_records() {
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture_ledger(
+            dir.path(),
+            &[fixture_record(
+                "cap-1",
+                "2026-09-01T00:00:00Z",
+                "req-1",
+                None,
+            )],
+        );
+        let pane_a = build_pane_json("pane-a", dir.path(), None).unwrap();
+        assert_eq!(
+            pane_a["card"]["unlisted_records"],
+            json!({ "total": 0, "reasons": [] })
+        );
     }
 
     /// Padding records are leaves, never records: no pane counts or lists one,

@@ -10,6 +10,7 @@ import {
   heroStatusLine,
   signingKeyFact,
   historyCountNote,
+  unlistedRecordsNote,
   HISTORY_COUNT_NOTE,
   lastCheckpointFact,
   nothingIsShared,
@@ -347,5 +348,26 @@ describe('signingKeyFact (#591)', () => {
     expect(signingKeyFact({ records_path: '/d', signing_key_id: '5f51dfeada3e' } as RecordsStatus)).toBe('5f51dfeada3e')
     expect(signingKeyFact({ records_path: '/d' } as RecordsStatus)).toBeNull()
     expect(signingKeyFact(null)).toBeNull()
+  })
+})
+
+describe('unlistedRecordsNote (#597)', () => {
+  it('says how many of the hero’s records Peers and Requests list, and that the rest are not requests', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 3, reasons: [] } }, 7)).toBe(
+      'Peers and Requests list 4 of these 7 records. The other 3 are not requests.'
+    )
+  })
+
+  it('uses the singular for one record', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 1, reasons: [] } }, 7)).toBe(
+      'Peers and Requests list 6 of these 7 records. The other one is not a request.'
+    )
+  })
+
+  it('says nothing when there are none, the node does not report it, or the figure exceeds the rows', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 0, reasons: [] } }, 7)).toBeNull()
+    expect(unlistedRecordsNote({}, 7)).toBeNull()
+    expect(unlistedRecordsNote(null, 7)).toBeNull()
+    expect(unlistedRecordsNote({ unlisted_records: { total: 9, reasons: [] } }, 7)).toBeNull()
   })
 })
