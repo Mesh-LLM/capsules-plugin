@@ -5,8 +5,6 @@
 ### Changed
 
 - **The signed disclosure pack lists the settlement count while `share_settlement_count` is on (Mesh-LLM/capsules-plugin#586, action-state-group/evidencebook#1870).** `settlement-disclosure/mesh-v1`, named by its definition digest, is in the `identified` tier of the signed policy, so the policy states the count the node already answers to any proven node. A default node lists it; a node with the switch off does not. The policy digest moves once more at the upgrade, so a peer that cached the node's earlier signed policy reads the new one.
-- **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The `policy` member of the signed policy file, which the commitment pins by `lcap.policy_digest`, now says for each kind of requester what this node answers, in place of one key per sharing switch, so the digest moves once at the upgrade. A peer on a plugin that does not read the new shape still verifies the commitment, but can no longer tell that a refusal withheld an answer the policy gives anyone.
-- **An unsigned asker now gets only the checkpoint list and the History card (breaking, Mesh-LLM/capsules-plugin#532, #576).** `exchange_corroboration/1`, the Service History (`service_history/3`, `/4`), `verdict_held/1` and every other derivation are refused to a request that does not prove who it is, also with `share_exchange_corroboration` or `share_standard_history` on; those switches now open them to any proven node. A node is proven when its signing key is bound to it (announced by the mesh host, or listed in `peer_keys`); a signature under any other key counts as unsigned. The History page a node saves carries the History card only.
 
 ## 0.1.28
 
