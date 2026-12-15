@@ -577,6 +577,9 @@ export function peerFacts(row: PaneBRow, exchangeRows: readonly PaneCRow[] = [])
   const total = row.exchange_count ?? 0
   const matched = confirmedByOtherSide(row).confirmed
   const differ = matchTally(row).mismatch
+  const theirRows = exchangeRows.filter((exchange) => exchange.counterparty && ids.has(exchange.counterparty))
+  const noPeerRecordYet =
+    theirRows.length > 0 && theirRows.every((exchange) => deriveRightCellState(exchange).kind === 'open_not_asked')
   const refereed = exchangeRows.some((exchange) => {
     const recorded = exchange.twin?.referee_row
     // Only a ruling this node asked for and holds; `twin.referee_node_id` also
@@ -590,9 +593,10 @@ export function peerFacts(row: PaneBRow, exchangeRows: readonly PaneCRow[] = [])
         ? { text: 'not checked', tone: 'muted', matched, total, differ }
         : differ > 0
           ? { text: `${differ} of ${total} differ`, tone: 'bad', matched, total, differ }
-          : // No half from them yet (and none refused): nothing was compared, so it reads as the Evidence card
-            // reads it, neutral, not an amber "0/N matched" (#601 item 2).
-            (row.confirmed_siblings ?? []).length === 0
+          : // Their rows exist but none has a counterparty half by the Evidence card's own gate (anything but
+            // open_not_asked): nothing was compared, so it reads as the card reads it, neutral, not an amber
+            // "0/N matched" (#601 item 2).
+            noPeerRecordYet
             ? { text: 'no peer record yet', tone: 'muted', matched, total, differ }
             : { text: `${matched}/${total} matched`, tone: matched === total ? 'good' : 'warn', matched, total, differ },
     swapped: peerSwappedFacts(ids, exchangeRows),
