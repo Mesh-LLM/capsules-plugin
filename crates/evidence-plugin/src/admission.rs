@@ -895,6 +895,8 @@ mod tests {
                     presented: 1,
                 },
                 derivation: base::CARD_FORM.to_string(),
+                boundary_anchor: None,
+                verdicts: None,
             }),
             at,
         );

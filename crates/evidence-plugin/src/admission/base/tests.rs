@@ -13,6 +13,8 @@ fn card(age_days: i64) -> CardOutcome {
         key_id: KEY.to_string(),
         receipts: AnchorReceipts::default(),
         derivation: CARD_FORM.to_string(),
+        boundary_anchor: None,
+        verdicts: None,
     })
 }
 
@@ -706,6 +708,8 @@ fn card_at(first: Option<DateTime<Utc>>) -> CardOutcome {
         key_id: KEY.to_string(),
         receipts: AnchorReceipts::default(),
         derivation: CARD_FORM.to_string(),
+        boundary_anchor: None,
+        verdicts: None,
     })
 }
 
@@ -1297,6 +1301,8 @@ fn card_with_receipts(counted: i64, presented: i64) -> CardOutcome {
         key_id: KEY.to_string(),
         receipts: AnchorReceipts { counted, presented },
         derivation: CARD_FORM.to_string(),
+        boundary_anchor: None,
+        verdicts: None,
     })
 }
 
@@ -1367,6 +1373,7 @@ fn only_the_anchors_registered_receipts_are_counted() {
             receipt("anchor", ReceiptStatus::NoKey),
         ],
         history: None,
+        boundary_anchor: None,
     };
     assert_eq!(
         AnchorReceipts::of(&checked),

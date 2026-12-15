@@ -106,7 +106,7 @@ use serde_json::{Map, Value};
 use agent_action_capsule::inference_history as ish;
 #[cfg(test)]
 pub use ish::Cell;
-pub use ish::{Counts, Cut};
+pub use ish::{Counts, Cut, VerdictPeriod};
 
 /// The definition document, as published beside this crate: the Standard
 /// definition this node serves (`service_history/3`), and the one the
@@ -495,11 +495,17 @@ pub(crate) fn record_for_test_at(
     record_revision(ledger_dir, key, revision).expect("the test ledger is writable");
 }
 
-#[cfg(test)]
 /// Whether the checkpoint time `timestamp` is a boundary of this node's
 /// periods.
-fn is_boundary(timestamp: &str) -> bool {
+pub(crate) fn is_boundary(timestamp: &str) -> bool {
     Definition::active().0.policy().is_boundary(timestamp)
+}
+
+/// The `(length_s, floor)` of the period policy `service_history/4` serves,
+/// which admission shows beside a peer's verdict counts.
+pub(crate) fn period_policy() -> (i64, i64) {
+    let policy = Definition::active_verdicts().0.policy();
+    (policy.length_s, policy.floor as i64)
 }
 
 /// The first period boundary of this node's periods strictly after the Unix

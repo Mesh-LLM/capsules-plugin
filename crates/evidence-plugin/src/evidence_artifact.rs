@@ -498,6 +498,10 @@ pub struct Checked {
     pub receipts: Vec<ReceiptCheck>,
     /// What a Service History counts. `None` for any other answer.
     pub history: Option<crate::service_history::Counts>,
+    /// The digest of the latest checkpoint the answer lists that sits on a
+    /// period boundary: the anchor a Service History can be asked for (it is
+    /// answered only under an `expected_pin` on one). `None` when none is.
+    pub boundary_anchor: Option<String>,
 }
 
 /// What became of one witness receipt.
@@ -865,6 +869,11 @@ pub fn check_with(
         held,
         receipts,
         history,
+        boundary_anchor: listed
+            .iter()
+            .rev()
+            .find(|s| crate::service_history::is_boundary(&s.cp.timestamp))
+            .map(|s| s.digest.clone()),
     })
 }
 

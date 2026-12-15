@@ -1804,3 +1804,128 @@ fn real_receipts_beside_a_revision_3_history_count_once_per_checkpoint_and_key()
     );
     assert!(!lines.iter().any(|l| l.contains("repeat")), "{lines:?}");
 }
+
+// ---------------------------------------------------------------------
+// Admission reads a peer's published verdict counts (#289 acceptance 4)
+// ---------------------------------------------------------------------
+
+/// A node whose week 1 holds 5 corroborated verdicts, the floor.
+fn node_with_corroborated(n: usize) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ledger = ledger();
+    for i in 0..n {
+        ledger[12 + i] = received(i, "corroborated", "h1");
+    }
+    write_jsonl(&dir.path().join("capsules.jsonl"), &ledger);
+    let cps = checkpoints_cut_at(
+        &ledger,
+        &key(),
+        &[
+            (6, "2026-01-07T10:00:00Z"),
+            (12, WEEK_1),
+            (20, "2026-01-14T08:00:00Z"),
+            (30, WEEK_2),
+        ],
+    );
+    let lines: Vec<Value> = cps.iter().map(CorpusCheckpoint::line).collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
+    record_for_test(dir.path(), &key());
+    (dir, cps)
+}
+
+fn key_hex() -> String {
+    hex::encode(key().verifying_key().to_bytes())
+}
+
+/// What admission reads from the node's answer to its verdicts request.
+fn read_peer_verdicts(
+    dir: &Path,
+    anchor: &str,
+) -> Option<Vec<capsule_engine::admission::ServedPeriod>> {
+    let request = crate::admission::base::verdicts_request(anchor);
+    let wire = answered(ask(dir, &request));
+    crate::admission::base::read_verdicts(&signed(&request), &wire, &key_hex(), &Default::default())
+}
+
+#[test]
+fn admission_reads_a_peers_published_corroborated_counts() {
+    let (dir, cps) = node_with_corroborated(5);
+    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    // Week 0 holds none (below the floor); week 1 holds 5, which the floor
+    // lets through; week 2 starts after the anchor's last period.
+    assert_eq!(periods[0].total, None);
+    assert_eq!(periods[0].suppressed, "below_floor");
+    assert_eq!(periods[1].total, Some(5));
+    assert_eq!(periods[1].suppressed, "");
+}
+
+#[test]
+fn counts_below_the_floor_stay_suppressed_in_what_admission_reads() {
+    // 4 corroborated verdicts is under the floor of 5: no count is read.
+    let (dir, cps) = node_with_corroborated(4);
+    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    assert!(periods.iter().all(|p| p.total.is_none()), "{periods:?}");
+    assert_eq!(periods[1].suppressed, "below_floor");
+    // Adverse verdicts are a different class: 5 contradicted add nothing here.
+    let (dir, cps) = node_with_verdicts();
+    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).unwrap();
+    assert!(periods.iter().all(|p| p.total.is_none()), "{periods:?}");
+}
+
+#[test]
+fn a_history_without_verdict_counts_or_a_refusal_reads_as_none() {
+    let (dir, cps) = node_with_corroborated(5);
+    // `service_history/3` carries no verdict member.
+    let request = history_request(&cps[3].anchor());
+    let wire = answered(ask(dir.path(), &request));
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &key_hex(),
+        &Default::default()
+    )
+    .is_none());
+    // A refusal, and a key that is not the responder's, read nothing.
+    let refusal = json!({"reason": "policy_declined"});
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &refusal,
+        &key_hex(),
+        &Default::default()
+    )
+    .is_none());
+    let request = crate::admission::base::verdicts_request(&cps[3].anchor());
+    let wire = answered(ask(dir.path(), &request));
+    let other = hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes());
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &other,
+        &Default::default()
+    )
+    .is_none());
+}
+
+#[test]
+fn a_card_names_the_boundary_anchor_the_verdicts_ask_is_pinned_to() {
+    let (dir, cps) = node_with_corroborated(5);
+    let request = json!({"subject": {"full_history": null},
+                         "coverage": {"expected_pin": cps[3].anchor()},
+                         "derivation": "history_card/2"});
+    let wire = answered(ask(dir.path(), &request));
+    let crate::admission::base::CardOutcome::Read(card) = crate::admission::base::read_card(
+        &signed(&request),
+        &wire,
+        Some(&key_hex()),
+        &Default::default(),
+    ) else {
+        panic!("the card reads");
+    };
+    // The newest listed checkpoint on a week boundary: the 3rd cut (WEEK_1)
+    // or the last (WEEK_2), whichever the card lists last.
+    assert_eq!(
+        card.boundary_anchor.as_deref(),
+        Some(cps[3].anchor().as_str())
+    );
+    assert!(card.verdicts.is_none());
+}
