@@ -572,7 +572,8 @@ checkpoint list each fit one answer (below), it is exactly
 - `budget.asks: null` states no limit. `under_contract` and `judged` are empty:
   this node has neither.
 - Terms Pack digests are not listed: the profile has a signer refuse any
-  digest but those of `exchange_corroboration/1` and the Service History.
+  digest but those of `exchange_corroboration/1`, the Service History and the
+  settlement count (`settlement-disclosure/mesh-v1`).
 
 `tiers.stranger.answers` and the commitment's `answers.derivations` name
 `history_card/1` only while a stranger's full `/1` answer over the node's own

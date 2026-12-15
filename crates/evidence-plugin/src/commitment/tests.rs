@@ -112,6 +112,7 @@ fn every_switch_changes_the_policy_and_its_digest() {
         (share_policy::ENV_EXCHANGE_CORROBORATION, "off"),
         (share_policy::ENV_ADVERTISE_EVIDENCE_REQUESTS, "on"),
         (share_policy::ENV_ADJUDICATIONS, "off"),
+        (share_policy::ENV_SETTLEMENT_COUNT, "off"),
     ] {
         let policy = Policy::from_settings(|e| (e == env).then(|| value.to_string()));
         assert_ne!(policy, defaults(), "{env}={value}");
@@ -279,7 +280,7 @@ fn service_history_is_listed_by_the_key_and_the_switch() {
 /// takes.
 #[test]
 fn every_policy_gives_a_member_the_profile_reads() {
-    for bits in 0..256u32 {
+    for bits in 0..512u32 {
         let on = |i: u32| bits & (1 << i) != 0;
         let policy = Policy {
             history_card_1: on(0),
@@ -289,14 +290,14 @@ fn every_policy_gives_a_member_the_profile_reads() {
             history_segments: if on(4) { "counterparties" } else { "off" },
             share_standard_history: on(5),
             share_exchange_corroboration: on(6),
-            share_settlement_count: true,
+            share_settlement_count: on(8),
             adjudications_delivered: on(7),
             ..defaults()
         };
         let member = serde_json::to_vec(&policy.body()).unwrap();
         let read = evidencebook::policy_check::DisclosurePack::parse(&member)
-            .unwrap_or_else(|e| panic!("{bits:08b}: {e}"));
-        assert_eq!(read, policy.pack(), "{bits:08b}");
+            .unwrap_or_else(|e| panic!("{bits:09b}: {e}"));
+        assert_eq!(read, policy.pack(), "{bits:09b}");
     }
 }
 
