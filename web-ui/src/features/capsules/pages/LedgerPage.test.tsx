@@ -206,7 +206,7 @@ describe('LedgerPageContent', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     const note = await screen.findByTestId('hero-history-note')
     expect(note).toHaveTextContent('The History page counts 96 entries in this node’s sealed log, up to its latest checkpoint.')
-    expect(note).toHaveTextContent('4 of them are records listed here. The other 92 are padding: empty filler entries')
+    expect(note).toHaveTextContent('4 of them are records. The other 92 are padding: empty filler entries')
     expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
   })
 

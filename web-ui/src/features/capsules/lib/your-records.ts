@@ -73,7 +73,7 @@ export const HISTORY_COUNT_NOTE =
   'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers can differ.'
 
 /** Under the hero line (#591): says what the entries History counts beyond
- *  the records listed here are. The two figures come from the SAME latest
+ *  the records are. The two figures come from the SAME latest
  *  checkpoint on the node's card: `covered_leaf_count` (every entry it
  *  covers, padding included; History's number) and `covered_record_count`
  *  (the records among them). Never the current row count: rows sealed after
@@ -91,7 +91,7 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
   const head = `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint`
   const tail = 'Records sealed after that checkpoint are not in its number yet.'
   if (leaves === records) {
-    return `${head}: ${leaves === 1 ? 'it is a record' : 'all of them are records'} listed here. ${tail}`
+    return `${head}: ${leaves === 1 ? 'it is a record' : 'all of them are records'}. ${tail}`
   }
   const padding = leaves - records
   const filler = 'an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds.'
@@ -101,7 +101,7 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
       padding === 1 ? `It is padding, not a record: ${filler}` : `None of them are records. All ${padding} are padding: ${fillers}`
     return `${head}. ${only} ${tail}`
   }
-  const recordsPart = `${records} of them ${records === 1 ? 'is a record' : 'are records'} listed here.`
+  const recordsPart = `${records} of them ${records === 1 ? 'is a record' : 'are records'}.`
   const paddingPart =
     padding === 1
       ? `The other one is padding: ${filler} It is not a record.`
