@@ -1135,9 +1135,15 @@ fn run() -> (BTreeMap<String, Value>, Vec<String>) {
     let data = tempfile::tempdir().unwrap();
     let ledger_dir = data.path().join("ledger");
     let cps = corpus_ledger_dir(&ledger_dir, &key);
-    // The node's key is one this build minted: it serves Service History.
+    // The node's key serves Service History at `/1`, the revision this corpus
+    // asks for.
     std::fs::create_dir_all(data.path().join("keys")).unwrap();
-    crate::service_history::record_minted_key(&data.path().join("keys"), &key).unwrap();
+    crate::service_history::record_revision(
+        &data.path().join("keys"),
+        &key,
+        crate::service_history::Revision::One,
+    )
+    .unwrap();
     let cases = corpus_cases(&corpus_ledger(), &cps);
     let announced = announced_keys();
 
