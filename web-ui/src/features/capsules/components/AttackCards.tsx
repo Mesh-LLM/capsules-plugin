@@ -54,7 +54,7 @@ export function AttackCards({
                   {row.label}
                   {row.tip ? <InfoHover describes={row.label} label={row.tip} /> : null}
                 </dt>
-                <dd className={cn('font-mono text-xs', TONE_TEXT[row.tone ?? 'muted'])}>
+                <dd className={cn('text-right font-mono text-xs', TONE_TEXT[row.tone ?? 'muted'])}>
                   {row.value}
                   {row.recordIds && row.recordIds.length > 0 ? <VerdictLinks ids={row.recordIds} /> : null}
                 </dd>
@@ -81,7 +81,7 @@ export function AttackCards({
 function VerdictLinks({ ids }: { ids: readonly string[] }) {
   const [openId, setOpenId] = useState<string | null>(null)
   return (
-    <span className="ml-2 inline-flex flex-wrap gap-x-2 font-sans">
+    <div className="mt-0.5 flex flex-wrap justify-end gap-x-2 font-sans">
       {ids.map((id, index) => (
         <button
           className="text-accent underline underline-offset-2"
@@ -93,6 +93,6 @@ function VerdictLinks({ ids }: { ids: readonly string[] }) {
         </button>
       ))}
       {openId ? <VerdictRecordDialog capsuleId={openId} onOpenChange={(open) => setOpenId(open ? openId : null)} open /> : null}
-    </span>
+    </div>
   )
 }
