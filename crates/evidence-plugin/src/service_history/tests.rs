@@ -1290,8 +1290,8 @@ fn a_record_for_another_key_or_revision_serves_nothing() {
     }
 }
 
-/// A node started for the first time mints its key and records it as `/1`
-/// beside it (`<data dir>/keys/ish-revision`), lists `/3` and `/4` in its
+/// A node started for the first time mints its key and records it as `/3`
+/// beside it (`<data dir>/keys/ish-revision`), lists `/5` and `/6` in its
 /// commitment's answers, and keeps the same record when it starts again. A
 /// node whose key is already on disk and has no record (an earlier
 /// release's) is given none, so it lists neither.
@@ -1302,12 +1302,15 @@ fn a_key_minted_here_is_recorded_once_and_an_older_key_never_is() {
         crate::commitment::with_responder(capsules, NOW, Some(RESPONDER_NODE), |_, policy| {
             let derivations = policy.derivations();
             assert_eq!(
-                derivations.contains(&DEFINITION_DIGEST),
-                derivations.contains(&DEFINITION_DIGEST_VERDICTS)
+                derivations.contains(&DEFINITION_DIGEST_REV3),
+                derivations.contains(&DEFINITION_DIGEST_VERDICTS_REV3)
             );
+            // A key minted here serves `/3`, never `/1` beside it.
+            assert!(!derivations.contains(&DEFINITION_DIGEST));
+            assert!(!derivations.contains(&DEFINITION_DIGEST_VERDICTS));
             assert!(!derivations.contains(&LEGACY_DIGEST_1));
             assert!(!derivations.contains(&LEGACY_DIGEST_2));
-            derivations.contains(&DEFINITION_DIGEST)
+            derivations.contains(&DEFINITION_DIGEST_REV3)
         })
     };
     let fresh = tempfile::tempdir().unwrap();
@@ -1319,7 +1322,7 @@ fn a_key_minted_here_is_recorded_once_and_an_older_key_never_is() {
         assert_eq!(
             value,
             json!({"key_id": crate::commitment::key_id(capsules.signing_key()),
-                   "profile": "inference-service-history/1"})
+                   "profile": "inference-service-history/3"})
         );
         assert!(key_serves(capsules.ledger_dir(), capsules.signing_key()));
         assert!(lists(&capsules));
@@ -1405,4 +1408,45 @@ fn a_legacy_history_from_an_older_peer_still_checks_under_its_own_rules() {
     verdicts["profile"] = json!("evidence-interop/0");
     let v = verified(&verdicts, &resigned(&verdicts, &legacy_2, Vec::new()));
     assert_eq!(v["state"], json!("artifact"), "{v}");
+}
+
+/// `/3`'s definitions are their own, under their own profile, and a key
+/// serves one revision's pair, never the other's (ISH §6.1 item 10).
+#[test]
+fn the_revision_three_definitions_are_pinned_and_belong_to_their_revision() {
+    assert_eq!(Definition::active_rev3().digest(), DEFINITION_DIGEST_REV3);
+    assert_eq!(
+        Definition::active_verdicts_rev3().digest(),
+        DEFINITION_DIGEST_VERDICTS_REV3
+    );
+    assert!(Definition::active_rev3().is_revision_3());
+    assert!(!Definition::active_rev3().has_verdict_counts());
+    assert!(Definition::active_verdicts_rev3().has_verdict_counts());
+    assert!(!Definition::active().is_revision_3());
+    assert_eq!(Definition::active_rev3().revision(), Some(Revision::Three));
+    assert_eq!(Definition::active().revision(), Some(Revision::One));
+    assert_eq!(Definition::legacy_1().revision(), None);
+    assert_eq!(
+        definition_digests(Revision::Three),
+        [DEFINITION_DIGEST_REV3, DEFINITION_DIGEST_VERDICTS_REV3]
+    );
+    assert_eq!(
+        definition_for(Some(&Derivation::Digest(DEFINITION_DIGEST_REV3.into())))
+            .map(Definition::digest),
+        Some(DEFINITION_DIGEST_REV3)
+    );
+}
+
+/// A key's record names the revision it serves: a minted key `/3`, an older
+/// one `/1`, a key another record names nothing.
+#[test]
+fn a_key_serves_the_revision_its_record_names() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(key_revision(dir.path(), &key()), None);
+    record_for_test(dir.path(), &key());
+    assert_eq!(key_revision(dir.path(), &key()), Some(Revision::One));
+    record_minted_key(dir.path(), &key()).unwrap();
+    assert_eq!(key_revision(dir.path(), &key()), Some(Revision::Three));
+    let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    assert_eq!(key_revision(dir.path(), &other), None);
 }

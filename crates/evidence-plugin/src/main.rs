@@ -3979,8 +3979,8 @@ mod payer_deal_tests {
         let bundle = deal_receipt::bundle(state.ledger_dir(), &key, &exchange)
             .unwrap_or_else(|e| panic!("{e:?}"));
         assert!(
-            bundle.to_string().contains("sha256:"),
-            "the report names the item"
+            bundle.to_string().contains(MODEL),
+            "the report names the item as the pinned ref"
         );
     }
 

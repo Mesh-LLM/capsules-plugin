@@ -400,7 +400,7 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
         .map(|d| d["digest"].as_str().unwrap().to_string())
         .collect();
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 160);
+    assert_eq!(cases.len(), 188);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let strings = |v: &Value| -> Vec<String> {
@@ -426,11 +426,19 @@ fn the_shared_check_cases_give_their_statuses_through_the_adapter() {
         let request_digest = hex::encode(Sha256::digest(
             evidence_request::jcs::to_string(request).unwrap(),
         ));
-        let sealed = super::policy_check(
+        // The case's log evidence: the inclusion proofs the asker verified
+        // and whether the carriage authenticated it. This node shows
+        // neither (`policy_check`), so only these cases carry them.
+        let log: evidencebook::policy_check::PolicyLogEvidence = serde_json::from_value(
+            case["evidence"].clone(),
+        )
+        .unwrap_or_default();
+        let sealed = super::policy_check_with_log(
             pinned,
             request,
             case["reason"].as_str().unwrap(),
             evidence,
+            &log,
             definitions.clone(),
             "the-reply",
         );

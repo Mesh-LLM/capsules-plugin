@@ -439,6 +439,7 @@ fn sharing_is_off_only_when_every_switch_is_off() {
         history_card_1: true,
         checkpoints: true,
         service_history: false,
+        service_history_revision: crate::service_history::Revision::One,
         record_at_completion: false,
         history_segments: "off",
         history_segments_narrowed: false,

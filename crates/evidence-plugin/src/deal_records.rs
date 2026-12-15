@@ -89,9 +89,13 @@ pub fn at(unix: i64) -> String {
         .to_string()
 }
 
-/// Whether the profile refused a record at its personal-data stage.
+/// Whether the profile refused a record at a stage that reads its text: the
+/// personal-data scan (a date, seven digits) or the wording stage (a banned
+/// word in a model's name).
 fn refused_as_personal_data(error: &deal::Error) -> bool {
-    error.stage().is_some_and(|s| s.stage == "personal_data")
+    error
+        .stage()
+        .is_some_and(|s| matches!(s.stage, "personal_data" | "wording"))
 }
 
 /// Where a step stands in its deal: the step before it, and the deal's
@@ -170,11 +174,12 @@ impl Deal {
             self.encode(deal::TYPE_BASELINE, at, record)
         };
         match build(item, item) {
-            // The scan also reads `repo@revision/file.ext` as an email address
-            // (evidencebook#1674). What was asked is then the digest of the
-            // whole ref, so two revisions stay two items; the terms name the
-            // model by the ref's file name, which the scan passes (else by the
-            // digest too). Remove this once the scan no longer refuses a ref.
+            // The scan no longer reads `repo@revision/file.ext` as an email
+            // address (evidencebook#1674), so a ref is named as it is. A name
+            // a stage still refuses (a word its wording stage bans, a date)
+            // is asked by the digest of the whole ref, so two revisions stay
+            // two items; the terms name the model by the ref's file name where
+            // that passes, else by the digest too.
             Err(Error::Deal(e)) if refused_as_personal_data(&e) => {
                 let digest = format!("sha256:{}", hex::encode(Sha256::digest(model.as_bytes())));
                 let name = model.rsplit('/').next().unwrap_or(model);
@@ -436,8 +441,9 @@ mod tests {
     }
 
     /// Mesh-LLM/capsules-plugin#550: a model named `repo@revision/file` was
-    /// read as an email address, so no deal was ever sealed.
-    /// The ref the scan refuses is asked by its digest; the terms name it by
+    /// read as an email address, so no deal was ever sealed. The scan now
+    /// passes such a ref (evidencebook#1674), and it is named as it is; a ref
+    /// the scan still refuses is asked by its digest, and the terms name it by
     /// its file name where the scan passes that, else by the digest too.
     #[test]
     fn a_model_the_personal_data_scan_refuses_is_named_by_its_digest() {
@@ -454,13 +460,12 @@ mod tests {
         let file = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
         let pinned = |rev: &str| format!("Qwen/Qwen2.5-0.5B-Instruct-GGUF@{rev}/{file}");
         let digest = |m: &str| format!("sha256:{}", hex::encode(Sha256::digest(m.as_bytes())));
-        for (model, name) in [
-            (pinned("9217f5db"), file),
-            ("org/model@main/file.gguf".to_string(), "file.gguf"),
-        ] {
-            assert_eq!(items(&model), (digest(&model), name.to_string()));
+        for model in [pinned("9217f5db"), "org/model@main/file.gguf".to_string()] {
+            assert_eq!(items(&model), (model.clone(), model));
         }
-        // The scan refuses the ref, the wording stage its file name.
+        // Two revisions of one file stay two items.
+        assert_ne!(items(&pinned("9217f5db")).0, items(&pinned("abcdef01")).0);
+        // The wording stage refuses the ref, then its file name.
         let banned = "org/model@main/score.gguf";
         assert_eq!(items(banned), (digest(banned), digest(banned)));
         let dated = "org/model-2024-12-31-0101";

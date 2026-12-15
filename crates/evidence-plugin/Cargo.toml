@@ -198,8 +198,8 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # checkpoint the asker held (evidencebook#1529, #1559).
 # The x-deal profiles are their own crate there (`evidencebook-deal`), taken at
 # the same revision.
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "603ba49b8d6fdd69a38faceea672cc5eb7593e79", version = "=0.0.26", features = ["shelf"] }
-evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "603ba49b8d6fdd69a38faceea672cc5eb7593e79", features = ["shelf"] }
+evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", version = "=0.0.26", features = ["shelf"] }
+evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
 # Admission's price rule (#105) is decided by capsule-engine's guard with its
 # asg/inference terms pack (capsule-engine#265, `rust/capsule-engine`), the
 # evaluator Muse's Go guard shares vectors with, so the plugin runs no second
@@ -216,7 +216,7 @@ capsule-engine = { git = "https://github.com/action-state-group/capsule-engine",
 # The lock holds three lines of this crate: 0.11.0 (capsule-evidence 0.0.13,
 # capsule-evidence-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
 # this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.16.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.19.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }

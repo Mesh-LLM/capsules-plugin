@@ -118,6 +118,17 @@ pub const DEFINITION_DOCUMENT: &str = include_str!("../../../derivations/service
 pub const DEFINITION_DOCUMENT_VERDICTS: &str =
     include_str!("../../../derivations/service-history-4.json");
 
+/// `service_history/5`: `/3`'s frame under `inference-service-history/3`, which
+/// is `/2` with the artifact member `witness_named` (ISH §8.2). Served only
+/// under a key whose revision record names `/3` ([`Revision::Three`]).
+pub const DEFINITION_DOCUMENT_REV3: &str =
+    include_str!("../../../derivations/service-history-5.json");
+
+/// `service_history/6`: [`DEFINITION_DOCUMENT_REV3`] with the verdict counts
+/// member, as `/4` is to `/3`.
+pub const DEFINITION_DOCUMENT_VERDICTS_REV3: &str =
+    include_str!("../../../derivations/service-history-6.json");
+
 /// `service_history/1`, `inference-service-history/0`: frozen, served by
 /// earlier releases, and only checked here.
 pub const LEGACY_DOCUMENT_1: &str = include_str!("../../../derivations/service-history-1.json");
@@ -130,6 +141,16 @@ pub const LEGACY_DOCUMENT_2: &str = include_str!("../../../derivations/service-h
 #[cfg(test)]
 pub const DEFINITION_DIGEST_VERDICTS: &str =
     "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b";
+
+/// SHA-256 over the RFC 8785 bytes of [`DEFINITION_DOCUMENT_REV3`].
+#[cfg(test)]
+pub const DEFINITION_DIGEST_REV3: &str =
+    "6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be0f9";
+
+/// SHA-256 over the RFC 8785 bytes of [`DEFINITION_DOCUMENT_VERDICTS_REV3`].
+#[cfg(test)]
+pub const DEFINITION_DIGEST_VERDICTS_REV3: &str =
+    "6e425072c717375f2dae0e57a037fdf5fee0f77863f3ae0d38e10f8fab11dc98";
 
 /// SHA-256 over the RFC 8785 bytes of [`LEGACY_DOCUMENT_1`] and
 /// [`LEGACY_DOCUMENT_2`]: what earlier releases served and listed.
@@ -161,6 +182,43 @@ fn reason(r: ish::Refusal) -> Reason {
     match r {
         ish::Refusal::PolicyDeclined => Reason::PolicyDeclined,
         ish::Refusal::CapacityExceeded => Reason::CapacityExceeded,
+    }
+}
+
+/// The profile revision a key serves Service History under (ISH §6.1 item
+/// 10): a key serves exactly one, never `/0` beside `/1` or `/1` beside `/3`,
+/// since a period's cells are fixed once produced and `/3` withholds what `/1`
+/// does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revision {
+    /// `inference-service-history/1`: `service_history/3` and `/4`, served
+    /// under the keys earlier releases minted.
+    One,
+    /// `inference-service-history/3`: `service_history/5` and `/6`, served
+    /// under the keys this release mints.
+    Three,
+}
+
+impl Revision {
+    fn profile(self) -> &'static str {
+        match self {
+            Revision::One => ish::PROFILE_1,
+            Revision::Three => ish::PROFILE_3,
+        }
+    }
+
+    fn of_profile(profile: &str) -> Option<Revision> {
+        [Revision::One, Revision::Three]
+            .into_iter()
+            .find(|r| r.profile() == profile)
+    }
+
+    /// The `(plain, with verdict counts)` definitions this revision serves.
+    pub(crate) fn definitions(self) -> [&'static Definition; 2] {
+        match self {
+            Revision::One => [Definition::active(), Definition::active_verdicts()],
+            Revision::Three => [Definition::active_rev3(), Definition::active_verdicts_rev3()],
+        }
     }
 }
 
@@ -218,6 +276,19 @@ impl Definition {
         ACTIVE.get_or_init(|| load(DEFINITION_DOCUMENT_VERDICTS))
     }
 
+    /// `service_history/5`, served under `/3` keys ([`DEFINITION_DOCUMENT_REV3`]),
+    /// under the same test-only policy override as [`Definition::active`].
+    pub(crate) fn active_rev3() -> &'static Definition {
+        static ACTIVE: std::sync::OnceLock<Definition> = std::sync::OnceLock::new();
+        ACTIVE.get_or_init(|| load(DEFINITION_DOCUMENT_REV3))
+    }
+
+    /// `service_history/6`, served under `/3` keys, with verdict counts.
+    pub(crate) fn active_verdicts_rev3() -> &'static Definition {
+        static ACTIVE: std::sync::OnceLock<Definition> = std::sync::OnceLock::new();
+        ACTIVE.get_or_init(|| load(DEFINITION_DOCUMENT_VERDICTS_REV3))
+    }
+
     /// `service_history/1` ([`LEGACY_DOCUMENT_1`]), checked, never served.
     fn legacy_1() -> &'static Definition {
         static LEGACY: std::sync::OnceLock<Definition> = std::sync::OnceLock::new();
@@ -235,6 +306,18 @@ impl Definition {
     /// §6.1 item 9).
     pub(crate) fn is_revision_1(&self) -> bool {
         self.0.profile() == ish::PROFILE_1
+    }
+
+    /// The revision a key must be at to serve this definition, `None` for the
+    /// `/0` definitions, which are only checked.
+    pub(crate) fn revision(&self) -> Option<Revision> {
+        Revision::of_profile(self.0.profile())
+    }
+
+    /// Whether this definition is `inference-service-history/3`, which adds
+    /// `witness_named` to the artifact.
+    pub(crate) fn is_revision_3(&self) -> bool {
+        self.0.profile() == ish::PROFILE_3
     }
 
     /// Whether this definition carries the verdict counts member.
@@ -272,11 +355,19 @@ pub(crate) fn definition_for(derivation: Option<&Derivation>) -> Option<&'static
     [
         Definition::active(),
         Definition::active_verdicts(),
+        Definition::active_rev3(),
+        Definition::active_verdicts_rev3(),
         Definition::legacy_1(),
         Definition::legacy_2(),
     ]
     .into_iter()
     .find(|def| def.digest() == d)
+}
+
+/// The digests of the definitions a key at `revision` serves, in order: the
+/// plain one and the one with verdict counts.
+pub(crate) fn definition_digests(revision: Revision) -> [&'static str; 2] {
+    revision.definitions().map(|d| d.digest())
 }
 
 /// The digest that names this node's Service History derivation
@@ -300,20 +391,21 @@ pub fn is_derivation(derivation: Option<&Derivation>) -> bool {
 /// serves Service History under (ISH §6.1 item 9).
 pub const KEY_REVISION_FILE: &str = "ish-revision";
 
-/// Record that the key `key`, just minted in `keys_dir`, serves `/1`: the
-/// key's revision record, `{"key_id", "profile"}`, `key_id` the key's
+/// Record that the key `key`, just minted in `keys_dir`, serves `revision`:
+/// the key's revision record, `{"key_id", "profile"}`, `key_id` the key's
 /// [`crate::commitment::key_id`]. It is honoured only for that key, so a
 /// record left beside another key serves nothing.
 /// Written to a temporary file and renamed, so a reader never sees half
 /// a record; a start that dies before the rename leaves the key with no
 /// record, which serves no Service History.
-pub(crate) fn record_minted_key(
+pub(crate) fn record_revision(
     keys_dir: &std::path::Path,
     key: &ed25519_dalek::SigningKey,
+    revision: Revision,
 ) -> std::io::Result<()> {
     let record = serde_json::json!({
         "key_id": crate::commitment::key_id(key),
-        "profile": ish::PROFILE_1,
+        "profile": revision.profile(),
     });
     let path = keys_dir.join(KEY_REVISION_FILE);
     let tmp = keys_dir.join(format!("{KEY_REVISION_FILE}.tmp"));
@@ -321,9 +413,17 @@ pub(crate) fn record_minted_key(
     std::fs::rename(&tmp, &path)
 }
 
+/// [`record_revision`] for a key this build just minted: `/3`.
+pub(crate) fn record_minted_key(
+    keys_dir: &std::path::Path,
+    key: &ed25519_dalek::SigningKey,
+) -> std::io::Result<()> {
+    record_revision(keys_dir, key, Revision::Three)
+}
+
 /// The node key under `keys_dir`, minted on first use: every place that
 /// loads or mints it goes through here, so a key minted by this build
-/// always gets its `/1` revision record ([`record_minted_key`]) and a key
+/// always gets its `/3` revision record ([`record_minted_key`]) and a key
 /// already on disk never does (ISH §6.1 item 9).
 pub(crate) fn load_or_create_key(
     keys_dir: &std::path::Path,
@@ -336,39 +436,59 @@ pub(crate) fn load_or_create_key(
     Ok(keys)
 }
 
-/// Whether the node whose ledger is `ledger_dir` serves Service History
-/// under `key`: its record (`<data dir>/keys/ish-revision`, beside
-/// `<data dir>/ledger`) names `key` and `/1`. A missing, unreadable or
-/// malformed record, or one naming another key or revision, is `false`.
-pub(crate) fn key_serves(ledger_dir: &std::path::Path, key: &ed25519_dalek::SigningKey) -> bool {
-    let names_key = |path: std::path::PathBuf| {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return false;
-        };
-        let Ok(record) = serde_json::from_str::<Value>(&text) else {
-            return false;
-        };
-        record.get("key_id").and_then(Value::as_str)
-            == Some(crate::commitment::key_id(key).as_str())
-            && record.get("profile").and_then(Value::as_str) == Some(ish::PROFILE_1)
+/// The revision under which the node whose ledger is `ledger_dir` serves
+/// Service History under `key`: its record (`<data dir>/keys/ish-revision`,
+/// beside `<data dir>/ledger`) names `key` and `/1` or `/3`. A missing,
+/// unreadable or malformed record, or one naming another key or another
+/// revision, is `None`: a key an earlier release minted served `/0`, and
+/// never serves `/1` or `/3` (ISH §6.1 items 9 and 10).
+pub(crate) fn key_revision(
+    ledger_dir: &std::path::Path,
+    key: &ed25519_dalek::SigningKey,
+) -> Option<Revision> {
+    let named = |path: std::path::PathBuf| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let record = serde_json::from_str::<Value>(&text).ok()?;
+        if record.get("key_id").and_then(Value::as_str)
+            != Some(crate::commitment::key_id(key).as_str())
+        {
+            return None;
+        }
+        Revision::of_profile(record.get("profile").and_then(Value::as_str)?)
     };
     // A test's ledger is a bare temporary directory with no data directory
     // around it, so a test node keeps its record in the ledger itself
     // ([`record_for_test`]).
     #[cfg(test)]
-    if names_key(ledger_dir.join(KEY_REVISION_FILE)) {
-        return true;
+    if let Some(revision) = named(ledger_dir.join(KEY_REVISION_FILE)) {
+        return Some(revision);
     }
     ledger_dir
         .parent()
-        .is_some_and(|data_dir| names_key(data_dir.join("keys").join(KEY_REVISION_FILE)))
+        .and_then(|data_dir| named(data_dir.join("keys").join(KEY_REVISION_FILE)))
 }
 
-/// Give the test node whose ledger is `ledger_dir` the revision record of
-/// `key`, as a key minted by this build has.
+/// Whether the node serves Service History under `key` at all
+/// ([`key_revision`]).
+pub(crate) fn key_serves(ledger_dir: &std::path::Path, key: &ed25519_dalek::SigningKey) -> bool {
+    key_revision(ledger_dir, key).is_some()
+}
+
+/// Give the test node whose ledger is `ledger_dir` the `/1` revision record
+/// of `key`, as a key an earlier release minted for `/1` has.
 #[cfg(test)]
 pub(crate) fn record_for_test(ledger_dir: &std::path::Path, key: &ed25519_dalek::SigningKey) {
-    record_minted_key(ledger_dir, key).expect("the test ledger is writable");
+    record_for_test_at(ledger_dir, key, Revision::One);
+}
+
+/// [`record_for_test`] at `revision`.
+#[cfg(test)]
+pub(crate) fn record_for_test_at(
+    ledger_dir: &std::path::Path,
+    key: &ed25519_dalek::SigningKey,
+    revision: Revision,
+) {
+    record_revision(ledger_dir, key, revision).expect("the test ledger is writable");
 }
 
 #[cfg(test)]
