@@ -642,6 +642,9 @@ export type DeliveredAdjudication = {
   received_at: string
   /** The verdict names this node as the one contradicted. */
   about_this_node: boolean
+  /** How many verdicts count for this half (each referee and pair of halves once); the row shows
+   *  the contradicting one when there is one. Absent from an older sidecar. */
+  verdict_count?: number
 }
 
 export type IssuedAdjudication = {

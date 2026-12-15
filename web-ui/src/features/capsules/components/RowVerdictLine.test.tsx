@@ -45,6 +45,20 @@ describe('RowVerdictLine -- a verdict on the exchange it is about', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('says how many verdicts count when a half has more than one, and nothing when it has one', () => {
+    const delivered = {
+      verdict: `contradicted:${'e'.repeat(64)}`,
+      verdict_capsule_id: 'v'.repeat(64),
+      referee_node_id: 'a70d3967bea3b22f'.repeat(4),
+      received_at: '2026-09-28T15:00:00Z',
+      about_this_node: true
+    }
+    const { rerender } = render(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 2 } })} />, { wrapper })
+    expect(screen.getByText('2 verdicts in all')).toBeInTheDocument()
+    rerender(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 1 } })} />)
+    expect(screen.queryByText(/verdicts in all/)).not.toBeInTheDocument()
+  })
+
   it('on a judged node: says the referee found your answer contradicted, and opens the signed verdict', async () => {
     const user = userEvent.setup()
     render(

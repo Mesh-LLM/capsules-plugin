@@ -16,12 +16,14 @@ export function RowVerdictLine({ row }: { row: PaneCRow }) {
   if (text === null || capsuleId === null) return null
   const verdict = parseVerdict((delivered ?? issued)?.verdict)
   const againstYou = delivered?.about_this_node === true && verdict?.kind === 'contradicted'
+  const verdictCount = delivered?.verdict_count ?? 1
   return (
     <p
       className={`flex flex-wrap items-center gap-x-2 text-xs ${againstYou ? 'text-bad' : 'text-fg-dim'}`}
       data-row-verdict={delivered ? 'delivered' : 'issued'}
     >
       <span>{text}</span>
+      {verdictCount > 1 ? <span data-row-verdict-count="true">{verdictCount} verdicts in all</span> : null}
       <button className="underline underline-offset-2 hover:text-foreground" onClick={() => setOpen(true)} type="button">
         View the verdict
       </button>
