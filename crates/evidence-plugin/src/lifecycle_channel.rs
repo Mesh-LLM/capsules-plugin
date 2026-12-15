@@ -227,6 +227,16 @@ pub struct OpenAiExchangeEnvelope {
     /// mesh; a served exchange names its asker in `serving_provenance`.
     #[serde(default)]
     pub requested_by_node_id: Option<String>,
+    /// The plugin whose inference endpoint served this exchange, named by the
+    /// host on a terminal event of an exchange it routed to a plugin endpoint
+    /// (an openai-endpoint backend: Ollama, vLLM, LM Studio, or any other
+    /// plugin-served model). It is the explicit signal that tells such an
+    /// exchange from this plugin's own (`PLUGIN_ID`), which its HTTP handler
+    /// already sealed. `None` on a host that predates it. On a success the host
+    /// then also names the asker in `requested_by_node_id` above, and no
+    /// `serving_provenance` rides along: the model is the provider's word.
+    #[serde(default)]
+    pub served_by_plugin: Option<String>,
     /// Retired from the envelope by Mesh-LLM/mesh-llm#3066 (with
     /// `capsule_id_provenance`, `nonce` and `twin_bracket_id`): absent from
     /// such a host, so every one of them is `None` here. The nonce and the
@@ -437,6 +447,12 @@ impl ObservedLifecycleEvents {
         if matches!(envelope.dispatch_path, DispatchPath::RemoteMesh) {
             return false;
         }
+        // Served by another plugin's endpoint, named by the host: sealed as the
+        // provider's statement, never as this plugin's own (already sealed once
+        // by its HTTP handler).
+        if Self::served_by_other_plugin(envelope) {
+            return true;
+        }
         match envelope.serving_provenance.as_ref() {
             Some(prov) => {
                 // This is a DISCRIMINATOR against double-sealing, not a
@@ -465,6 +481,17 @@ impl ObservedLifecycleEvents {
             }
             None => false,
         }
+    }
+
+    /// The host named another plugin than this one as the server of the
+    /// exchange (`served_by_plugin`). A blank name, or this plugin's own, is not
+    /// that signal.
+    pub fn served_by_other_plugin(envelope: &OpenAiExchangeEnvelope) -> bool {
+        envelope
+            .served_by_plugin
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|name| !name.is_empty() && name != crate::PLUGIN_ID)
     }
 
     /// Whether this observed envelope is the REQUESTER'S half of a proxied
@@ -878,6 +905,62 @@ mod tests {
         assert!(ObservedLifecycleEvents::is_sealable_host_served(&env));
     }
 
+    /// caps-609: a successful exchange served through another plugin's endpoint
+    /// (an openai-endpoint backend: Ollama, vLLM, LM Studio) is sealed on observe
+    /// when the host names the serving plugin, with the asker and the backend's
+    /// reported usage, streamed or not (the terminal event is the same).
+    #[test]
+    fn exchange_served_by_another_plugin_is_sealable_on_observe() {
+        let wire = r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"served_by_plugin":"ollama","requested_by_node_id":"peer-a","usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}"#;
+        let env: OpenAiExchangeEnvelope = serde_json::from_str(wire).expect("parse");
+        assert!(ObservedLifecycleEvents::is_sealable_host_served(&env));
+    }
+
+    /// The same event shape WITHOUT the host's signal (a host that predates it,
+    /// or this plugin's own stub) is not sealed: nothing tells the backend from
+    /// the stub the HTTP handler already sealed.
+    #[test]
+    fn exchange_without_the_serving_plugin_signal_is_not_sealable() {
+        let wire = r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"requested_by_node_id":"peer-a","usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}"#;
+        let env: OpenAiExchangeEnvelope = serde_json::from_str(wire).expect("parse");
+        assert!(!ObservedLifecycleEvents::is_sealable_host_served(&env));
+    }
+
+    /// This plugin's own exchanges are sealed exactly once, by its HTTP handler:
+    /// naming this plugin (or a blank name) as the server never seals on observe.
+    #[test]
+    fn exchange_served_by_this_plugin_or_a_blank_name_is_not_sealed_on_observe() {
+        for name in [crate::PLUGIN_ID, "", "  "] {
+            let wire = format!(
+                r#"{{"dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200,"served_by_plugin":"{name}"}}"#
+            );
+            let env: OpenAiExchangeEnvelope = serde_json::from_str(&wire).expect("parse");
+            assert!(
+                !ObservedLifecycleEvents::is_sealable_host_served(&env),
+                "name {name:?}"
+            );
+        }
+    }
+
+    /// A failed exchange served by another plugin is never sealed as served (it
+    /// keeps its sealed-as-failed path), and a requester-side half is never the
+    /// served half.
+    #[test]
+    fn failed_or_remote_mesh_exchange_naming_a_plugin_is_not_sealed_as_served() {
+        for wire in [
+            r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":502,"served_by_plugin":"ollama"}"#,
+            r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200,"failure_class":"upstream_error","served_by_plugin":"ollama"}"#,
+            r#"{"dispatch_path":"remote_mesh","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama"}"#,
+            r#"{"dispatch_path":"raw_proxy","phase":"effective_request","model":"m","status":null,"served_by_plugin":"ollama"}"#,
+        ] {
+            let env: OpenAiExchangeEnvelope = serde_json::from_str(wire).expect("parse");
+            assert!(
+                !ObservedLifecycleEvents::is_sealable_host_served(&env),
+                "{wire}"
+            );
+        }
+    }
+
     /// An effective-request (non-terminal) envelope is never sealed on observe.
     #[test]
     fn effective_request_is_not_sealable() {
@@ -1133,6 +1216,7 @@ mod tests {
             status: Some(200),
             failure_class: None,
             requested_by_node_id: None,
+            served_by_plugin: None,
             capsule_id: None,
             capsule_id_provenance: None,
             nonce: None,

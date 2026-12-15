@@ -256,6 +256,7 @@ fn host_provenance_from(observed: HostServingProvenance) -> HostProvenance {
         vram_bytes: observed.vram_bytes,
         is_soc: observed.is_soc,
         requested_by_node_id: observed.requested_by_node_id,
+        provider_stated: false,
     }
 }
 
@@ -690,8 +691,14 @@ fn seal_observed(
         .map(host_provenance_from)
         .unwrap_or_default();
     // A failed exchange names its asker at the top of the event (the host
-    // puts `serving_provenance` on a served 2xx only).
-    if failed && host_provenance.requested_by_node_id.is_none() {
+    // puts `serving_provenance` on a served 2xx only). So does a success served
+    // by another plugin's endpoint, which has no provenance block: the model is
+    // the provider's word, not checked.
+    let provider_stated = !failed
+        && envelope.serving_provenance.is_none()
+        && ObservedLifecycleEvents::served_by_other_plugin(envelope);
+    host_provenance.provider_stated = provider_stated;
+    if (failed || provider_stated) && host_provenance.requested_by_node_id.is_none() {
         host_provenance.requested_by_node_id =
             ObservedLifecycleEvents::failed_asker(envelope).map(str::to_string);
     }
@@ -3304,6 +3311,7 @@ mod push_eligibility_tests {
             status: Some(200),
             failure_class: None,
             requested_by_node_id: None,
+            served_by_plugin: None,
             capsule_id: None,
             capsule_id_provenance: None,
             nonce: None,
@@ -3571,6 +3579,37 @@ mod push_eligibility_tests {
         // Its stage records were sealed before it, and the checkpoint ends
         // at it.
         assert_eq!(cll::mmr::leaf_count(head.mmr_size).unwrap(), at + 1);
+    }
+
+    /// caps-609, through the real adapter: a success the host says another
+    /// plugin's endpoint served (no `serving_provenance`) seals once as a served
+    /// record naming the asker from the top of the event, the reported counts
+    /// and the provider-stated marker; with no counts it says so, never zero.
+    #[test]
+    fn a_plugin_served_success_seals_the_providers_half_as_stated_not_checked() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").expect("open state");
+        let seal = |wire: &str| {
+            let envelope: OpenAiExchangeEnvelope = serde_json::from_str(wire).unwrap();
+            assert!(ObservedLifecycleEvents::is_sealable_host_served(&envelope));
+            seal_observed_host_exchange(&capsules, None, &envelope).expect("sealed")
+        };
+        let counted = seal(
+            r#"{"exchange_id":"exch-p1","dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"served_by_plugin":"ollama","requested_by_node_id":"peer-node-b","usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}"#,
+        );
+        let p = &counted["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+            ["serving_provenance"];
+        assert_eq!(p["requesting_party"], "peer-node-b");
+        assert_eq!(p["model_stated_by_provider"], true);
+        assert_eq!(p["usage"]["total_tokens"], 12);
+        assert!(p["model"]["weights_digest"].is_null());
+        let uncounted = seal(
+            r#"{"exchange_id":"exch-p2","dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"served_by_plugin":"ollama","requested_by_node_id":"peer-node-b"}"#,
+        );
+        let p = &uncounted["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+            ["serving_provenance"];
+        assert!(p["usage"].is_null());
+        assert_eq!(p["usage_reported"], false);
     }
 
     /// evidencebook#69 finding 1, through the real adapter: a host-served

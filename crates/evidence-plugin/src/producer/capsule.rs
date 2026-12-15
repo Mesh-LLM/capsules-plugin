@@ -179,6 +179,13 @@ pub struct ServingProvenance {
     /// same value. `None` -- and then ABSENT, never fabricated -- when the
     /// host sent none.
     pub response_text_digest: Option<String>,
+    /// The model is the PROVIDER's statement, not checked: the exchange was
+    /// served by another plugin's endpoint (Ollama, vLLM, LM Studio), so no
+    /// weights, hardware or quantization of this node are attached. Sealed as
+    /// `model_stated_by_provider: true`; absent (never `false`) on every other
+    /// record. With it, a record whose provider reported no token counts also
+    /// says `usage_reported: false` -- never a zero count.
+    pub provider_stated: bool,
 }
 
 impl ServingProvenance {
@@ -223,6 +230,15 @@ impl ServingProvenance {
             "peer_capsule_id": self.peer_capsule_id,
             "peer_capsule_id_provenance": self.peer_capsule_id_provenance,
         });
+        if self.provider_stated {
+            let object = value
+                .as_object_mut()
+                .expect("serving_provenance value is always a JSON object");
+            object.insert("model_stated_by_provider".into(), json!(true));
+            if self.usage.is_none() {
+                object.insert("usage_reported".into(), json!(false));
+            }
+        }
         // hostname: OMITTED entirely unless the operator opted in upstream --
         // the sealed body travels to every counterparty, and a machine name
         // is not theirs to receive by default.
@@ -2520,6 +2536,7 @@ mod tests {
                     peer_capsule_id_provenance: None,
                     twin_bracket_id: None,
                     response_text_digest: None,
+                    provider_stated: false,
                 },
                 role: "served".to_string(),
                 observation_point: None,

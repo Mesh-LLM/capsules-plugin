@@ -554,6 +554,11 @@ pub struct HostProvenance {
     /// `lifecycle_channel::HostServingProvenance::requested_by_node_id`):
     /// the host's QUIC-authenticated remote id, never the request's word.
     pub requested_by_node_id: Option<String>,
+    /// The exchange was served by another plugin's endpoint (an openai-endpoint
+    /// backend such as Ollama, vLLM or LM Studio), so the model name is the
+    /// provider's own statement and nothing about the model or the hardware was
+    /// observed (mirror `lifecycle_channel::OpenAiExchangeEnvelope::served_by_plugin`).
+    pub provider_stated: bool,
 }
 
 /// One admitted exchange to seal into a capsule — the raw request/response
@@ -1192,6 +1197,7 @@ impl CapsuleState {
                     // twinned on this path.
                     twin_bracket_id: None,
                     response_text_digest: None,
+                    provider_stated: false,
                 },
                 // This exchange was admitted and served by THIS plugin's own
                 // `/v1` handler -- unambiguously "served", not a guess: there
@@ -1813,6 +1819,7 @@ impl CapsuleState {
                     // exchange that wasn't ambiently twinned.
                     twin_bracket_id: twin_bracket_id.map(str::to_string),
                     response_text_digest: response_text_digest.clone(),
+                    provider_stated: host.provider_stated,
                 },
                 role,
                 observation_point,
@@ -3467,6 +3474,78 @@ pub(crate) mod tests {
             crate::producer::index::open_ledger(&dir.join("ledger")).expect("reopen");
         assert_eq!(report.valid_entries, 33);
         assert_eq!(ledger.chain_head(), Some(third.capsule_id.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// caps-609: the provider's half of an exchange served through another
+    /// plugin's endpoint is sealed as the provider's statement, not checked: it
+    /// names the authenticated requester and the reported counts, attaches no
+    /// weights, hardware or quantization, and a record with no counts says so
+    /// instead of showing zero.
+    #[test]
+    fn provider_stated_exchange_seals_requester_counts_and_marker_without_node_facts() {
+        let dir = std::env::temp_dir().join(format!("cap-pstated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
+        let seal = |exchange_id: &'static str, usage: Option<TokenUsage>| {
+            let observed = ObservedHostExchange {
+                model: "llama3.2:3b",
+                exchange_id: Some(exchange_id),
+                request_digest: Some(
+                    "a6329c5ebb66562f38a8136a8d8511b6aeed166e4c7d889b9133ac96fc49a9d5",
+                ),
+                response_digest: None,
+                tool_calls_digest: None,
+                reasoning_digest: None,
+                usage,
+                host_provenance: HostProvenance {
+                    requested_by_node_id: Some("peer-a".to_string()),
+                    provider_stated: true,
+                    ..Default::default()
+                },
+                dispatch_path: DispatchPath::RawProxy,
+                nonce: None,
+                peer_capsule_id: None,
+                peer_capsule_id_provenance: None,
+                twin_bracket_id: None,
+                response_text_digest: None,
+                failure: None,
+            };
+            state
+                .emit_for_observed_host_exchange(&observed)
+                .expect("seal provider-stated exchange")
+        };
+        fn provenance(capsule: &Value) -> &Value {
+            &capsule["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+                ["serving_provenance"]
+        }
+        let counted = seal(
+            "exch-ps-1",
+            Some(TokenUsage {
+                prompt_tokens: 5,
+                completion_tokens: 7,
+                total_tokens: 12,
+            }),
+        );
+        let p = provenance(&counted.capsule);
+        assert_eq!(p["model_stated_by_provider"], true);
+        assert_eq!(p["requesting_party"], "peer-a");
+        assert_eq!(p["usage"]["total_tokens"], 12);
+        assert!(p.get("usage_reported").is_none());
+        assert!(p["model"]["weights_digest"].is_null());
+        assert!(p["model"]["identity_hash"].is_null());
+        assert!(p["hardware"]["gpu"].is_null());
+        assert_eq!(p["quantization"], "unknown");
+        assert_eq!(
+            counted.capsule["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]["role"],
+            "served"
+        );
+
+        let uncounted = seal("exch-ps-2", None);
+        let p = provenance(&uncounted.capsule);
+        assert_eq!(p["model_stated_by_provider"], true);
+        assert!(p["usage"].is_null());
+        assert_eq!(p["usage_reported"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
