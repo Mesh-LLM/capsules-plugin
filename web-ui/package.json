@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@action-state-group/agent-action-capsule": "0.19.0",
-    "@action-state-group/capsule-viewer": "0.36.0",
+    "@action-state-group/capsule-viewer": "0.40.0",
     "@action-state-group/cll": "0.6.0",
     "@noble/curves": "1.9.7",
     "@radix-ui/react-dialog": "1.1.23",

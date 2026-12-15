@@ -12,8 +12,8 @@ importers:
         specifier: 0.19.0
         version: 0.19.0(@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/capsule-viewer':
-        specifier: 0.36.0
-        version: 0.36.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+        specifier: 0.40.0
+        version: 0.40.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@action-state-group/cll':
         specifier: 0.6.0
         version: 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
@@ -129,9 +129,10 @@ packages:
       '@action-state-group/cll':
         optional: true
 
-  '@action-state-group/capsule-viewer@0.36.0':
-    resolution: {integrity: sha512-ZL/tL+AEQzvo9VXKZ4m57s/W3RA/Ll3jlWkVZMQJTGoN/pQArIkbn0au0mNl0a2YYv6z5V9skJNAqmei9+s+Ng==}
+  '@action-state-group/capsule-viewer@0.40.0':
+    resolution: {integrity: sha512-jpnGgTrlX5yxXTVeMSW6CKgj7Ws4ZJh8JH1TMF3GIfkC2m/hnlgjnp9rQxVKUep3PLc+e/yB6OD7aWJ5eiwPCw==}
     engines: {node: '>=20'}
+    hasBin: true
 
   '@action-state-group/cll@0.6.0':
     resolution: {integrity: sha512-DypsHridX1wPmg3NNdT7JieLvhxEA/aEcxgMDQ2EV3J6/A4J3ipg+COekP9GCEDgPjn8gPsdROXr+uER5fMNQQ==}
@@ -1979,7 +1980,7 @@ snapshots:
     optionalDependencies:
       '@action-state-group/cll': 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
 
-  '@action-state-group/capsule-viewer@0.36.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+  '@action-state-group/capsule-viewer@0.40.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@action-state-group/agent-action-capsule': 0.19.0(@action-state-group/cll@0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/cll': 0.6.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
