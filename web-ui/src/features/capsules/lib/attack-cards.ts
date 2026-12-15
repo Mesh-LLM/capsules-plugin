@@ -51,7 +51,7 @@ export type AttackCardInputs = {
 
 // Sherlock2's wording and limits (Buzz, 2026-12-15: buzz://message?channel=0d760ea3-529d-4dec-b309-24184967f8e0&id=eead37ae122f10609600a1f62d704a474a8108dd4b2265369988cf5f654019f2 for the row, id=d9bff64ada11d7ad9602578e85f96212127d5e7485a5f25f128db121097c674c for the link cap).
 const ABOUT_THIS_NODE_LINK_CAP = 3
-const ABOUT_THIS_NODE_MORE = 'The others are on their rows in Requests.'
+const ABOUT_THIS_NODE_MORE = 'The others are in this node’s records.'
 const ABOUT_THIS_NODE_LABEL = 'Referee verdicts about this node'
 const ABOUT_THIS_NODE_NONE = 'none received'
 const ABOUT_THIS_NODE_TIP =
@@ -75,7 +75,7 @@ function aboutThisNodeRow(counts: RefereeVerdictCounts | null | undefined): Atta
     value: shown.map(([key, word]) => `${counts[key].count} ${word}`).join(' · '),
     tone: (counts.contradicted?.count ?? 0) > 0 ? 'bad' : undefined,
     tip: ABOUT_THIS_NODE_TIP,
-    // At most three links, contradicted first; the rest are on their Requests rows.
+    // At most three links, contradicted first; the rest are counted from this node's own records (a Requests row keeps only the last verdict per half).
     recordIds: ids.slice(0, ABOUT_THIS_NODE_LINK_CAP),
     note: ids.length > ABOUT_THIS_NODE_LINK_CAP ? ABOUT_THIS_NODE_MORE : undefined
   }

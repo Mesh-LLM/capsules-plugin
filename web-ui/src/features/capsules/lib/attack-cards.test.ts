@@ -206,7 +206,7 @@ describe('the page speaks for its role (#388)', () => {
       expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
       const row = cards[2].rows.at(-1)
       expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
-      expect(row?.note).toBe('The others are on their rows in Requests.')
+      expect(row?.note).toBe('The others are in this node’s records.')
     })
   })
 })
