@@ -342,21 +342,24 @@ fn read_checkpoint_card_with(
     card
 }
 
-/// Why a sealed record is in no list of exchanges (Peers, Requests): the
-/// records a reader counts that are not an exchange (#597).
-const UNLISTED_REASONS: [&str; 5] = [
+/// Why a Pane A row is not itself a row of Peers and Requests (#597). The
+/// first five are kinds that are not exchanges; the last two are records of
+/// an exchange: a half folded into the row of the same exchange, and one
+/// carrying no key that could tie it to a row.
+const UNLISTED_REASONS: [&str; 7] = [
     "citation",
     "settlement",
     "routing_choice",
     "policy_version",
     "subject_root",
+    "same_exchange",
+    "uncorrelated",
 ];
 
-/// The reason `record` is in no list of exchanges, or `None` when it is an
-/// exchange half a list shows. A record that is neither a known non-exchange
-/// kind nor correlated to an exchange reads `other`, never dropped from the
-/// count.
-fn unlisted_reason(record: &Value) -> Option<&'static str> {
+/// The reason `record` (a Pane A row) is not a row of Peers and Requests, or
+/// `None` when it is one. `listed` holds the ids of the own halves the list
+/// of exchanges shows ([`exchange_rows`]'s `mine`).
+fn unlisted_reason(record: &Value, listed: &HashSet<&str>) -> Option<&'static str> {
     if is_settlement_record(record) || is_settlement_leg(record) {
         return Some("settlement");
     }
@@ -372,26 +375,47 @@ fn unlisted_reason(record: &Value) -> Option<&'static str> {
     if crate::subject_seal::root_subject_id(record).is_some() {
         return Some("subject_root");
     }
-    if exchange_key_for(record).is_none() {
-        return Some("other");
+    if record
+        .get("capsule_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| listed.contains(id))
+    {
+        return None;
     }
-    None
+    Some(if exchange_key_for(record).is_some() {
+        "same_exchange"
+    } else {
+        "uncorrelated"
+    })
 }
 
-/// The Pane A rows (the hero's records) that no list of exchanges shows,
-/// with why: `{total, reasons: [{reason, count}]}`, reasons with no record
-/// left out. A receipt audit is no Pane A row, so the hero does not count it
-/// and it is not here; padding is never a record.
-fn unlisted_records(our_records: &[Value]) -> Value {
+/// The Pane A rows (the hero's records) that Peers and Requests do not list
+/// as a row of their own, with why: `{total, reasons: [{reason, count}]}`,
+/// reasons with no record left out. What the list shows is read off the
+/// list's own grouping ([`exchange_rows`]), not guessed from a key: halves of
+/// one exchange fold into one row. A receipt audit is no Pane A row, so it is
+/// not here (see `receipt_audit_count`); padding is never a record.
+fn unlisted_records(
+    our_records: &[Value],
+    pane_bc_records: &[Value],
+    received_provenance: &HashMap<String, ReceivedProvenance>,
+) -> Value {
+    let rows = exchange_rows(pane_bc_records, received_provenance);
+    let listed: HashSet<&str> = rows
+        .iter()
+        .filter_map(|(_, mine, _)| {
+            mine.and_then(|r| r.get("capsule_id"))
+                .and_then(Value::as_str)
+        })
+        .collect();
     let mut counts: HashMap<&'static str, u64> = HashMap::new();
     for record in our_records {
-        if let Some(reason) = unlisted_reason(record) {
+        if let Some(reason) = unlisted_reason(record, &listed) {
             *counts.entry(reason).or_default() += 1;
         }
     }
     let reasons: Vec<Value> = UNLISTED_REASONS
         .iter()
-        .chain(std::iter::once(&"other"))
         .filter_map(|reason| {
             counts
                 .get(reason)
@@ -631,6 +655,9 @@ fn received_half_provenance(citing: &Value) -> Option<ReceivedProvenance> {
 ///     are legitimately OUR log entries) but excluded from `records` so Pane
 ///     B/C never mistake one for a served action or a counterparty half.
 struct EffectiveLedger {
+    /// Every receipt audit in the log: no pane lists or counts one, so the
+    /// card states the figure itself.
+    receipt_audit_count: usize,
     /// This node's own served/requester capsules from `capsules.jsonl` PLUS the
     /// resolved foreign counterparty bodies (the "theirs" halves) -- the set
     /// Pane B/C correlate `mine` against `theirs` over. EXCLUDES citing records
@@ -660,6 +687,7 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
     let mut their_log: HashMap<String, Value> = HashMap::new();
     let mut settlement_records: Vec<Value> = Vec::new();
     let mut settlements = SettlementIndex::default();
+    let mut receipt_audit_count = 0;
 
     for record in raw {
         if is_settlement_record(&record) {
@@ -701,6 +729,7 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
             citing_records.push(record);
         } else if crate::producer::capsule::is_receipt_audit(&record) {
             // A verdict about an exchange, not one: no pane lists or counts it.
+            receipt_audit_count += 1;
         } else if is_local_routing_choice(&record) {
             // Ours (Pane A), never an exchange half (Pane B/C).
             choice_records.push(record);
@@ -736,6 +765,7 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
     our_records.extend(choice_records);
 
     EffectiveLedger {
+        receipt_audit_count,
         pane_bc_records,
         our_records,
         received_provenance,
@@ -3068,6 +3098,7 @@ pub(crate) fn build_pane_json(
         our_records,
         received_provenance,
         settlements,
+        receipt_audit_count,
     } = effective_ledger(ledger_dir);
     match pane {
         // Pane A ("This node") shows our own records: our served/requester
@@ -3076,11 +3107,9 @@ pub(crate) fn build_pane_json(
         "pane-a" => Some(build_pane_a(&our_records, {
             let mut card = read_checkpoint_card(ledger_dir);
             card["witness_configured"] = json!(crate::checkpoint_cadence::witness_configured());
-            card["unlisted_records"] = unlisted_records(&our_records);
-            card["receipt_audit_count"] = json!(read_capsule_records(ledger_dir)
-                .iter()
-                .filter(|record| crate::producer::capsule::is_receipt_audit(record))
-                .count());
+            card["unlisted_records"] =
+                unlisted_records(&our_records, &pane_bc_records, &received_provenance);
+            card["receipt_audit_count"] = json!(receipt_audit_count);
             card
         })),
         "pane-b" => {
@@ -6037,6 +6066,58 @@ mod tests {
         );
         // Pane A's rows are the hero's figure: the audit is not among them.
         assert_eq!(pane_a["rows"].as_array().unwrap().len(), 5);
+    }
+
+    /// #597 (review): every kind of Pane A row is listed or counted, and the
+    /// count reads what the list shows. Two halves of one exchange fold into
+    /// one row, so the second is counted as the same exchange, not as a
+    /// non-request; a record with no key is counted apart; settlement, routing
+    /// choice and inclusion citations are not exchanges.
+    #[test]
+    fn every_pane_a_row_is_listed_or_counted_with_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut routing = json!({ "capsule_id": "cap-route", "timestamp": "2026-09-01T00:05:00Z" });
+        routing["model_attestation"] =
+            json!({ "compute_attestation": { "local_routing_choice": { "peer": "p" } } });
+        let inclusion = json!({
+            "capsule_id": "cap-incl",
+            "timestamp": "2026-09-01T00:06:00Z",
+            "references": [{ "citation_purpose": "counterparty_inclusion" }],
+        });
+        let mut uncorrelated = fixture_record("cap-nokey", "2026-09-01T00:07:00Z", "x", None);
+        uncorrelated["effect"] = json!({ "response_digest": "r" });
+        let leg = json!({
+            "capsule_id": "cap-leg",
+            "timestamp": "2026-09-01T00:08:00Z",
+            "settlement": { "leg": "payment" },
+        });
+        write_fixture_ledger(
+            dir.path(),
+            &[
+                fixture_record("cap-a1", "2026-09-01T00:00:00Z", "req-a", None),
+                // Same request and answer: folds into cap-a1's row.
+                fixture_record("cap-a2", "2026-09-01T00:01:00Z", "req-a", None),
+                fixture_record("cap-b", "2026-09-01T00:02:00Z", "req-b", None),
+                routing,
+                inclusion,
+                uncorrelated,
+                leg,
+            ],
+        );
+        let pane_a = build_pane_json("pane-a", dir.path(), None).unwrap();
+        assert_eq!(pane_a["rows"].as_array().unwrap().len(), 7);
+        let unlisted = &pane_a["card"]["unlisted_records"];
+        assert_eq!(unlisted["total"], json!(5));
+        assert_eq!(
+            unlisted["reasons"],
+            json!([
+                { "reason": "citation", "count": 1 },
+                { "reason": "settlement", "count": 1 },
+                { "reason": "routing_choice", "count": 1 },
+                { "reason": "same_exchange", "count": 1 },
+                { "reason": "uncorrelated", "count": 1 },
+            ])
+        );
     }
 
     /// The case Sherlock2 asked for (#597): a receipt audit is sealed and in

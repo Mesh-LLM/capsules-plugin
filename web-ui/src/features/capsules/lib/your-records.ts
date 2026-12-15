@@ -123,9 +123,17 @@ export function unlistedRecordsNote(
   const missing = unlisted?.total
   if (typeof missing !== 'number' || missing <= 0 || missing > rows) return null
   const reasons = Array.isArray(unlisted?.reasons) ? (unlisted.reasons as { reason?: unknown }[]) : []
-  const onlySharingSettings = reasons.length === 1 && reasons[0]?.reason === 'policy_version'
+  const kinds = reasons.map((entry) => entry.reason)
   const head = `Peers and Requests list ${rows - missing} of these ${rows} records.`
-  if (onlySharingSettings) {
+  // A record of an exchange that has no row of its own (folded into another
+  // row, or with no key to tie it to one) is a request: never say it is not.
+  // DRAFT wording, pending Sherlock2.
+  if (kinds.some((kind) => kind === 'same_exchange' || kind === 'uncorrelated')) {
+    return missing === 1
+      ? `${head} The other one has no row of its own there.`
+      : `${head} The other ${missing} have no row of their own there.`
+  }
+  if (kinds.length === 1 && kinds[0] === 'policy_version') {
     return missing === 1
       ? `${head} The other one records this node’s sharing settings, not a request.`
       : `${head} The other ${missing} record this node’s sharing settings, not requests.`
