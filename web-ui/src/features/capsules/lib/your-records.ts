@@ -66,10 +66,11 @@ export function heroStatusLine(counts: HeroCounts): string {
   ].join(' · ')
 }
 
-/** Under the hero line (#591): the History page counts every entry in this
- *  node's sealed log, not the records listed here, so its number is larger. */
+/** Under the hero line (#591): the History page counts the entries its latest
+ *  checkpoint covers (history-view-input.ts, `chain.entries`), not the records
+ *  listed here, so its number can be higher. */
 export const HISTORY_COUNT_NOTE =
-  'The History page counts every entry in this node’s sealed log, which holds more than the records listed here.'
+  'The History page counts the entries covered by its latest checkpoint, so its count can be higher than the records listed here.'
 
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
