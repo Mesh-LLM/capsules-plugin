@@ -31,9 +31,12 @@ pub fn record_start(ledger_dir: &Path, after_mmr_size: u64, named: bool) -> std:
     let path = ledger_dir.join(FILENAME);
     // A torn last line (a crash mid-write) must not swallow this record: end
     // it first, so this one is a line of its own.
-    let torn = std::fs::read(&path)
-        .map(|bytes| bytes.last().is_some_and(|b| *b != b'\n'))
-        .unwrap_or(false);
+    let torn = match std::fs::read(&path) {
+        Ok(bytes) => bytes.last().is_some_and(|b| *b != b'\n'),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        // Not knowing whether the tail is torn, this start cannot be kept.
+        Err(err) => return Err(err),
+    };
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

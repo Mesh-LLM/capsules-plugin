@@ -21,15 +21,15 @@ models withheld under the floor is withheld too (The counts, below).
 
 **Only under a key minted for `/1` or `/3`** (ISH §6.1 item 9; `/3` is the next section, and a key minted by this release is a `/3` key). A key that serves `/1` serves no `/0`
 History, and no key that served `/0` serves `/1`: a `/0` answer publishes, over the same weeks, the
-totals `/1` withholds. Every key an earlier release minted listed `service_history/1` and `/2` (both
+totals `/1` withholds. Every key minted before revision records existed listed `service_history/1` and `/2` (both
 `/0`) in its commitment. So:
 
 - A node writes `keys/ish-revision` beside `keys/node-key.pem` when it mints its key, naming that
   key's id and its revision: `inference-service-history/3` for a key minted by this release, `/1`
   for one minted by the release before it. Only then does it serve that revision's definitions
   (`service_history/5` and `/6` for `/3`, `/3` and `/4` for `/1`) and list them in its commitment.
-- A node whose key has no such record (any key from before this release, or one whose record was
-  lost) serves no Service History at all, `/0` included: it refuses all four definitions
+- A node whose key has no such record (any key minted before revision records existed, or one whose
+  record was lost) serves no Service History at all, `/0` included: it refuses all six definitions
   `derivation_unsupported`, lists none, and its History page shows only the history card. A record naming
   another key, or another revision, counts as none. A lost or stale record therefore withholds
   rather than reveals.
@@ -62,9 +62,11 @@ Their digests are `6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be
   the last line with `N < m`. A node with no such line for the anchor's checkpoint answers
   `policy_declined` and never guesses from its configuration now.
 - **Receipts ride beside the signed envelope** and the node does not sign them. One that does not
-  verify, covers no checkpoint of the card or is under a witness key this node has not configured is
-  shown, not counted, and fails nothing. A receipt that verifies counts once per checkpoint and
-  witness key. Under `/1` the same receipts still fail the answer.
+  verify under its witness's key, covers no checkpoint of the card, or is not a list this node reads
+  is shown, not counted, and fails nothing. A receipt under a witness this node holds no key for is
+  shown, not counted, under either revision. A receipt that verifies counts once per checkpoint and
+  witness key. Under `/1` a receipt that fails under a configured key, or covers no checkpoint, still
+  fails the answer.
 - A `/3` History also inherits `/2`'s suppression rule (ISH §6.2 item 6): where a published total
   stands beside one model withheld below the floor and its `complementary` partner, and the bounds on
   the two leave one value, the total is withheld too. The counts come from agent-action-capsule's

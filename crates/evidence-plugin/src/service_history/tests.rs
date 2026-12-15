@@ -1696,10 +1696,27 @@ fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
     assert_eq!(v["state"], json!("artifact"));
     assert!(!lines_of(&v).iter().any(|l| l.contains("repeat")), "{v}");
 
-    // The same unrelated receipt fails a `/1` History's answer.
+    // A receipt member that is not a list, or holds over 10,000 items: under
+    // `/3` it counts nowhere and the History stands; under `/1` the answer
+    // fails.
     let one = node();
     let request_1 = history_request(&checkpoints()[3].anchor());
-    let mut wire_1 = answered(ask(one.path(), &request_1));
+    let wire_1 = answered(ask(one.path(), &request_1));
+    for bad in [json!("receipts"), json!(vec![receipts[0].clone(); 10_001])] {
+        let mut wire_3 = wire.clone();
+        wire_3["witness_receipts"] = bad.clone();
+        let v = verified(&request, &wire_3);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(
+            lines_of(&v).contains(&"witness receipts: witness named, no receipt yet".to_string())
+        );
+        let mut wire_1 = wire_1.clone();
+        wire_1["witness_receipts"] = bad;
+        assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
+    }
+
+    // The same unrelated receipt fails a `/1` History's answer.
+    let mut wire_1 = wire_1;
     wire_1["witness_receipts"][0]["checkpoint"] = json!("e".repeat(64));
     assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
 }
