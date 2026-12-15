@@ -189,7 +189,7 @@ describe('LedgerPageContent', () => {
   it('the hero says the History page counts more than the records listed', async () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(await screen.findByTestId('hero-history-note')).toHaveTextContent(
-      'The History page counts the entries covered by its latest checkpoint, so its count can be higher than the records listed here.'
+      'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers differ.'
     )
   })
 

@@ -805,6 +805,8 @@ fn witness_switch() -> Value {
             .collect();
         witness["value"] = json!(shown.join(","));
     }
+    // The saved list takes effect at the next restart; say so while it differs.
+    witness["restart_needed"] = json!(crate::checkpoint_cadence::active_witness_urls().1);
     witness
 }
 
@@ -855,6 +857,12 @@ mod tests {
         if crate::settings::var(ENV_EXCHANGE_CORROBORATION).is_err() {
             assert_eq!(sharing["exchange_corroboration"]["value"], "on");
         }
+    }
+
+    // The page needs to know a changed witness list is waiting for a restart (#590 review).
+    #[test]
+    fn the_witness_switch_says_whether_a_restart_is_needed() {
+        assert!(super::witness_switch()["restart_needed"].is_boolean());
     }
 
     #[test]
