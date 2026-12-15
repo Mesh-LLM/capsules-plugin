@@ -70,7 +70,7 @@ export function heroStatusLine(counts: HeroCounts): string {
  *  checkpoint covers (history-view-input.ts, `chain.entries`), not the records
  *  listed here, so its number can be higher. */
 export const HISTORY_COUNT_NOTE =
-  'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers differ.'
+  'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers can differ.'
 
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
