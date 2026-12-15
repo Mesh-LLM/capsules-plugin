@@ -88,11 +88,12 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
     return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
   }
   const padding = leaves - records
-  return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint. ${records} of them ${
-    records === 1 ? 'is a record' : 'are records'
-  } listed here; the other ${padding} ${
-    padding === 1 ? 'is a padding entry' : 'are padding entries'
-  }, which this node adds before a checkpoint to fill it out; they are not records. Records sealed after that checkpoint are not in its number yet.`
+  const recordsPart = `${records} of them ${records === 1 ? 'is a record' : 'are records'} listed here.`
+  const paddingPart =
+    padding === 1
+      ? 'The other one is padding: an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds. It is not a record.'
+      : `The other ${padding} are padding: empty filler entries the node adds so a checkpoint does not show exactly how many records it holds. They are not records.`
+  return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint. ${recordsPart} ${paddingPart} Records sealed after that checkpoint are not in its number yet.`
 }
 
 // ---------------------------------------------------------------------------

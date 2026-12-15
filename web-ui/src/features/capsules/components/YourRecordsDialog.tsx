@@ -91,7 +91,7 @@ export function YourRecordsDialog({
                 <span className="font-mono text-xs" data-testid="your-records-signing-key">
                   {signingKeyFact(status)}
                 </span>{' '}
-                <span className="text-fg-dim">The History page calls this node by this key. The node id shown elsewhere is a different id.</span>
+                <span className="text-fg-dim">The History page names this node by this key. It is not the node id shown on the Evidence page; the two ids are different.</span>
               </Fact>
             ) : null}
             <Fact term="Last checkpoint">{lastCheckpointFact(coveredRecords, checkpointNoLaterThan)}</Fact>

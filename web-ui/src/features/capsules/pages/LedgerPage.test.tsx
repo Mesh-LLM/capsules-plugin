@@ -206,7 +206,7 @@ describe('LedgerPageContent', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     const note = await screen.findByTestId('hero-history-note')
     expect(note).toHaveTextContent('The History page counts 96 entries in this node’s sealed log, up to its latest checkpoint.')
-    expect(note).toHaveTextContent('4 of them are records listed here; the other 92 are padding entries')
+    expect(note).toHaveTextContent('4 of them are records listed here. The other 92 are padding: empty filler entries')
     expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
   })
 
@@ -671,7 +671,7 @@ describe('LedgerPageContent', () => {
     expect(facts).toHaveTextContent('5 records')
     // #591: the key History names the node by, told apart from the node id.
     expect(within(facts).getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
-    expect(facts).toHaveTextContent('The node id shown elsewhere is a different id.')
+    expect(facts).toHaveTextContent('It is not the node id shown on the Evidence page; the two ids are different.')
     expect(facts).toHaveTextContent(
       `Covers 3 records, made no later than ${formatExchangeTimestamp('2026-09-28T16:16:00.000Z')}.`
     )

@@ -304,10 +304,10 @@ describe('exchangeTextNotice', () => {
 describe('historyCountNote (#591)', () => {
   it('says what the entries beyond the records are, singular and plural', () => {
     expect(historyCountNote({ covered_leaf_count: 96, covered_record_count: 4 })).toContain(
-      '4 of them are records listed here; the other 92 are padding entries'
+      '4 of them are records listed here. The other 92 are padding: empty filler entries the node adds so a checkpoint does not show exactly how many records it holds. They are not records.'
     )
     expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 1 })).toContain(
-      '1 of them is a record listed here; the other 1 is a padding entry'
+      '1 of them is a record listed here. The other one is padding: an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds. It is not a record.'
     )
   })
   it('says all entries are records when there is no padding', () => {
