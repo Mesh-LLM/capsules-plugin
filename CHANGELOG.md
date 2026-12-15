@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Changed
-
-- **The signed disclosure pack lists the settlement count while `share_settlement_count` is on (Mesh-LLM/capsules-plugin#586, action-state-group/evidencebook#1870).** `settlement-disclosure/mesh-v1`, named by its definition digest, is in the `identified` tier of the signed policy, so the policy states the count the node already answers to any proven node. A default node lists it; a node with the switch off does not. The policy digest moves once more at the upgrade, so a peer that cached the node's earlier signed policy reads the new one.
-
 ## 0.1.28
 
 0.1.27 was tagged but never published: its Windows x86_64 build failed the release's build-path check (Mesh-LLM/capsules-plugin#583). Everything in the 0.1.27 section below ships in 0.1.28, with the changes here.
@@ -17,6 +13,7 @@
 
 ### Changed
 
+- **The signed disclosure pack lists the settlement count while `share_settlement_count` is on (Mesh-LLM/capsules-plugin#586, action-state-group/evidencebook#1870).** `settlement-disclosure/mesh-v1`, named by its definition digest, is in the `identified` tier of the signed policy, so the policy advertises the answer the node already gives to any proven node (the count itself is returned separately, never in the policy). A default node lists it; a node with the switch off does not. The policy digest covers that listing, so turning the switch changes the node's policy digest, and a peer sees the new policy when it fetches the node's commitment afresh; if that fetch is skipped or fails, an ask can use the commitment the peer already holds.
 - **The signed disclosure policy is a `disclosure-pack/0` document (action-state-group/evidencebook#1138).** The `policy` member of the signed policy file, which the commitment pins by `lcap.policy_digest`, now says for each kind of requester what this node answers, in place of one key per sharing switch, so the digest moves once at the upgrade (breaking for a reader that checks refusals against the earlier shape). A peer on a plugin that does not read the new shape still verifies the commitment, but can no longer tell that a refusal withheld an answer the policy gives anyone.
 - **An unsigned asker now gets only the checkpoint list and the History card (breaking, Mesh-LLM/capsules-plugin#532, #576).** `exchange_corroboration/1`, the Service History (`service_history/3`, `/4`), `verdict_held/1` and every other derivation are refused to a request that does not prove who it is, also with `share_exchange_corroboration` or `share_standard_history` on; those switches now open only their own answers to any proven node (the Service History still needs a key that serves it). A node is proven when its signing key is bound to it (announced by the mesh host, or listed in `peer_keys`); a signature under any other key counts as unsigned. The History page a node saves carries the History card only.
 - **`share_history_segments = "peers"` is read as `counterparties` (breaking, #532).** Records go only to a counterparty, on the evidence request, the direct record fetch, the bundle and Terms Pack answers. A node set to `peers` logs it, and `doctor` says the setting was narrowed.
@@ -30,6 +27,7 @@
 - **Valid records that contain the JSON library's reserved number marker are read whole by the admission scan and the received-record views (Mesh-LLM/capsules-plugin#518).** The chain readers decode with the producer's decoder.
 - **A no-deal receipt row reads apart from a no-payment-linked row, and a model's architecture is looked up by its own key only (Mesh-LLM/capsules-plugin#564).**
 - **An ask's ledger, cache and absence writes leave the sending task, and nothing is sent past a request's deadline (Mesh-LLM/capsules-plugin#535).** A request past its deadline is not sent and its record is closed by an absence.
+- **A node with no witness reads as off in Your records, and the History page says no witness is named (Mesh-LLM/capsules-plugin#590, #591).** Your records treat the witness switch's string `off` (any letter case) and an empty value as off, so they no longer say checkpoints "go to off"; the History sharing block says no witnesses are named when the active list is empty. The Evidence page gains a note that its record count can differ from History's count of its latest checkpoint's entries.
 - **The release's Windows x86_64 build no longer embeds the build machine's paths (Mesh-LLM/capsules-plugin#583).** Build only; the executable's behavior is unchanged.
 
 ### Pull requests merged since the 0.1.27 tag's commit
@@ -39,6 +37,9 @@
 - Mesh-LLM/capsules-plugin#582: fix(evidence-plugin): chain readers decode with the producer's decoder (#518); the ask path's writes leave the sending task (#535)
 - Mesh-LLM/capsules-plugin#585: feat(evidence-plugin)!: disclosure pack policy; an unsigned asker gets checkpoints and the History card only
 - Mesh-LLM/capsules-plugin#587: ci(release): trim C source paths from the Windows x86_64 executable (#583)
+- Mesh-LLM/capsules-plugin#588: chore(release): prepare 0.1.28
+- Mesh-LLM/capsules-plugin#589: feat(evidence-plugin): list settlement-disclosure/mesh-v1 in the pack's identified tier while share_settlement_count is on (#586)
+- Mesh-LLM/capsules-plugin#592: fix(web-ui): a node with no witness reads off everywhere; History and Evidence counts line up (#590, #591)
 
 ## 0.1.27
 
