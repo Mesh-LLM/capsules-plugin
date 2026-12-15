@@ -194,7 +194,7 @@ describe('LedgerPageContent', () => {
     )
   })
 
-  // #591: 96 entries sealed, 4 covered records, 5 rows now (one sealed after the checkpoint).
+  // #591: 96 entries in the sealed log, 4 covered records, 5 rows now (one sealed after the checkpoint).
   it('the hero names the padding behind History’s number from the checkpoint, not from the row count', async () => {
     const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
     vi.mocked(fetchPaneA).mockResolvedValue({
@@ -205,7 +205,7 @@ describe('LedgerPageContent', () => {
     })
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     const note = await screen.findByTestId('hero-history-note')
-    expect(note).toHaveTextContent('The History page counts 96 entries sealed by this node’s latest checkpoint.')
+    expect(note).toHaveTextContent('The History page counts 96 entries in this node’s sealed log, up to its latest checkpoint.')
     expect(note).toHaveTextContent('4 of them are records listed here; the other 92 are padding entries')
     expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
   })

@@ -312,7 +312,7 @@ describe('historyCountNote (#591)', () => {
   })
   it('says all entries are records when there is no padding', () => {
     expect(historyCountNote({ covered_leaf_count: 3, covered_record_count: 3 })).toContain(
-      '3 entries sealed by this node’s latest checkpoint: all of them are records listed here'
+      '3 entries in this node’s sealed log, up to its latest checkpoint: all of them are records listed here'
     )
   })
   it('falls back when either figure is missing or impossible', () => {

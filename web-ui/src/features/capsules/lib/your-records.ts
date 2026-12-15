@@ -85,10 +85,10 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
   if (typeof leaves !== 'number' || typeof records !== 'number' || records > leaves) return HISTORY_COUNT_NOTE
   const entries = plural(leaves, 'entry', 'entries')
   if (leaves === records) {
-    return `The History page counts ${entries} sealed by this node’s latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
+    return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
   }
   const padding = leaves - records
-  return `The History page counts ${entries} sealed by this node’s latest checkpoint. ${records} of them ${
+  return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint. ${records} of them ${
     records === 1 ? 'is a record' : 'are records'
   } listed here; the other ${padding} ${
     padding === 1 ? 'is a padding entry' : 'are padding entries'
