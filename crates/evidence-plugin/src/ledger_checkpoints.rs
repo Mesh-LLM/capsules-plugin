@@ -526,7 +526,7 @@ pub fn with_route(
     builder: DeclarativePluginBuilder,
     ledger_dir: std::path::PathBuf,
     node_log_id: std::sync::Arc<std::sync::OnceLock<String>>,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     signer: SigningKey,
     checkpoints: Option<crate::checkpoint_cadence::CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
@@ -1052,7 +1052,8 @@ mod tests {
     fn the_chain_is_served_under_its_own_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
         let state =
-            crate::capsule_emit::CapsuleState::open(dir.path(), "ledger-checkpoint-test").unwrap();
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "ledger-checkpoint-test")
+                .unwrap();
         // A paid exchange's deal records (real capsules), then padding.
         let deals = state.deals();
         let h = |c: char| c.to_string().repeat(64);
@@ -1098,7 +1099,8 @@ mod tests {
     async fn a_chain_ask_cuts_a_checkpoint_over_records_sealed_since_the_last() {
         let dir = tempfile::tempdir().unwrap();
         let state = std::sync::Arc::new(
-            crate::capsule_emit::CapsuleState::open(dir.path(), "ledger-checkpoint-test").unwrap(),
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "ledger-checkpoint-test")
+                .unwrap(),
         );
         let deals = state.deals();
         let h = |c: char| c.to_string().repeat(64);

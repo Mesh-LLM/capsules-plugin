@@ -506,7 +506,7 @@ pub fn answer(ledger_dir: &Path, node_key_id: &str, capsule_id: &Value) -> Resul
 /// records no checkpoint covers yet gets one cut first, as a pushed half does.
 pub fn with_route(
     builder: DeclarativePluginBuilder,
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     checkpoints: Option<CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
     builder.http_item(
@@ -689,7 +689,7 @@ pub(crate) fn read_node_key_id(data_dir: &Path) -> Result<String, String> {
         )
     })?;
     // The `key_id` form the ledger index and every checkpoint carry (the raw
-    // public key in hex), not capsule-emit's short fingerprint.
+    // public key in hex), not capsule-evidence's short fingerprint.
     Ok(crate::commitment::key_id(&key))
 }
 
@@ -813,7 +813,7 @@ fn last_deal_capsule(ledger_dir: &Path, node_key_id: &str, exchange: &Value) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
     use crate::deal_flow::SealedExchange;
 
     const EXCHANGE_ID: &str = "exchange-1";
@@ -897,7 +897,7 @@ pub(crate) mod tests {
             .capsule_id;
         // `cut` reads the last line with a plain decoder.
         state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap();
         cut(&state);
         assert!(
@@ -1192,7 +1192,7 @@ pub(crate) mod tests {
         let (_dir, state) = node(true);
         // Another record sealed after the deal: it must not be carried.
         state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap();
         cut(&state);
         let bundle = built(&state).unwrap_or_else(|e| panic!("{e:?}"));
@@ -1368,7 +1368,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "deal-receipt-test").unwrap();
         let exchange = state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap()
             .capsule_id;
         seal_deal(&state, &exchange, true);
@@ -1470,7 +1470,7 @@ pub(crate) mod tests {
         cut(&state);
         let first = built(&state).unwrap_or_else(|e| panic!("{e:?}"));
         state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-b"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-b"))
             .unwrap();
         cut(&state);
         assert_eq!(built(&state).unwrap_or_else(|e| panic!("{e:?}")), first);

@@ -1,4 +1,4 @@
-//! This plugin's ledger index: capsule-emit's counterparty citation keys,
+//! This plugin's ledger index: capsule-evidence's counterparty citation keys,
 //! plus one key per settlement event and per adjudication record, so a
 //! settlement or verdict already on the ledger is never recorded twice.
 //! Every ledger this plugin opens uses [`open_ledger`].

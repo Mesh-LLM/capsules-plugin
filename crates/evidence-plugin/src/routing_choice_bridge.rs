@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 
 pub const LOCAL_ROUTING_CHOICE_OPERATION: &str = "mesh_local_routing_choice";
 

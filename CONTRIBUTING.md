@@ -118,7 +118,7 @@ Once, on Linux:
   to finish, or push a new commit if the head never got one. The rules are
   written at the top of the workflow file.
 
-Changes to the sealing crates (`capsule-emit`, `checkpointed-local-log`) are
+Changes to the sealing crates (`capsule-evidence`, `checkpointed-local-log`) are
 tested in their own repositories and reach this one as version bumps.
 
 ### Tier 2: nightly, on the `run-e2e` label, and when a change reaches what a node serves

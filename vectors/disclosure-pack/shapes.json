@@ -73,6 +73,48 @@
   }
  },
  {
+  "name": "mesh plugin sharing Service History",
+  "policy": {
+   "advertise_evidence_requests": "off",
+   "share_adjudications": "deliver_to_subjects",
+   "share_exchange_corroboration": "on",
+   "share_history_segments": "counterparties",
+   "share_record_at_completion": "counterparty",
+   "share_standard_history": "on",
+   "stranger_safe": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ]
+  },
+  "policy_digest": "9173dac87c033c1ed1eea1b4cd9c5deda6cba6fe23f249d2e6bd0d1ccab3a448",
+  "reads": {
+   "stranger": [
+    "checkpoints",
+    "checkpoint_range",
+    "history_card/1",
+    "history_card/2"
+   ],
+   "identified": [
+    "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
+    "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b",
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+   ],
+   "counterparty": [
+    "record",
+    "exchange",
+    "correlation",
+    "deal_half",
+    "adjudication",
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+   ],
+   "kept_as_settings": [
+    "advertise_evidence_requests"
+   ]
+  }
+ },
+ {
   "name": "capsule-cli",
   "policy": {
    "stranger_safe": [

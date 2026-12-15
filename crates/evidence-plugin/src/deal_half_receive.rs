@@ -785,7 +785,7 @@ fn hold_verified(
 /// `CAPSULES_PEER_KEYS`.
 pub async fn handle(
     args: ReceiveDealHalfArgs,
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
 ) -> mesh_llm_plugin::PluginResult<Value> {
     let configured = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     receive_and_cite(capsules, configured, args.half).await
@@ -795,7 +795,7 @@ pub async fn handle(
 /// so handing the half in again after a failed seal seals only what is
 /// missing).
 pub async fn receive_and_cite(
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     configured: Option<String>,
     half: String,
 ) -> mesh_llm_plugin::PluginResult<Value> {

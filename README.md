@@ -122,7 +122,7 @@ host feature; none names this plugin.
 | `scripts/` | packaging and repository checks |
 | `gates/` | the plugin's mutant table, which `scripts/mutants.sh` runs |
 
-The records are sealed by the [`capsule-emit`](https://crates.io/crates/capsule-emit)
+The records are sealed by the [`capsule-evidence`](https://crates.io/crates/capsule-evidence)
 crate on top of [`checkpointed-local-log`](https://crates.io/crates/checkpointed-local-log).
 The answers to evidence requests and the log of requests made of
 this node come from the [`evidencebook`](https://crates.io/crates/evidencebook) crate,

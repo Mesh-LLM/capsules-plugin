@@ -340,6 +340,7 @@ pub(super) fn answer(
                 registry,
                 requester,
             }),
+            witness_named: None,
         },
         view,
     )?;

@@ -455,7 +455,8 @@ fn a_history_at_a_boundary_is_answered_and_checks() {
     ));
     // The corpus's receipts are stubs: none counted, none read as a witness.
     assert!(lines.contains(&"witness receipts counted: 0 of 3"));
-    assert!(lines.contains(&"3 not counted: a placeholder the witness never registered"));
+    assert!(lines
+        .contains(&"3 receipts not counted: they are placeholders the witness never registered"));
     let text = lines.join("\n").to_lowercase();
     assert!(!text.contains("detectable"));
     for word in DENY_LIST {
@@ -1290,24 +1291,27 @@ fn a_record_for_another_key_or_revision_serves_nothing() {
     }
 }
 
-/// A node started for the first time mints its key and records it as `/1`
-/// beside it (`<data dir>/keys/ish-revision`), lists `/3` and `/4` in its
+/// A node started for the first time mints its key and records it as `/3`
+/// beside it (`<data dir>/keys/ish-revision`), lists `/5` and `/6` in its
 /// commitment's answers, and keeps the same record when it starts again. A
 /// node whose key is already on disk and has no record (an earlier
 /// release's) is given none, so it lists neither.
 #[test]
 fn a_key_minted_here_is_recorded_once_and_an_older_key_never_is() {
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
     let lists = |capsules: &CapsuleState| {
         crate::commitment::with_responder(capsules, NOW, Some(RESPONDER_NODE), |_, policy| {
             let derivations = policy.derivations();
             assert_eq!(
-                derivations.contains(&DEFINITION_DIGEST),
-                derivations.contains(&DEFINITION_DIGEST_VERDICTS)
+                derivations.contains(&DEFINITION_DIGEST_REV3),
+                derivations.contains(&DEFINITION_DIGEST_VERDICTS_REV3)
             );
+            // A key minted here serves `/3`, never `/1` beside it.
+            assert!(!derivations.contains(&DEFINITION_DIGEST));
+            assert!(!derivations.contains(&DEFINITION_DIGEST_VERDICTS));
             assert!(!derivations.contains(&LEGACY_DIGEST_1));
             assert!(!derivations.contains(&LEGACY_DIGEST_2));
-            derivations.contains(&DEFINITION_DIGEST)
+            derivations.contains(&DEFINITION_DIGEST_REV3)
         })
     };
     let fresh = tempfile::tempdir().unwrap();
@@ -1319,7 +1323,7 @@ fn a_key_minted_here_is_recorded_once_and_an_older_key_never_is() {
         assert_eq!(
             value,
             json!({"key_id": crate::commitment::key_id(capsules.signing_key()),
-                   "profile": "inference-service-history/1"})
+                   "profile": "inference-service-history/3"})
         );
         assert!(key_serves(capsules.ledger_dir(), capsules.signing_key()));
         assert!(lists(&capsules));
@@ -1405,4 +1409,398 @@ fn a_legacy_history_from_an_older_peer_still_checks_under_its_own_rules() {
     verdicts["profile"] = json!("evidence-interop/0");
     let v = verified(&verdicts, &resigned(&verdicts, &legacy_2, Vec::new()));
     assert_eq!(v["state"], json!("artifact"), "{v}");
+}
+
+/// `/3`'s definitions are their own, under their own profile, and a key
+/// serves one revision's pair, never the other's (ISH §6.1 item 10).
+#[test]
+fn the_revision_three_definitions_are_pinned_and_belong_to_their_revision() {
+    assert_eq!(Definition::active_rev3().digest(), DEFINITION_DIGEST_REV3);
+    assert_eq!(
+        Definition::active_verdicts_rev3().digest(),
+        DEFINITION_DIGEST_VERDICTS_REV3
+    );
+    assert!(Definition::active_rev3().is_revision_3());
+    assert!(!Definition::active_rev3().has_verdict_counts());
+    assert!(Definition::active_verdicts_rev3().has_verdict_counts());
+    assert!(!Definition::active().is_revision_3());
+    assert_eq!(Definition::active_rev3().revision(), Some(Revision::Three));
+    assert_eq!(Definition::active().revision(), Some(Revision::One));
+    assert_eq!(Definition::legacy_1().revision(), None);
+    assert_eq!(
+        definition_digests(Revision::Three),
+        [DEFINITION_DIGEST_REV3, DEFINITION_DIGEST_VERDICTS_REV3]
+    );
+    assert_eq!(
+        definition_for(Some(&Derivation::Digest(DEFINITION_DIGEST_REV3.into())))
+            .map(Definition::digest),
+        Some(DEFINITION_DIGEST_REV3)
+    );
+}
+
+/// A key's record names the revision it serves: a minted key `/3`, an older
+/// one `/1`, a key another record names nothing.
+#[test]
+fn a_key_serves_the_revision_its_record_names() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(key_revision(dir.path(), &key()), None);
+    record_for_test(dir.path(), &key());
+    assert_eq!(key_revision(dir.path(), &key()), Some(Revision::One));
+    record_minted_key(dir.path(), &key()).unwrap();
+    assert_eq!(key_revision(dir.path(), &key()), Some(Revision::Three));
+    let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    assert_eq!(key_revision(dir.path(), &other), None);
+}
+
+// ---------------------------------------------------------------------
+// inference-service-history/3 (ISH §5.2, §8.2, §8.4)
+// ---------------------------------------------------------------------
+
+/// A node whose key serves `/3`, and which kept `named` as its witness
+/// configuration when it cut every checkpoint (`None`: it kept none).
+fn node_rev3(named: Option<bool>) -> tempfile::TempDir {
+    let dir = node();
+    record_for_test_at(dir.path(), &key(), Revision::Three);
+    if let Some(named) = named {
+        crate::witness_named::record_start(dir.path(), 0, named).unwrap();
+    }
+    dir
+}
+
+fn rev3_request() -> Value {
+    let mut request = history_request(&checkpoints()[3].anchor());
+    request["derivation"] = json!(DEFINITION_DIGEST_REV3);
+    request
+}
+
+fn lines_of(v: &Value) -> Vec<String> {
+    v["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A `/3` History states `witness_named` as the node held it when it cut the
+/// anchor's checkpoint, and a requester's check reads it back; a reply with
+/// no receipt beside it reads "witness named, no receipt yet", or "no witness
+/// named" where the node named none.
+#[test]
+fn a_revision_3_history_states_witness_named_and_checks() {
+    for (named, line) in [
+        (true, "witness receipts: witness named, no receipt yet"),
+        (false, "witness receipts: no witness named"),
+    ] {
+        let dir = node_rev3(Some(named));
+        let request = rev3_request();
+        let mut wire = answered(ask(dir.path(), &request));
+        let art = artifact_of(&wire);
+        assert_eq!(art["derivation"], json!(DEFINITION_DIGEST_REV3));
+        assert_eq!(art["witness_named"], json!(named));
+        assert_eq!(art["declared"], json!(["history_card", "period_counts"]));
+        // The reply's receipts are unsigned: with none beside it, the
+        // History carries none.
+        wire.as_object_mut().unwrap().remove("witness_receipts");
+        let v = verified(&request, &wire);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(lines_of(&v).contains(&line.to_string()), "{named}: {v}");
+    }
+}
+
+/// `witness_named` is a signed member: a `/3` artifact without it, or with
+/// a value that is not a boolean, does not check.
+#[test]
+fn witness_named_is_a_member_a_revision_3_artifact_cannot_lack() {
+    let dir = node_rev3(Some(true));
+    let anchor = checkpoints()[3].anchor();
+    let art = artifact_of(&answered(ask(dir.path(), &rev3_request())));
+    let times: Vec<(String, u64)> = checkpoints()
+        .iter()
+        .map(|c| {
+            (
+                c.record.timestamp.clone(),
+                cll::mmr::leaf_count(c.record.mmr_size).unwrap(),
+            )
+        })
+        .collect();
+    let chain: Vec<Cut<'_>> = times
+        .iter()
+        .map(|(timestamp, leaves)| Cut {
+            timestamp,
+            leaves: *leaves,
+        })
+        .collect();
+    let check = |a: &Map<String, Value>| {
+        check_artifact(
+            Definition::active_rev3(),
+            a,
+            &chain,
+            &anchor,
+            "corpus-node-log",
+        )
+    };
+    assert_eq!(check(&art).unwrap().witness_named, Some(true));
+    let mut lacking = art.clone();
+    lacking.remove("witness_named");
+    assert!(check(&lacking).is_err());
+    let mut not_boolean = art.clone();
+    not_boolean.insert("witness_named".into(), json!("yes"));
+    assert!(check(&not_boolean).is_err());
+    // A `/1` definition has no such member.
+    assert!(check_artifact(
+        Definition::active(),
+        &art,
+        &chain,
+        &anchor,
+        "corpus-node-log"
+    )
+    .is_err());
+}
+
+/// A node that holds no `witness_named` value for the anchor's checkpoint
+/// (one cut before it kept the value) refuses `policy_declined`, and never
+/// guesses it from its configuration now (ISH §8.4).
+#[test]
+fn a_node_with_no_value_for_the_anchor_declines_a_revision_3_history() {
+    let none = node_rev3(None);
+    assert_eq!(
+        refusal_for(
+            none.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+    // A start recorded after the anchor's checkpoint holds nothing for it.
+    let late = node_rev3(None);
+    crate::witness_named::record_start(late.path(), u64::MAX - 1, true).unwrap();
+    assert_eq!(
+        refusal_for(
+            late.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+    let held = node_rev3(Some(false));
+    assert_eq!(
+        refusal_for(
+            held.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/1")
+        ),
+        None
+    );
+}
+
+/// A key serves one revision (ISH §6.1 item 10): a `/1` key refuses the
+/// `/3` definitions, a `/3` key the `/1` ones, and an unrecorded key all.
+#[test]
+fn a_key_serves_only_the_definitions_of_its_own_revision() {
+    let one = node_rev3(Some(true));
+    record_for_test(one.path(), &key());
+    let three = node_rev3(Some(true));
+    for (dir, serves, refuses) in [
+        (one.path(), DEFINITION_DIGEST, DEFINITION_DIGEST_REV3),
+        (
+            one.path(),
+            DEFINITION_DIGEST_VERDICTS,
+            DEFINITION_DIGEST_VERDICTS_REV3,
+        ),
+        (three.path(), DEFINITION_DIGEST_REV3, DEFINITION_DIGEST),
+        (
+            three.path(),
+            DEFINITION_DIGEST_VERDICTS_REV3,
+            DEFINITION_DIGEST_VERDICTS,
+        ),
+    ] {
+        assert_eq!(
+            refusal_for(dir, serves, Some("evidence-interop/1")),
+            None,
+            "{serves}"
+        );
+        assert_eq!(
+            refusal_for(dir, refuses, Some("evidence-interop/1")),
+            Some(Reason::DerivationUnsupported),
+            "{refuses}"
+        );
+    }
+    // Asked under `evidence-interop/0`, `/3` is `policy_declined` as `/1` is.
+    assert_eq!(
+        refusal_for(
+            three.path(),
+            DEFINITION_DIGEST_REV3,
+            Some("evidence-interop/0")
+        ),
+        Some(Reason::PolicyDeclined)
+    );
+}
+
+/// Receipts beside a `/3` History are unsigned: one that does not verify,
+/// covers no checkpoint of the card, or repeats a counted one is shown, not
+/// counted, and fails nothing. Under `/1` the same receipts fail the answer.
+#[test]
+fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
+    let dir = node_rev3(Some(true));
+    let request = rev3_request();
+    let wire = answered(ask(dir.path(), &request));
+    let receipts = wire["witness_receipts"].as_array().unwrap().clone();
+    assert_eq!(receipts.len(), 3);
+
+    // Covers no checkpoint of the card.
+    let mut unrelated = receipts.clone();
+    unrelated[0]["checkpoint"] = json!("e".repeat(64));
+    // Not a stub, not for its checkpoint, and not verifiable.
+    let mut unverified = receipts.clone();
+    unverified[1]["witness"]["is_stub"] = json!(false);
+    unverified[1]["witness"]["receipt_b64"] = json!("AAAA");
+    let mut repeated = receipts.clone();
+    repeated.push(receipts[2].clone());
+    for (carried, line) in [
+        (
+            unrelated,
+            "1 receipt not counted: it covers no checkpoint of this History",
+        ),
+        (
+            unverified,
+            "1 receipt not counted: it does not verify under its witness's key",
+        ),
+    ] {
+        let mut wire = wire.clone();
+        wire["witness_receipts"] = json!(carried);
+        let v = verified(&request, &wire);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(lines_of(&v).contains(&line.to_string()), "{v}");
+        assert!(lines_of(&v).contains(&"witness receipts counted: 0 of 3".to_string()));
+    }
+    // Every receipt covering none of the card's checkpoints: no receipt yet,
+    // and the receipts shown, not counted.
+    let mut none = receipts.clone();
+    for r in &mut none {
+        r["checkpoint"] = json!("e".repeat(64));
+    }
+    let mut wire_none = wire.clone();
+    wire_none["witness_receipts"] = json!(none);
+    let lines = lines_of(&verified(&request, &wire_none));
+    assert!(lines.contains(&"witness receipts: witness named, no receipt yet".to_string()));
+    assert!(lines
+        .contains(&"3 receipts not counted: they cover no checkpoint of this History".to_string()));
+    assert!(!lines
+        .iter()
+        .any(|l| l.starts_with("witness receipts counted")));
+    // A repeat is taken once and shown nowhere: the total leaves it out.
+    let mut wire_repeated = wire.clone();
+    wire_repeated["witness_receipts"] = json!(repeated);
+    let v = verified(&request, &wire_repeated);
+    assert_eq!(v["state"], json!("artifact"));
+    assert!(!lines_of(&v).iter().any(|l| l.contains("repeat")), "{v}");
+
+    // A receipt member that is not a list, or holds over 10,000 items: under
+    // `/3` it counts nowhere and the History stands; under `/1` the answer
+    // fails.
+    let one = node();
+    let request_1 = history_request(&checkpoints()[3].anchor());
+    let wire_1 = answered(ask(one.path(), &request_1));
+    for bad in [json!("receipts"), json!(vec![receipts[0].clone(); 10_001])] {
+        let mut wire_3 = wire.clone();
+        wire_3["witness_receipts"] = bad.clone();
+        let v = verified(&request, &wire_3);
+        assert_eq!(v["state"], json!("artifact"), "{v}");
+        assert!(
+            lines_of(&v).contains(&"witness receipts: witness named, no receipt yet".to_string())
+        );
+        let mut wire_1 = wire_1.clone();
+        wire_1["witness_receipts"] = bad;
+        assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
+    }
+
+    // The same unrelated receipt fails a `/1` History's answer.
+    let mut wire_1 = wire_1;
+    wire_1["witness_receipts"][0]["checkpoint"] = json!("e".repeat(64));
+    assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
+}
+
+/// The not-counted line agrees in number with the receipts it counts.
+#[test]
+fn the_not_counted_line_agrees_in_number() {
+    assert_eq!(
+        not_counted(1, "it covers none", "they cover none"),
+        "1 receipt not counted: it covers none"
+    );
+    assert_eq!(
+        not_counted(3, "it covers none", "they cover none"),
+        "3 receipts not counted: they cover none"
+    );
+}
+
+/// Real receipts beside a `/3` History: one verified receipt counts once per
+/// checkpoint and witness key however often it is carried, a second witness
+/// key on the same checkpoint counts again, a receipt that does not verify
+/// under its witness's key is shown, not counted, and nothing fails.
+#[test]
+fn real_receipts_beside_a_revision_3_history_count_once_per_checkpoint_and_key() {
+    use crate::evidence_answer::tests::{mint_receipt, WITNESS};
+    const OTHER: &str = "https://other-witness.example";
+    const THIRD: &str = "https://third-witness.example";
+    let (k1, k2, wrong) = (
+        SigningKey::from_bytes(&[21; 32]),
+        SigningKey::from_bytes(&[22; 32]),
+        SigningKey::from_bytes(&[23; 32]),
+    );
+    let dir = node_rev3(Some(true));
+    let lines: Vec<Value> = checkpoints()
+        .iter()
+        .map(|c| {
+            let entry: [u8; 32] = Sha256::digest(hex::decode(c.record.digest()).unwrap()).into();
+            let w = |url: &str, key: &SigningKey| {
+                json!({"ts_url": url, "entry_hash": hex::encode(entry),
+                       "receipt_b64": mint_receipt(&entry, key),
+                       "leaf_index": 0, "tree_size": 1})
+            };
+            let mut line = c.line();
+            // The first witness's receipt twice, a second witness's once, and
+            // a third whose receipt was signed under another key than the one
+            // configured for it.
+            line["witnesses"] = json!([
+                w(WITNESS, &k1),
+                w(WITNESS, &k1),
+                w(OTHER, &k2),
+                w(THIRD, &wrong)
+            ]);
+            line
+        })
+        .collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
+    let request = rev3_request();
+    let wire = answered(ask(dir.path(), &request));
+    let carried = wire["witness_receipts"].as_array().unwrap();
+    let on: std::collections::BTreeSet<_> = carried
+        .iter()
+        .map(|r| r["checkpoint"].as_str().unwrap())
+        .collect();
+    let n = on.len();
+    assert!(n > 0 && carried.len() == 4 * n, "{}", carried.len());
+    let keys = [(WITNESS, &k1), (OTHER, &k2), (THIRD, &k1)]
+        .iter()
+        .map(|(url, k)| (url.to_string(), hex::encode(k.verifying_key().to_bytes())))
+        .collect();
+    let v =
+        evidence_answer::verify_response(&signed(&request), &wire, &key().verifying_key(), &keys);
+    assert_eq!(v["state"], json!("artifact"), "{v}");
+    let lines = lines_of(&v);
+    // Two keys per checkpoint count; the repeats are left out of the total.
+    assert!(
+        lines.contains(&format!("witness receipts counted: {} of {}", 2 * n, 3 * n)),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&not_counted(
+            n,
+            "it does not verify under its witness's key",
+            "they do not verify under their witnesses' keys"
+        )),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("repeat")), "{lines:?}");
 }

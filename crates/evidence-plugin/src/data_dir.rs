@@ -691,11 +691,11 @@ mod tests {
     fn old_node(label: &str, records: usize) -> (PathBuf, PathBuf) {
         let parent = tmp(label);
         let old = parent.join(OLD_APP_DIR);
-        let state = crate::capsule_emit::CapsuleState::open(&old, "node-under-test").unwrap();
+        let state = crate::capsule_evidence::CapsuleState::open(&old, "node-under-test").unwrap();
         for i in 0..records {
             let id = format!("e-{i}");
             state
-                .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+                .emit_for_exchange(&crate::capsule_evidence::ExchangeRecord {
                     model: "m",
                     client_nonce: None,
                     request_bytes: b"{}",
@@ -737,7 +737,7 @@ mod tests {
     #[test]
     fn a_node_under_both_names_is_refused() {
         let (old, new) = old_node("old-both", 1);
-        crate::capsule_emit::CapsuleState::open(&new, "other").unwrap();
+        crate::capsule_evidence::CapsuleState::open(&new, "other").unwrap();
         let message = existing_old_default(&new, false).unwrap_err().to_string();
         assert!(message.contains("both"), "{message}");
         assert!(message.contains(&old.display().to_string()), "{message}");
@@ -908,9 +908,9 @@ mod tests {
     /// is an error, never "empty".
     #[test]
     fn a_shelf_without_its_key_is_judged_by_its_first_line() {
-        let seal = |state: &crate::capsule_emit::CapsuleState| {
+        let seal = |state: &crate::capsule_evidence::CapsuleState| {
             state
-                .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+                .emit_for_exchange(&crate::capsule_evidence::ExchangeRecord {
                     model: "m",
                     client_nonce: None,
                     request_bytes: br#"{"model":"m","messages":[]}"#,
@@ -923,13 +923,13 @@ mod tests {
                 .unwrap();
         };
         let empty = tmp("shelf-empty");
-        drop(crate::capsule_emit::CapsuleState::open(&empty, "n").unwrap());
+        drop(crate::capsule_evidence::CapsuleState::open(&empty, "n").unwrap());
         std::fs::remove_file(empty.join(NODE_KEY)).unwrap();
         assert!(empty.join("ledger/shelf.db").exists());
         assert!(check_no_second_key(&empty, true, Path::new("/")).is_ok());
 
         let full = tmp("shelf-full");
-        let state = crate::capsule_emit::CapsuleState::open(&full, "n").unwrap();
+        let state = crate::capsule_evidence::CapsuleState::open(&full, "n").unwrap();
         seal(&state);
         drop(state);
         std::fs::remove_file(full.join(NODE_KEY)).unwrap();

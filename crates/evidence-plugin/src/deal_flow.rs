@@ -42,7 +42,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use capsule_emit_lib::produce::BuiltPayload;
+use capsule_evidence_lib::produce::BuiltPayload;
 use evidencebook_deal as deal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1004,7 +1004,7 @@ fn report_body(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
 
     const PEER: &str = "9c1f0a2be45d7388a6b0c1d2e3f40516273849a5b6c7d8e9f00112233445566a";
     const EXCHANGE: &str = "host-exchange-1";

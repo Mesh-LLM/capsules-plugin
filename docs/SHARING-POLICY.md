@@ -461,7 +461,7 @@ Every request to a witness goes to the URL the operator gave, host, port and
 path as written; no URL is mapped to another service. No request follows a
 redirect. The plugin's own reads of a witness (its key, and what it holds of
 this log) read at most 64 KiB; registering a checkpoint, through the
-capsule-emit library's client, reads at most 1 MiB.
+capsule-evidence library's client, reads at most 1 MiB.
 
 A witness holding a checkpoint means one thing: a later rewrite of this log is
 detectable by someone other than this node. It does not make the records true.
@@ -635,7 +635,7 @@ those pushes the same way.
 - **What else the commitment says.** The ask goes to `mesh:<node_id>` over
   this plugin's evidence-request channel. The node answers `checkpoints`,
   `checkpoint_range`, `history_card/1`, `history_card/2`, `exchange_corroboration/1` and
-  `service_history/3` and `/4` (the last three by their definition digest; the Service History only under a key minted for it, [SERVICE-HISTORY.md](SERVICE-HISTORY.md)), each to a counterparty under
+  `service_history/3` and `/4`, or `/5` and `/6` under a key minted for `inference-service-history/3` (the last three by their definition digest; the Service History only under a key minted for it, [SERVICE-HISTORY.md](SERVICE-HISTORY.md)), each to a counterparty under
   every setting while their full answers fit; the policy says who else gets them.
   `checkpoints` and `history_card/1` leave `answers.derivations` (and, for `checkpoints`,
   `answers.subjects`) at their own crossings, as above, and past it the size refusal applies to

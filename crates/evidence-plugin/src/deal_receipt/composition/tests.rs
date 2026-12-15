@@ -1,5 +1,5 @@
 use super::*;
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::deal_receipt::tests::{cut, seal_deal};
 use std::path::Path;
 
@@ -181,11 +181,11 @@ fn node() -> Node {
     let dir = tempfile::tempdir().unwrap();
     let state = CapsuleState::open(dir.path(), "deal-composition-test").unwrap();
     let exchange = state
-        .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+        .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
         .unwrap()
         .capsule_id;
     state
-        .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-b"))
+        .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-b"))
         .unwrap();
     seal_deal(&state, &exchange, true);
     Node {
@@ -314,7 +314,7 @@ fn the_interval_starts_at_the_exchange_half_in_the_deal_flows_order() {
     let h = |c: char| c.to_string().repeat(64);
     deals.on_invoice(&state, "exchange-1", &h('a'), 1000, 1_790_000_000);
     let exchange = state
-        .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+        .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
         .unwrap()
         .capsule_id;
     deals.on_exchange(
@@ -565,7 +565,7 @@ impl Provider {
         let state =
             CapsuleState::open(dir.path(), crate::evidence_request_parity::RESPONDER_NODE).unwrap();
         let half = state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap()
             .capsule_id;
         cut(&state);

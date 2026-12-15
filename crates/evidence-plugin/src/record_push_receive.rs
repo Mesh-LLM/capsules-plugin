@@ -27,7 +27,7 @@
 //!    before any work on the record's bytes: an unknown key is refused
 //!    before its record is checked.
 //! 5. The half passes the Class 1 checks on its own bytes, as the reference
-//!    verifier runs them (capsule-emit's `structure`, including that its
+//!    verifier runs them (capsule-evidence's `structure`, including that its
 //!    `capsule_id` recomputes), else malformed.
 //! 6. The half's signature verifies under its accepted `key_id`, else
 //!    `signature_unverified`. Every `signature_unverified` refusal of a half
@@ -636,7 +636,7 @@ pub(crate) fn is_lower_hex(value: &str, len: usize) -> bool {
 }
 
 /// The record's `capsule_id`, when `half` passes the Class 1 checks on its
-/// own bytes (capsule-emit's `structure`: the reference verifier's gating
+/// own bytes (capsule-evidence's `structure`: the reference verifier's gating
 /// checks, including that the `capsule_id` recomputes).
 pub(crate) fn record_id(half: &Value) -> Option<&str> {
     let carried = half.as_object()?.get("capsule_id")?.as_str()?;
@@ -650,7 +650,7 @@ pub(crate) fn record_id(half: &Value) -> Option<&str> {
 /// Whether `half`'s producer envelope verifies and was made by `key_id`.
 /// The caller has already required `half["key_id"] == key_id`.
 pub(crate) fn signed_by(half: &Value, key_id: &str) -> bool {
-    capsule_emit_lib::cose::verify_producer_envelope(half).is_ok_and(|signer| signer == key_id)
+    capsule_evidence_lib::cose::verify_producer_envelope(half).is_ok_and(|signer| signer == key_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -1123,7 +1123,7 @@ fn split_stage_records_ok(main: &Value, records: &Value) -> bool {
         if !named.contains(id) || !seen.insert(id) {
             return false;
         }
-        if capsule_emit_lib::cose::verify_producer_envelope(record).is_err() {
+        if capsule_evidence_lib::cose::verify_producer_envelope(record).is_err() {
             return false;
         }
         match stage_block_of(record) {

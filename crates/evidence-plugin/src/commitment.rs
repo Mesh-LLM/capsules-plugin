@@ -156,7 +156,7 @@ fn duration_seconds(s: &str) -> Option<u64> {
 /// and `checkpoint_range` are the subjects, named like the derivations; the
 /// unranged `checkpoints` leaves the list once its full answer no longer fits
 /// ([`Policy::checkpoints`]).
-pub static DERIVATIONS: std::sync::LazyLock<[&str; 9]> = std::sync::LazyLock::new(|| {
+pub static DERIVATIONS: std::sync::LazyLock<[&str; 11]> = std::sync::LazyLock::new(|| {
     [
         "checkpoints",
         evidence_request::registry::DERIVATION_HISTORY_CARD,
@@ -167,6 +167,8 @@ pub static DERIVATIONS: std::sync::LazyLock<[&str; 9]> = std::sync::LazyLock::ne
         crate::verdict_held::DEFINITION_DIGEST,
         CHECKPOINT_RANGE,
         crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
+        crate::service_history::Definition::active_rev3().digest(),
+        crate::service_history::Definition::active_verdicts_rev3().digest(),
     ]
 });
 
@@ -237,6 +239,10 @@ pub struct Policy {
     /// earlier release minted, which served `inference-service-history/0`,
     /// and then `service_history/3` and `/4` are not listed. Not a setting.
     pub service_history: bool,
+    /// The revision that key serves ([`crate::service_history::key_revision`]):
+    /// which pair of definitions (`/3` and `/4`, or `/5` and `/6`) is
+    /// listed. Only read while `service_history` is true. Not a setting.
+    pub service_history_revision: crate::service_history::Revision,
     pub record_at_completion: bool,
     /// `counterparties` or `off`, as the answer gate reads it.
     pub history_segments: &'static str,
@@ -267,6 +273,7 @@ impl Policy {
             history_card_1: true,
             checkpoints: true,
             service_history: false,
+            service_history_revision: crate::service_history::Revision::One,
             record_at_completion: !share_policy::record_at_completion_is_off_for(
                 raw(share_policy::ENV_RECORD_AT_COMPLETION).as_deref(),
             ),
@@ -323,10 +330,8 @@ impl Policy {
     /// derivations a member may list.
     pub fn pack(&self) -> DisclosurePack {
         let corroboration = crate::exchange_corroboration::DEFINITION_DIGEST;
-        let service_history = [
-            crate::service_history::definition_digest(),
-            crate::service_history::definition_digest_verdicts(),
-        ];
+        let service_history =
+            crate::service_history::definition_digests(self.service_history_revision);
         let mut identified = Vec::new();
         if self.share_exchange_corroboration {
             identified.push(corroboration);
@@ -405,10 +410,23 @@ impl Policy {
         match derivation {
             DERIVATION_HISTORY_CARD => self.history_card_1,
             CHECKPOINTS => self.checkpoints,
-            d if d == crate::service_history::definition_digest()
-                || d == crate::service_history::definition_digest_verdicts() =>
+            d if crate::service_history::definition_digests(self.service_history_revision)
+                .contains(&d) =>
             {
                 self.service_history
+            }
+            // The other revision's definitions are never named, whatever the
+            // key: a key serves one revision (ISH §6.1 item 10).
+            d if crate::service_history::definition_digests(
+                crate::service_history::Revision::One,
+            )
+            .contains(&d)
+                || crate::service_history::definition_digests(
+                    crate::service_history::Revision::Three,
+                )
+                .contains(&d) =>
+            {
+                false
             }
             // The switch the answer gate reads, so a count switched off is
             // not declared either.
@@ -521,7 +539,7 @@ pub fn whole_second(now: &str) -> Option<String> {
 /// one. The commitment's `lcap.policy_digest`, every answer and the sealed
 /// policy versions ([`crate::policy_seal`]) all come from this one value.
 pub fn effective_policy(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     busy: bool,
 ) -> Policy {
@@ -533,8 +551,12 @@ pub fn effective_policy(
     };
     policy.history_card_1 = fit.history_card_1;
     policy.checkpoints = fit.checkpoints;
-    policy.service_history =
-        crate::service_history::key_serves(capsules.ledger_dir(), capsules.signing_key());
+    let revision =
+        crate::service_history::key_revision(capsules.ledger_dir(), capsules.signing_key());
+    policy.service_history = revision.is_some();
+    if let Some(revision) = revision {
+        policy.service_history_revision = revision;
+    }
     policy
 }
 
@@ -542,7 +564,7 @@ pub fn effective_policy(
 /// switches come from: an answer, a refusal and a commitment built in `f`
 /// are all under that one policy.
 pub fn with_responder<T>(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     own_node: Option<&str>,
     f: impl FnOnce(&Responder<'_>, &Policy) -> T,
@@ -556,7 +578,7 @@ pub fn with_responder<T>(
 /// unsigned one, answered only what a stranger gets. For a carrier that
 /// publishes its answers to whoever reads them (nostr-mailbox-v0 §8).
 pub fn with_responder_for<T>(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     own_node: Option<&str>,
     strangers_only: bool,

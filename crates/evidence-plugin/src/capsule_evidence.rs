@@ -1233,7 +1233,7 @@ impl CapsuleState {
         // detached `.cose` statement, so the ledgered capsule, the `.cose`
         // payload, and any pushed half are ONE shape (`signature`/`key_id`
         // present) -- a peer that receives just the pushed half verifies it in
-        // isolation, exactly as a `capsule_emit.seal()` capsule does. Excluded
+        // isolation, exactly as a `capsule_evidence.seal()` capsule does. Excluded
         // from the `capsule_id` preimage, so `capsule_id` is unchanged.
         crate::producer::capsule::attach_producer_envelope(&mut capsule, &self.keys.signing_key)
             .expect("seal() always sets a hex capsule_id");
@@ -1870,7 +1870,7 @@ impl CapsuleState {
         // detached `.cose` statement, so the ledgered capsule, the `.cose`
         // payload, and any pushed half are ONE shape (`signature`/`key_id`
         // present) -- a peer that receives just the pushed half verifies it in
-        // isolation, exactly as a `capsule_emit.seal()` capsule does. Excluded
+        // isolation, exactly as a `capsule_evidence.seal()` capsule does. Excluded
         // from the `capsule_id` preimage, so `capsule_id` is unchanged.
         crate::producer::capsule::attach_producer_envelope(&mut capsule, &self.keys.signing_key)
             .expect("seal() always sets a hex capsule_id");
@@ -2710,7 +2710,7 @@ impl crate::deal_flow::Sealer for CapsuleState {
         build: &dyn Fn(
             Option<&str>,
         ) -> Result<
-            capsule_emit_lib::produce::BuiltPayload,
+            capsule_evidence_lib::produce::BuiltPayload,
             crate::deal_records::Error,
         >,
         before: &dyn Fn(&str) -> std::io::Result<()>,

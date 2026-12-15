@@ -300,10 +300,16 @@ export function LedgerPeersTable({
       <Table aria-label="Peers">
         <TableHeader className="bg-panel-strong">
           <TableRow className="border-border-soft hover:bg-panel-strong">
-            <TableHead className="type-label h-9 px-3 text-fg-faint">Peer</TableHead>
+            {/* Below sm the table scrolls inside its container, so a header stays
+               on one line instead of wrapping to three (#605); nothing changes at
+               sm and up. */}
+            <TableHead className="type-label h-9 px-3 text-fg-faint max-sm:whitespace-nowrap">Peer</TableHead>
             {ALL_COLUMNS.map((column) =>
               visibleColumns.has(column) ? (
-                <TableHead className="type-label h-9 px-3 text-fg-faint" key={column}>
+                <TableHead
+                  className="type-label h-9 px-3 text-fg-faint max-sm:whitespace-nowrap"
+                  key={column}
+                >
                   <span className="inline-flex items-center gap-1">
                     {COLUMN_LABELS[column]}
                     {/* Terse header on the face; what the column means and what

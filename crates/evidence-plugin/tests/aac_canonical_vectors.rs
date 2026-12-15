@@ -4,7 +4,7 @@
 //! A record id that drifts from the reference would make this node's records
 //! unverifiable by every other implementation.
 
-use capsule_emit_lib::jcs::compute_capsule_id;
+use capsule_evidence_lib::jcs::compute_capsule_id;
 use serde_json::Value;
 use std::path::PathBuf;
 

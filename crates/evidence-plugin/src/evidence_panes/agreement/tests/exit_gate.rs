@@ -13,7 +13,7 @@
 use super::*;
 use crate::agreement::SessionTerms;
 use crate::agreement_bridge::{delivered_citation, served_citation};
-use crate::capsule_emit::{CapsuleState, HostProvenance};
+use crate::capsule_evidence::{CapsuleState, HostProvenance};
 use crate::lifecycle_channel::DispatchPath;
 use crate::settlement_channel::Phase;
 

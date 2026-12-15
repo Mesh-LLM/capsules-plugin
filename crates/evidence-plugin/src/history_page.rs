@@ -22,7 +22,7 @@ use std::sync::Arc;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
 use serde_json::{json, Value};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::evidence_answer::{self, Outcome};
 use crate::evidence_routes::NoArgs;
 use crate::share_policy::DEFAULT_WITNESS_KEY;
@@ -203,7 +203,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let capsules = CapsuleState::open(&dir, "node-under-test").unwrap();
         capsules
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap();
         let served = served(&capsules, None).unwrap();
         assert_eq!(served["form"], FORM_HISTORY_CARD);

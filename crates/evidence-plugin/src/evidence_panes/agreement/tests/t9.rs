@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::agreement::{answer, check_proposal, receipt, Proposal, SessionTerms};
-use crate::capsule_emit::{CapsuleState, HostProvenance};
+use crate::capsule_evidence::{CapsuleState, HostProvenance};
 use crate::lifecycle_channel::DispatchPath;
 use ed25519_dalek::SigningKey;
 use evidence_request::acceptance::record_digest;

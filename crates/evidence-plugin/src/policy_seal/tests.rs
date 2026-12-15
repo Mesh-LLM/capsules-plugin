@@ -18,7 +18,7 @@ fn policy(record_at_completion: &str) -> Policy {
 
 /// Seal a half of this node's own; the push gate asks about its id.
 fn half(capsules: &CapsuleState, n: &str) -> String {
-    let exchange = crate::capsule_emit::ExchangeRecord {
+    let exchange = crate::capsule_evidence::ExchangeRecord {
         model: "m",
         client_nonce: Some(n),
         request_bytes: br#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#,
@@ -282,7 +282,7 @@ fn named(capsules: &CapsuleState, now: &str) -> Vec<String> {
         .answers
 }
 
-/// Issue 445: the exchange path passes capsule-emit's millisecond clock; the
+/// Issue 445: the exchange path passes capsule-evidence's millisecond clock; the
 /// policy the node signs names the same subjects before and after an
 /// exchange, and the exchange seals no narrower version.
 #[test]
@@ -319,7 +319,7 @@ fn a_now_that_is_no_time_seals_nothing() {
     let (capsules, _dir) = state();
     assert!(seal_if_changed(&capsules, "not a time").is_err());
     assert!(latest(&capsules).unwrap().is_none());
-    // A millisecond clock, the one capsule-emit has, is a time.
+    // A millisecond clock, the one capsule-evidence has, is a time.
     assert!(seal_if_changed(&capsules, "2026-11-28T12:00:00.719Z")
         .unwrap()
         .is_some());

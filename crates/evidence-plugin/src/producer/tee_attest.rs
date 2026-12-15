@@ -720,7 +720,7 @@ fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<()
     let parsed = TdxQuote::parse(&quote).map_err(CheckFailure::Parse)?;
     // 4: the key the record is signed with, which is the key bound below.
     let key_id = record.get("key_id").and_then(Value::as_str);
-    let signer = capsule_emit_lib::cose::verify_producer_envelope(record).ok();
+    let signer = capsule_evidence_lib::cose::verify_producer_envelope(record).ok();
     let producer_key = match (key_id.and_then(hex32), signer) {
         (Some(key), Some(signer)) if Some(signer.as_str()) == key_id => key,
         _ => return Err(CheckFailure::ProducerKey),
@@ -766,7 +766,7 @@ fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capsule_emit::{CapsuleState, ExchangeRecord};
+    use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
 
@@ -1419,8 +1419,9 @@ mod tests {
     /// Give a changed record a fresh id and sign it again with `key`, so the
     /// only thing wrong with it is the change under test.
     fn reseal(record: &mut Value, key: &ed25519_dalek::SigningKey) {
-        record["capsule_id"] = json!(capsule_emit_lib::jcs::compute_capsule_id(record).unwrap());
-        capsule_emit_lib::capsule::attach_producer_envelope(record, key).unwrap();
+        record["capsule_id"] =
+            json!(capsule_evidence_lib::jcs::compute_capsule_id(record).unwrap());
+        capsule_evidence_lib::capsule::attach_producer_envelope(record, key).unwrap();
     }
 
     #[test]

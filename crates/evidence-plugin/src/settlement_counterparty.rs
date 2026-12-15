@@ -201,7 +201,7 @@ pub struct SettlementBundleArgs {
 
 pub fn with_route(
     builder: DeclarativePluginBuilder,
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     checkpoints: Option<CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
     builder.http_item(
@@ -338,7 +338,7 @@ pub struct Books {
 /// and gather this node's settlements for exchanges with the peers that key
 /// is accepted for.
 pub fn books(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     configured: Option<&str>,
     announced: &BTreeMap<String, String>,
     bundle: &Value,

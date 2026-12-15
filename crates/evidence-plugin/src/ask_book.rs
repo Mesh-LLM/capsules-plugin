@@ -50,7 +50,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 
 /// The block of a local record that holds one entry of this book.
 pub const BLOCK: &str = "evidence_book_entry";

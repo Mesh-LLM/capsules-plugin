@@ -86,7 +86,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::producer::checkpoint::{inclusion_proof_json, Coverage};
 
-use crate::capsule_emit::{CapsuleState, InclusionCitation, ReceivedHalfProvenance};
+use crate::capsule_evidence::{CapsuleState, InclusionCitation, ReceivedHalfProvenance};
 
 /// The top-level member that marks a push body as a bundle (a capsule never
 /// carries it), and the one bundle version this plugin speaks.
@@ -423,7 +423,7 @@ pub(crate) fn seal_received_verdict(
         anyhow::bail!("the held verdict's facts are incomplete");
     };
     let model_hash = crate::referee::hold::held_model_hash(capsules.ledger_dir(), id);
-    let facts = crate::capsule_emit::VerdictFacts {
+    let facts = crate::capsule_evidence::VerdictFacts {
         verdict,
         verdict_capsule_id: id,
         referee_node_id: referee,
@@ -1575,7 +1575,7 @@ pub(crate) mod tests {
         let mine_dir = tempfile::tempdir().unwrap();
         let theirs = CapsuleState::open(theirs_dir.path(), "their-node").unwrap();
         let mine = Arc::new(CapsuleState::open(mine_dir.path(), "my-node").unwrap());
-        let exchange = crate::capsule_emit::ExchangeRecord {
+        let exchange = crate::capsule_evidence::ExchangeRecord {
             model: "m",
             client_nonce: Some("asked-nonce"),
             request_bytes: br#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#,
@@ -1637,7 +1637,7 @@ pub(crate) mod tests {
         counterparty: &str,
     ) -> serde_json::Value {
         state
-            .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+            .emit_for_exchange(&crate::capsule_evidence::ExchangeRecord {
                 model: "m",
                 client_nonce: Some(nonce),
                 request_bytes: br#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#,
@@ -2011,7 +2011,7 @@ pub(crate) mod tests {
     /// declined push under `off` is pinned in `record_push_receive`.
     #[tokio::test]
     async fn an_asked_record_survives_a_reload_as_saved_confirmed() {
-        use crate::capsule_emit::{HostProvenance, ObservedHostExchange};
+        use crate::capsule_evidence::{HostProvenance, ObservedHostExchange};
         use crate::lifecycle_channel::DispatchPath;
         let my_id = "a".repeat(64);
         let their_id = "b".repeat(64);
@@ -2088,7 +2088,7 @@ pub(crate) mod tests {
     pub(crate) fn real_bundle(dir: &std::path::Path) -> serde_json::Value {
         use crate::producer::anchor::AnchorClient;
         let capsules = CapsuleState::open(dir, "rust-node").expect("open capsule state");
-        let exchange = crate::capsule_emit::ExchangeRecord {
+        let exchange = crate::capsule_evidence::ExchangeRecord {
             model: "m",
             client_nonce: Some("n"),
             request_bytes: br#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#,

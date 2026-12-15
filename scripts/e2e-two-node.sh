@@ -198,13 +198,13 @@ twin_keys=$(cat "$out/twin-keys.json")
 # feature) is given two-minute periods from the same epoch: another
 # definition, with its own digest. Both nodes read it, since the requester
 # checks the answer against the definition it names. It is
-# `inference-service-history/1` (`service_history/3`), served under
+# `inference-service-history/3` (`service_history/5`), served under
 # `evidence-interop/1` only, so the request names that profile; both nodes
-# are fresh, so each key is minted with its `/1` revision record.
+# are fresh, so each key is minted with its `/3` revision record.
 E2E_PERIOD_S=120
 export CAPSULES_TEST_PERIOD_LENGTH_S=$E2E_PERIOD_S
 SERVICE_HISTORY=$(jq -cS --argjson n "$E2E_PERIOD_S" \
-  '.period_policy.length_s = $n | .period_policy.min_length_s = $n' derivations/service-history-3.json \
+  '.period_policy.length_s = $n | .period_policy.min_length_s = $n' derivations/service-history-5.json \
   | tr -d '\n' | openssl dgst -sha256 -r | cut -d' ' -f1)
 echo "service history definition at ${E2E_PERIOD_S}s periods: $SERVICE_HISTORY"
 

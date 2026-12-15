@@ -15,7 +15,7 @@
 //! that are not UTF-8, trailing bytes) stays refused, and so does a number
 //! that overflows a float.
 //!
-//! **Numbers under `arbitrary_precision`.** The capsule-emit crate's
+//! **Numbers under `arbitrary_precision`.** The capsule-evidence crate's
 //! canonicalizer turns on `serde_json`'s `arbitrary_precision` feature for
 //! the whole binary. `serde_json` then hands every number to a visitor as a
 //! one-member map keyed by its private [`NUMBER_TOKEN`], holding the number's

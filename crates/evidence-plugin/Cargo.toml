@@ -104,7 +104,7 @@ mutant-referee-ignores-split-margin = []
 [dependencies]
 mesh-llm-plugin = "0.80"
 tokio = { version = "1", features = ["full"] }
-# The ledger's re-entrant append turn (`capsule_emit::CapsuleState`): std's
+# The ledger's re-entrant append turn (`capsule_evidence::CapsuleState`): std's
 # `ReentrantLock` is not stable. Already in the tree through tokio and others.
 parking_lot = "0.12"
 axum = "0.7"
@@ -142,11 +142,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # tests also drive the plugin's routes with it.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider"] }
 # The capsule producer: every record this plugin seals, its ledger,
-# checkpoints and offline verification come from the capsule-emit crate; the
+# checkpoints and offline verification come from the capsule-evidence crate; the
 # mesh record kinds are written against its extension points in `producer`.
 # A pushed record's checks, `capsule_id` and producer signature are checked
 # with it too, and a bundle's inclusion proof with `cll`. Renamed because
-# this crate already has a `capsule_emit` module.
+# this crate already has a `capsule_evidence` module.
 # 0.0.4 carries `settlement` (draft-mih-agent-settlement-records-00 legs);
 # 0.0.6 gives each witness its own client, dialled at the URL given (no
 # built-in service, no redirect followed); 0.0.8 sits on cll 0.3.1 directly,
@@ -155,16 +155,16 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # agent-action-capsule (`structure` is gone). Its canonicalizer turns on serde_json's
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
-# the shelf needs (evidencebook#254 §7.4), with capsule-emit-artifact 0.0.4.
-capsule-emit-lib = { package = "capsule-emit", version = "0.0.16" }
+# the shelf needs (evidencebook#254 §7.4), with capsule-evidence-artifact 0.0.4.
+capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.18" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
-# (#368); same 0.6 line as capsule-emit.
-cll = { package = "checkpointed-local-log", version = "0.6.1", features = ["sqlite"] }
-# The chain's records: capsule-emit's artifact store (SQLite backend), the
+# (#368); same 0.6 line as capsule-evidence.
+cll = { package = "checkpointed-local-log", version = "0.8.0", features = ["sqlite"] }
+# The chain's records: capsule-evidence's artifact store (SQLite backend), the
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
-# shelf, `ledger/shelf.db` (`chain_store`). The version capsule-emit 0.0.13
+# shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
 # and the shelf both use, so they pass records through one crate.
-capsule-emit-artifact = { version = "0.0.4", features = ["sqlite"] }
+capsule-evidence-artifact = { version = "0.0.6", features = ["sqlite"] }
 # The shelf's host table beside CLL's and the artifact store's tables (the
 # chain's checkpoint history, `chain_store::ChainLog`) and the readers'
 # connections: the rusqlite both of those build, with its bundled SQLite.
@@ -172,7 +172,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 # Evidence requests are answered in-process (`evidence_answer`): parsing,
 # resolution and signed refusals come from the protocol crate
 # (draft-mih-agent-evidence-request-00), `evidence-request`, which is what
-# `capsule-emit-evidence-request` became when it moved to
+# `capsule-evidence-evidence-request` became when it moved to
 # agent-action-capsule; so do the interop profile's signed envelope and its
 # check of Checkpointed Local Log material (`cll`) and witness receipts
 # (`receipt`). The artifact is built by evidencebook (below).
@@ -198,8 +198,8 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # checkpoint the asker held (evidencebook#1529, #1559).
 # The x-deal profiles are their own crate there (`evidencebook-deal`), taken at
 # the same revision.
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "8cecc899b76b8047d0c67feaf34c62f73e4a2a06", version = "=0.0.26", features = ["shelf"] }
-evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "8cecc899b76b8047d0c67feaf34c62f73e4a2a06", features = ["shelf"] }
+evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", version = "=0.0.26", features = ["shelf"] }
+evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
 # Admission's price rule (#105) is decided by capsule-engine's guard with its
 # asg/inference terms pack (capsule-engine#265, `rust/capsule-engine`), the
 # evaluator Muse's Go guard shares vectors with, so the plugin runs no second
@@ -207,18 +207,18 @@ evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook"
 # and #268) decides the base pack (#178). Not on crates.io: pinned by the
 # merge commit.
 capsule-engine = { git = "https://github.com/action-state-group/capsule-engine", rev = "b84d7d0f2d48f9acdf79880dc1e3fa059aba1355" }
-# Class 1 verification of a received half (capsule-emit main moved it here),
+# Class 1 verification of a received half (capsule-evidence main moved it here),
 # and, with `inference-history`, the Service History's derivation and checks
 # (`service_history`, evidencebook#322). 0.14.0 adds Evidence Bundle -03 History
 # members and the `same_key` join to `bundle::composed` (Mesh-LLM/capsules-plugin#331);
 # 0.15.0 adds `inference-service-history/1` (action-state-group/agent-action-capsule#671,
 # Mesh-LLM/capsules-plugin#335).
-# The lock holds three lines of this crate: 0.11.0 (capsule-emit 0.0.13,
-# capsule-emit-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
+# The lock holds three lines of this crate: 0.11.0 (capsule-evidence 0.0.13,
+# capsule-evidence-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
 # this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.16.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.19.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
-# no redirects, a capped body. Already in the tree through capsule-emit.
+# no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }
 # O_NOFOLLOW for the lock files (`data_dir`). Already in the tree.
 libc = "0.2"
@@ -294,11 +294,11 @@ opt-level = 3
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64aecdcebaa4242d0718e257bbd59cbf2575" }
 # The store evidencebook re-exports takes its artifact store from
-# capsule-evidence (the repository capsule-emit became) at this revision, so
-# capsule-emit and capsule-emit-artifact come from it too: records pass through
+# capsule-evidence (the repository capsule-evidence became) at this revision, so
+# capsule-evidence and capsule-evidence-artifact come from it too: records pass through
 # one artifact `Store` trait. It also carries the SCRAPI dispatch
-# (Mesh-LLM/capsules-plugin#458). Until capsule-emit and capsule-emit-artifact
+# (Mesh-LLM/capsules-plugin#458). Until capsule-evidence and capsule-evidence-artifact
 # release with record classes; then drop these two lines and raise the version
 # requirements.
-capsule-emit = { git = "https://github.com/action-state-group/capsule-evidence", rev = "a5112f014c33199f495dd45fd542f83da43c1c9b" }
-capsule-emit-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "a5112f014c33199f495dd45fd542f83da43c1c9b" }
+capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
+capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }

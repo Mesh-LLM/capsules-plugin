@@ -359,7 +359,7 @@ pub fn handle_adjudicate_request(
     let answer_body = answer.map(|a| a["response_body"].clone());
     let answer_digest = answer_body
         .as_ref()
-        .and_then(|b| crate::capsule_emit::digest_json(b).ok());
+        .and_then(|b| crate::capsule_evidence::digest_json(b).ok());
     let record = answer_digest
         .as_deref()
         .and_then(|digest| own_referee_record(node.ledger_dir, &own_key, &self_id, digest));

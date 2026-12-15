@@ -266,6 +266,39 @@ pub fn policy_check(
     known_definitions: Vec<String>,
     response_digest: &str,
 ) -> Value {
+    // This node's request goes over the evidence channel, whose responder
+    // verifies the request's own signature before it answers
+    // (`requester_auth::check`): a request this node signed, addressed to
+    // the responder, is authenticated as this node by the carriage. It
+    // holds no inclusion proofs of the responder's log.
+    let log = evidencebook::policy_check::PolicyLogEvidence {
+        carriage_authenticated: evidence.authenticated,
+        ..Default::default()
+    };
+    policy_check_with_log(
+        pinned,
+        request,
+        reason,
+        evidence,
+        &log,
+        known_definitions,
+        response_digest,
+    )
+}
+
+/// [`policy_check`] with what the asker can show about the log that answered:
+/// the inclusion proofs it verified and whether the carriage authenticated
+/// the request as the asker. [`policy_check`] gives only the second; the
+/// shared vectors that carry both are run through here.
+pub fn policy_check_with_log(
+    pinned: Option<&Value>,
+    request: &Value,
+    reason: &str,
+    evidence: PolicyEvidence,
+    log: &evidencebook::policy_check::PolicyLogEvidence,
+    known_definitions: Vec<String>,
+    response_digest: &str,
+) -> Value {
     let Some(pinned) = pinned else {
         return json!({"status": "NOT_CHECKED", "why": NOTHING_HELD, "checker": CHECKER});
     };
@@ -295,7 +328,9 @@ pub fn policy_check(
         known_definitions,
         refusal_digest: response_digest.to_string(),
     };
-    let mut sealed = json!(evidencebook::policy_check::policy_check(&input));
+    let mut sealed = json!(evidencebook::policy_check::policy_check_with_log(
+        &input, log
+    ));
     if pinned[FETCH_FAILED] == true && reason == "policy_declined" {
         not_read(&mut sealed, NOT_FETCHED);
     }

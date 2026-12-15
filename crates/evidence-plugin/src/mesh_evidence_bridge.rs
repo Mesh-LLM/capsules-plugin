@@ -196,7 +196,7 @@ where
 pub async fn handle_open_stream(
     request: OpenStreamRequest,
     _context: &mut PluginContext<'_>,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     self_peer: crate::self_peer::SelfPeer,
 ) -> PluginResult<Option<OpenStreamResponse>> {
     let listener = bind_side_stream(crate::PLUGIN_ID, &request.stream_id)
@@ -351,7 +351,7 @@ static IN_FLIGHT: std::sync::OnceLock<InFlight> = std::sync::OnceLock::new();
 
 async fn bridge_inbound_evidence_stream(
     listener: mesh_llm_plugin::LocalListener,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     own_node: Option<String>,
 ) -> anyhow::Result<()> {
     let bound = responder_http_timeout();
@@ -392,7 +392,7 @@ async fn bridge_inbound_evidence_stream(
 /// never as the referee: for a carrier whose answers are public (the Nostr
 /// mailbox, `nostr_mailbox`).
 pub(crate) async fn answer_in_process(
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     request_bytes: Vec<u8>,
     own_node: Option<String>,
     strangers_only: bool,
@@ -533,7 +533,7 @@ pub(crate) async fn send_evidence_request(
     context: &mut PluginContext<'_>,
     peer_id: &str,
     request: &serde_json::Value,
-    asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
+    asks: Option<&std::sync::Arc<crate::capsule_evidence::CapsuleState>>,
 ) -> Result<Answered, SendError> {
     send_evidence_request_as(context, peer_id, request, asks, None).await
 }
@@ -544,7 +544,7 @@ async fn send_evidence_request_as(
     context: &mut PluginContext<'_>,
     peer_id: &str,
     request: &serde_json::Value,
-    asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
+    asks: Option<&std::sync::Arc<crate::capsule_evidence::CapsuleState>>,
     this_node: Option<&str>,
 ) -> Result<Answered, SendError> {
     let v1 = under_v1(request);
@@ -592,7 +592,7 @@ fn time_to_fetch(request: &serde_json::Value) -> bool {
 async fn fetched_for_ask(
     context: &mut PluginContext<'_>,
     peer_id: &str,
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     time_to_fetch: bool,
 ) -> Option<serde_json::Value> {
     let data_dir = capsules.ledger_dir().parent()?.to_path_buf();
@@ -725,7 +725,7 @@ async fn send_once(
     context: &mut PluginContext<'_>,
     peer_id: &str,
     request: &serde_json::Value,
-    asks: Option<&std::sync::Arc<crate::capsule_emit::CapsuleState>>,
+    asks: Option<&std::sync::Arc<crate::capsule_evidence::CapsuleState>>,
     this_node: Option<&str>,
     // `Some` when a fetch was made for this ask: what its record retains,
     // even if nothing. A commitment held since then was not fetched for it.
@@ -992,7 +992,7 @@ pub(crate) type Settled = Result<(serde_json::Value, serde_json::Value), SendErr
 /// the absence once the window has closed. The caller hears through `tx`,
 /// if it is still listening.
 pub(crate) async fn settle_ask(
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     asked: crate::ask_book::Asked,
     verify: impl FnOnce(&[u8], &serde_json::Value) -> serde_json::Value,
     sent: Vec<u8>,
@@ -1046,7 +1046,7 @@ pub(crate) fn until(at: &str) -> Duration {
 
 /// Wait for the ask's window to close, then seal its recorded absence.
 pub(crate) async fn absence_when_window_closes(
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     asked: crate::ask_book::Asked,
 ) {
     // A second past the close, so the book's whole-second clock reads it as
@@ -1103,7 +1103,7 @@ pub(crate) fn verify_announced(
 /// for any other request. `Some(None)` sends nothing: a verdict whose
 /// `adjudication_issued` record did not seal is never sent.
 fn referee_answer(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     request_bytes: &[u8],
     now: &str,
     own_node: Option<&str>,
@@ -1170,7 +1170,7 @@ fn referee_answer(
 /// Seal this node's `adjudication_issued` record of the verdict in `reply`.
 /// Keyed on the verdict id: a repeated request seals nothing more.
 fn seal_issued_verdict(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     reply: &serde_json::Value,
 ) -> anyhow::Result<()> {
     use serde_json::Value;
@@ -1193,7 +1193,7 @@ fn seal_issued_verdict(
     let model_hash = reply
         .pointer("/verdict_capsule/model_attestation/compute_attestation/adjudication/model_hash")
         .and_then(Value::as_str);
-    let facts = crate::capsule_emit::VerdictFacts {
+    let facts = crate::capsule_evidence::VerdictFacts {
         verdict,
         verdict_capsule_id: id,
         referee_node_id: referee,
@@ -1268,7 +1268,7 @@ fn verify_by_default() -> bool {
 pub async fn handle_mesh_evidence_request(
     mut args: MeshEvidenceRequestArgs,
     context: &mut PluginContext<'_>,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     self_id: Option<String>,
 ) -> PluginResult<serde_json::Value> {
     let ledger_dir = capsules.ledger_dir().to_path_buf();
@@ -1367,7 +1367,7 @@ pub async fn handle_mesh_evidence_request(
 /// A record the receiver refuses, or a store that fails, is left out and
 /// logged; the answer itself still goes back.
 async fn hold_asked_records(
-    capsules: &std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: &std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     peer_id: &str,
     request: &serde_json::Value,
     answer: &serde_json::Value,
@@ -1686,9 +1686,9 @@ mod tests {
     #[test]
     fn asked_digests_come_from_the_request_or_our_one_record_with_the_nonce() {
         let dir = tempfile::tempdir().unwrap();
-        let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "me").unwrap();
+        let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "me").unwrap();
         let exchange =
-            |nonce: &'static str, body: &'static [u8]| crate::capsule_emit::ExchangeRecord {
+            |nonce: &'static str, body: &'static [u8]| crate::capsule_evidence::ExchangeRecord {
                 model: "m",
                 client_nonce: Some(nonce),
                 request_bytes: body,
@@ -1877,7 +1877,8 @@ mod tests {
     #[test]
     fn the_stream_checks_an_adjudicate_requests_signature() {
         let dir = tempfile::tempdir().unwrap();
-        let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "referee-door").unwrap();
+        let capsules =
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "referee-door").unwrap();
         let request = serde_json::json!({
             "subject": {"kind": "adjudicate"},
             "selection_tier": 2,
@@ -1960,7 +1961,7 @@ mod tests {
     fn recorded_ask(
         window: Duration,
     ) -> (
-        std::sync::Arc<crate::capsule_emit::CapsuleState>,
+        std::sync::Arc<crate::capsule_evidence::CapsuleState>,
         crate::ask_book::Asked,
         tokio::time::Instant,
         Vec<u8>,
@@ -1968,7 +1969,7 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let capsules = std::sync::Arc::new(
-            crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap(),
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap(),
         );
         let request =
             serde_json::json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}});
@@ -1992,7 +1993,7 @@ mod tests {
         )
     }
 
-    fn record_types(capsules: &crate::capsule_emit::CapsuleState) -> Vec<serde_json::Value> {
+    fn record_types(capsules: &crate::capsule_evidence::CapsuleState) -> Vec<serde_json::Value> {
         crate::evidence_panes::read_capsule_records(capsules.ledger_dir())
             .into_iter()
             .filter_map(|r| {

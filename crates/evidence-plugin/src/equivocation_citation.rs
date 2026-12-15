@@ -15,7 +15,7 @@
 
 use serde_json::Value;
 
-use crate::capsule_emit::{CapsuleState, EmittedCapsule};
+use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::producer::capsule::EquivocationCitation;
 use crate::record_push_receive::{
     checkpoint_from_value, json_lines, CHECKPOINT_EQUIVOCATIONS_FILENAME,

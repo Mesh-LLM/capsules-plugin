@@ -38,7 +38,7 @@ pub const CHANNEL: &str = "x-capsules-agreement/1";
 /// The `transaction.scheme` of a session the requester names.
 pub const TRANSACTION_SCHEME: &str = "x-capsules/session";
 /// The payment reference type the terms name: the one the settlement legs
-/// carry (`settlement_legs`, capsule-emit `PAYMENT_REF_TYPES`).
+/// carry (`settlement_legs`, capsule-evidence `PAYMENT_REF_TYPES`).
 pub const PAYMENT_REF_TYPE: &str = "ln.payment_hash";
 /// The spend unit the terms name.
 pub const UNIT: &str = "msat";
@@ -234,7 +234,7 @@ fn digest(v: &Value) -> String {
 
 /// A time a record commits to, truncated to the minute, as every committed
 /// time this plugin seals is (Evidence Layer -00 §12.1, "What a Checkpoint
-/// Reveals"; capsule-emit's `utc_now_minute`): a disclosed agreement must not
+/// Reveals"; capsule-evidence's `utc_now_minute`): a disclosed agreement must not
 /// reveal the node's activity pattern any finer than its other records do.
 pub fn committed_time(unix_seconds: i64) -> String {
     profile_time(unix_seconds - unix_seconds.rem_euclid(60))

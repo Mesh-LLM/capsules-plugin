@@ -43,7 +43,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use agent_action_capsule::canonical::jcs;
-use capsule_emit_lib::produce;
+use capsule_evidence_lib::produce;
 use evidencebook::record::record_types;
 use evidencebook_deal as deal;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
@@ -538,7 +538,10 @@ pub(crate) fn block(
 
 /// The provider's half, as the exchange record names it: the capsule id the
 /// provider asserted (`peer_asserted`), or `None` when it names none.
-fn provider_half(capsules: &crate::capsule_emit::CapsuleState, exchange: &str) -> Option<String> {
+fn provider_half(
+    capsules: &crate::capsule_evidence::CapsuleState,
+    exchange: &str,
+) -> Option<String> {
     let record = capsules.lookup(exchange).ok()??.capsule;
     let sp = record
         .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance")?;
@@ -672,7 +675,7 @@ const ALREADY_SEALED: &str = "the same composition was sealed meanwhile";
 /// taken in id order: the same member set is one record, whatever order it
 /// is named in.
 pub(crate) fn seal(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     exchange: &str,
     request_records: &[String],
     unix: i64,
@@ -854,7 +857,7 @@ fn refused(error: ComposeError) -> Result<Value, String> {
 /// checkpoint covering it, and gives [`answer`].
 pub fn with_route(
     builder: DeclarativePluginBuilder,
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     checkpoints: Option<CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
     builder.http_item(

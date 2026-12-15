@@ -247,7 +247,7 @@ pub fn answer(ledger_dir: &Path, node_key_id: &str, exchange_id: &Value) -> Resu
 /// and contact witnesses).
 pub fn with_route(
     builder: DeclarativePluginBuilder,
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     checkpoints: Option<CheckpointHandle>,
 ) -> DeclarativePluginBuilder {
     builder.http_item(
@@ -313,7 +313,7 @@ fn last_record(ledger_dir: &Path, node_key_id: &str, exchange: &Value) -> Option
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
     use crate::deal_receipt::tests::cut;
     use crate::settlement_legs::tests::{dirs, two_nodes, WALLET};
 
@@ -325,7 +325,7 @@ pub(crate) mod tests {
         let (a, _) = (tempfile::tempdir().unwrap(), ());
         two_nodes(a.path(), dir, WALLET);
         let state = CapsuleState::open(dir, "provider-node").unwrap();
-        let mut served = crate::capsule_emit::tests::sample_exchange("payer-node");
+        let mut served = crate::capsule_evidence::tests::sample_exchange("payer-node");
         served.exchange_id = Some(HOST_EXCHANGE);
         let exchange = state.emit_for_exchange(&served).unwrap().capsule_id;
         (state, exchange)
@@ -341,7 +341,9 @@ pub(crate) mod tests {
         let (state, exchange) = provider(dir.path());
         // A later, unrelated record is not carried.
         state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("someone-else"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(
+                "someone-else",
+            ))
             .unwrap();
         cut(&state);
         let bundle = bundle(state.ledger_dir(), &key(&state), HOST_EXCHANGE)
@@ -435,7 +437,7 @@ pub(crate) mod tests {
         unsealed: bool,
         path: crate::lifecycle_channel::DispatchPath,
     ) -> String {
-        use crate::capsule_emit::{HostProvenance, ObservedHostExchange};
+        use crate::capsule_evidence::{HostProvenance, ObservedHostExchange};
         use crate::producer::capsule::{FailedExchange, UnsealedFailures};
         state
             .emit_for_observed_host_exchange(&ObservedHostExchange {
@@ -757,7 +759,7 @@ pub(crate) mod tests {
     fn two_served_records_for_one_exchange_id_are_refused() {
         let (_a, dir) = dirs();
         let (state, _) = provider(dir.path());
-        let mut again = crate::capsule_emit::tests::sample_exchange("payer-node");
+        let mut again = crate::capsule_evidence::tests::sample_exchange("payer-node");
         again.exchange_id = Some(HOST_EXCHANGE);
         state.emit_for_exchange(&again).unwrap();
         cut(&state);

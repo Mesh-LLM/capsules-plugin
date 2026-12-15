@@ -233,7 +233,7 @@ pub fn age_out(ledger_dir: &Path) -> std::io::Result<usize> {
 
 /// Age kept texts out at start and every [`PRUNE_EVERY`] after, off the
 /// async workers. Failures are logged, never fatal.
-pub fn spawn_retention(capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>) {
+pub fn spawn_retention(capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(PRUNE_EVERY);
         loop {

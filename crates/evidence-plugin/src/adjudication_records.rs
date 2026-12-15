@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 
 /// The member of a record-push body that marks a delivered verdict.
 pub const DELIVERY_MARKER: &str = "adjudication_delivery";

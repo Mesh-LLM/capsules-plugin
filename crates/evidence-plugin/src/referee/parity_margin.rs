@@ -345,16 +345,16 @@ fn template() -> Value {
 
 /// Seal `record` again after a change, under `node`'s corpus key.
 fn reseal(record: &mut Value, node: &str) {
-    let id = capsule_emit_lib::jcs::compute_capsule_id(record).expect("recompute capsule_id");
+    let id = capsule_evidence_lib::jcs::compute_capsule_id(record).expect("recompute capsule_id");
     record["capsule_id"] = json!(id);
-    capsule_emit_lib::capsule::attach_producer_envelope(record, &test_key(node))
+    capsule_evidence_lib::capsule::attach_producer_envelope(record, &test_key(node))
         .expect("sign the record");
 }
 
 /// A record that served `body`, signed again.
 fn served(mut record: Value, body: &Value, node: &str) -> Value {
     record["effect"]["response_digest"] =
-        json!(crate::capsule_emit::digest_json(body).expect("a body digest"));
+        json!(crate::capsule_evidence::digest_json(body).expect("a body digest"));
     reseal(&mut record, node);
     record
 }

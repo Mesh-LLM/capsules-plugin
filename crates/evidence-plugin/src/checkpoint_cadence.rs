@@ -38,7 +38,7 @@
 //! exchange halves exactly. A checkpoint's time is only ever the minute it was
 //! cut, so the list does not time each exchange closer than that.
 
-use crate::capsule_emit::{CapsuleState, EmittedCapsule};
+use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::producer::anchor::AnchorClient;
 use crate::producer::checkpoint::{
     CheckpointCadenceConfig, CheckpointRecord, CheckpointState, Coverage, PaddingSink,
@@ -63,7 +63,7 @@ pub(crate) const ENV_ENABLE: &str = "CAPSULES_CHECKPOINT_CADENCE";
 /// Age-clock override, seconds. Defaults to `CheckpointCadenceConfig`'s own
 /// 300s mesh default.
 const ENV_INTERVAL_SECONDS: &str = "CAPSULES_CHECKPOINT_CADENCE_SECONDS";
-/// Entry-count cadence override. Defaults to 100 (upstream `capsule_emit`'s
+/// Entry-count cadence override. Defaults to 100 (upstream `capsule_evidence`'s
 /// own default).
 const ENV_CADENCE_ENTRIES: &str = "CAPSULES_CHECKPOINT_CADENCE_ENTRIES";
 /// Comma-separated witness URLs to register checkpoints with. Unset, empty
@@ -623,10 +623,24 @@ pub fn start(
         }
     }
     state.set_padding_sink(Box::new(LedgerPadder(capsules.clone())));
+    // What this process offers its checkpoints to is fixed for its run: keep
+    // it, so a History at any anchor it cuts states the value it held
+    // (`witness_named`, ISH §8.2).
+    // A start that cannot be kept would let a History state the previous run's
+    // value for checkpoints this run cuts, so the cadence does not start
+    // (the same directory takes the checkpoints themselves).
+    crate::witness_named::record_start(
+        &ledger_dir,
+        state.last_checkpoint().map_or(0, |c| c.mmr_size),
+        !witness_urls.is_empty(),
+    )
+    .map_err(|err| {
+        anyhow::anyhow!("could not keep the witness configuration of this run: {err}")
+    })?;
     // Witness delivery is a network round trip (up to the witness client's
     // request timeout per send): the cadence runs it outside the state lock
     // (`deliver_witnesses`), so an unreachable witness never stalls a push
-    // checkpoint or anything else that waits on that lock (capsule-emit#472).
+    // checkpoint or anything else that waits on that lock (capsule-evidence#472).
     state.set_inline_witness_delivery(false);
     tracing::info!(
         leaves_indexed_this_load = report.leaves_indexed_this_load,
@@ -875,7 +889,7 @@ fn until_boundary(boundary: i64, now: i64) -> Duration {
     Duration::from_secs(boundary.saturating_add(1).saturating_sub(now).max(0) as u64)
 }
 
-/// The client capsule-emit's checkpoint calls take. Since capsule-emit
+/// The client capsule-evidence's checkpoint calls take. Since capsule-evidence
 /// fd74008 each named witness is reached through its own client, at its own
 /// URL, and this one is never called; it is given no address at all, so no
 /// witness can ever be reached through it.
@@ -985,7 +999,8 @@ mod tests {
         let (sealer, live) = (capsules.clone(), handle.clone());
         let seal = std::thread::spawn(move || {
             let sealed = live.seal_and_cover(&sealer, 1, None, |capsules| {
-                capsules.emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("someone"))
+                capsules
+                    .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("someone"))
             });
             done_tx
                 .send(sealed.map(|(emitted, coverage)| (emitted, coverage.is_some())))
@@ -1178,7 +1193,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir.path());
         let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
         capsules
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             .unwrap();
         let ledger = capsules.ledger_dir().to_path_buf();
         let lines = || {
@@ -1292,7 +1307,7 @@ mod tests {
                 std::thread::spawn(move || {
                     while !stop.load(Ordering::Relaxed) {
                         let id = capsules
-                            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange(
+                            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(
                                 "someone-else",
                             ))
                             .unwrap()
@@ -1311,7 +1326,7 @@ mod tests {
                             let (half, coverage) = handle
                                 .seal_and_cover(&capsules, 1, Some("nonce-1"), |c| {
                                     c.emit_for_exchange(
-                                        &crate::capsule_emit::tests::sample_exchange("node-a"),
+                                        &crate::capsule_evidence::tests::sample_exchange("node-a"),
                                     )
                                 })
                                 .unwrap();
@@ -1387,7 +1402,7 @@ mod tests {
         let handle = CheckpointHandle::new(state, capsules.signing_key().clone());
         let (half, coverage) = handle
             .seal_and_cover(&capsules, 1, Some("nonce-1"), |c| {
-                c.emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("node-a"))
+                c.emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
             })
             .unwrap();
         assert!(coverage.is_none());
@@ -1497,7 +1512,7 @@ mod tests {
             .unwrap();
         let handle = CheckpointHandle::new(state, capsules.signing_key().clone());
         let id = capsules
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("someone"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("someone"))
             .unwrap()
             .capsule_id;
         handle.step(&id).unwrap();

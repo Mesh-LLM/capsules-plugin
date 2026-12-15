@@ -102,6 +102,7 @@ fn every_switch_changes_the_policy_and_its_digest() {
     // nothing `share_standard_history` could add.
     let serving = |p: Policy| Policy {
         service_history: true,
+        service_history_revision: crate::service_history::Revision::One,
         ..p
     };
     let default_digest = serving(defaults()).digest(&key);
@@ -188,6 +189,13 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             };
             earlier[key].as_str().map(str::to_string)
         });
+        // The shape that shares Service History is for a key that serves it
+        // (`/1`: the `service_history/3` and `/4` digests it reads).
+        let policy = Policy {
+            service_history: name.contains("Service History"),
+            service_history_revision: crate::service_history::Revision::One,
+            ..policy
+        };
         let tiers = policy.pack().tiers;
         let set = |listed: &[String]| listed.iter().cloned().collect::<BTreeSet<_>>();
         for (tier, listed) in [
@@ -195,8 +203,17 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             ("identified", &tiers.identified.answers),
             ("counterparty", &tiers.counterparty.answers),
         ] {
-            let expected: Vec<String> =
+            let mut expected: Vec<String> =
                 serde_json::from_value(shape["reads"][tier].clone()).unwrap();
+            // This plugin answers a counterparty both Service History
+            // definitions its key serves under every setting, which the
+            // shape's counterparty tier does not read.
+            if tier == "counterparty" && policy.service_history {
+                expected.extend(
+                    crate::service_history::definition_digests(policy.service_history_revision)
+                        .map(str::to_string),
+                );
+            }
             assert_eq!(set(listed), set(&expected), "{name}: {tier}");
         }
         for kept in shape["reads"]["kept_as_settings"].as_array().unwrap() {
@@ -204,7 +221,7 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             assert_eq!(policy.body()["settings"][kept], earlier[kept], "{name}");
         }
     }
-    assert_eq!(read, 2, "the plugin's two shapes");
+    assert_eq!(read, 3, "the plugin's three shapes");
 }
 
 /// The settlement count (`settlement-disclosure/mesh-v1`) is listed in the
@@ -253,24 +270,45 @@ fn the_settlement_count_is_listed_in_identified_while_the_switch_is_on() {
 /// counterparty always, for the identified tier only when shared.
 #[test]
 fn service_history_is_listed_by_the_key_and_the_switch() {
+    use crate::service_history::Revision;
     let ish = [
-        crate::service_history::DEFINITION_DIGEST,
-        crate::service_history::DEFINITION_DIGEST_VERDICTS,
+        (
+            Revision::One,
+            [
+                crate::service_history::DEFINITION_DIGEST,
+                crate::service_history::DEFINITION_DIGEST_VERDICTS,
+            ],
+        ),
+        (
+            Revision::Three,
+            [
+                crate::service_history::DEFINITION_DIGEST_REV3,
+                crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
+            ],
+        ),
     ];
     for serves in [false, true] {
         for shared in [false, true] {
-            let tiers = Policy {
-                service_history: serves,
-                share_standard_history: shared,
-                ..defaults()
-            }
-            .pack()
-            .tiers;
-            for digest in ish {
-                let lists = |a: &[String]| a.iter().any(|a| a == digest);
-                assert_eq!(lists(&tiers.counterparty.answers), serves);
-                assert_eq!(lists(&tiers.identified.answers), serves && shared);
-                assert!(!lists(&tiers.stranger.answers));
+            for (key_revision, _) in ish {
+                let tiers = Policy {
+                    service_history: serves,
+                    service_history_revision: key_revision,
+                    share_standard_history: shared,
+                    ..defaults()
+                }
+                .pack()
+                .tiers;
+                // A key lists its own revision's definitions, never the
+                // other's (ISH §6.1 item 10).
+                for (revision, digests) in ish {
+                    let own = revision == key_revision;
+                    for digest in digests {
+                        let lists = |a: &[String]| a.iter().any(|a| a == digest);
+                        assert_eq!(lists(&tiers.counterparty.answers), serves && own);
+                        assert_eq!(lists(&tiers.identified.answers), serves && shared && own);
+                        assert!(!lists(&tiers.stranger.answers));
+                    }
+                }
             }
         }
     }
@@ -286,6 +324,7 @@ fn every_policy_gives_a_member_the_profile_reads() {
             history_card_1: on(0),
             checkpoints: on(1),
             service_history: on(2),
+            service_history_revision: crate::service_history::Revision::One,
             record_at_completion: on(3),
             history_segments: if on(4) { "counterparties" } else { "off" },
             share_standard_history: on(5),
@@ -329,6 +368,8 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
             crate::verdict_held::DEFINITION_DIGEST,
             "checkpoint_range",
             crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
+            crate::service_history::DEFINITION_DIGEST_REV3,
+            crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
         ]
     );
     assert_eq!(
@@ -359,6 +400,8 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
     let ish = [
         crate::service_history::DEFINITION_DIGEST,
         crate::service_history::DEFINITION_DIGEST_VERDICTS,
+        crate::service_history::DEFINITION_DIGEST_REV3,
+        crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
     ];
     let without: Vec<&str> = DERIVATIONS
         .iter()
@@ -368,11 +411,33 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
     assert_eq!(signed.commitment["answers"]["derivations"], json!(without));
     let serving = Policy {
         service_history: true,
+        service_history_revision: crate::service_history::Revision::One,
         ..off
     };
+    // A key serves one revision: the `/1` key lists `service_history/3` and
+    // `/4`, never `/5` and `/6`, and the `/3` key the reverse (ISH §6.1
+    // item 10).
+    let without_rev3: Vec<&str> = DERIVATIONS
+        .iter()
+        .copied()
+        .filter(|d| !ish[2..].contains(d))
+        .collect();
     assert_eq!(
         built(&serving).commitment["answers"]["derivations"],
-        json!(*DERIVATIONS)
+        json!(without_rev3)
+    );
+    let serving_3 = Policy {
+        service_history_revision: crate::service_history::Revision::Three,
+        ..serving
+    };
+    let without_rev1: Vec<&str> = DERIVATIONS
+        .iter()
+        .copied()
+        .filter(|d| !ish[..2].contains(d))
+        .collect();
+    assert_eq!(
+        built(&serving_3).commitment["answers"]["derivations"],
+        json!(without_rev1)
     );
 }
 
@@ -424,8 +489,9 @@ fn history_card_1_is_named_until_its_full_answer_would_not_fit() {
 #[test]
 fn the_responder_policy_follows_the_log() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
-    let named = |capsules: &crate::capsule_emit::CapsuleState| {
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let named = |capsules: &crate::capsule_evidence::CapsuleState| {
         with_responder(capsules, NOW, None, |_, policy| {
             (
                 policy.history_card_1,
@@ -473,7 +539,8 @@ fn the_responder_policy_follows_the_log() {
 #[test]
 fn a_measurement_at_another_receipt_count_is_measured_again() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
@@ -496,13 +563,14 @@ fn a_measurement_at_another_receipt_count_is_measured_again() {
 #[test]
 fn a_busy_request_reads_no_ledger_for_the_policy() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
         500,
     );
-    let busy_names_1 = |capsules: &crate::capsule_emit::CapsuleState| {
+    let busy_names_1 = |capsules: &crate::capsule_evidence::CapsuleState| {
         let before = crate::evidence_log::index_reads();
         let named = with_responder_for(capsules, NOW, None, false, true, |_, policy| {
             policy.history_card_1
@@ -1491,7 +1559,7 @@ fn a_fit_that_was_true_and_turns_false_logs_one_more_line() {
     assert!(!grown.contains(r#""history_card/1""#), "{grown}");
 }
 
-/// A caller's `now` may carry fractional seconds (capsule-emit's
+/// A caller's `now` may carry fractional seconds (capsule-evidence's
 /// `utc_now_iso8601` does); the answers it probes carry `issued_at`, which
 /// is whole seconds, so the measurement must not depend on the format
 /// (issue 445: a millisecond `now` read as "does not fit" and latched).
@@ -1591,7 +1659,8 @@ fn the_published_commitment_follows_the_answers_within_setting() {
 #[ignore = "run by the_published_commitment_follows_the_answers_within_setting"]
 fn answers_within_child() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules =
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),

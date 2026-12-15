@@ -296,7 +296,7 @@ async fn the_node_answers_a_mailbox_request_as_it_answers_a_mesh_stream() {
     let (url, got) = relay(vec![request(&to, sent, NOW - 3)]);
     let d = dir();
     let capsules =
-        Arc::new(crate::capsule_emit::CapsuleState::open(&d, "node-under-test").unwrap());
+        Arc::new(crate::capsule_evidence::CapsuleState::open(&d, "node-under-test").unwrap());
     let done = round(
         &d,
         &mailbox(),
@@ -343,7 +343,7 @@ async fn a_record_or_history_request_over_the_mailbox_is_refused() {
         let (url, got) = relay(vec![request(&to, &sent, NOW - 3)]);
         let d = dir();
         let capsules =
-            Arc::new(crate::capsule_emit::CapsuleState::open(&d, "node-under-test").unwrap());
+            Arc::new(crate::capsule_evidence::CapsuleState::open(&d, "node-under-test").unwrap());
         let done = round(
             &d,
             &mailbox(),
@@ -541,7 +541,7 @@ async fn an_adjudicate_request_over_the_mailbox_is_not_answered_by_the_referee()
     let (url, got) = relay(vec![request(&to, sent, NOW - 3)]);
     let d = dir();
     let capsules =
-        Arc::new(crate::capsule_emit::CapsuleState::open(&d, "node-under-test").unwrap());
+        Arc::new(crate::capsule_evidence::CapsuleState::open(&d, "node-under-test").unwrap());
     let done = round(
         &d,
         &mailbox(),

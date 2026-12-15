@@ -50,7 +50,7 @@
 //!    Pane A's `verify_ok`) -- `content_binding`/`continuity` recompute the
 //!    capsule's own JCS digest and hash-chain link, `producer_signature`
 //!    verifies its COSE_Sign1 statement. All three are real cryptographic
-//!    re-verification, already written once in Rust in capsule-emit's
+//!    re-verification, already written once in Rust in capsule-evidence's
 //!    `jcs`/`cose`/`verify` modules -- porting that in is real, bounded
 //!    follow-on work, deliberately out of this cut so it doesn't ship as a
 //!    silent partial implementation that looks byte-exact and quietly
@@ -1588,7 +1588,7 @@ fn short_id(id: &str, n: usize) -> String {
 ///
 /// The key case the earlier single-bucket reader missed: a `RemoteMesh`
 /// requester-side record carries `role: "requested"` (the dispatch-derived
-/// role -- `capsule_emit.rs` doc: "RemoteMesh means this node routed to a
+/// role -- `capsule_evidence.rs` doc: "RemoteMesh means this node routed to a
 /// peer") and names the remote server in `served_by_node_id`. That server IS
 /// the counterparty, so a peer this node DEALT WITH -- the count does not wait
 /// on CLOSED (CLOSED is about holding their half, a separate state).
@@ -2815,7 +2815,9 @@ fn attach_adjudications(
     received_provenance: &HashMap<String, ReceivedProvenance>,
 ) {
     let mut issued: HashMap<String, &Value> = HashMap::new();
-    let mut received: HashMap<String, (&Value, usize)> = HashMap::new();
+    // Every verdict delivered for a half, in chain order: a later one never
+    // hides an earlier one (#603).
+    let mut received: HashMap<String, Vec<(&Value, usize)>> = HashMap::new();
     for record in records
         .iter()
         .filter(|r| !is_received_record(r, received_provenance))
@@ -2838,7 +2840,10 @@ fn attach_adjudications(
                 .enumerate()
             {
                 if let Some(half) = half.as_str() {
-                    received.insert(half.to_string(), (block, i));
+                    received
+                        .entry(half.to_string())
+                        .or_default()
+                        .push((block, i));
                 }
             }
         }
@@ -2853,14 +2858,77 @@ fn attach_adjudications(
                 "halves": block["halves"],
             });
         }
-        let hit = [(mine, true), (theirs, false)]
-            .into_iter()
-            .find_map(|(id, own)| {
-                id.as_deref()
-                    .and_then(|id| received.get(id))
-                    .map(|hit| (hit, own))
-            });
-        let Some(((block, index), own)) = hit else {
+        // The verdicts that count for this row, as the Evidence card and the
+        // History count them (`verdict_counts`): a referee that is one of the two
+        // judged nodes counts nowhere, and each (referee, pair of halves) counts
+        // once, the first delivery. Of those, a contradiction of this half's own
+        // node is the one shown; otherwise the first.
+        let mut counted_keys: Vec<(&str, [&str; 2])> = Vec::new();
+        let mut counted: Vec<((&Value, usize), bool)> = Vec::new();
+        for (id, own) in [(mine, true), (theirs, false)] {
+            for &(block, index) in id
+                .as_deref()
+                .and_then(|id| received.get(id))
+                .into_iter()
+                .flatten()
+            {
+                let text = |key: &str| block.get(key).and_then(Value::as_str);
+                let pair =
+                    |key: &str| match block.get(key).and_then(Value::as_array).map(Vec::as_slice) {
+                        Some([a, b]) => Some([a.as_str()?, b.as_str()?]),
+                        _ => None,
+                    };
+                let (Some(referee), Some([na, nb]), Some([ha, hb])) = (
+                    text("referee_node_id"),
+                    pair("half_node_ids"),
+                    pair("halves"),
+                ) else {
+                    continue;
+                };
+                if na == nb || ha == hb || referee == na || referee == nb {
+                    continue;
+                }
+                let mut halves = [ha, hb];
+                halves.sort();
+                if counted_keys.contains(&(referee, halves)) {
+                    continue;
+                }
+                counted_keys.push((referee, halves));
+                counted.push(((block, index), own));
+            }
+        }
+        let verdict_count = counted.len();
+        // The bucket a verdict puts the row's own half's node in, as
+        // `verdict_counts` classifies it.
+        let ruling = |(block, index): (&Value, usize)| -> Option<&'static str> {
+            let nodes = block.get("half_node_ids").and_then(Value::as_array);
+            let node_at = |i: usize| nodes.and_then(|n| n.get(i)).and_then(Value::as_str);
+            crate::verdict_counts::ruling_about(
+                block["verdict"].as_str()?,
+                [node_at(0)?, node_at(1)?],
+                node_at(index)?,
+            )
+        };
+        let contradicts =
+            |hit: (&Value, usize)| ruling(hit) == Some(crate::verdict_counts::CONTRADICTED);
+        // How the counted verdicts split, the contradicted first (the row shows
+        // it), then the card's order: `[{"ruling", "count"}]`.
+        use crate::verdict_counts::{CONTRADICTED, CORROBORATED, INCONCLUSIVE, NOT_COMPARABLE};
+        let verdict_split: Vec<Value> = [CONTRADICTED, CORROBORATED, INCONCLUSIVE, NOT_COMPARABLE]
+            .iter()
+            .filter_map(|bucket| {
+                let count = counted
+                    .iter()
+                    .filter(|(hit, _)| ruling(*hit) == Some(*bucket))
+                    .count();
+                (count > 0).then(|| json!({"ruling": bucket, "count": count}))
+            })
+            .collect();
+        let hit = counted
+            .iter()
+            .find(|(hit, _)| contradicts(*hit))
+            .or_else(|| counted.first());
+        let Some(&((block, index), own)) = hit else {
             continue;
         };
         let judged_node = block
@@ -2875,6 +2943,8 @@ fn attach_adjudications(
             "referee_node_id": block["referee_node_id"],
             "received_at": block["received_at"],
             "about_this_node": about_this_node,
+            "verdict_count": verdict_count,
+            "verdict_split": verdict_split,
         });
         if let Some(twin) = row.get_mut("twin").and_then(Value::as_object_mut) {
             twin.insert("verdict".into(), block["verdict"].clone());
@@ -3022,7 +3092,7 @@ fn mark_claims_refused(
 /// announced, so the page counts a record of theirs as from the node it
 /// served only when that key signed it. The requester is our own record's
 /// `requesting_party`, which the host sets from the connection's
-/// authenticated node id (`capsule_emit.rs`), never the request; its key is
+/// authenticated node id (`capsule_evidence.rs`), never the request; its key is
 /// the one its host announced for it ([`crate::peer_keys::key_bound_to`]). `requester_key_id` is null when no
 /// requester is named or it announced no key. Every `mine` cell whose role
 /// is `served` gets the field: Pane C rows and Pane B `confirmed_siblings`,
@@ -4600,6 +4670,77 @@ mod tests {
                 json!(about),
                 "{verdict}"
             );
+        }
+    }
+
+    /// #603: two referees judged one half. A later "corroborated" never hides
+    /// an earlier "contradicted" on the row, in either order, a repeat delivery
+    /// from the same referee counts once, and a referee that is itself one of the
+    /// two judged nodes counts nowhere (as `verdict_counts`).
+    #[test]
+    fn a_row_keeps_every_counted_verdict_and_shows_the_contradiction() {
+        let (node_a, node_b) = ("a0a0", "b0b0");
+        let (h_a, h_b) = ("3".repeat(64), "4".repeat(64));
+        let own_b = mesh_half_served_by(
+            &h_b,
+            "served",
+            &"d".repeat(64),
+            &"6".repeat(64),
+            "b-1",
+            node_b,
+        );
+        let seal = |referee: &str, id: &str, verdict: &str| {
+            let mut facts = verdict_facts([&h_a, &h_b], [node_a, node_b], verdict);
+            facts.referee_node_id = referee;
+            facts.verdict_capsule_id = id;
+            crate::producer::capsule::seal_adjudication_received_record(
+                &facts,
+                &h_b,
+                "courier",
+                "2026-09-28T15:00:00Z",
+                None,
+                &test_key(),
+            )
+            .unwrap()
+        };
+        let (id1, id2, id3) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+        let against = "contradicted:b0b0";
+        let cases: [(Vec<Value>, &str, usize); 4] = [
+            (
+                vec![seal("r1", &id1, against), seal("r2", &id2, "corroborated")],
+                &id1,
+                2,
+            ),
+            (
+                vec![seal("r2", &id2, "corroborated"), seal("r1", &id1, against)],
+                &id1,
+                2,
+            ),
+            (
+                vec![seal("r2", &id2, "corroborated"), seal("r2", &id3, against)],
+                &id2,
+                1,
+            ),
+            (
+                vec![
+                    seal("b0b0", &id1, against),
+                    seal("r2", &id2, "corroborated"),
+                ],
+                &id2,
+                1,
+            ),
+        ];
+        for (verdicts, shown, count) in cases {
+            let mut records = vec![own_b.clone()];
+            records.extend(verdicts);
+            let pane = build_pane_c_list(&records, &no_provenance());
+            let adj = &pane["rows"][0]["adjudication"];
+            assert_eq!(adj["verdict_capsule_id"], json!(shown), "{adj}");
+            assert_eq!(adj["verdict_count"], json!(count), "{adj}");
+            // The split accounts for every counted verdict.
+            let split = adj["verdict_split"].as_array().unwrap();
+            let total: u64 = split.iter().map(|s| s["count"].as_u64().unwrap()).sum();
+            assert_eq!(total as usize, count, "{adj}");
         }
     }
 
@@ -7616,7 +7757,7 @@ mod tests {
     /// on either side fails here.
     #[test]
     fn a_record_this_plugin_sealed_joins_through_the_pane_reader() {
-        use crate::capsule_emit::{CapsuleState, ExchangeRecord};
+        use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
         use crate::settlement_channel::{host_shaped_event, parse_and_check, Phase};
         let data = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(data.path(), "fixture-node").unwrap();

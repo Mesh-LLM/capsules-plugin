@@ -432,7 +432,7 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
 
 /// Build a checked event body the way the host does: blank `event_ref`,
 /// digest the JCS, fill it in. Shared by this module's tests and the
-/// capsule_emit tests/fixture generator.
+/// capsule_evidence tests/fixture generator.
 /// Whether a channel message is the host's own local broadcast, never a frame
 /// relayed from a mesh peer.
 ///

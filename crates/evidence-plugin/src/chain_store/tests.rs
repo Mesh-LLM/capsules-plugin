@@ -3,7 +3,7 @@
 //!
 //! The flat fixture is written by the flat layout's own code: its lines and
 //! statements are a node's sealed records, and its checkpoints are cut by
-//! capsule-emit's flat `CheckpointState::load` over that `capsules.jsonl`,
+//! capsule-evidence's flat `CheckpointState::load` over that `capsules.jsonl`,
 //! as a node on the current release cuts them.
 
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::producer::checkpoint::{CheckpointState, WitnessBackfill};
 
 const LOG_ID: &str = "chain-store-test-log";
@@ -39,7 +39,7 @@ fn exchange(n: usize) -> (String, String) {
 fn seal(state: &CapsuleState, n: usize) -> String {
     let (req, resp) = exchange(n);
     state
-        .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+        .emit_for_exchange(&crate::capsule_evidence::ExchangeRecord {
             model: "m",
             // No nonce: these tests are about the chain's storage, and a
             // nonce would seal a subject root ahead of the record.
@@ -613,7 +613,7 @@ fn old_owner_record(head: &str, key: &ed25519_dalek::SigningKey) -> (Value, Vec<
         body.remove(member);
     }
     body["disposition"]["approver"] = Value::String("owner".into());
-    // By hand: capsule-emit refuses to seal a record that fails Class 1.
+    // By hand: capsule-evidence refuses to seal a record that fails Class 1.
     let mut capsule = Value::Object(body);
     let id = crate::producer::jcs::compute_capsule_id(&capsule).unwrap();
     capsule["capsule_id"] = Value::String(id.clone());

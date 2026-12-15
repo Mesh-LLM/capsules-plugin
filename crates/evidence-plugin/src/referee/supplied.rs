@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::capsule_emit::{digest_json, CapsuleState};
+use crate::capsule_evidence::{digest_json, CapsuleState};
 use crate::lifecycle_channel::ExchangeBodies;
 
 /// The operation a client calls on its own node with a pair's texts.

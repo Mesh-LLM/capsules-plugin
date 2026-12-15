@@ -85,7 +85,7 @@ pub enum DispatchPath {
 /// defaulted to `"served"` -- a missing/unrecognized field must never become
 /// a claim. The `served_by_node_id`-vs-self CONSISTENCY CHECK (fork-only
 /// enrichment, applied where that field is present) can still upgrade this to
-/// `"conflict"` -- see `capsule_emit::role_and_observation_point`.
+/// `"conflict"` -- see `capsule_evidence::role_and_observation_point`.
 pub fn role_for_dispatch_path(dispatch_path: &DispatchPath) -> &'static str {
     match dispatch_path {
         DispatchPath::RemoteMesh => "requested",
@@ -479,7 +479,7 @@ impl ObservedLifecycleEvents {
     /// Unlike `is_sealable_host_served`, this does NOT require a populated
     /// `serving_provenance` model-identity block: the router legitimately may
     /// not know the peer's hardware/model fidelity. `role_and_observation_point`
-    /// (`capsule_emit.rs`) already derives `role: "requested"` from
+    /// (`capsule_evidence.rs`) already derives `role: "requested"` from
     /// `dispatch_path` alone, honestly defaulting every unreported enrichment
     /// field to "unknown" rather than fabricating one.
     ///

@@ -2,7 +2,7 @@
 //! in-process.
 
 use super::*;
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::evidence_answer::{answer, Outcome, Responder};
 use crate::evidence_request_parity::{announced_keys, asker_key, RESPONDER_NODE};
 use crate::requester_auth::{Keys, ReplayCache};
@@ -48,7 +48,7 @@ impl Node {
             match seal {
                 Seal::Served(party) => {
                     state
-                        .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange(party))
+                        .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(party))
                         .unwrap();
                 }
                 Seal::Padding => {

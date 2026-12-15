@@ -34,7 +34,7 @@ use super::bar::{Clock, Recorded, SystemClock};
 use super::half::{model_hash, served_by, weights_digest, Half};
 use super::request::{self, Book, Called, Pair, Twin};
 use super::select::{random_draw, select, Candidate};
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 
 /// The host's OpenAI-compatible API, through which a re-answer is routed to
 /// the chosen referee. Unset: [`DEFAULT_OPENAI_API`].

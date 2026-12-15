@@ -25,7 +25,7 @@ use evidence_request::request::Derivation;
 use evidencebook::policy_check::{PolicyCheckpointProof, PolicyEvidence, PolicyRecordProof};
 use serde_json::Value;
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::requester_auth::{self, Channel, Form};
 
 /// The evidence for the ask sealed as `statement` (`{request,

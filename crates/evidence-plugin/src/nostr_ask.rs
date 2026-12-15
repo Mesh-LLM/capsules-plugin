@@ -342,7 +342,7 @@ fn caller_wait() -> Duration {
 pub async fn handle_nostr_evidence_request(
     args: NostrEvidenceRequestArgs,
     _context: &mut PluginContext<'_>,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
 ) -> PluginResult<Value> {
     ask(args, capsules).await
 }
@@ -351,7 +351,7 @@ pub async fn handle_nostr_evidence_request(
 /// not use.
 pub(crate) async fn ask(
     args: NostrEvidenceRequestArgs,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
 ) -> PluginResult<Value> {
     let responder = check(&args).map_err(PluginError::invalid_params)?;
     let checkpoint_key = match &args.commitment {

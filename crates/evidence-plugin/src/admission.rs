@@ -65,7 +65,7 @@ use mesh_llm_plugin::openai_exchange::{
 use mesh_llm_plugin::proto::OpenAiExchangeHookManifest;
 use serde_json::{json, Map, Value};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::producer::capsule::peer_commitment;
 
 pub mod base;
@@ -317,7 +317,7 @@ impl Policy {
         if let Some(stake) = &self.stake {
             policy["stake_threshold"] = stake.value();
         }
-        crate::capsule_emit::digest_json(&policy).expect("the policy is plain JSON")
+        crate::capsule_evidence::digest_json(&policy).expect("the policy is plain JSON")
     }
 }
 

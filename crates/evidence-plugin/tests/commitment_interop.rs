@@ -32,14 +32,14 @@ const COMMITMENT_CHANNEL: &str = "commitment/1";
 const NODE_A: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const NODE_B: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 
-/// `service_history/3`'s name on the wire: the SHA-256 of the RFC 8785
-/// bytes of `derivations/service-history-3.json`, computed here so a
+/// `service_history/5`'s name on the wire: the SHA-256 of the RFC 8785
+/// bytes of `derivations/service-history-5.json`, computed here so a
 /// changed definition cannot leave a stale name behind (the policy gate
 /// refuses a stranger before it looks the derivation up).
 fn service_history_digest() -> String {
     use sha2::Digest as _;
     let document: serde_json::Value =
-        serde_json::from_str(include_str!("../../../derivations/service-history-3.json"))
+        serde_json::from_str(include_str!("../../../derivations/service-history-5.json"))
             .expect("the definition file is JSON");
     let text = evidence_request::jcs::to_string(&document).expect("canonicalizable");
     hex::encode(sha2::Sha256::digest(text.as_bytes()))
@@ -329,7 +329,7 @@ async fn a_second_node_fetches_the_commitment_and_a_refusal_names_its_policy_dig
 /// A witness that accepts a connection and never answers (a named witness
 /// down, or a node offline behind a black hole) must not delay serving: the
 /// plugin delivers to a witness outside the checkpoint-state lock, so the
-/// commitment is still fetched within its 3 s window (capsule-emit#472).
+/// commitment is still fetched within its 3 s window (capsule-evidence#472).
 #[tokio::test]
 async fn an_unresponsive_witness_does_not_stall_serving() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a silent witness");

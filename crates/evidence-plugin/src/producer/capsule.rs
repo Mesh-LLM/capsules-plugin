@@ -1,15 +1,15 @@
-//! The mesh record kinds, sealed through capsule-emit's public extension
-//! points: an exchange record is capsule-emit's `seal_body` with the mesh
+//! The mesh record kinds, sealed through capsule-evidence's public extension
+//! points: an exchange record is capsule-evidence's `seal_body` with the mesh
 //! members (`x-mesh-poc-v1` and the runtime/model extension fields) in its
 //! `compute_attestation_extensions` slot, and every record with no served
 //! exchange (citing, settlement, routing, maintenance, adjudication) is
-//! capsule-emit's `seal_local_record` under this node's mesh header. The
+//! capsule-evidence's `seal_local_record` under this node's mesh header. The
 //! generic pieces (chain links, host binding, envelopes, references) are
-//! capsule-emit's own, re-exported here.
+//! capsule-evidence's own, re-exported here.
 
 use crate::producer::jcs::compute_capsule_id;
-use capsule_emit_lib::capsule as emit;
-pub use capsule_emit_lib::capsule::{
+use capsule_evidence_lib::capsule as emit;
+pub use capsule_evidence_lib::capsule::{
     attach_producer_envelope, capsule_reference, finish_seal, fresh_store_nonce, payload_bytes,
     ChainLink, HostBinding, LocalRecordHeader, SealError, CANONICALIZATION_ID,
     CHAIN_RELATION_FOLLOWS, CITATION_PURPOSE_COUNTERPARTY_HALF,
@@ -701,7 +701,7 @@ pub(crate) fn seal_body(input: &CapsuleInput) -> Result<Map<String, Value>, Seal
 }
 
 /// The mesh members of an exchange record's `compute_attestation`, in the
-/// order they are committed: they ride capsule-emit's extension slot, after
+/// order they are committed: they ride capsule-evidence's extension slot, after
 /// `attestation_refs` and before the store nonce.
 fn mesh_extensions(input: &CapsuleInput) -> Map<String, Value> {
     let mut extensions = Map::new();
@@ -871,7 +871,7 @@ pub struct ReceivedHalfProvenance<'a> {
 }
 
 /// A `references[]` entry citing the record `cited` from a record chained
-/// after `chain_head`. Its type is capsule-emit's `agent-action-capsule`,
+/// after `chain_head`. Its type is capsule-evidence's `agent-action-capsule`,
 /// except where `cited` is that chain parent: a reference of that type
 /// repeats the chain link, which Class 1 refuses, so the entry keeps
 /// `capsule` and the record still seals and is found by it.
@@ -1205,7 +1205,7 @@ const LOCAL_RECORD_PROVIDER: &str = "mesh-llm";
 
 /// The shared body of every LOCAL record with no served exchange (the citing
 /// kinds above, and the split-stage records in `crate::producer::stage`):
-/// capsule-emit's local record under this node's mesh header.
+/// capsule-evidence's local record under this node's mesh header.
 pub(crate) fn seal_local_record(
     action_id: String,
     model_id: &str,
@@ -1226,11 +1226,11 @@ pub(crate) fn seal_local_record(
 /// Seal one settlement-records leg (draft-mih-agent-settlement-records-00)
 /// under this node's mesh header: a local `fyi` record whose top-level
 /// `settlement` member is `member`, chained onto this node's own head. The
-/// member is checked by capsule-emit's `settlement` module first.
+/// member is checked by capsule-evidence's `settlement` module first.
 ///
 /// `blocks` go in the leg's `model_attestation.compute_attestation`, as a
 /// half's `x-mesh-poc-v1` block does (a service evidence agreement's
-/// citation, `agreement`). This is capsule-emit 0.0.8's `seal_leg` (the
+/// citation, `agreement`). This is capsule-evidence 0.0.8's `seal_leg` (the
 /// member's structure check, then `seal_local_record_with_members`) with the
 /// blocks it leaves empty; with none, a leg is the one `seal_leg` seals.
 pub fn seal_settlement_leg(
@@ -1240,14 +1240,14 @@ pub fn seal_settlement_leg(
     references: Option<Value>,
     chain: Option<ChainLink>,
     signing_key: &ed25519_dalek::SigningKey,
-) -> Result<Value, capsule_emit_lib::settlement::SealLegError> {
+) -> Result<Value, capsule_evidence_lib::settlement::SealLegError> {
     let header = LocalRecordHeader {
         operator: LOCAL_RECORD_OPERATOR,
         developer: LOCAL_RECORD_DEVELOPER,
         provider: LOCAL_RECORD_PROVIDER,
         model_id: SETTLEMENT_LEG_MODEL_ID,
     };
-    capsule_emit_lib::settlement::seal_leg_with_blocks(
+    capsule_evidence_lib::settlement::seal_leg_with_blocks(
         &header,
         action_id,
         member,
@@ -1728,7 +1728,7 @@ pub fn seal_owner_maintenance_record(
     });
     // The same seal path as every other record (Evidence Layer -00 §12.1):
     // the committed time truncated to the minute, named in the action id
-    // too, and a fresh store nonce (capsule-emit's).
+    // too, and a fresh store nonce (capsule-evidence's).
     let timestamp = crate::producer::timestamp::utc_now_minute();
     let mut block = Map::new();
     block.insert("kind".into(), json!(action.kind));
@@ -1925,7 +1925,7 @@ pub fn seal_adjudication_received_record_as(
 
 /// `chain.relation` of a referee's verdict record, chained to the pair's first
 /// half: the registered non-terminal `confirms` (it observes that half; the
-/// half's own state remains), as capsule-emit's adjudication writes. What
+/// half's own state remains), as capsule-evidence's adjudication writes. What
 /// marks the record as a verdict is its `compute_attestation` (the
 /// `adjudication` epistemic type and block), not the relation: see
 /// [`is_adjudication`].
@@ -1985,7 +1985,7 @@ pub fn seal_verdict_record(
         model_id: "n/a-adjudication",
     };
     // This plugin's own vocabulary for a referee's record, passed through
-    // capsule-emit's generic options (its verdict_class and provenance are
+    // capsule-evidence's generic options (its verdict_class and provenance are
     // not registered values; a verifier reports them as informational).
     emit::seal_local_record_with_options(
         &header,
@@ -2096,7 +2096,7 @@ mod tests {
     use super::*;
 
     // The two record builders before #368 row B11, kept as the reference:
-    // this plugin's own copy of capsule-emit's sealing steps, with the
+    // this plugin's own copy of capsule-evidence's sealing steps, with the
     // time and store nonce passed in.
     fn old_seal_owner_maintenance_record(
         action: &OwnerMaintenance,
@@ -2259,7 +2259,7 @@ mod tests {
     }
 
     /// Same input, same bytes (Sherlock2's condition 3 on B11): the
-    /// verdict and owner-maintenance records capsule-emit seals with this
+    /// verdict and owner-maintenance records capsule-evidence seals with this
     /// plugin's options are, byte for byte, the records this plugin built
     /// itself, given the same minute and store nonce (taken from the new
     /// record, so capsule_id and signature are compared too).
@@ -2344,7 +2344,7 @@ mod tests {
 
     /// Every record kind that writes `references[]` writes only purposes AAC
     /// registers. The split main record and stage-exchange records are held to
-    /// the same check where they are sealed (`capsule_emit.rs`).
+    /// the same check where they are sealed (`capsule_evidence.rs`).
     #[test]
     fn every_citation_purpose_this_plugin_writes_is_registered() {
         let key = crate::producer::keys::KeyPair::generate();
@@ -2549,7 +2549,7 @@ mod tests {
     /// the `capsule_id` for a FIXED input MUST NOT change when the inline
     /// producer-signature envelope is added. `signature`/`key_id` are excluded
     /// from the `capsule_id` preimage (see `crate::producer::jcs` /
-    /// `capsule_emit.canonicalization._LOCAL_ONLY_FIELDS`), so attaching the
+    /// `capsule_evidence.canonicalization._LOCAL_ONLY_FIELDS`), so attaching the
     /// envelope leaves the id byte-for-byte unchanged and the tour-fixture
     /// capsule ids stay stable. These two literals were captured from
     /// `seal()`'s output BEFORE this task's envelope work (the `seal()`
@@ -2597,7 +2597,7 @@ mod tests {
     }
 
     /// The inline `key_id` is the RAW 32-byte Ed25519 public key, hex (64
-    /// chars) -- exactly `capsule_emit.seal()`'s `capsule["key_id"]` and what
+    /// chars) -- exactly `capsule_evidence.seal()`'s `capsule["key_id"]` and what
     /// the announced-key registry (`CAPSULES_PEER_KEYS`) keys off. NOT this crate's own short
     /// SHA-256-based `keys::key_id` (16 chars).
     #[test]
@@ -2856,17 +2856,17 @@ mod tests {
     /// A leg under a service evidence agreement carries the same link in its
     /// `x-mesh-poc-v1` block, beside the store nonce, and still passes the
     /// settlement member's own checks; a leg with no blocks is sealed exactly
-    /// as capsule-emit seals it.
+    /// as capsule-evidence seals it.
     #[test]
     fn a_settlement_leg_cites_its_agreement_in_its_block() {
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let member = capsule_emit_lib::settlement::build_leg(
+        let member = capsule_evidence_lib::settlement::build_leg(
             "terms",
             "payer",
             [
                 (
                     "amount".to_string(),
-                    capsule_emit_lib::settlement::amount(1000, "BTC", 11),
+                    capsule_evidence_lib::settlement::amount(1000, "BTC", 11),
                 ),
                 (
                     "payment_ref".to_string(),
@@ -3582,7 +3582,7 @@ mod tests {
         assert!(capsule.get("key_id").is_some());
     }
 
-    /// A citation of the record's own chain parent still seals (capsule-emit
+    /// A citation of the record's own chain parent still seals (capsule-evidence
     /// refuses a record that fails Class 1), keeping the type that does not
     /// repeat the chain link.
     #[test]
