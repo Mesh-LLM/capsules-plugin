@@ -8,7 +8,7 @@ mod bundle_answer;
 // Library-shaped: the split-stage verifier, the frame fold and a few record
 // kinds are exercised by their own tests and the split-stage fixtures, not
 // yet by a live path of this binary.
-mod capsule_emit;
+mod capsule_evidence;
 mod chain_store;
 mod checkpoint_cadence;
 mod commitment;
@@ -104,7 +104,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use capsule_emit::{CapsuleState, HostProvenance, ObservedHostExchange};
+use capsule_evidence::{CapsuleState, HostProvenance, ObservedHostExchange};
 use decision::Decision;
 use ledger_fetch_bridge::{MeshLedgerFetchArgs, LEDGER_FETCH_CHANNEL, LEDGER_FETCH_OPERATION};
 use lifecycle_channel::{
@@ -235,7 +235,7 @@ struct AppState {
 }
 
 /// Adapt the lifecycle-channel's mirror of the host `serving_provenance` block
-/// into the capsule-emit capture struct. A straight field copy — every field
+/// into the capsule-evidence capture struct. A straight field copy — every field
 /// stays `Option`, so a fact the host did not report remains `None` and lands
 /// as an honest `unknown`/`null` in the capsule (never fabricated here).
 fn host_provenance_from(observed: HostServingProvenance) -> HostProvenance {
@@ -1689,7 +1689,7 @@ async fn chat_completions(
             let host_provenance = state
                 .lifecycle_events
                 .latest_provenance_for_model(&model)
-                .map(|observed| capsule_emit::HostProvenance {
+                .map(|observed| capsule_evidence::HostProvenance {
                     requested_by_node_id: None,
                     ..host_provenance_from(observed)
                 });
@@ -1712,7 +1712,7 @@ async fn chat_completions(
                     1,
                     client_nonce.as_deref(),
                     |capsules| {
-                        capsules.emit_for_exchange(&capsule_emit::ExchangeRecord {
+                        capsules.emit_for_exchange(&capsule_evidence::ExchangeRecord {
                             model: &model_for_seal,
                             client_nonce: client_nonce.as_deref(),
                             request_bytes: &body_for_seal,
@@ -2453,7 +2453,7 @@ async fn main() -> anyhow::Result<()> {
     // The ledger is read on a startup thread of its own, after the host
     // handshake begins: replaying it takes time in proportion to its size, and
     // the host stops a plugin that has not started within 10 s (#547). Until
-    // that thread is done every use of the ledger waits (`capsule_emit`'s
+    // that thread is done every use of the ledger waits (`capsule_evidence`'s
     // `startup`), so nothing is answered from a half-read ledger.
     let log_id: Arc<std::sync::OnceLock<String>> = Arc::default();
     let capsules = Arc::new(CapsuleState::open_deferred(&data_dir, PLUGIN_ID)?);
@@ -4012,7 +4012,7 @@ mod payer_deal_tests {
                 _: &dyn Fn(
                     Option<&str>,
                 )
-                    -> Result<capsule_emit_lib::produce::BuiltPayload, deal_records::Error>,
+                    -> Result<capsule_evidence_lib::produce::BuiltPayload, deal_records::Error>,
                 _: &dyn Fn(&str) -> std::io::Result<()>,
             ) -> anyhow::Result<String> {
                 anyhow::bail!("the ledger is read-only")

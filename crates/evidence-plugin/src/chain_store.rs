@@ -2,10 +2,10 @@
 //! shelf, `ledger/shelf.db` (evidencebook `docs/design/254-shelf.md` §7). The
 //! file holds the chain's Checkpointed Local Log (CLL's SQLite tables: each
 //! line's `capsule_id` in log order, the MMR nodes, the current checkpoint and
-//! the witness rows) and capsule-emit's SQLite artifact store under the
+//! the witness rows) and capsule-evidence's SQLite artifact store under the
 //! namespace [`NAMESPACE`] (each line as a record: the line without its
 //! inline `signature`/`key_id`, its producer envelope, and its signed
-//! statement). capsule-emit's [`Ledger`] (`Ledger::open_stores_with_indexer`)
+//! statement). capsule-evidence's [`Ledger`] (`Ledger::open_stores_with_indexer`)
 //! and checkpoint state (`CheckpointState::load_log`) run on them.
 //!
 //! **Checkpoint history.** CLL's SQLite backend keeps only the latest
@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use capsule_emit_artifact::{Record, Store};
+use capsule_evidence_artifact::{Record, Store};
 use cll::checkpoint::{
     try_sign_checkpoint_digest, verify_checkpoint_cose_offline, CheckpointRecord,
     WitnessRecord as CheckpointWitness,
@@ -270,7 +270,7 @@ fn history(conn: &Connection, log_id: &str) -> io::Result<Vec<Vec<u8>>> {
 // The chain's log: CLL's SQLite backend, recording every checkpoint
 // ---------------------------------------------------------------------------
 
-/// The chain's CLL log on the shelf, as capsule-emit's [`Ledger`] and
+/// The chain's CLL log on the shelf, as capsule-evidence's [`Ledger`] and
 /// checkpoint state use it: CLL's SQLite backend, unchanged, plus the
 /// checkpoint history. After each commit that leaves a checkpoint, that
 /// checkpoint is added to [`HISTORY_TABLE`] (an identical row again is a
@@ -471,7 +471,7 @@ impl WitnessStateStore for ChainLog {
 #[derive(Clone)]
 pub struct ChainStores {
     log: Arc<ChainLog>,
-    artifacts: Arc<capsule_emit_artifact::sqlite::SqliteStore>,
+    artifacts: Arc<capsule_evidence_artifact::sqlite::SqliteStore>,
 }
 
 /// The data directory's writer lock, as the shelf asks for it (§2.4): held
@@ -505,7 +505,7 @@ impl std::fmt::Debug for ChainStores {
 /// position (§2.3).
 type OpenStores = (
     std::sync::Weak<ChainLog>,
-    std::sync::Weak<capsule_emit_artifact::sqlite::SqliteStore>,
+    std::sync::Weak<capsule_evidence_artifact::sqlite::SqliteStore>,
 );
 static OPEN: Mutex<Option<HashMap<PathBuf, OpenStores>>> = Mutex::new(None);
 
@@ -564,7 +564,7 @@ impl ChainStores {
         }
         let log_id = held_id.as_deref().unwrap_or(log_id);
         let artifacts = Arc::new(
-            capsule_emit_artifact::sqlite::SqliteStore::new(conn, NAMESPACE, trusted(keys))
+            capsule_evidence_artifact::sqlite::SqliteStore::new(conn, NAMESPACE, trusted(keys))
                 .map_err(|e| anyhow::anyhow!("chain records {}: {e}", path.display()))?,
         );
         if held {
@@ -622,7 +622,7 @@ impl ChainStores {
         })
     }
 
-    /// The chain as capsule-emit's [`Ledger`] over these stores, under this
+    /// The chain as capsule-evidence's [`Ledger`] over these stores, under this
     /// plugin's index (`producer::index::record_index_keys`).
     pub fn open_ledger(&self) -> Result<(Ledger, RecoveryReport), LedgerError> {
         Ledger::open_stores_with_indexer(
@@ -670,7 +670,7 @@ pub fn load_checkpoint_state(
 /// (`Ledger::read_line`): the record's capsule with `signature` (the producer
 /// envelope, hex) and `key_id` (its signer, hex) put back.
 pub fn line_of(record: &Record) -> io::Result<Vec<u8>> {
-    let line = capsule_emit_lib::ledger::record_line(record).map_err(other)?;
+    let line = capsule_evidence_lib::ledger::record_line(record).map_err(other)?;
     serde_json::to_vec(&line).map_err(other)
 }
 
@@ -686,7 +686,7 @@ fn b64(text: &str) -> io::Result<Vec<u8>> {
 /// has since moved (a new history moves the whole `ledger/`).
 struct ShelfView {
     log: LogSqlite,
-    artifacts: capsule_emit_artifact::sqlite::SqliteStore,
+    artifacts: capsule_evidence_artifact::sqlite::SqliteStore,
     history: Connection,
     log_id: String,
 }
@@ -701,7 +701,7 @@ impl ShelfView {
         };
         let log = LogSqlite::open(&path, &log_id).map_err(other)?;
         let keys = keys_beside(ledger_dir);
-        let artifacts = capsule_emit_artifact::sqlite::SqliteStore::new(
+        let artifacts = capsule_evidence_artifact::sqlite::SqliteStore::new(
             connect(&path, false)?,
             NAMESPACE,
             trusted(&keys),
@@ -783,7 +783,7 @@ impl Snapshot {
 
 /// The witness rows a flat checkpoint's receipts become in the chain log. A
 /// `scrapi+` entry's row is keyed `scrapi:` (`+` cannot key a row) and its
-/// receipt's entry has no scheme name, as capsule-emit stores a SCRAPI
+/// receipt's entry has no scheme name, as capsule-evidence stores a SCRAPI
 /// receipt; every other receipt keeps its URL and the `legacy` scheme.
 fn migrated_witness_rows(cp: &CheckpointRecord, cose: &[u8]) -> anyhow::Result<Vec<WitnessState>> {
     let mut rows: Vec<WitnessState> = Vec::new();
@@ -818,7 +818,7 @@ fn migrated_witness_rows(cp: &CheckpointRecord, cose: &[u8]) -> anyhow::Result<V
                 bytes: b64(&witness.receipt_b64)?,
                 entry_hash: Some(witness.entry_hash.clone()),
                 // A SCRAPI receipt's entry has no scheme name (the row holds
-                // `None`, as capsule-emit stores it; `Some("")` is refused).
+                // `None`, as capsule-evidence stores it; `Some("")` is refused).
                 entry_hash_scheme: (!crate::witness_status::is_scrapi(&witness.ts_url))
                     .then(|| "legacy".to_string()),
                 leaf_index: Some(witness.leaf_index),
@@ -1405,7 +1405,7 @@ pub(crate) mod import_faults {
 /// readers read the flat files until then ([`is_store_layout`]).
 ///
 /// 1. Journal the import ([`IMPORT_JOURNAL`]).
-/// 2. Read the flat ledger through capsule-emit's `legacy_ledger::LegacyLedger`
+/// 2. Read the flat ledger through capsule-evidence's `legacy_ledger::LegacyLedger`
 ///    and, for each line in order, `put` its record exactly as the legacy
 ///    store returns it (padding lines as they are, never padded again) and
 ///    `append` its entry. An entry the log already holds (a resumed import)
@@ -1511,7 +1511,7 @@ fn copy_flat(
     keys: &[SigningKey],
     deadline: std::time::Instant,
 ) -> anyhow::Result<Copied> {
-    use capsule_emit_lib::legacy_ledger::LegacyLedger;
+    use capsule_evidence_lib::legacy_ledger::LegacyLedger;
     let trusted: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
     let legacy = LegacyLedger::new(ledger_dir, NAMESPACE, &trusted)?;
     legacy.init()?;
@@ -1568,8 +1568,8 @@ fn copy_flat(
                         );
                     }
                     let stored = stores.artifacts.get(&capsule_id)?;
-                    if capsule_emit_artifact::encode_record(&stored)
-                        != capsule_emit_artifact::encode_record(&record)
+                    if capsule_evidence_artifact::encode_record(&stored)
+                        != capsule_evidence_artifact::encode_record(&record)
                     {
                         anyhow::bail!(
                             "line {}: the stored record of {capsule_id} is not the flat one",
@@ -1797,7 +1797,7 @@ fn copy_chunk(
     deadline: std::time::Instant,
     wrote: &mut usize,
 ) -> anyhow::Result<bool> {
-    use capsule_emit_artifact::TxStore;
+    use capsule_evidence_artifact::TxStore;
     if pending.is_empty() {
         return Ok(false);
     }

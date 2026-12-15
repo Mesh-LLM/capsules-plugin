@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
 use crate::agreement::{self, Answer, Kind, Proposal, SessionTerms, Store};
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::mesh_evidence_bridge::{env_millis, next_stream_id, read_to_end_bounded};
 
 /// The most agreement frames the provider works on at once.

@@ -211,7 +211,7 @@ pub fn compare_transcripts(text_a: &str, text_b: &str) -> Comparison {
     let shared = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let same = shared == a.len() && shared == b.len();
     let prefix_digest = (shared > 0).then(|| {
-        crate::capsule_emit::digest_json(&json!({ "prefix_tokens": &a[..shared] }))
+        crate::capsule_evidence::digest_json(&json!({ "prefix_tokens": &a[..shared] }))
             .expect("a list of strings always has a digest")
     });
     Comparison {

@@ -36,7 +36,7 @@ use std::time::Instant;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::verdict_counts::{read_requested, PeerVerdict, CONTRADICTED};
 
 pub const RULE_NAME: &str = "stop_routing_after_contradictions";
@@ -728,7 +728,7 @@ mod tests {
     ) {
         let verdict = format!("contradicted:{peer}");
         let halves = [format!("{id}-a"), format!("{id}-b")];
-        let facts = crate::capsule_emit::VerdictFacts {
+        let facts = crate::capsule_evidence::VerdictFacts {
             verdict: &verdict,
             verdict_capsule_id: id,
             referee_node_id: referee,

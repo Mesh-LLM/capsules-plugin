@@ -723,7 +723,7 @@ const MAX_RECORD_INTEGER: u64 = (1 << 53) - 1;
 /// records are kept in memory.
 pub async fn handle(
     args: SettlementCheckArgs,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
 ) -> mesh_llm_plugin::PluginResult<Value> {
     let configured = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     let announced = crate::peer_keys::announced::snapshot();

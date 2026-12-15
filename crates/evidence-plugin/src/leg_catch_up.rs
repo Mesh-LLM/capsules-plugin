@@ -349,7 +349,7 @@ pub fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capsule_emit::{CapsuleState, HostProvenance, ObservedHostExchange};
+    use crate::capsule_evidence::{CapsuleState, HostProvenance, ObservedHostExchange};
     use crate::lifecycle_channel::DispatchPath;
     use crate::record_push_bridge::queued_behind;
     use crate::settlement_channel::Phase;

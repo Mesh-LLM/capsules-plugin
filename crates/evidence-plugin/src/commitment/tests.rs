@@ -424,8 +424,8 @@ fn history_card_1_is_named_until_its_full_answer_would_not_fit() {
 #[test]
 fn the_responder_policy_follows_the_log() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
-    let named = |capsules: &crate::capsule_emit::CapsuleState| {
+    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let named = |capsules: &crate::capsule_evidence::CapsuleState| {
         with_responder(capsules, NOW, None, |_, policy| {
             (
                 policy.history_card_1,
@@ -473,7 +473,7 @@ fn the_responder_policy_follows_the_log() {
 #[test]
 fn a_measurement_at_another_receipt_count_is_measured_again() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
@@ -496,13 +496,13 @@ fn a_measurement_at_another_receipt_count_is_measured_again() {
 #[test]
 fn a_busy_request_reads_no_ledger_for_the_policy() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),
         500,
     );
-    let busy_names_1 = |capsules: &crate::capsule_emit::CapsuleState| {
+    let busy_names_1 = |capsules: &crate::capsule_evidence::CapsuleState| {
         let before = crate::evidence_log::index_reads();
         let named = with_responder_for(capsules, NOW, None, false, true, |_, policy| {
             policy.history_card_1
@@ -1491,7 +1491,7 @@ fn a_fit_that_was_true_and_turns_false_logs_one_more_line() {
     assert!(!grown.contains(r#""history_card/1""#), "{grown}");
 }
 
-/// A caller's `now` may carry fractional seconds (capsule-emit's
+/// A caller's `now` may carry fractional seconds (capsule-evidence's
 /// `utc_now_iso8601` does); the answers it probes carry `issued_at`, which
 /// is whole seconds, so the measurement must not depend on the format
 /// (issue 445: a millisecond `now` read as "does not fit" and latched).
@@ -1591,7 +1591,7 @@ fn the_published_commitment_follows_the_answers_within_setting() {
 #[ignore = "run by the_published_commitment_follows_the_answers_within_setting"]
 fn answers_within_child() {
     let dir = tempfile::tempdir().unwrap();
-    let capsules = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+    let capsules = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
     crate::evidence_request_parity::long_ledger_dir(
         capsules.ledger_dir(),
         capsules.signing_key(),

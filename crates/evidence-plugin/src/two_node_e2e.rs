@@ -36,7 +36,7 @@
 
 use std::path::{Path, PathBuf};
 
-use capsule_emit_lib::ledger::LedgerError;
+use capsule_evidence_lib::ledger::LedgerError;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 
@@ -93,7 +93,7 @@ impl Node {
     fn signing_key(&self) -> SigningKey {
         let pem = std::fs::read_to_string(self.data_dir.join("keys").join("node-key.pem"))
             .expect("the node's signing key");
-        capsule_emit_lib::keys::load_signing_key_pem(&pem).expect("parse the node's signing key")
+        capsule_evidence_lib::keys::load_signing_key_pem(&pem).expect("parse the node's signing key")
     }
 
     /// The raw Ed25519 public key, lowercase hex: the `key_id` a record
@@ -194,9 +194,9 @@ fn scratch_ledger(node: &Node) -> tempfile::TempDir {
 /// Give a changed record a fresh `capsule_id` and sign it again with `key`,
 /// so it verifies on its own bytes: what the holder of that key can do.
 fn reseal(record: &mut Value, key: &SigningKey) {
-    let id = capsule_emit_lib::jcs::compute_capsule_id(record).expect("recompute capsule_id");
+    let id = capsule_evidence_lib::jcs::compute_capsule_id(record).expect("recompute capsule_id");
     record["capsule_id"] = json!(id);
-    capsule_emit_lib::capsule::attach_producer_envelope(record, key).expect("sign the record");
+    capsule_evidence_lib::capsule::attach_producer_envelope(record, key).expect("sign the record");
 }
 
 /// Push `body` from `sender` to the requester, as a scratch copy of its
@@ -332,7 +332,7 @@ fn each_side_sealed_its_own_record_of_every_exchange() {
                 .lookup(id)
                 .unwrap()
                 .expect("the half is in the ledger");
-            let report = capsule_emit_lib::verify::verify_offline(
+            let report = capsule_evidence_lib::verify::verify_offline(
                 &entry.capsule,
                 &entry.signed_statement,
                 &key,
@@ -340,7 +340,7 @@ fn each_side_sealed_its_own_record_of_every_exchange() {
             );
             assert!(report.ok(), "{role} half {id}: {:?}", report.findings);
             assert_eq!(
-                capsule_emit_lib::cose::verify_producer_envelope(half).as_deref(),
+                capsule_evidence_lib::cose::verify_producer_envelope(half).as_deref(),
                 Ok(key_id.as_str()),
                 "{role} half {id} is signed by its own node"
             );
@@ -419,9 +419,9 @@ fn attack_a_a_tampered_record_breaks_the_providers_log() {
     reseal(&mut lines[at], &key);
     let id = lines[at]["capsule_id"].as_str().unwrap().to_string();
     assert_ne!(Some(id.as_str()), honest["capsule_id"].as_str());
-    let payload = capsule_emit_lib::capsule::payload_bytes(&lines[at]);
-    let statement = capsule_emit_lib::cose::build_signed_statement(
-        &capsule_emit_lib::cose::SignedStatementInput {
+    let payload = capsule_evidence_lib::capsule::payload_bytes(&lines[at]);
+    let statement = capsule_evidence_lib::cose::build_signed_statement(
+        &capsule_evidence_lib::cose::SignedStatementInput {
             payload: &payload,
             issuer: &run.provider.key_id(),
             subject: &id,

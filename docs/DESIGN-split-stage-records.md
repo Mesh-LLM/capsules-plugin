@@ -11,7 +11,7 @@
 >   every host citation (paths relative to `crates/`);
 > - the capsule-emit-mesh repository, where this plugin was developed, @
 >   `55a3656b6b7eb9a296cc4f3e3110d894d2b35a7e`, and its Rust producer @
->   `08c63607d62cef434e6f1b33144a17177b94755b` (now the `capsule-emit` crate and
+>   `08c63607d62cef434e6f1b33144a17177b94755b` (now the `capsule-evidence` crate and
 >   `crates/evidence-plugin/` here).
 
 ## 0. Summary

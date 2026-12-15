@@ -781,7 +781,7 @@ pub const HISTORICAL_REFERENCE_OPERATION: &str = "historical_reference";
 pub async fn handle_historical_reference(
     args: RunArgs,
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
 ) -> mesh_llm_plugin::PluginResult<Value> {
     let ledger_dir = capsules.ledger_dir().to_path_buf();
     let plan = plan(args).map_err(mesh_llm_plugin::PluginError::invalid_params)?;
@@ -809,7 +809,7 @@ pub async fn handle_historical_reference(
 /// One ask of `peer` for its halves under `key`, as a [`Reply`].
 async fn ask(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
-    capsules: &std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: &std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     peer: &str,
     key: &str,
     registry: Option<&str>,

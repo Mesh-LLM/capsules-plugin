@@ -301,7 +301,7 @@ pub struct Base {
     joining: Mutex<BTreeSet<String>>,
     /// The node's book of asks: each card ask is sealed in it before it is
     /// sent (loop step 7). `None` only where no node state exists (tests).
-    capsules: Option<Arc<crate::capsule_emit::CapsuleState>>,
+    capsules: Option<Arc<crate::capsule_evidence::CapsuleState>>,
 }
 
 impl Base {
@@ -318,7 +318,7 @@ impl Base {
     }
 
     /// A base whose card asks are sealed in `capsules`' book of asks.
-    pub fn with_capsules(capsules: Arc<crate::capsule_emit::CapsuleState>) -> Self {
+    pub fn with_capsules(capsules: Arc<crate::capsule_evidence::CapsuleState>) -> Self {
         Self {
             capsules: Some(capsules.clone()),
             ..Self::new(capsules.ledger_path().to_path_buf())
@@ -712,7 +712,7 @@ pub fn ask_older_card(answer: &Value) -> bool {
 async fn ask_card(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
     peer: &str,
-    capsules: Option<&Arc<crate::capsule_emit::CapsuleState>>,
+    capsules: Option<&Arc<crate::capsule_evidence::CapsuleState>>,
 ) -> CardOutcome {
     let mut answered = match send_card(context, peer, CARD_FORM, capsules).await {
         Some(answered) => answered,
@@ -739,7 +739,7 @@ async fn send_card(
     context: &mut mesh_llm_plugin::PluginContext<'_>,
     peer: &str,
     form: &str,
-    capsules: Option<&Arc<crate::capsule_emit::CapsuleState>>,
+    capsules: Option<&Arc<crate::capsule_evidence::CapsuleState>>,
 ) -> Option<crate::mesh_evidence_bridge::Answered> {
     match crate::mesh_evidence_bridge::send_evidence_request(
         context,

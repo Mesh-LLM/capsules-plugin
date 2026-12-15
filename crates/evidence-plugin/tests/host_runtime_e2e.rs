@@ -374,10 +374,10 @@ async fn malformed_body_fails_safe_at_the_real_host_before_reaching_the_plugin()
 /// the task's two required wiring points:
 ///
 /// 1. **Sealing wired to the plugin's own handler**: the plugin's own
-///    `/v1/chat/completions` handler calls `capsule_emit::CapsuleState`
+///    `/v1/chat/completions` handler calls `capsule_evidence::CapsuleState`
 ///    directly with the real request/response bytes it exchanged; the
 ///    resulting capsule must be durably ledgered and verify offline against
-///    capsule-emit's independent `verify::verify_offline` (COSE
+///    capsule-evidence's independent `verify::verify_offline` (COSE
 ///    signature, capsule_id recomputation, COSE-payload-matches-capsule).
 /// 2. **Sealing wired to the lifecycle hook**: the real host
 ///    (a mesh-llm build with the #1331 lifecycle hooks)
@@ -422,7 +422,7 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
     let keys_dir = host.capsule_data_dir().join("keys");
     let pubkey_pem = std::fs::read_to_string(keys_dir.join("node-key.pub.pem"))
         .expect("plugin persisted its public key");
-    let verifying_key = capsule_emit_lib::keys::load_verifying_key_pem(&pubkey_pem)
+    let verifying_key = capsule_evidence_lib::keys::load_verifying_key_pem(&pubkey_pem)
         .expect("parse persisted public key");
 
     // The running node is the shelf's writer: read its lines with
@@ -436,13 +436,13 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
         .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
         .find(|c| c["capsule_id"] == capsule_id)
         .expect("capsule_id from the HTTP response must be in the ledger");
-    let records = capsule_emit_artifact::sqlite::SqliteStore::new(
+    let records = capsule_evidence_artifact::sqlite::SqliteStore::new(
         rusqlite::Connection::open(ledger_dir.join("shelf.db")).expect("open the shelf"),
         "chain",
         [verifying_key.to_bytes()],
     )
     .expect("open the record store");
-    let signed_statement = capsule_emit_artifact::Store::get(&records, &capsule_id)
+    let signed_statement = capsule_evidence_artifact::Store::get(&records, &capsule_id)
         .expect("the record is stored")
         .artifacts
         .into_iter()
@@ -458,7 +458,7 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
         signed_statement,
     };
 
-    let verify_report = capsule_emit_lib::verify::verify_offline(
+    let verify_report = capsule_evidence_lib::verify::verify_offline(
         &entry.capsule,
         &entry.signed_statement,
         &verifying_key,
@@ -499,7 +499,7 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
     let mut tampered_statement = entry.signed_statement.clone();
     let last = tampered_statement.len() - 1;
     tampered_statement[last] ^= 0xFF;
-    let tampered_report = capsule_emit_lib::verify::verify_offline(
+    let tampered_report = capsule_evidence_lib::verify::verify_offline(
         &entry.capsule,
         &tampered_statement,
         &verifying_key,
@@ -515,7 +515,7 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
     let mut mutated_capsule = entry.capsule.clone();
     mutated_capsule["model_attestation"]["compute_attestation"]["agent_output_digest"] =
         serde_json::json!("f".repeat(64));
-    let mutated_id = capsule_emit_lib::jcs::compute_capsule_id(&mutated_capsule)
+    let mutated_id = capsule_evidence_lib::jcs::compute_capsule_id(&mutated_capsule)
         .expect("recompute digest over mutated capsule");
     assert_ne!(
         mutated_id, capsule_id,

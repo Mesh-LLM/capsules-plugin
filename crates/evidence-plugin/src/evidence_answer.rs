@@ -2005,7 +2005,7 @@ pub(crate) mod tests {
         let document: Value = serde_json::from_str(settlement_count::DEFINITION_DOCUMENT).unwrap();
         assert_eq!(document["name"], settlement_count::TYPE);
         assert_eq!(
-            crate::capsule_emit::digest_json(&document).unwrap(),
+            crate::capsule_evidence::digest_json(&document).unwrap(),
             settlement_count::DEFINITION_DIGEST
         );
     }
@@ -3858,7 +3858,7 @@ pub(crate) mod tests {
     /// refused `not_authorized` before the ledger is read.
     #[test]
     fn a_host_served_record_goes_to_the_peer_that_asked_and_not_to_a_spoofer() {
-        use crate::capsule_emit::{CapsuleState, HostProvenance, ObservedHostExchange};
+        use crate::capsule_evidence::{CapsuleState, HostProvenance, ObservedHostExchange};
         use crate::lifecycle_channel::DispatchPath;
         use crate::producer::anchor::AnchorClient;
 

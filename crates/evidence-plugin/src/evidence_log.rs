@@ -1220,7 +1220,7 @@ mod tests {
     /// record of a push accepted on no key carries none.
     #[test]
     fn a_sealed_citing_record_carries_the_key_its_half_verified_under() {
-        use crate::capsule_emit::{CapsuleState, ReceivedHalfProvenance};
+        use crate::capsule_evidence::{CapsuleState, ReceivedHalfProvenance};
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let key = "b".repeat(64);

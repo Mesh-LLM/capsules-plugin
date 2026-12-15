@@ -20,10 +20,10 @@ fn dir() -> std::path::PathBuf {
     d
 }
 
-fn node() -> (Arc<crate::capsule_emit::CapsuleState>, std::path::PathBuf) {
+fn node() -> (Arc<crate::capsule_evidence::CapsuleState>, std::path::PathBuf) {
     let d = dir();
     (
-        Arc::new(crate::capsule_emit::CapsuleState::open(&d, "node-under-test").unwrap()),
+        Arc::new(crate::capsule_evidence::CapsuleState::open(&d, "node-under-test").unwrap()),
         d,
     )
 }
@@ -415,7 +415,7 @@ fn a_request_that_is_not_for_a_stranger_or_names_its_asker_is_not_sent_unless_pu
 async fn a_commitment_that_does_not_verify_refuses_the_ask() {
     let dir = tempfile::tempdir().unwrap();
     let capsules = std::sync::Arc::new(
-        crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap(),
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap(),
     );
     let real = hex::encode(
         ed25519_dalek::SigningKey::from_bytes(&[3; 32])

@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn the_records_this_plugin_seals_are_the_ones_counted() {
-        use crate::capsule_emit::{CapsuleState, VerdictFacts};
+        use crate::capsule_evidence::{CapsuleState, VerdictFacts};
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let facts = |verdict, id| VerdictFacts {
@@ -808,7 +808,7 @@ mod tests {
     /// no served half of it: such a verdict counts nowhere in the History.
     #[test]
     fn a_held_verdict_that_judges_no_served_half_is_sealed_unmarked_and_uncounted() {
-        use crate::capsule_emit::CapsuleState;
+        use crate::capsule_evidence::CapsuleState;
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let id = "1".repeat(64);
@@ -832,11 +832,11 @@ mod tests {
     /// ruling is read about this node, not about the first half's node.
     #[test]
     fn a_held_verdict_about_a_served_half_is_sealed_marked_and_counted_about_this_node() {
-        use crate::capsule_emit::CapsuleState;
+        use crate::capsule_evidence::CapsuleState;
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let served = state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange("party-1"))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("party-1"))
             .unwrap();
         let mine = served.capsule["capsule_id"].as_str().unwrap().to_string();
         assert_eq!(crate::evidence_panes::label_role(&served.capsule), "served");

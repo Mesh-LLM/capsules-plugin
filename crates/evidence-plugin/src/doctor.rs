@@ -855,7 +855,7 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
 /// `doctor`: `{"findings": [...]}`.
 pub async fn handle_doctor(
     args: DoctorArgs,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     node_id: Option<String>,
 ) -> mesh_llm_plugin::PluginResult<Value> {
     blocking(move || {
@@ -888,7 +888,7 @@ pub async fn handle_doctor(
 /// `join`: what is in place and what is not (see the module doc).
 pub async fn handle_join(
     args: JoinArgs,
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     node_id: Option<String>,
 ) -> mesh_llm_plugin::PluginResult<Value> {
     blocking(move || {
@@ -950,7 +950,7 @@ pub async fn handle_join(
 
 /// This node's own controller binding, from the data directory the ledger
 /// is in (`<data dir>/ledger`).
-fn held(capsules: &crate::capsule_emit::CapsuleState) -> Option<Value> {
+fn held(capsules: &crate::capsule_evidence::CapsuleState) -> Option<Value> {
     crate::controller_binding::read_held(capsules.ledger_dir().parent()?)
 }
 

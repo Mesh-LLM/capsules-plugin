@@ -873,7 +873,7 @@ mod tests {
     /// node signed.
     struct Sender {
         _dir: tempfile::TempDir,
-        state: crate::capsule_emit::CapsuleState,
+        state: crate::capsule_evidence::CapsuleState,
         peer_id: String,
         body: Vec<u8>,
     }
@@ -889,7 +889,7 @@ mod tests {
             .expect("corpus case bare_valid")["pushes"][0]
             .clone();
         let dir = tempfile::tempdir().unwrap();
-        let state = crate::capsule_emit::CapsuleState::open(dir.path(), "sender").unwrap();
+        let state = crate::capsule_evidence::CapsuleState::open(dir.path(), "sender").unwrap();
         let body = sealed_by(&body_bytes(&push), state.signing_key());
         Sender {
             _dir: dir,
@@ -904,8 +904,8 @@ mod tests {
     fn sealed_by(body: &[u8], key: &ed25519_dalek::SigningKey) -> Vec<u8> {
         let mut half: serde_json::Value = serde_json::from_slice(body).unwrap();
         half["capsule_id"] =
-            serde_json::json!(capsule_emit_lib::jcs::compute_capsule_id(&half).unwrap());
-        capsule_emit_lib::capsule::attach_producer_envelope(&mut half, key).unwrap();
+            serde_json::json!(capsule_evidence_lib::jcs::compute_capsule_id(&half).unwrap());
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, key).unwrap();
         half.to_string().into_bytes()
     }
 

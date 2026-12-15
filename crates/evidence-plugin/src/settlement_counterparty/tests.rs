@@ -2,7 +2,7 @@
 //! `settlement-bundle`, verified and paired against the payer's records.
 
 use super::*;
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::deal_receipt::tests::cut;
 use crate::producer::capsule::SETTLEMENT_BLOCK_POINTER;
 use crate::producer::jcs;
@@ -14,7 +14,7 @@ fn hash(b: &str) -> String {
 
 /// The exchange record naming `peer`, under the host id `exchange_id`.
 fn exchange(state: &CapsuleState, exchange_id: &str, peer: &str) {
-    let mut served = crate::capsule_emit::tests::sample_exchange(peer);
+    let mut served = crate::capsule_evidence::tests::sample_exchange(peer);
     served.exchange_id = Some(exchange_id);
     state.emit_for_exchange(&served).unwrap();
 }
@@ -378,7 +378,7 @@ fn a_nonce_equal_to_another_exchange_id_does_not_move_a_settlement_to_its_peer()
     let (_da, _db, _a, b) = pair_of_nodes();
     // b's exchange with c carries a client nonce equal to b's exchange id
     // with a: the settlement under `b-ex` is still a's, never c's.
-    let mut with_c = crate::capsule_emit::tests::sample_exchange("c");
+    let mut with_c = crate::capsule_evidence::tests::sample_exchange("c");
     with_c.exchange_id = Some("c-ex");
     with_c.client_nonce = Some("b-ex");
     b.emit_for_exchange(&with_c).unwrap();

@@ -9,9 +9,9 @@
 //! schema, personal-data, wording or canonicalization stage would refuse, so
 //! nothing malformed reaches the ledger. The Capsule a record is sealed in is
 //! the one `evidencebook_deal::step_capsule` states, built by
-//! `capsule_emit::produce::build` (Go-identical bytes, capsule-emit#383).
+//! `capsule_evidence::produce::build` (Go-identical bytes, capsule-evidence#383).
 
-use capsule_emit_lib::produce;
+use capsule_evidence_lib::produce;
 use chrono::{DateTime, Utc};
 use evidencebook_deal as deal;
 use serde_json::{json, Map, Value};
@@ -289,7 +289,7 @@ pub fn report_capsule(
     build(&capsule, &digest)
 }
 
-/// `produce::build` over a deal Capsule's members, as capsule-emit's own
+/// `produce::build` over a deal Capsule's members, as capsule-evidence's own
 /// parity test does for Go's frozen Capsules.
 fn build(
     capsule: &deal::Capsule,

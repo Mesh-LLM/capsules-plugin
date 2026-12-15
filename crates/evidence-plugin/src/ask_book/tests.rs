@@ -516,7 +516,7 @@ const OLD_SHAPE: &str = include_str!("../../../../vectors/ask-book/old-shape-req
 const OLD_SHAPE_HELD: &str =
     include_str!("../../../../vectors/ask-book/old-shape-request-with-commitment.json");
 
-/// `line`'s record as the ledger checks it on read (capsule-emit's
+/// `line`'s record as the ledger checks it on read (capsule-evidence's
 /// `to_record`): its id recomputes, and its producer envelope verifies over
 /// that id under the `key_id` it names. Returns the record's id and entry.
 fn verified_old_record(line: &str) -> (String, Map<String, Value>) {
@@ -990,9 +990,9 @@ mod refusal_check {
             "role": "served", "nonce": nonce,
             "serving_provenance": {"requesting_party": counterparty},
         });
-        let id = capsule_emit_lib::jcs::compute_capsule_id(&half).unwrap();
+        let id = capsule_evidence_lib::jcs::compute_capsule_id(&half).unwrap();
         half["capsule_id"] = json!(id);
-        capsule_emit_lib::capsule::attach_producer_envelope(&mut half, key).unwrap();
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, key).unwrap();
         crate::record_push_receive::append(
             capsules.ledger_dir(),
             crate::record_push_receive::RECEIVED_CAPSULES_FILENAME,

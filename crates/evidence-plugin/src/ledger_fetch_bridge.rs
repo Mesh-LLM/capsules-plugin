@@ -53,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::mesh_evidence_bridge::{env_millis, next_stream_id, read_to_end_bounded};
 
 /// The mesh channel this plugin declares on both ends, alongside
@@ -479,7 +479,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capsule_emit::ExchangeRecord;
+    use crate::capsule_evidence::ExchangeRecord;
     use crate::evidence_request_parity::{announced_keys, asker_key, RESPONDER_NODE};
     use crate::requester_auth::{Keys, ReplayCache};
     use ed25519_dalek::SigningKey;
@@ -551,7 +551,7 @@ mod tests {
         (response, lookups() != before)
     }
 
-    /// Same convention `capsule_emit`'s own tests use -- a process-id-suffixed
+    /// Same convention `capsule_evidence`'s own tests use -- a process-id-suffixed
     /// dir under the OS temp root, wiped before open -- rather than adding a
     /// `tempfile` dependency for one test module.
     fn open_state(label: &str) -> CapsuleState {
@@ -762,7 +762,7 @@ mod tests {
     fn a_deal_report_is_served_under_no_switch() {
         let state = open_state("deal-report");
         let dealt = state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange(ASKER))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(ASKER))
             .expect("seal the dealt exchange")
             .capsule_id;
         crate::deal_receipt::tests::seal_deal(&state, &dealt, true);
@@ -812,7 +812,7 @@ mod tests {
             .expect("seal block")
             .capsule_id;
         let dealt = state
-            .emit_for_exchange(&crate::capsule_emit::tests::sample_exchange(ASKER))
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange(ASKER))
             .expect("seal the dealt exchange")
             .capsule_id;
         crate::deal_receipt::tests::seal_deal(&state, &dealt, true);

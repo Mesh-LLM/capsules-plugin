@@ -329,7 +329,7 @@ async fn a_second_node_fetches_the_commitment_and_a_refusal_names_its_policy_dig
 /// A witness that accepts a connection and never answers (a named witness
 /// down, or a node offline behind a black hole) must not delay serving: the
 /// plugin delivers to a witness outside the checkpoint-state lock, so the
-/// commitment is still fetched within its 3 s window (capsule-emit#472).
+/// commitment is still fetched within its 3 s window (capsule-evidence#472).
 #[tokio::test]
 async fn an_unresponsive_witness_does_not_stall_serving() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a silent witness");

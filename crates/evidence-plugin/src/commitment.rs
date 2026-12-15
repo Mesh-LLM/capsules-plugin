@@ -521,7 +521,7 @@ pub fn whole_second(now: &str) -> Option<String> {
 /// one. The commitment's `lcap.policy_digest`, every answer and the sealed
 /// policy versions ([`crate::policy_seal`]) all come from this one value.
 pub fn effective_policy(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     busy: bool,
 ) -> Policy {
@@ -542,7 +542,7 @@ pub fn effective_policy(
 /// switches come from: an answer, a refusal and a commitment built in `f`
 /// are all under that one policy.
 pub fn with_responder<T>(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     own_node: Option<&str>,
     f: impl FnOnce(&Responder<'_>, &Policy) -> T,
@@ -556,7 +556,7 @@ pub fn with_responder<T>(
 /// unsigned one, answered only what a stranger gets. For a carrier that
 /// publishes its answers to whoever reads them (nostr-mailbox-v0 §8).
 pub fn with_responder_for<T>(
-    capsules: &crate::capsule_emit::CapsuleState,
+    capsules: &crate::capsule_evidence::CapsuleState,
     now: &str,
     own_node: Option<&str>,
     strangers_only: bool,

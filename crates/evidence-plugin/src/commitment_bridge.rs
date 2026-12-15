@@ -35,7 +35,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::commitment::{self, Signed};
 use crate::evidence_answer::Responder;
 use crate::mesh_evidence_bridge::{

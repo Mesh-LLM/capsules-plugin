@@ -855,7 +855,7 @@ pub fn announce(
 
 /// One minute's work: publish this node's commitment to the relays it lists
 /// when the switch is on, and say why not when it cannot.
-pub fn tick(capsules: &crate::capsule_emit::CapsuleState, node_id: Option<&str>) {
+pub fn tick(capsules: &crate::capsule_evidence::CapsuleState, node_id: Option<&str>) {
     let advertise = crate::commitment::Policy::current().advertise_evidence_requests;
     let result = (|| -> Result<Option<usize>, String> {
         if !advertise {
@@ -900,7 +900,7 @@ pub fn tick(capsules: &crate::capsule_emit::CapsuleState, node_id: Option<&str>)
 
 /// A minute-by-minute task in the plugin's runtime.
 pub fn spawn(
-    capsules: Arc<crate::capsule_emit::CapsuleState>,
+    capsules: Arc<crate::capsule_evidence::CapsuleState>,
     node_id: impl Fn() -> Option<String> + Send + 'static,
 ) {
     tokio::spawn(async move {

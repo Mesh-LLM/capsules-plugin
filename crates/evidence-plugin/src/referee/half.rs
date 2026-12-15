@@ -72,7 +72,7 @@ pub fn record_checks(record: &Value) -> bool {
 
 /// The key that signed `record`'s producer envelope, when it verifies.
 pub fn signer(record: &Value) -> Option<String> {
-    capsule_emit_lib::cose::verify_producer_envelope(record).ok()
+    capsule_evidence_lib::cose::verify_producer_envelope(record).ok()
 }
 
 /// A temperature that says "sampled": a number, or a string that reads as
@@ -134,7 +134,7 @@ impl Half {
     pub fn check_answer(&self) -> Result<(), HalfError> {
         let declared = text_at(&self.capsule, "/effect/response_digest");
         let body = self.response_body.clone().unwrap_or_else(|| json!({}));
-        let recomputed = crate::capsule_emit::digest_json(&body).ok();
+        let recomputed = crate::capsule_evidence::digest_json(&body).ok();
         if declared.is_none() || recomputed.as_deref() != declared {
             return Err(HalfError::AnswerNotTheSignedBody);
         }

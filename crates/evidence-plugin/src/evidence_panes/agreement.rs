@@ -482,7 +482,7 @@ fn verified_issuer(half: &Value) -> Option<String> {
     if !agent_action_capsule::verify::verify(half, None).ok {
         return None;
     }
-    capsule_emit_lib::cose::verify_producer_envelope(half).ok()
+    capsule_evidence_lib::cose::verify_producer_envelope(half).ok()
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -628,7 +628,7 @@ mod tests {
 
     /// An -00 amount in msat as `settlement_legs` seals it.
     fn msat(n: u64) -> Value {
-        capsule_emit_lib::settlement::amount(n.into(), "BTC", 11)
+        capsule_evidence_lib::settlement::amount(n.into(), "BTC", 11)
     }
 
     fn payer_leg(hash: &str, amount: u64, fee: u64) -> Value {
@@ -971,8 +971,8 @@ mod tests {
     fn an_amount_is_msat_only_as_btc_at_scale_eleven() {
         assert_eq!(amount_msat(&msat(995)), Some(995));
         for other in [
-            capsule_emit_lib::settlement::amount(995, "BTC", 8),
-            capsule_emit_lib::settlement::amount(995, "USD", 11),
+            capsule_evidence_lib::settlement::amount(995, "BTC", 8),
+            capsule_evidence_lib::settlement::amount(995, "USD", 11),
             json!({"value": "995", "unit": "msat"}),
         ] {
             assert_eq!(amount_msat(&other), None, "{other}");
@@ -1108,9 +1108,9 @@ mod tests {
         exchange_id: &'a str,
         request_digest: &'a str,
         dispatch_path: crate::lifecycle_channel::DispatchPath,
-        host_provenance: crate::capsule_emit::HostProvenance,
-    ) -> crate::capsule_emit::ObservedHostExchange<'a> {
-        crate::capsule_emit::ObservedHostExchange {
+        host_provenance: crate::capsule_evidence::HostProvenance,
+    ) -> crate::capsule_evidence::ObservedHostExchange<'a> {
+        crate::capsule_evidence::ObservedHostExchange {
             model,
             exchange_id: Some(exchange_id),
             request_digest: Some(request_digest),
@@ -1132,8 +1132,8 @@ mod tests {
     /// A session agreed through the bridge at `at`, as both nodes keep it:
     /// proposed, accepted, and the requester's receipt delivered.
     fn agree(
-        requester: &crate::capsule_emit::CapsuleState,
-        provider: &crate::capsule_emit::CapsuleState,
+        requester: &crate::capsule_evidence::CapsuleState,
+        provider: &crate::capsule_evidence::CapsuleState,
         terms: &crate::agreement::SessionTerms,
         model: &str,
         at: i64,
@@ -1173,7 +1173,7 @@ mod tests {
     /// One payment lifecycle event as `main.rs` handles it: the settlement
     /// record sealed, then the settlement legs told. The legs' pushes.
     fn lifecycle(
-        node: &crate::capsule_emit::CapsuleState,
+        node: &crate::capsule_evidence::CapsuleState,
         role: &str,
         exchange_id: &str,
         phase: crate::settlement_channel::Phase,
@@ -1185,7 +1185,7 @@ mod tests {
 
     /// [`lifecycle`] for any event: segment 0 when it names a payment.
     fn lifecycle_event(
-        node: &crate::capsule_emit::CapsuleState,
+        node: &crate::capsule_evidence::CapsuleState,
         role: &str,
         exchange_id: &str,
         phase: crate::settlement_channel::Phase,
@@ -1237,7 +1237,7 @@ mod tests {
         stated_digest: Option<&str>,
     ) -> (String, Value) {
         use crate::agreement::SessionTerms;
-        use crate::capsule_emit::{CapsuleState, HostProvenance};
+        use crate::capsule_evidence::{CapsuleState, HostProvenance};
         use crate::lifecycle_channel::DispatchPath;
 
         let model_name = stated_ref.unwrap_or(model);

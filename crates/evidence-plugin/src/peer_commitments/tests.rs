@@ -523,7 +523,7 @@ fn a_policy_refusal_of_what_the_policy_gives_no_one_matches() {
 mod through_the_adapter {
     use super::super::{could_read_a_decline, pinned, pinned_fetched, reread_kept};
     use super::*;
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
     use ed25519_dalek::SigningKey;
     use evidence_request::registry::Reason;
 

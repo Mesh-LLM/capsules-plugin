@@ -9,7 +9,7 @@
 //! from [`crate::commitment::effective_policy`], the one value answers and
 //! the commitment are built from. A version is sealed when the effective
 //! policy's digest differs from the latest sealed one: before the first half
-//! this node seals ([`crate::capsule_emit::CapsuleState::seal_exchange_prelude`], so
+//! this node seals ([`crate::capsule_evidence::CapsuleState::seal_exchange_prelude`], so
 //! an idle node has no record of its own) and before each push decision, so a change of a switch, of the answers that fit or of
 //! the node's key is sealed before anything is decided under it. The same
 //! settings after a restart seal nothing.
@@ -27,7 +27,7 @@
 
 use serde_json::{json, Value};
 
-use crate::capsule_emit::CapsuleState;
+use crate::capsule_evidence::CapsuleState;
 use crate::share_policy;
 
 /// The record type of a sealed policy version (evidencebook's

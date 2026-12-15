@@ -27,7 +27,7 @@
 //! (`POST /api/plugins/capsules/tools/<operation>`), the same way
 //! `mesh_evidence_request` is.
 
-use crate::capsule_emit::{CapsuleState, EmittedCapsule};
+use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::producer::capsule::{Disposer, OwnerMaintenance, OWNER_MAINTENANCE_BLOCK};
 use evidence_request::registry::is_digest;
 use mesh_llm_plugin::{PluginError, PluginResult};
@@ -1095,7 +1095,7 @@ mod tests {
 
     fn seal_exchange(state: &CapsuleState, n: usize) -> String {
         let req = format!(r#"{{"model":"m","messages":[{{"role":"user","content":"hi {n}"}}]}}"#);
-        let exchange = crate::capsule_emit::ExchangeRecord {
+        let exchange = crate::capsule_evidence::ExchangeRecord {
             model: "m",
             client_nonce: None,
             request_bytes: req.as_bytes(),

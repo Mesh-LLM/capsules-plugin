@@ -150,7 +150,7 @@ fn ed25519_pem(pubkey_hex: &str) -> Option<String> {
 
 /// The marker a witness list entry carries to name a SCRAPI Transparency
 /// Service (`scrapi+https://host`), the convention agent-action-capsule's Go
-/// and Python witness clients already use. Delivery strips it (capsule-emit
+/// and Python witness clients already use. Delivery strips it (capsule-evidence
 /// picks `cll::scrapi::ScrapiClient`); the entry stays as written in the
 /// list and in each receipt's `ts_url`.
 const SCRAPI_MARKER: &str = "scrapi+";
@@ -161,7 +161,7 @@ const SCRAPI_ROW_MARKER: &str = "scrapi:";
 /// than a CLL `/checkpoints` witness.
 ///
 /// A store-backed node keys the entry's rows `scrapi:https://host`, since `+`
-/// cannot key a CLL witness row (capsule-emit#514); that spelling, which is
+/// cannot key a CLL witness row (capsule-evidence#514); that spelling, which is
 /// what a stored receipt's `ts_url` then holds, names the same service.
 pub fn is_scrapi(url: &str) -> bool {
     let url = url.trim().to_ascii_lowercase();
@@ -278,7 +278,7 @@ fn classify(err: &crate::producer::anchor::AnchorError) -> (&'static str, String
 
 /// One GET to a witness: no redirects (a witness never sends this plugin
 /// elsewhere), 10 s, and at most 64 KiB of answer read. Registering a
-/// checkpoint goes through capsule-emit's client, which also follows no
+/// checkpoint goes through capsule-evidence's client, which also follows no
 /// redirect (and reads at most 1 MiB).
 fn get_json(url: &str) -> Result<Value, crate::producer::anchor::AnchorError> {
     get_json_with(url, ureq::tls::TlsConfig::default())

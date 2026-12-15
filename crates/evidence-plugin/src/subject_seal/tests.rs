@@ -1,5 +1,5 @@
 use super::*;
-use crate::capsule_emit::{CapsuleState, ExchangeRecord, ObservedHostExchange};
+use crate::capsule_evidence::{CapsuleState, ExchangeRecord, ObservedHostExchange};
 use evidencebook::subject::{Subject, SubjectRootStatement};
 use serde_json::{json, Map};
 use sha2::{Digest, Sha256};

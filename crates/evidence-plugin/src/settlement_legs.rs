@@ -59,11 +59,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use capsule_emit_lib::settlement::{amount, build_leg};
+use capsule_evidence_lib::settlement::{amount, build_leg};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::capsule_emit::{CapsuleState, EmittedCapsule};
+use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::settlement_channel::{PaymentLifecycleEvent, Phase, Role};
 
 /// How many entries each waiting kind holds.
@@ -232,7 +232,7 @@ fn unix_now() -> i64 {
 }
 
 fn now() -> String {
-    capsule_emit_lib::timestamp::utc_now_minute()
+    capsule_evidence_lib::timestamp::utc_now_minute()
 }
 
 fn built(leg: &str, role: &str, pairs: Vec<(&str, Value)>) -> anyhow::Result<Value> {
@@ -1985,7 +1985,7 @@ pub(crate) mod tests {
     }
 
     /// Both nodes' legs, checked by the Python reference verifier:
-    /// AAC_PYTHON=python3 AAC_SETTLEMENT_VERIFY_SCRIPT=<capsule-emit>/rust/capsule-emit/tests/scripts/verify_rust_settlement.py
+    /// AAC_PYTHON=python3 AAC_SETTLEMENT_VERIFY_SCRIPT=<capsule-evidence>/rust/capsule-evidence/tests/scripts/verify_rust_settlement.py
     #[test]
     #[ignore]
     fn the_reference_derives_agreed_for_both_invoices() {

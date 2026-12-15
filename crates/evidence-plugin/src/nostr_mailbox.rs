@@ -506,7 +506,7 @@ fn on() -> bool {
 /// A task in the plugin's runtime: every [`POLL`], read the mailbox while
 /// `advertise_evidence_requests` is on.
 pub fn spawn(
-    capsules: std::sync::Arc<crate::capsule_emit::CapsuleState>,
+    capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     self_peer: crate::self_peer::SelfPeer,
 ) {
     tokio::spawn(async move {

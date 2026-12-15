@@ -2207,7 +2207,7 @@ mod tests {
     }
 
     /// A ledger the producer itself wrote: `records` sealed exchanges, with
-    /// capsule-emit's own checkpointer cutting a checkpoint after each
+    /// capsule-evidence's own checkpointer cutting a checkpoint after each
     /// record listed in `cuts`. Returns the directory, the ledger and the
     /// node key.
     fn producer_ledger(
@@ -2221,7 +2221,7 @@ mod tests {
     ) {
         use crate::producer::anchor::AnchorClient;
         let dir = tempfile::tempdir().unwrap();
-        let state = crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let state = crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap();
         let ledger = state.ledger_dir().to_path_buf();
         let (mut checkpoints, _) =
             crate::chain_store::test_load(&ledger, "node-under-test").unwrap();
@@ -2230,7 +2230,7 @@ mod tests {
         for i in 0..records {
             let id = format!("e-{i}");
             let emitted = state
-                .emit_for_exchange(&crate::capsule_emit::ExchangeRecord {
+                .emit_for_exchange(&crate::capsule_evidence::ExchangeRecord {
                     model: "m",
                     client_nonce: None,
                     request_bytes: b"{}",
@@ -2306,7 +2306,7 @@ mod tests {
         )
     }
 
-    /// A ledger the producer itself wrote, checkpointed by capsule-emit's
+    /// A ledger the producer itself wrote, checkpointed by capsule-evidence's
     /// own checkpointer: its checkpoints anchor answers, and a record, the
     /// full history and a history card served from it verify. A profile
     /// verifier reports the record `NOT_CHECKED`, never `FAIL`.

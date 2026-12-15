@@ -74,7 +74,7 @@ fn write_twin_keys() {
 /// The provider's served record of the exchange it answered with `response`
 /// (by the answer: the host rewrites a request before the provider seals it).
 fn served_record_of(provider_ledger: &Path, response: &Value) -> Value {
-    let digest = crate::capsule_emit::digest_json(response).unwrap();
+    let digest = crate::capsule_evidence::digest_json(response).unwrap();
     let text = crate::chain_store::read_chain_string(provider_ledger).unwrap();
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -98,8 +98,8 @@ fn served_record_of(provider_ledger: &Path, response: &Value) -> Value {
 fn twin_half(template: &Value, twin: &str, request: &Value, response: &Value) -> Value {
     let key = twin_key(twin);
     let mut half = template.clone();
-    let request_digest = crate::capsule_emit::digest_json(request).unwrap();
-    let response_digest = crate::capsule_emit::digest_json(response).unwrap();
+    let request_digest = crate::capsule_evidence::digest_json(request).unwrap();
+    let response_digest = crate::capsule_evidence::digest_json(response).unwrap();
     half["effect"]["request_digest"] = json!(request_digest);
     half["effect"]["response_digest"] = json!(response_digest);
     let attestation = half
@@ -113,9 +113,9 @@ fn twin_half(template: &Value, twin: &str, request: &Value, response: &Value) ->
     provenance["served_by_node_id"] = json!(twin);
     provenance["exchange_id"] = json!(format!("{TWIN_BRACKET_ID}-{twin}"));
     half["key_id"] = json!(hex::encode(key.verifying_key().to_bytes()));
-    let id = capsule_emit_lib::jcs::compute_capsule_id(&half).expect("recompute capsule_id");
+    let id = capsule_evidence_lib::jcs::compute_capsule_id(&half).expect("recompute capsule_id");
     half["capsule_id"] = json!(id);
-    capsule_emit_lib::capsule::attach_producer_envelope(&mut half, &key).expect("sign the half");
+    capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, &key).expect("sign the half");
     half
 }
 
@@ -150,7 +150,7 @@ fn put_twin_halves_on_the_requester() {
     // contradict twin B; stock mesh-llm serves none, so it is inconclusive.
     let answers = [text.to_string(), format!("twin-b {text}")];
     let pem = std::fs::read_to_string(requester_dir.join("keys").join("node-key.pem")).unwrap();
-    let requester_key = capsule_emit_lib::keys::load_signing_key_pem(&pem).unwrap();
+    let requester_key = capsule_evidence_lib::keys::load_signing_key_pem(&pem).unwrap();
     let peer_keys = Value::Object(twin_peer_keys()).to_string();
     let receiver = Receiver {
         ledger_dir: &requester_dir.join("ledger"),

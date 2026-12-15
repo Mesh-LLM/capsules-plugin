@@ -461,7 +461,7 @@ Every request to a witness goes to the URL the operator gave, host, port and
 path as written; no URL is mapped to another service. No request follows a
 redirect. The plugin's own reads of a witness (its key, and what it holds of
 this log) read at most 64 KiB; registering a checkpoint, through the
-capsule-emit library's client, reads at most 1 MiB.
+capsule-evidence library's client, reads at most 1 MiB.
 
 A witness holding a checkpoint means one thing: a later rewrite of this log is
 detectable by someone other than this node. It does not make the records true.

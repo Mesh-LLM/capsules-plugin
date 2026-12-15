@@ -1297,7 +1297,7 @@ fn a_record_for_another_key_or_revision_serves_nothing() {
 /// release's) is given none, so it lists neither.
 #[test]
 fn a_key_minted_here_is_recorded_once_and_an_older_key_never_is() {
-    use crate::capsule_emit::CapsuleState;
+    use crate::capsule_evidence::CapsuleState;
     let lists = |capsules: &CapsuleState| {
         crate::commitment::with_responder(capsules, NOW, Some(RESPONDER_NODE), |_, policy| {
             let derivations = policy.derivations();

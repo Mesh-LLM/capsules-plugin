@@ -14,7 +14,7 @@ use std::path::Path;
 use ed25519_dalek::{Signature, SigningKey};
 use serde_json::{json, Value};
 
-use crate::capsule_emit::{CapsuleState, ExchangeRecord};
+use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
 use crate::peer_keys::{Accepted, AcceptedVia};
 use crate::producer::capsule::ReceivedHalfProvenance;
 use crate::record_push_receive::{
@@ -390,7 +390,7 @@ fn assert_case_holds(case: &Value) {
         assert_eq!(reply["status"], "received", "{name}: {reply}");
         let citing = &case["citing_record"];
         assert!(
-            capsule_emit_lib::cose::verify_producer_envelope(citing)
+            capsule_evidence_lib::cose::verify_producer_envelope(citing)
                 .is_ok_and(|signer| signer == receiver_key),
             "{name}: the citing record is signed by the receiver"
         );

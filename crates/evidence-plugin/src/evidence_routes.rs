@@ -133,7 +133,7 @@ pub struct EvidenceSource {
     /// (`CapsuleState::spawn_startup`): a route waits for it to be ready
     /// before it reads the ledger directory, which a flat import may still be
     /// moving. `None` where the ledger is already open.
-    pub ready: Option<Arc<crate::capsule_emit::CapsuleState>>,
+    pub ready: Option<Arc<crate::capsule_evidence::CapsuleState>>,
 }
 
 impl EvidenceSource {
@@ -230,7 +230,7 @@ fn exchange_id(args: &PaneCArgs) -> Result<Option<String>, PluginError> {
 /// Run a file read off the async worker, once the node's ledger startup is
 /// done (`EvidenceSource::ready`).
 async fn blocking<T: Send + 'static>(
-    ready: Option<Arc<crate::capsule_emit::CapsuleState>>,
+    ready: Option<Arc<crate::capsule_evidence::CapsuleState>>,
     work: impl FnOnce() -> Result<T, PluginError> + Send + 'static,
 ) -> Result<T, PluginError> {
     let work = move || {

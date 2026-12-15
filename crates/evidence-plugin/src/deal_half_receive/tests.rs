@@ -353,7 +353,7 @@ fn a_refused_half_keeps_nothing() {
 async fn a_verified_half_is_held_and_cited_once_however_often_it_is_handed_in() {
     let dir = tempfile::tempdir().unwrap();
     let capsules = Arc::new(
-        crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
     );
     let s = half(CUR_SELLER);
     let ids: Vec<Value> = s["steps"]
@@ -416,7 +416,7 @@ async fn a_verified_half_is_held_and_cited_once_however_often_it_is_handed_in() 
 async fn a_refusal_is_a_reply_not_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let capsules = Arc::new(
-        crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
     );
     let reply = receive_and_cite(capsules, None, SELLER.into())
         .await
@@ -523,7 +523,7 @@ fn a_serving_claim_the_store_refuses_is_refused_whole_before_anything_is_stored(
 async fn a_half_held_but_not_yet_cited_is_cited_when_handed_in_again() {
     let dir = tempfile::tempdir().unwrap();
     let capsules = Arc::new(
-        crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
     );
     let s = half(CUR_SELLER);
     let keys = admitting("goose-seller", &s);
@@ -537,7 +537,7 @@ async fn a_half_held_but_not_yet_cited_is_cited_when_handed_in_again() {
     )
     .unwrap()
     .expect("held");
-    let cited = |capsules: &crate::capsule_emit::CapsuleState| {
+    let cited = |capsules: &crate::capsule_evidence::CapsuleState| {
         chain(capsules.ledger_dir())
             .into_iter()
             .filter(|r| {
@@ -609,7 +609,7 @@ fn once_the_window_closes_only_the_new_form_verifies() {
 async fn the_form_is_held_and_replied() {
     let dir = tempfile::tempdir().unwrap();
     let capsules = Arc::new(
-        crate::capsule_emit::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
+        crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").expect("open"),
     );
     let new = half(CUR_SELLER);
     let reply = receive_and_cite(
