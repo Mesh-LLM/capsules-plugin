@@ -1367,10 +1367,15 @@ fn check_receipts(
     let Some(carried) = carried else {
         return Ok(Vec::new());
     };
-    let list = carried
-        .as_array()
-        .filter(|l| l.len() <= MAX_ITEMS)
-        .ok_or(CheckError::ReceiptMalformed)?;
+    let Some(list) = carried.as_array().filter(|l| l.len() <= MAX_ITEMS) else {
+        // Unsigned receipts beside a `/3` History that are not a list this
+        // node reads count nowhere and fail nothing.
+        return if beside {
+            Ok(Vec::new())
+        } else {
+            Err(CheckError::ReceiptMalformed)
+        };
+    };
     let mut out = Vec::with_capacity(list.len());
     let mut counted: std::collections::BTreeSet<(String, String)> = Default::default();
     for item in list {

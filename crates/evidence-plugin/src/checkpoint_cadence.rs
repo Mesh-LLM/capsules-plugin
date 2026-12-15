@@ -626,17 +626,17 @@ pub fn start(
     // What this process offers its checkpoints to is fixed for its run: keep
     // it, so a History at any anchor it cuts states the value it held
     // (`witness_named`, ISH §8.2).
-    if let Err(err) = crate::witness_named::record_start(
+    // A start that cannot be kept would let a History state the previous run's
+    // value for checkpoints this run cuts, so the cadence does not start
+    // (the same directory takes the checkpoints themselves).
+    crate::witness_named::record_start(
         &ledger_dir,
         state.last_checkpoint().map_or(0, |c| c.mmr_size),
         !witness_urls.is_empty(),
-    ) {
-        tracing::warn!(
-            %err,
-            "could not keep the witness configuration; a History declines witness_named for the \
-             checkpoints this run cuts"
-        );
-    }
+    )
+    .map_err(|err| {
+        anyhow::anyhow!("could not keep the witness configuration of this run: {err}")
+    })?;
     // Witness delivery is a network round trip (up to the witness client's
     // request timeout per send): the cadence runs it outside the state lock
     // (`deliver_witnesses`), so an unreachable witness never stalls a push

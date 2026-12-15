@@ -731,20 +731,23 @@ pub fn render(
         }
     }
     lines.push(format!("{checkpoints} checkpoints of this node's own log"));
-    if receipts.is_empty() {
-        // `witness_named` is the node's own statement of its configuration
-        // when it cut the anchor's checkpoint: never a receipt, and never
-        // shown as a witness having done anything (ISH §5.2).
+    // A repeat of a receipt already counted is taken once and shown nowhere,
+    // as the spec has it (vector `v3-receipts-repeated`).
+    let listed = receipts.len() - repeated;
+    // `witness_named` is the node's own statement of its configuration when
+    // it cut the anchor's checkpoint: never a receipt, and never shown as a
+    // witness having done anything (ISH §5.2). Where every receipt beside
+    // the History covers none of its checkpoints there is no receipt yet, and
+    // the receipts are shown, not counted (vector `v3-receipt-beside-not-covering`).
+    let none_cover = listed > 0 && not_for_card == listed;
+    if listed == 0 || none_cover {
         lines.push(if counts.witness_named == Some(true) {
             "witness receipts: witness named, no receipt yet".to_string()
         } else {
             "witness receipts: no witness named".to_string()
         });
     } else {
-        lines.push(format!(
-            "witness receipts counted: {verified} of {}",
-            receipts.len()
-        ));
+        lines.push(format!("witness receipts counted: {verified} of {listed}"));
         if verified > 0 {
             lines.push(
                 "a counted receipt means a later rewrite of its checkpoint is detectable"
@@ -752,36 +755,33 @@ pub fn render(
             );
         }
         if no_key > 0 {
-            lines.push(format!(
-                "{no_key} not counted: no witness key is configured for its witness"
+            lines.push(not_counted(
+                no_key,
+                "no witness key is configured for its witness",
+                "no witness key is configured for their witnesses",
             ));
         }
         if stub > 0 {
-            lines.push(format!(
-                "{stub} not counted: a placeholder the witness never registered"
+            lines.push(not_counted(
+                stub,
+                "it is a placeholder the witness never registered",
+                "they are placeholders the witness never registered",
             ));
         }
         if unverified > 0 {
             lines.push(not_counted(
                 unverified,
-                "does not verify under its witness's key",
-                "do not verify under their witness's key",
+                "it does not verify under its witness's key",
+                "they do not verify under their witnesses' keys",
             ));
         }
-        if not_for_card > 0 {
-            lines.push(not_counted(
-                not_for_card,
-                "covers no checkpoint of this History",
-                "cover no checkpoint of this History",
-            ));
-        }
-        if repeated > 0 {
-            lines.push(not_counted(
-                repeated,
-                "repeats a receipt already counted for that checkpoint and witness key",
-                "repeat a receipt already counted for that checkpoint and witness key",
-            ));
-        }
+    }
+    if not_for_card > 0 {
+        lines.push(not_counted(
+            not_for_card,
+            "it covers no checkpoint of this History",
+            "they cover no checkpoint of this History",
+        ));
     }
     lines.push(
         "Not checked: anchor_inclusion, coverage_declaration_population, \
@@ -809,8 +809,8 @@ mod vector_tests_v1;
 /// the singular or the plural to agree with `n`.
 fn not_counted(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
-        format!("1 receipt not counted: it {one}")
+        format!("1 receipt not counted: {one}")
     } else {
-        format!("{n} receipts not counted: they {many}")
+        format!("{n} receipts not counted: {many}")
     }
 }

@@ -17,13 +17,14 @@ export function RowVerdictLine({ row }: { row: PaneCRow }) {
   const verdict = parseVerdict((delivered ?? issued)?.verdict)
   const againstYou = delivered?.about_this_node === true && verdict?.kind === 'contradicted'
   const verdictCount = delivered?.verdict_count ?? 1
+  const split = (delivered?.verdict_split ?? []).map((s) => `${s.count} ${s.ruling.replace('_', ' ')}`).join(' · ')
   return (
     <p
       className={`flex flex-wrap items-center gap-x-2 text-xs ${againstYou ? 'text-bad' : 'text-fg-dim'}`}
       data-row-verdict={delivered ? 'delivered' : 'issued'}
     >
       <span>{text}</span>
-      {verdictCount > 1 ? <span data-row-verdict-count="true">{verdictCount} verdicts in all</span> : null}
+      {verdictCount > 1 ? <span data-row-verdict-count="true">{verdictCount} verdicts in all{split ? `: ${split}` : ''}</span> : null}
       <button className="underline underline-offset-2 hover:text-foreground" onClick={() => setOpen(true)} type="button">
         View the verdict
       </button>

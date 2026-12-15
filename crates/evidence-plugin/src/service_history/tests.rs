@@ -455,7 +455,8 @@ fn a_history_at_a_boundary_is_answered_and_checks() {
     ));
     // The corpus's receipts are stubs: none counted, none read as a witness.
     assert!(lines.contains(&"witness receipts counted: 0 of 3"));
-    assert!(lines.contains(&"3 not counted: a placeholder the witness never registered"));
+    assert!(lines
+        .contains(&"3 receipts not counted: they are placeholders the witness never registered"));
     let text = lines.join("\n").to_lowercase();
     assert!(!text.contains("detectable"));
     for word in DENY_LIST {
@@ -1673,13 +1674,27 @@ fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
         assert!(lines_of(&v).contains(&line.to_string()), "{v}");
         assert!(lines_of(&v).contains(&"witness receipts counted: 0 of 3".to_string()));
     }
-    // Stubs are never counted, so a repeated one is not a verified repeat.
+    // Every receipt covering none of the card's checkpoints: no receipt yet,
+    // and the receipts shown, not counted.
+    let mut none = receipts.clone();
+    for r in &mut none {
+        r["checkpoint"] = json!("e".repeat(64));
+    }
+    let mut wire_none = wire.clone();
+    wire_none["witness_receipts"] = json!(none);
+    let lines = lines_of(&verified(&request, &wire_none));
+    assert!(lines.contains(&"witness receipts: witness named, no receipt yet".to_string()));
+    assert!(lines
+        .contains(&"3 receipts not counted: they cover no checkpoint of this History".to_string()));
+    assert!(!lines
+        .iter()
+        .any(|l| l.starts_with("witness receipts counted")));
+    // A repeat is taken once and shown nowhere: the total leaves it out.
     let mut wire_repeated = wire.clone();
     wire_repeated["witness_receipts"] = json!(repeated);
-    assert_eq!(
-        verified(&request, &wire_repeated)["state"],
-        json!("artifact")
-    );
+    let v = verified(&request, &wire_repeated);
+    assert_eq!(v["state"], json!("artifact"));
+    assert!(!lines_of(&v).iter().any(|l| l.contains("repeat")), "{v}");
 
     // The same unrelated receipt fails a `/1` History's answer.
     let one = node();
@@ -1693,11 +1708,82 @@ fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
 #[test]
 fn the_not_counted_line_agrees_in_number() {
     assert_eq!(
-        not_counted(1, "covers none", "cover none"),
+        not_counted(1, "it covers none", "they cover none"),
         "1 receipt not counted: it covers none"
     );
     assert_eq!(
-        not_counted(3, "covers none", "cover none"),
+        not_counted(3, "it covers none", "they cover none"),
         "3 receipts not counted: they cover none"
     );
+}
+
+/// Real receipts beside a `/3` History: one verified receipt counts once per
+/// checkpoint and witness key however often it is carried, a second witness
+/// key on the same checkpoint counts again, a receipt that does not verify
+/// under its witness's key is shown, not counted, and nothing fails.
+#[test]
+fn real_receipts_beside_a_revision_3_history_count_once_per_checkpoint_and_key() {
+    use crate::evidence_answer::tests::{mint_receipt, WITNESS};
+    const OTHER: &str = "https://other-witness.example";
+    const THIRD: &str = "https://third-witness.example";
+    let (k1, k2, wrong) = (
+        SigningKey::from_bytes(&[21; 32]),
+        SigningKey::from_bytes(&[22; 32]),
+        SigningKey::from_bytes(&[23; 32]),
+    );
+    let dir = node_rev3(Some(true));
+    let lines: Vec<Value> = checkpoints()
+        .iter()
+        .map(|c| {
+            let entry: [u8; 32] = Sha256::digest(hex::decode(c.record.digest()).unwrap()).into();
+            let w = |url: &str, key: &SigningKey| {
+                json!({"ts_url": url, "entry_hash": hex::encode(entry),
+                       "receipt_b64": mint_receipt(&entry, key),
+                       "leaf_index": 0, "tree_size": 1})
+            };
+            let mut line = c.line();
+            // The first witness's receipt twice, a second witness's once, and
+            // a third whose receipt was signed under another key than the one
+            // configured for it.
+            line["witnesses"] = json!([
+                w(WITNESS, &k1),
+                w(WITNESS, &k1),
+                w(OTHER, &k2),
+                w(THIRD, &wrong)
+            ]);
+            line
+        })
+        .collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
+    let request = rev3_request();
+    let wire = answered(ask(dir.path(), &request));
+    let carried = wire["witness_receipts"].as_array().unwrap();
+    let on: std::collections::BTreeSet<_> = carried
+        .iter()
+        .map(|r| r["checkpoint"].as_str().unwrap())
+        .collect();
+    let n = on.len();
+    assert!(n > 0 && carried.len() == 4 * n, "{}", carried.len());
+    let keys = [(WITNESS, &k1), (OTHER, &k2), (THIRD, &k1)]
+        .iter()
+        .map(|(url, k)| (url.to_string(), hex::encode(k.verifying_key().to_bytes())))
+        .collect();
+    let v =
+        evidence_answer::verify_response(&signed(&request), &wire, &key().verifying_key(), &keys);
+    assert_eq!(v["state"], json!("artifact"), "{v}");
+    let lines = lines_of(&v);
+    // Two keys per checkpoint count; the repeats are left out of the total.
+    assert!(
+        lines.contains(&format!("witness receipts counted: {} of {}", 2 * n, 3 * n)),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&not_counted(
+            n,
+            "it does not verify under its witness's key",
+            "they do not verify under their witnesses' keys"
+        )),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("repeat")), "{lines:?}");
 }

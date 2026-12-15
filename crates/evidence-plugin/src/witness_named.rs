@@ -28,10 +28,19 @@ pub const FILENAME: &str = "witness-named.jsonl";
 /// MMR size `after_mmr_size` (0 for none), offers its checkpoints to a named
 /// witness (`named`) or to none.
 pub fn record_start(ledger_dir: &Path, after_mmr_size: u64, named: bool) -> std::io::Result<()> {
+    let path = ledger_dir.join(FILENAME);
+    // A torn last line (a crash mid-write) must not swallow this record: end
+    // it first, so this one is a line of its own.
+    let torn = std::fs::read(&path)
+        .map(|bytes| bytes.last().is_some_and(|b| *b != b'\n'))
+        .unwrap_or(false);
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(ledger_dir.join(FILENAME))?;
+        .open(path)?;
+    if torn {
+        writeln!(file)?;
+    }
     let line = serde_json::json!({"after_mmr_size": after_mmr_size, "named": named});
     writeln!(file, "{line}")?;
     file.sync_all()
@@ -57,6 +66,23 @@ pub fn named_at(ledger_dir: &Path, mmr_size: u64) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_torn_last_line_does_not_swallow_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        record_start(dir.path(), 0, true).unwrap();
+        let path = dir.path().join(FILENAME);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("{\"after_mmr_size\": 7, \"na");
+        std::fs::write(&path, text).unwrap();
+        record_start(dir.path(), 9, false).unwrap();
+        assert_eq!(
+            named_at(dir.path(), 8),
+            Some(true),
+            "the torn line holds nothing"
+        );
+        assert_eq!(named_at(dir.path(), 10), Some(false));
+    }
 
     #[test]
     fn a_checkpoint_is_cut_under_the_last_start_before_it() {

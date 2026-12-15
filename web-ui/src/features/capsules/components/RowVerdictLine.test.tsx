@@ -55,6 +55,21 @@ describe('RowVerdictLine -- a verdict on the exchange it is about', () => {
     }
     const { rerender } = render(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 2 } })} />, { wrapper })
     expect(screen.getByText('2 verdicts in all')).toBeInTheDocument()
+    rerender(
+      <RowVerdictLine
+        row={row({
+          adjudication: {
+            ...delivered,
+            verdict_count: 3,
+            verdict_split: [
+              { ruling: 'contradicted', count: 1 },
+              { ruling: 'corroborated', count: 2 }
+            ]
+          }
+        })}
+      />
+    )
+    expect(screen.getByText('3 verdicts in all: 1 contradicted · 2 corroborated')).toBeInTheDocument()
     rerender(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 1 } })} />)
     expect(screen.queryByText(/verdicts in all/)).not.toBeInTheDocument()
   })

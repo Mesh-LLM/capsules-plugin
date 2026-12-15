@@ -2898,22 +2898,32 @@ fn attach_adjudications(
             }
         }
         let verdict_count = counted.len();
-        let contradicts = |(block, index): (&Value, usize)| {
+        // The bucket a verdict puts the row's own half's node in, as
+        // `verdict_counts` classifies it.
+        let ruling = |(block, index): (&Value, usize)| -> Option<&'static str> {
             let nodes = block.get("half_node_ids").and_then(Value::as_array);
             let node_at = |i: usize| nodes.and_then(|n| n.get(i)).and_then(Value::as_str);
-            match (
-                node_at(index),
-                node_at(0),
-                node_at(1),
-                block["verdict"].as_str(),
-            ) {
-                (Some(judged), Some(a), Some(b), Some(verdict)) => {
-                    crate::verdict_counts::ruling_about(verdict, [a, b], judged)
-                        == Some(crate::verdict_counts::CONTRADICTED)
-                }
-                _ => false,
-            }
+            crate::verdict_counts::ruling_about(
+                block["verdict"].as_str()?,
+                [node_at(0)?, node_at(1)?],
+                node_at(index)?,
+            )
         };
+        let contradicts =
+            |hit: (&Value, usize)| ruling(hit) == Some(crate::verdict_counts::CONTRADICTED);
+        // How the counted verdicts split, the contradicted first (the row shows
+        // it), then the card's order: `[{"ruling", "count"}]`.
+        use crate::verdict_counts::{CONTRADICTED, CORROBORATED, INCONCLUSIVE, NOT_COMPARABLE};
+        let verdict_split: Vec<Value> = [CONTRADICTED, CORROBORATED, INCONCLUSIVE, NOT_COMPARABLE]
+            .iter()
+            .filter_map(|bucket| {
+                let count = counted
+                    .iter()
+                    .filter(|(hit, _)| ruling(*hit) == Some(*bucket))
+                    .count();
+                (count > 0).then(|| json!({"ruling": bucket, "count": count}))
+            })
+            .collect();
         let hit = counted
             .iter()
             .find(|(hit, _)| contradicts(*hit))
@@ -2934,6 +2944,7 @@ fn attach_adjudications(
             "received_at": block["received_at"],
             "about_this_node": about_this_node,
             "verdict_count": verdict_count,
+            "verdict_split": verdict_split,
         });
         if let Some(twin) = row.get_mut("twin").and_then(Value::as_object_mut) {
             twin.insert("verdict".into(), block["verdict"].clone());
@@ -4726,6 +4737,10 @@ mod tests {
             let adj = &pane["rows"][0]["adjudication"];
             assert_eq!(adj["verdict_capsule_id"], json!(shown), "{adj}");
             assert_eq!(adj["verdict_count"], json!(count), "{adj}");
+            // The split accounts for every counted verdict.
+            let split = adj["verdict_split"].as_array().unwrap();
+            let total: u64 = split.iter().map(|s| s["count"].as_u64().unwrap()).sum();
+            assert_eq!(total as usize, count, "{adj}");
         }
     }
 
