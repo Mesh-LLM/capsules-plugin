@@ -28,6 +28,7 @@
 - **A no-deal receipt row reads apart from a no-payment-linked row, and a model's architecture is looked up by its own key only (Mesh-LLM/capsules-plugin#564).**
 - **An ask's ledger, cache and absence writes leave the sending task, and nothing is sent past a request's deadline (Mesh-LLM/capsules-plugin#535).** A request past its deadline is not sent and its record is closed by an absence.
 - **A node with no witness reads as off in Your records, and the History page says no witness is named (Mesh-LLM/capsules-plugin#590, #591).** Your records treat the witness switch's string `off` (any letter case) and an empty value as off, so they no longer say checkpoints "go to off"; the History sharing block says no witnesses are named when the active list is empty. The Evidence page gains a note that its record count can differ from History's count of its latest checkpoint's entries.
+- **History and Evidence agree on the node key and say how their counts relate (Mesh-LLM/capsules-plugin#591, #594).** The History page titles a node by its signing key, and the Your records dialog and the node status now show that same key, labelled "Signing key" (the mesh node id is a different value). The Evidence page's count note says how many of History's entries, up to its latest checkpoint, are records listed there and how many are padding entries. The History page's Service History line no longer carries the confusing "off for anyone else on this node" aside. The saved pages follow `@action-state-group/capsule-viewer` 0.40.0 (from 0.36.0); its receipt page's first check line now reads "Every record another record links to is included" and gains a signatures line, and the receipt page template is regenerated.
 - **The release's Windows x86_64 build no longer embeds the build machine's paths (Mesh-LLM/capsules-plugin#583).** Build only; the executable's behavior is unchanged.
 
 ### Pull requests merged since the 0.1.27 tag's commit
@@ -40,6 +41,7 @@
 - Mesh-LLM/capsules-plugin#588: chore(release): prepare 0.1.28
 - Mesh-LLM/capsules-plugin#589: feat(evidence-plugin): list settlement-disclosure/mesh-v1 in the pack's identified tier while share_settlement_count is on (#586)
 - Mesh-LLM/capsules-plugin#592: fix(web-ui): a node with no witness reads off everywhere; History and Evidence counts line up (#590, #591)
+- Mesh-LLM/capsules-plugin#595: fix(web-ui): History and Evidence agree on counts and the node key (#591, #594)
 
 ## 0.1.27
 
