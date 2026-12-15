@@ -62,8 +62,9 @@ Their digests are `6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be
   the last line with `N < m`. A node with no such line for the anchor's checkpoint answers
   `policy_declined` and never guesses from its configuration now.
 - **Receipts ride beside the signed envelope** and the node does not sign them. One that does not
-  verify under its witness's key, covers no checkpoint of the card, or is not a list this node reads
-  is shown, not counted, and fails nothing. A receipt under a witness this node holds no key for is
+  verify under its witness's key, or covers no checkpoint of the card is shown, not counted, and fails
+  nothing; a receipt member that is not a list, or holds over 10,000 items, is ignored (the History
+  then reads as one with no receipt yet). A receipt under a witness this node holds no key for is
   shown, not counted, under either revision. A receipt that verifies counts once per checkpoint and
   witness key. Under `/1` a receipt that fails under a configured key, or covers no checkpoint, still
   fails the answer.
