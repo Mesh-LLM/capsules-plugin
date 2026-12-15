@@ -210,6 +210,41 @@ describe('LedgerPageContent', () => {
     expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
   })
 
+  // #597: 7 rows in the hero, 6 requests in the lists: the seventh is named.
+  it('the hero says how many sealed records no list shows, and why', async () => {
+    const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{}, {}, {}, {}, {}, {}, {}] as never,
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { unlisted_records: { total: 1, reasons: [{ reason: 'policy_version', count: 1 }] } }
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(await screen.findByTestId('hero-unlisted-note')).toHaveTextContent(
+      'Peers and Requests list 6 of these 7 records. The other one records this node’s sharing settings, not a request.'
+    )
+  })
+
+  it('the hero says how many receipt-check records the log holds', async () => {
+    const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{}] as never,
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { receipt_audit_count: 2 }
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(await screen.findByTestId('hero-receipt-check-note')).toHaveTextContent(
+      'This node’s log also holds 2 receipt-check records, not counted above or listed here.'
+    )
+  })
+
+  it('the hero has no unlisted-records line when every record is listed', async () => {
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await screen.findByTestId('hero-history-note')
+    expect(screen.queryByTestId('hero-unlisted-note')).not.toBeInTheDocument()
+  })
+
   it('"Clean up records" opens the three-choice dialog, and Close shuts it without acting', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })

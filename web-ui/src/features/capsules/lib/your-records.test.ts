@@ -10,6 +10,8 @@ import {
   heroStatusLine,
   signingKeyFact,
   historyCountNote,
+  unlistedRecordsNote,
+  receiptCheckNote,
   HISTORY_COUNT_NOTE,
   lastCheckpointFact,
   nothingIsShared,
@@ -347,5 +349,85 @@ describe('signingKeyFact (#591)', () => {
     expect(signingKeyFact({ records_path: '/d', signing_key_id: '5f51dfeada3e' } as RecordsStatus)).toBe('5f51dfeada3e')
     expect(signingKeyFact({ records_path: '/d' } as RecordsStatus)).toBeNull()
     expect(signingKeyFact(null)).toBeNull()
+  })
+})
+
+describe('unlistedRecordsNote (#597)', () => {
+  it('says how many of the hero’s records Peers and Requests list, and that the rest are not requests', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 3, reasons: [] } }, 7)).toBe(
+      'Peers and Requests list 4 of these 7 records. The other 3 are not requests.'
+    )
+  })
+
+  it('names the kind when every unlisted record is the node’s own sharing-settings record', () => {
+    const one = { unlisted_records: { total: 1, reasons: [{ reason: 'policy_version', count: 1 }] } }
+    expect(unlistedRecordsNote(one, 7)).toBe(
+      'Peers and Requests list 6 of these 7 records. The other one records this node’s sharing settings, not a request.'
+    )
+    const two = { unlisted_records: { total: 2, reasons: [{ reason: 'policy_version', count: 2 }] } }
+    expect(unlistedRecordsNote(two, 7)).toBe(
+      'Peers and Requests list 5 of these 7 records. The other 2 record this node’s sharing settings, not requests.'
+    )
+    const mixed = {
+      unlisted_records: {
+        total: 2,
+        reasons: [
+          { reason: 'settlement', count: 1 },
+          { reason: 'policy_version', count: 1 }
+        ]
+      }
+    }
+    expect(unlistedRecordsNote(mixed, 7)).toBe(
+      'Peers and Requests list 5 of these 7 records. The other 2 are not requests.'
+    )
+  })
+
+  it('does not call a request a non-request: an exchange record with no row of its own gets its own line', () => {
+    const folded = { unlisted_records: { total: 1, reasons: [{ reason: 'same_exchange', count: 1 }] } }
+    expect(unlistedRecordsNote(folded, 7)).toBe(
+      'Requests has a row for 6 of these 7 records. The other one has no row of its own: it is a second record of a request already listed, a request with nothing to match it by, or not a request.'
+    )
+    const mixed = {
+      unlisted_records: {
+        total: 3,
+        reasons: [
+          { reason: 'policy_version', count: 1 },
+          { reason: 'uncorrelated', count: 2 }
+        ]
+      }
+    }
+    expect(unlistedRecordsNote(mixed, 7)).toBe(
+      'Requests has a row for 4 of these 7 records. The other 3 have no row of their own: each is a second record of a request already listed, a request with nothing to match it by, or not a request.'
+    )
+  })
+
+  it('uses the singular for one record', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 1, reasons: [] } }, 7)).toBe(
+      'Peers and Requests list 6 of these 7 records. The other one is not a request.'
+    )
+  })
+
+  it('says nothing when there are none, the node does not report it, or the figure exceeds the rows', () => {
+    expect(unlistedRecordsNote({ unlisted_records: { total: 0, reasons: [] } }, 7)).toBeNull()
+    expect(unlistedRecordsNote({}, 7)).toBeNull()
+    expect(unlistedRecordsNote(null, 7)).toBeNull()
+    expect(unlistedRecordsNote({ unlisted_records: { total: 9, reasons: [] } }, 7)).toBeNull()
+  })
+})
+
+describe('receiptCheckNote (#597)', () => {
+  it('says how many receipt-check records the log holds, singular and plural', () => {
+    expect(receiptCheckNote({ receipt_audit_count: 1 })).toBe(
+      'This node’s log also holds 1 receipt-check record, not counted above or listed here. The History page counts it once a checkpoint covers it.'
+    )
+    expect(receiptCheckNote({ receipt_audit_count: 2 })).toBe(
+      'This node’s log also holds 2 receipt-check records, not counted above or listed here. The History page counts them once a checkpoint covers them.'
+    )
+  })
+
+  it('prints no line with none or no figure', () => {
+    expect(receiptCheckNote({ receipt_audit_count: 0 })).toBeNull()
+    expect(receiptCheckNote({})).toBeNull()
+    expect(receiptCheckNote(null)).toBeNull()
   })
 })

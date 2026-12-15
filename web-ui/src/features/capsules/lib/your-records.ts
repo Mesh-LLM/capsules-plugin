@@ -109,6 +109,51 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
   return `${head}. ${recordsPart} ${paddingPart} ${tail}`
 }
 
+/** Under the hero line (#597): the hero counts `rows` records, but Peers and
+ *  Requests list only the requests among them. Says how many are listed and
+ *  how many are not and, when every one that is not is this node's own
+ *  `disclosure_policy` record (the one kind read off a real node), what they
+ *  are. `null` when the node reports none unlisted, or does not report it.
+ *  Sherlock2's wording (Buzz, 2026-12-15). */
+export function unlistedRecordsNote(
+  card: Record<string, unknown> | null | undefined,
+  rows: number
+): string | null {
+  const unlisted = card?.unlisted_records as { total?: unknown; reasons?: unknown } | undefined
+  const missing = unlisted?.total
+  if (typeof missing !== 'number' || missing <= 0 || missing > rows) return null
+  const reasons = Array.isArray(unlisted?.reasons) ? (unlisted.reasons as { reason?: unknown }[]) : []
+  const kinds = reasons.map((entry) => entry.reason)
+  const head = `Peers and Requests list ${rows - missing} of these ${rows} records.`
+  // At least one unlisted record is a request: never say they are all not
+  // requests. Sherlock2's wording (Buzz, 2026-12-15); it names Requests only,
+  // since Peers still counts a request with no key.
+  if (kinds.some((kind) => kind === 'same_exchange' || kind === 'uncorrelated')) {
+    const listed = `Requests has a row for ${rows - missing} of these ${rows} records.`
+    return missing === 1
+      ? `${listed} The other one has no row of its own: it is a second record of a request already listed, a request with nothing to match it by, or not a request.`
+      : `${listed} The other ${missing} have no row of their own: each is a second record of a request already listed, a request with nothing to match it by, or not a request.`
+  }
+  if (kinds.length === 1 && kinds[0] === 'policy_version') {
+    return missing === 1
+      ? `${head} The other one records this node’s sharing settings, not a request.`
+      : `${head} The other ${missing} record this node’s sharing settings, not requests.`
+  }
+  return missing === 1 ? `${head} The other one is not a request.` : `${head} The other ${missing} are not requests.`
+}
+
+/** Under the hero line (#597): receipt-check records the node sealed. The hero
+ *  does not count them and no list shows them; History counts them once a
+ *  checkpoint covers them. `audits` is every one in the log. `null` when none
+ *  or not reported. Sherlock2's wording (Buzz, 2026-12-15). */
+export function receiptCheckNote(card: Record<string, unknown> | null | undefined): string | null {
+  const audits = card?.receipt_audit_count
+  if (typeof audits !== 'number' || audits <= 0) return null
+  return audits === 1
+    ? 'This node’s log also holds 1 receipt-check record, not counted above or listed here. The History page counts it once a checkpoint covers it.'
+    : `This node’s log also holds ${audits} receipt-check records, not counted above or listed here. The History page counts them once a checkpoint covers them.`
+}
+
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
 // ---------------------------------------------------------------------------

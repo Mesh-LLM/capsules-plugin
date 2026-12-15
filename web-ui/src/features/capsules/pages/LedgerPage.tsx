@@ -76,7 +76,7 @@ import {
   dayTallyLine
 } from '@/features/capsules/lib/exchange-day-groups'
 import { EVIDENCE_SOURCE_LABEL, evidenceSource } from '@/features/capsules/lib/evidence-source'
-import { exchangeTextNotice, heroStatusLine, historyCountNote } from '@/features/capsules/lib/your-records'
+import { exchangeTextNotice, heroStatusLine, historyCountNote, receiptCheckNote, unlistedRecordsNote } from '@/features/capsules/lib/your-records'
 import { ownRecordMissing } from '@/features/capsules/lib/row-combination'
 import { useRecordsStatus } from '@/features/capsules/lib/use-your-records'
 import { CleanUpRecordsDialog } from '@/features/capsules/components/CleanUpRecordsDialog'
@@ -1741,7 +1741,11 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
         className="mx-auto flex w-full max-w-[1440px] flex-col gap-[calc(var(--shell-normal)*2)] pb-20"
         data-page-root="true"
       >
+        {/* Stacked below sm: beside the buttons the hero text got ~130px at 393px
+            wide and wrapped every two or three words (tester, PR 600). */}
         <InfoBanner
+          actionClassName="justify-start sm:justify-end"
+          className="flex-col items-stretch sm:flex-row sm:items-center"
           description={hero.description}
           status={
             <div className="flex flex-wrap items-center gap-2">
@@ -1777,9 +1781,19 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
                 {heroLine ? (
                   <p className="type-caption mt-1 text-fg-dim" data-testid="hero-status-line">
                     {heroLine}
+                    {receiptCheckNote(paneAStatusQuery.data?.card ?? null) ? (
+                      <span className="block" data-testid="hero-receipt-check-note">
+                        {receiptCheckNote(paneAStatusQuery.data?.card ?? null)}
+                      </span>
+                    ) : null}
                     <span className="block" data-testid="hero-history-note">
                       {historyCountNote(paneAStatusQuery.data?.card ?? null)}
                     </span>
+                    {unlistedRecordsNote(paneAStatusQuery.data?.card ?? null, paneAStatusQuery.data?.rows.length ?? 0) ? (
+                      <span className="block" data-testid="hero-unlisted-note">
+                        {unlistedRecordsNote(paneAStatusQuery.data?.card ?? null, paneAStatusQuery.data?.rows.length ?? 0)}
+                      </span>
+                    ) : null}
                   </p>
                 ) : null}
                 {exchangeText ? (
