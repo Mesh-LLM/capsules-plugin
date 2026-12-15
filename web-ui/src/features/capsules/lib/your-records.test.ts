@@ -320,6 +320,15 @@ describe('historyCountNote (#591)', () => {
     expect(historyCountNote({ covered_record_count: 3 })).toBe(HISTORY_COUNT_NOTE)
     expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 5 })).toBe(HISTORY_COUNT_NOTE)
   })
+  it('does not call the difference padding when the node counted an unreadable line', () => {
+    // The node's own fixture: 3 covered leaves, 2 records, 1 unreadable line, no padding.
+    expect(
+      historyCountNote({ covered_leaf_count: 3, covered_record_count: 2, unparsable_line_count: 1 })
+    ).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_leaf_count: 96, covered_record_count: 4, unparsable_line_count: 0 })).toContain(
+      'The other 92 are padding'
+    )
+  })
 })
 
 describe('signingKeyFact (#591)', () => {

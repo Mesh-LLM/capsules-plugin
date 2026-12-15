@@ -82,7 +82,11 @@ export const HISTORY_COUNT_NOTE =
 export function historyCountNote(card: Record<string, unknown> | null | undefined): string {
   const leaves = card?.covered_leaf_count
   const records = card?.covered_record_count
+  // `covered_record_count` leaves out unreadable lines as well as padding, so with
+  // any unreadable line the difference is not known to be padding: say nothing more.
+  const unreadable = card?.unparsable_line_count
   if (typeof leaves !== 'number' || typeof records !== 'number' || records > leaves) return HISTORY_COUNT_NOTE
+  if (typeof unreadable === 'number' && unreadable > 0) return HISTORY_COUNT_NOTE
   const entries = plural(leaves, 'entry', 'entries')
   if (leaves === records) {
     return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
