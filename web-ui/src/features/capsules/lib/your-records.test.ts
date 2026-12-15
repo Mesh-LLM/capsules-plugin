@@ -315,6 +315,17 @@ describe('historyCountNote (#591)', () => {
       '3 entries in this node’s sealed log, up to its latest checkpoint: all of them are records listed here'
     )
   })
+  it('reads right for one entry and for a node with only padding', () => {
+    expect(historyCountNote({ covered_leaf_count: 1, covered_record_count: 1 })).toContain(
+      '1 entry in this node’s sealed log, up to its latest checkpoint: it is a record listed here.'
+    )
+    expect(historyCountNote({ covered_leaf_count: 5, covered_record_count: 0 })).toContain(
+      'None of them are records. All 5 are padding: empty filler entries'
+    )
+    expect(historyCountNote({ covered_leaf_count: 1, covered_record_count: 0 })).toContain(
+      'It is padding, not a record: an empty filler entry'
+    )
+  })
   it('falls back when either figure is missing or impossible', () => {
     expect(historyCountNote(null)).toBe(HISTORY_COUNT_NOTE)
     expect(historyCountNote({ covered_record_count: 3 })).toBe(HISTORY_COUNT_NOTE)

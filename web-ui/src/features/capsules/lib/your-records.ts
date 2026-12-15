@@ -88,16 +88,25 @@ export function historyCountNote(card: Record<string, unknown> | null | undefine
   if (typeof leaves !== 'number' || typeof records !== 'number' || records > leaves) return HISTORY_COUNT_NOTE
   if (typeof unreadable === 'number' && unreadable > 0) return HISTORY_COUNT_NOTE
   const entries = plural(leaves, 'entry', 'entries')
+  const head = `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint`
+  const tail = 'Records sealed after that checkpoint are not in its number yet.'
   if (leaves === records) {
-    return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
+    return `${head}: ${leaves === 1 ? 'it is a record' : 'all of them are records'} listed here. ${tail}`
   }
   const padding = leaves - records
+  const filler = 'an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds.'
+  const fillers = 'empty filler entries the node adds so a checkpoint does not show exactly how many records it holds.'
+  if (records === 0) {
+    const only =
+      padding === 1 ? `It is padding, not a record: ${filler}` : `None of them are records. All ${padding} are padding: ${fillers}`
+    return `${head}. ${only} ${tail}`
+  }
   const recordsPart = `${records} of them ${records === 1 ? 'is a record' : 'are records'} listed here.`
   const paddingPart =
     padding === 1
-      ? 'The other one is padding: an empty filler entry the node adds so a checkpoint does not show exactly how many records it holds. It is not a record.'
-      : `The other ${padding} are padding: empty filler entries the node adds so a checkpoint does not show exactly how many records it holds. They are not records.`
-  return `The History page counts ${entries} in this node’s sealed log, up to its latest checkpoint. ${recordsPart} ${paddingPart} Records sealed after that checkpoint are not in its number yet.`
+      ? `The other one is padding: ${filler} It is not a record.`
+      : `The other ${padding} are padding: ${fillers} They are not records.`
+  return `${head}. ${recordsPart} ${paddingPart} ${tail}`
 }
 
 // ---------------------------------------------------------------------------

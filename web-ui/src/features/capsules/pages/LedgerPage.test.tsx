@@ -671,7 +671,7 @@ describe('LedgerPageContent', () => {
     expect(facts).toHaveTextContent('5 records')
     // #591: the key History names the node by, told apart from the node id.
     expect(within(facts).getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
-    expect(facts).toHaveTextContent('It is not the node id shown on the Evidence page; the two ids are different.')
+    expect(facts).toHaveTextContent('This node’s node id, which the mesh uses, is a different id.')
     expect(facts).toHaveTextContent(
       `Covers 3 records, made no later than ${formatExchangeTimestamp('2026-09-28T16:16:00.000Z')}.`
     )
