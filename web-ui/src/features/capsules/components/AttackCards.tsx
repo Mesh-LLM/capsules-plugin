@@ -58,6 +58,7 @@ export function AttackCards({
                   {row.value}
                   {row.recordIds && row.recordIds.length > 0 ? <VerdictLinks ids={row.recordIds} /> : null}
                 </dd>
+                {row.note ? <p className="basis-full text-xs text-fg-faint">{row.note}</p> : null}
               </div>
             ))}
           </dl>

@@ -606,6 +606,10 @@ describe('peerFacts — left something out', () => {
     })
     // Without the exchange rows nothing says no record came: the count stays.
     expect(peerFacts(baseRow({ exchange_count: 3 })).leftOut.text).toBe('0/3 matched')
+    // A peer with confirmed requests never reads "no peer record yet", whatever its rows say.
+    expect(
+      peerFacts(baseRow({ exchange_count: 3, confirmed_siblings: [confirmedSibling()] }), rows).leftOut
+    ).toMatchObject({ text: '1/3 matched', tone: 'warn' })
     // A refused record is still a disagreement, not an absent comparison.
     expect(peerFacts(baseRow({ exchange_count: 3, claims_refused: 1 }), rows).leftOut).toMatchObject({ tone: 'bad' })
     // A half that came (any state but "not asked") is compared: the count, amber, as the card shows it.

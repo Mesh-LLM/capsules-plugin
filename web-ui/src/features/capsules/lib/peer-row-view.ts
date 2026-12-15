@@ -579,7 +579,9 @@ export function peerFacts(row: PaneBRow, exchangeRows: readonly PaneCRow[] = [])
   const differ = matchTally(row).mismatch
   const theirRows = exchangeRows.filter((exchange) => exchange.counterparty && ids.has(exchange.counterparty))
   const noPeerRecordYet =
-    theirRows.length > 0 && theirRows.every((exchange) => deriveRightCellState(exchange).kind === 'open_not_asked')
+    matched === 0 &&
+    theirRows.length > 0 &&
+    theirRows.every((exchange) => deriveRightCellState(exchange).kind === 'open_not_asked')
   const refereed = exchangeRows.some((exchange) => {
     const recorded = exchange.twin?.referee_row
     // Only a ruling this node asked for and holds; `twin.referee_node_id` also

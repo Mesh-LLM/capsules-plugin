@@ -189,6 +189,24 @@ describe('the page speaks for its role (#388)', () => {
       ).at(-1)
       expect(row).toMatchObject({ value: '1 contradicted · 2 corroborated', tone: 'bad' })
       expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
+      expect(row?.note).toBeUndefined()
+    })
+
+    it('keeps the badge unchanged with a contradicted verdict held, and caps the links at three', () => {
+      const cards = buildAttackCards({
+        records: 1,
+        covered: 1,
+        witness: 'off',
+        rows: [],
+        aboutThisNode: counts({
+          contradicted: { count: 1, verdict_capsule_ids: ['v1'] },
+          corroborated: { count: 3, verdict_capsule_ids: ['v2', 'v3', 'v4'] }
+        })
+      })
+      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      const row = cards[2].rows.at(-1)
+      expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
+      expect(row?.note).toBe('The others are on their rows in Requests.')
     })
   })
 })
