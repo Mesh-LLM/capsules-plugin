@@ -360,6 +360,13 @@ fn each_side_sealed_its_own_record_of_every_exchange() {
 #[test]
 #[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
 fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side() {
+    // Only the Ollama leg (scripts/e2e-two-node.sh, E2E_OLLAMA_ONLY=1) sets
+    // this; the regular two-node run, which runs every ignored test, has no
+    // Ollama-served nodes to look at.
+    if std::env::var_os("E2E_OLLAMA_DIR").is_none() {
+        eprintln!("skipped: E2E_OLLAMA_DIR is not set (the Ollama leg sets it)");
+        return;
+    }
     let requester = Node::from_env("E2E_REQUESTER_DIR");
     let ollama = Node::from_env("E2E_OLLAMA_DIR");
     let model = std::env::var("E2E_OLLAMA_MODEL").expect("E2E_OLLAMA_MODEL names the model");
