@@ -762,18 +762,24 @@ pub fn render(
             ));
         }
         if unverified > 0 {
-            lines.push(format!(
-                "{unverified} not counted: it does not verify under its witness's key"
+            lines.push(not_counted(
+                unverified,
+                "does not verify under its witness's key",
+                "do not verify under their witness's key",
             ));
         }
         if not_for_card > 0 {
-            lines.push(format!(
-                "{not_for_card} not counted: it covers no checkpoint of this History"
+            lines.push(not_counted(
+                not_for_card,
+                "covers no checkpoint of this History",
+                "cover no checkpoint of this History",
             ));
         }
         if repeated > 0 {
-            lines.push(format!(
-                "{repeated} not counted: it repeats a receipt already counted for that checkpoint and witness key"
+            lines.push(not_counted(
+                repeated,
+                "repeats a receipt already counted for that checkpoint and witness key",
+                "repeat a receipt already counted for that checkpoint and witness key",
             ));
         }
     }
@@ -798,3 +804,13 @@ mod vector_tests;
 
 #[cfg(test)]
 mod vector_tests_v1;
+
+/// One line for `n` receipts that are shown, not counted, with the reason in
+/// the singular or the plural to agree with `n`.
+fn not_counted(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 receipt not counted: it {one}")
+    } else {
+        format!("{n} receipts not counted: they {many}")
+    }
+}

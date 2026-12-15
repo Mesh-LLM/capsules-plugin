@@ -1659,11 +1659,11 @@ fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
     for (carried, line) in [
         (
             unrelated,
-            "1 not counted: it covers no checkpoint of this History",
+            "1 receipt not counted: it covers no checkpoint of this History",
         ),
         (
             unverified,
-            "1 not counted: it does not verify under its witness's key",
+            "1 receipt not counted: it does not verify under its witness's key",
         ),
     ] {
         let mut wire = wire.clone();
@@ -1687,4 +1687,17 @@ fn receipts_beside_a_revision_3_history_that_do_not_count_fail_nothing() {
     let mut wire_1 = answered(ask(one.path(), &request_1));
     wire_1["witness_receipts"][0]["checkpoint"] = json!("e".repeat(64));
     assert_ne!(verified(&request_1, &wire_1)["state"], json!("artifact"));
+}
+
+/// The not-counted line agrees in number with the receipts it counts.
+#[test]
+fn the_not_counted_line_agrees_in_number() {
+    assert_eq!(
+        not_counted(1, "covers none", "cover none"),
+        "1 receipt not counted: it covers none"
+    );
+    assert_eq!(
+        not_counted(3, "covers none", "cover none"),
+        "3 receipts not counted: they cover none"
+    );
 }
