@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- **A node serves and checks `inference-service-history/3` (Mesh-LLM/capsules-plugin#599).** A key minted from this release records revision `/3` and serves and lists `service_history/5` and `/6` only; a key with a `/1` record keeps `/3` and `/4`, and each refuses the other's definitions (a key serves one revision, so moving to `/3` takes a new key and a new History). A `/3` History states `witness_named`, the node's own record of whether it named a witness when it cut the anchor's checkpoint, kept per start in the new `witness-named.jsonl` in the ledger directory; a node with no value for that checkpoint answers `policy_declined`. A witness receipt beside a `/3` History that does not verify, covers no checkpoint of its card or is under an unconfigured key is shown, not counted, and fails nothing; a verified one counts once per checkpoint and witness key.
+
+### Changed
+
+- **The plugin moves to the capsule-evidence names (Mesh-LLM/capsules-plugin#604).** `capsule-emit` and `capsule-emit-artifact` become `capsule-evidence` 0.0.18 and `capsule-evidence-artifact` 0.0.6 (with the matching git patch), the `capsule_emit` module becomes `capsule_evidence`, and the install text and docs follow. agent-action-capsule goes to 0.19.0 (a hand bump), CLL to 0.8, and the evidencebook pins and vendored disclosure-pack vectors are moved to the rev that names the renamed store; a signed refusal is checked with the carriage evidence the new checker reads. A model reference of the form `repo@rev/file` is no longer refused by the deal profile scan.
+
+### Fixed
+
+- **A Requests row shows every counted verdict for a half (Mesh-LLM/capsules-plugin#603).** A later "corroborated" no longer hides an earlier "contradicted": the row shows the first counted contradiction and, where more than one verdict counts, "N verdicts in all", as the verdict counts do.
+- **The Peers table headers stay on one line at phone width (Mesh-LLM/capsules-plugin#605).** Nothing changes at desktop width.
+
 ## 0.1.28
 
 0.1.27 was tagged but never published: its Windows x86_64 build failed the release's build-path check (Mesh-LLM/capsules-plugin#583). Everything in the 0.1.27 section below ships in 0.1.28, with the changes here.

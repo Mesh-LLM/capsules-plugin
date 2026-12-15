@@ -41,6 +41,32 @@ and it mints a new key there with its record. The History under the old key does
 Starting a new history from the Evidence tab keeps the key, so on a node upgraded with its old key
 it does not bring the Service History back.
 
+## Revision `/3`: `service_history/5` and `/6`
+
+[`derivations/service-history-5.json`](../derivations/service-history-5.json) and
+[`-6.json`](../derivations/service-history-6.json) are `service_history/3` and `/4` under
+`inference-service-history/3` (ISH §5.2, §8.2, §8.4), with `profile` and `name` changed, a
+`witness_named` member (the node's own statement that it named a witness when it cut the anchor's
+checkpoint) and `reads` ending with the node's witness configuration when each checkpoint was cut.
+Their digests are `6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be0f9` and
+`6e425072c717375f2dae0e57a037fdf5fee0f77863f3ae0d38e10f8fab11dc98`.
+
+- **A key serves exactly one revision** (ISH §6.1 item 10). A node mints new keys with a `/3`
+  record in `keys/ish-revision` and serves and lists `service_history/5` and `/6` only; a key with a
+  `/1` record keeps serving and listing `/3` and `/4` only, and each refuses the other's definitions
+  `derivation_unsupported`. Moving a node from `/1` to `/3` takes a new key, which starts a new
+  History.
+- **`witness_named`** is kept in `witness-named.jsonl` in the ledger directory: one line per
+  checkpoint-cadence start, `{"after_mmr_size": N, "named": bool}`. A checkpoint of MMR size `m` takes
+  the last line with `N < m`. A node with no such line for the anchor's checkpoint answers
+  `policy_declined` and never guesses from its configuration now.
+- **Receipts ride beside the signed envelope** and the node does not sign them. One that does not
+  verify, covers no checkpoint of the card or is under a witness key this node has not configured is
+  shown, not counted, and fails nothing. A receipt that verifies counts once per checkpoint and
+  witness key. Under `/1` the same receipts still fail the answer.
+- The check page says "witness named, no receipt yet" where `witness_named` is true and no receipt
+  came with it; `witness_named` is never shown as a witness having done anything.
+
 ## Identifier
 
 - **A request names it by the digest of its definition:**
