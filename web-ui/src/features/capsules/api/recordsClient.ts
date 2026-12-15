@@ -12,7 +12,12 @@ import { pluginHost } from '@/plugin-host/host'
 
 export type SharingSwitchKey = 'record_at_completion' | 'history_segments' | 'adjudications' | 'witness'
 
-export type SharingSwitchState = { value: string | null; source: 'set' | 'default' | 'unreadable' }
+export type SharingSwitchState = {
+  value: string | null
+  source: 'set' | 'default' | 'unreadable'
+  /** The witness switch only: the saved list differs from the one the node started with. */
+  restart_needed?: boolean
+}
 
 export type RecordsStatus = {
   records_path: string

@@ -118,7 +118,7 @@ export function servedHistoryFrom(raw: unknown): ServedHistory {
   if (typeof body.node_key_id !== 'string') throw new Error('this node did not give its history')
   const sharing = isRecord(body.sharing) ? body.sharing : {}
   const { standard_history, history_segments, record_at_completion, adjudications, exchange_corroboration } = sharing
-  // Absent when the node has no witness; a mark outside the list is no mark.
+  // An empty list means the node names no witness; absent (an older node) means it did not say. A mark outside the list is no mark.
   const witnesses = Array.isArray(sharing.witnesses) ? sharing.witnesses.filter((w): w is string => typeof w === 'string') : []
   const ownWitnesses = (Array.isArray(sharing.own_witnesses) ? sharing.own_witnesses : []).filter(
     (i): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < witnesses.length
@@ -143,7 +143,7 @@ export function servedHistoryFrom(raw: unknown): ServedHistory {
       record_at_completion,
       adjudications,
       exchange_corroboration,
-      ...(witnesses.length ? { witnesses } : {}),
+      ...(Array.isArray(sharing.witnesses) ? { witnesses } : {}),
       ...(ownWitnesses.length ? { own_witnesses: ownWitnesses } : {})
     },
     ...(typeof body.own_witness_key === 'string' ? { ownWitnessKey: body.own_witness_key } : {})

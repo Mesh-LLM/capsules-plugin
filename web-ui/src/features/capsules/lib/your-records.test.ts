@@ -10,6 +10,7 @@ import {
   heroStatusLine,
   lastCheckpointFact,
   nothingIsShared,
+  WITNESS_RESTART_SAVED,
   recordsLocationFact,
   sharingRows,
   type HeroCounts
@@ -87,7 +88,7 @@ describe('What you share', () => {
       'off'
     ])
     expect(rows.every((r) => r.source === 'default')).toBe(true)
-    expect(rows[3].whatLeaves).toBe('Nothing is sent: witness off — your choice.')
+    expect(rows[3].whatLeaves).toBe('Nothing is sent: no witness named.')
   })
 
   it('reads a saved prospective as counterparties, which it always behaved as', () => {
@@ -103,6 +104,29 @@ describe('What you share', () => {
     )
     expect(rows[3]).toMatchObject({ state: 'on', source: 'set' })
     expect(rows[3].whatLeaves).toBe('Your checkpoints, never records or text, go to https://w.example.')
+  })
+
+  // #590: a node with no witness reports the string "off" (any letter case), which is not a witness.
+  it.each(['off', 'OFF', ' Off ', '', null])('a witness value of %j reads off and ends in no destination', (value) => {
+    const s = status({ sharing: { ...status().sharing, witness: { value, source: 'default' } } })
+    const row = sharingRows(s)[3]
+    expect(row.state).toBe('off')
+    expect(row.whatLeaves).toBe('Nothing is sent: no witness named.')
+    expect(row.whatLeaves).not.toMatch(/go to/)
+  })
+
+  it('says "your choice" only when the owner set the witness off', () => {
+    const s = status({ sharing: { ...status().sharing, witness: { value: 'off', source: 'set' } } })
+    expect(sharingRows(s)[3].whatLeaves).toBe('Nothing is sent: witness off — your choice.')
+  })
+
+  // The saved list changed after start-up (the console cleared it): the node still sends to the old witness.
+  it('does not claim nothing is sent while a changed witness list waits for a restart', () => {
+    const cleared = status({ sharing: { ...status().sharing, witness: { value: 'off', source: 'set', restart_needed: true } } })
+    const row = sharingRows(cleared)[3]
+    expect(row.state).toBe('off')
+    expect(row.whatLeaves).toBe(WITNESS_RESTART_SAVED)
+    expect(row.whatLeaves).not.toMatch(/Nothing is sent/)
   })
 
   it('without a status, no setting is claimed', () => {
@@ -165,6 +189,16 @@ describe('Local only', () => {
       exchange_corroboration: off,
       witness: { value: null, source: 'default' }
     } as ReturnType<typeof status>['sharing']
+  })
+
+  // #590: a node with no witness reports "off", in any letter case.
+  it.each(['off', 'OFF'])('holds when the witness value is %j', (value) => {
+    expect(nothingIsShared({ ...allOff, sharing: { ...allOff.sharing!, witness: { value, source: 'default' } } })).toBe(true)
+  })
+
+  it('does not hold while a cleared witness list waits for a restart', () => {
+    const waiting = { ...allOff, sharing: { ...allOff.sharing!, witness: { value: 'off', source: 'set' as const, restart_needed: true } } }
+    expect(nothingIsShared(waiting)).toBe(false)
   })
 
   it('holds only when every switch is off', () => {

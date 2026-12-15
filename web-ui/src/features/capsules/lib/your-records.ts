@@ -66,6 +66,12 @@ export function heroStatusLine(counts: HeroCounts): string {
   ].join(' · ')
 }
 
+/** Under the hero line (#591): the History page counts the entries its latest
+ *  checkpoint covers (history-view-input.ts, `chain.entries`), not the records
+ *  listed here, so its number can be higher. */
+export const HISTORY_COUNT_NOTE =
+  'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers can differ.'
+
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
 // ---------------------------------------------------------------------------
@@ -159,7 +165,8 @@ export function nothingIsShared(status: RecordsStatus | null): boolean {
     sharing.record_at_completion?.value === 'off' &&
     sharing.history_segments?.value === 'off' &&
     sharing.adjudications?.value === 'off' &&
-    !sharing.witness?.value &&
+    !witnessIsSet(sharing.witness?.value) &&
+    !sharing.witness?.restart_needed &&
     (referee === undefined || referee.value === 'off' || referee.value === null)
   )
 }
@@ -188,7 +195,8 @@ const SHARING_ORDER: readonly SharingSwitchKey[] = [
   'witness'
 ]
 
-function describeSwitch(key: SharingSwitchKey, value: string | null): { state: string; whatLeaves: string } {
+function describeSwitch(key: SharingSwitchKey, current: SharingSwitchState): { state: string; whatLeaves: string } {
+  const { value } = current
   switch (key) {
     case 'record_at_completion':
       return value === 'off'
@@ -220,11 +228,26 @@ function describeSwitch(key: SharingSwitchKey, value: string | null): { state: s
       return value === 'off'
         ? { state: 'off', whatLeaves: 'Nothing is sent: verdicts you seal stay on this machine.' }
         : { state: 'to the node it’s about', whatLeaves: 'A verdict you seal goes to each node it is about.' }
-    case 'witness':
-      return value
-        ? { state: 'on', whatLeaves: `Your checkpoints, never records or text, go to ${witnessDisplay(value)}.` }
-        : { state: 'off', whatLeaves: `Nothing is sent: ${WITNESS_OFF}.` }
+    case 'witness': {
+      const state = witnessIsSet(value) ? 'on' : 'off'
+      // A changed list takes effect at the next restart: until then this
+      // switch would claim something the running node does not do.
+      if (current.restart_needed) return { state, whatLeaves: WITNESS_RESTART_SAVED }
+      return witnessIsSet(value)
+        ? { state, whatLeaves: `Your checkpoints, never records or text, go to ${witnessDisplay(value)}.` }
+        : {
+            state,
+            whatLeaves: current.source === 'default' ? 'Nothing is sent: no witness named.' : `Nothing is sent: ${WITNESS_OFF}.`
+          }
+    }
   }
+}
+
+/** Whether the node names a witness. A node with none reports the value
+ *  `off` (any letter case, as the plugin reads it), not an empty one (#590). */
+export function witnessIsSet(value: string | null | undefined): value is string {
+  const v = value?.trim()
+  return !!v && v.toLowerCase() !== 'off'
 }
 
 /** A witness URL as it may be shown: scheme://host/path only. Credentials
@@ -238,6 +261,10 @@ export function witnessDisplay(value: string): string {
     return value
   }
 }
+
+/** The witness row while the saved list differs from the one the node started with. */
+export const WITNESS_RESTART_SAVED =
+  'The saved witness list takes effect when mesh-llm restarts; until then checkpoints go to the witnesses it started with.'
 
 export const SHARING_NOT_SHOWN = 'Its setting isn’t shown here.'
 
@@ -255,7 +282,7 @@ export function sharingRows(status: RecordsStatus | null): SharingRow[] {
         whatLeaves: SHARING_NOT_SHOWN
       }
     }
-    const described = describeSwitch(key, current.value)
+    const described = describeSwitch(key, current)
     return { key, label: SHARING_LABELS[key], source: current.source, ...described }
   })
 }

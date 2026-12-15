@@ -84,6 +84,8 @@ fn outcome_json(
     if crate::service_history::key_serves(responder.ledger_dir, responder.signing_key) {
         sharing["standard_history"] = json!(policy.share_standard_history);
     }
+    // Always sent, an empty list when no witness is named, so the page says
+    // "no witnesses named" and not that the settings don't say (#591).
     let witnesses = crate::checkpoint_cadence::active_witness_urls().0;
     if !witnesses.is_empty() {
         let own = own_witnesses(
@@ -93,8 +95,8 @@ fn outcome_json(
         if !own.is_empty() {
             sharing["own_witnesses"] = json!(own);
         }
-        sharing["witnesses"] = json!(witnesses);
     }
+    sharing["witnesses"] = json!(witnesses);
     Ok(json!({
         "form": form,
         "outcome": label,
@@ -290,6 +292,8 @@ mod tests {
                 "record_at_completion": "counterparty",
                 "adjudications": "deliver_to_subjects",
                 "exchange_corroboration": policy.share_exchange_corroboration,
+                // No witness named: an empty list, so the page says none is named.
+                "witnesses": [],
             })
         );
     }

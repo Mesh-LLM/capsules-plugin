@@ -23,6 +23,15 @@ describe('servedHistoryFrom', () => {
     })
   })
 
+  // #591: an empty list means the node names no witness; an absent one means it did not say.
+  it('keeps an empty witness list, and leaves the field out when the node sent none', () => {
+    const text = reply({ responder: KEY })
+    const served = (sharing: Record<string, unknown>) =>
+      servedHistoryFrom({ form: 'history_card/1', outcome: 'answered', reply: text, node_key_id: KEY, sharing }).sharing
+    expect(served({ ...SHARING, witnesses: [] })).toEqual({ ...SHARING, witnesses: [] })
+    expect(served(SHARING)).not.toHaveProperty('witnesses')
+  })
+
   it('names a Service History by its form', () => {
     const text = reply({ responder: KEY })
     expect(servedHistoryFrom({ form: 'service_history/3', outcome: 'answered', reply: text, node_key_id: KEY, sharing: SHARING }).form).toBe('service_history')
