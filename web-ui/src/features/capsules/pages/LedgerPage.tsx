@@ -76,7 +76,7 @@ import {
   dayTallyLine
 } from '@/features/capsules/lib/exchange-day-groups'
 import { EVIDENCE_SOURCE_LABEL, evidenceSource } from '@/features/capsules/lib/evidence-source'
-import { exchangeTextNotice, heroStatusLine, historyCountNote, unlistedRecordsNote } from '@/features/capsules/lib/your-records'
+import { exchangeTextNotice, heroStatusLine, historyCountNote, receiptCheckNote, unlistedRecordsNote } from '@/features/capsules/lib/your-records'
 import { ownRecordMissing } from '@/features/capsules/lib/row-combination'
 import { useRecordsStatus } from '@/features/capsules/lib/use-your-records'
 import { CleanUpRecordsDialog } from '@/features/capsules/components/CleanUpRecordsDialog'
@@ -1777,6 +1777,11 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
                 {heroLine ? (
                   <p className="type-caption mt-1 text-fg-dim" data-testid="hero-status-line">
                     {heroLine}
+                    {receiptCheckNote(paneAStatusQuery.data?.card ?? null) ? (
+                      <span className="block" data-testid="hero-receipt-check-note">
+                        {receiptCheckNote(paneAStatusQuery.data?.card ?? null)}
+                      </span>
+                    ) : null}
                     <span className="block" data-testid="hero-history-note">
                       {historyCountNote(paneAStatusQuery.data?.card ?? null)}
                     </span>

@@ -133,6 +133,18 @@ export function unlistedRecordsNote(
   return missing === 1 ? `${head} The other one is not a request.` : `${head} The other ${missing} are not requests.`
 }
 
+/** Under the hero line (#597): receipt-check records the node sealed. The hero
+ *  does not count them and no list shows them; History counts them once a
+ *  checkpoint covers them. `audits` is every one in the log. `null` when none
+ *  or not reported. Sherlock2's wording (Buzz, 2026-12-15). */
+export function receiptCheckNote(card: Record<string, unknown> | null | undefined): string | null {
+  const audits = card?.receipt_audit_count
+  if (typeof audits !== 'number' || audits <= 0) return null
+  return audits === 1
+    ? 'This node’s log also holds 1 receipt-check record, not counted above or listed here. The History page counts it once a checkpoint covers it.'
+    : `This node’s log also holds ${audits} receipt-check records, not counted above or listed here. The History page counts them once a checkpoint covers them.`
+}
+
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence
 // ---------------------------------------------------------------------------

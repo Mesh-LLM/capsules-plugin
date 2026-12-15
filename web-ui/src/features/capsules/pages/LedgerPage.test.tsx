@@ -225,6 +225,20 @@ describe('LedgerPageContent', () => {
     )
   })
 
+  it('the hero says how many receipt-check records the log holds', async () => {
+    const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{}] as never,
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { receipt_audit_count: 2 }
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(await screen.findByTestId('hero-receipt-check-note')).toHaveTextContent(
+      'This node’s log also holds 2 receipt-check records, not counted above or listed here.'
+    )
+  })
+
   it('the hero has no unlisted-records line when every record is listed', async () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await screen.findByTestId('hero-history-note')

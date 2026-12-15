@@ -11,6 +11,7 @@ import {
   signingKeyFact,
   historyCountNote,
   unlistedRecordsNote,
+  receiptCheckNote,
   HISTORY_COUNT_NOTE,
   lastCheckpointFact,
   nothingIsShared,
@@ -392,5 +393,22 @@ describe('unlistedRecordsNote (#597)', () => {
     expect(unlistedRecordsNote({}, 7)).toBeNull()
     expect(unlistedRecordsNote(null, 7)).toBeNull()
     expect(unlistedRecordsNote({ unlisted_records: { total: 9, reasons: [] } }, 7)).toBeNull()
+  })
+})
+
+describe('receiptCheckNote (#597)', () => {
+  it('says how many receipt-check records the log holds, singular and plural', () => {
+    expect(receiptCheckNote({ receipt_audit_count: 1 })).toBe(
+      'This node’s log also holds 1 receipt-check record, not counted above or listed here. The History page counts it once a checkpoint covers it.'
+    )
+    expect(receiptCheckNote({ receipt_audit_count: 2 })).toBe(
+      'This node’s log also holds 2 receipt-check records, not counted above or listed here. The History page counts them once a checkpoint covers them.'
+    )
+  })
+
+  it('prints no line with none or no figure', () => {
+    expect(receiptCheckNote({ receipt_audit_count: 0 })).toBeNull()
+    expect(receiptCheckNote({})).toBeNull()
+    expect(receiptCheckNote(null)).toBeNull()
   })
 })

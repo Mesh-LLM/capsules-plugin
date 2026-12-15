@@ -3077,6 +3077,10 @@ pub(crate) fn build_pane_json(
             let mut card = read_checkpoint_card(ledger_dir);
             card["witness_configured"] = json!(crate::checkpoint_cadence::witness_configured());
             card["unlisted_records"] = unlisted_records(&our_records);
+            card["receipt_audit_count"] = json!(read_capsule_records(ledger_dir)
+                .iter()
+                .filter(|record| crate::producer::capsule::is_receipt_audit(record))
+                .count());
             card
         })),
         "pane-b" => {
@@ -6040,18 +6044,23 @@ mod tests {
     /// not count it. The two pages differ by exactly the audits.
     #[test]
     fn a_receipt_audit_is_in_the_checkpoint_record_count_but_no_hero_row() {
+        // One audit under the checkpoint and one sealed after it: the card
+        // counts both, whatever a checkpoint covers (Sherlock2 asked for 2).
         let dir = tempfile::tempdir().unwrap();
         let mut audit = fixture_record("cap-audit", "2026-09-01T00:01:00Z", "req-a", None);
         audit["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"] =
             json!({ "receipt_audit": { "verdict": "ok" } });
+        let mut later_audit = audit.clone();
+        later_audit["capsule_id"] = json!("cap-audit-2");
         write_fixture_ledger(
             dir.path(),
             &[
                 fixture_record("cap-1", "2026-09-01T00:00:00Z", "req-1", None),
                 audit,
+                later_audit,
             ],
         );
-        // A checkpoint over both leaves (MMR of 2 leaves = 3 nodes).
+        // A checkpoint over the first two leaves (MMR of 2 leaves = 3 nodes).
         std::fs::write(
             dir.path().join("checkpoints.jsonl"),
             "{\"kind\":\"mmr_checkpoint\",\"mmr_size\":3,\"root\":\"aa\",\"timestamp\":\"2026-09-01T00:02:00Z\",\"witnesses\":[]}\n",
@@ -6060,6 +6069,7 @@ mod tests {
         let pane_a = build_pane_json("pane-a", dir.path(), None).unwrap();
         assert_eq!(pane_a["rows"].as_array().unwrap().len(), 1);
         assert_eq!(pane_a["card"]["covered_record_count"], json!(2));
+        assert_eq!(pane_a["card"]["receipt_audit_count"], json!(2));
         assert_eq!(pane_a["card"]["unlisted_records"]["total"], json!(0));
     }
 
