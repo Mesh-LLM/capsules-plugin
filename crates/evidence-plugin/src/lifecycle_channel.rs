@@ -221,10 +221,11 @@ pub struct OpenAiExchangeEnvelope {
     /// predates the member.
     #[serde(default)]
     pub failure_class: Option<FailureClass>,
-    /// The mesh node that asked for an exchange that failed on this node,
+    /// The mesh node that asked for an exchange this node did not serve itself,
     /// from the host's QUIC-authenticated remote id (never from the request).
-    /// Set by the host only on a failed raw-proxy terminal that came over the
-    /// mesh; a served exchange names its asker in `serving_provenance`.
+    /// Set by the host on a failed raw-proxy terminal that came over the mesh,
+    /// and on a success another plugin's endpoint served (`served_by_plugin`);
+    /// a host-served exchange names its asker in `serving_provenance`.
     #[serde(default)]
     pub requested_by_node_id: Option<String>,
     /// The plugin whose inference endpoint served this exchange, named by the
@@ -427,9 +428,10 @@ impl ObservedLifecycleEvents {
     /// those fields are `null`). That is the honest discriminator -- a real
     /// model-identity fact only a real served model has -- not a heuristic.
     ///
-    /// Requires: a `Terminal` phase, a 2xx status (a served success), a
-    /// serving-provenance block, real model identity in it, and a
-    /// NON-`RemoteMesh`
+    /// Requires: a `Terminal` phase, a 2xx status (a served success), and either
+    /// a serving-provenance block with real model identity in it, or the host's
+    /// naming another plugin than this one as the server
+    /// (`is_plugin_served_success`), and a NON-`RemoteMesh`
     /// dispatch path -- a `RemoteMesh` terminal event is this node's
     /// REQUESTER-side half (see `is_sealable_requester_side`), never the
     /// served half, no matter what a forwarded serving-provenance block might
@@ -450,7 +452,7 @@ impl ObservedLifecycleEvents {
         // Served by another plugin's endpoint, named by the host: sealed as the
         // provider's statement, never as this plugin's own (already sealed once
         // by its HTTP handler).
-        if Self::served_by_other_plugin(envelope) {
+        if Self::is_plugin_served_success(envelope) {
             return true;
         }
         match envelope.serving_provenance.as_ref() {
@@ -549,6 +551,32 @@ impl ObservedLifecycleEvents {
             }
             DispatchPath::Unknown => false,
         }
+    }
+
+    /// The authenticated asker of an exchange this node serves: named in the
+    /// serving-provenance block of a host-served success, or, on a success
+    /// another plugin's endpoint served (no provenance block), at the top of the
+    /// event. `None` when the host named none.
+    pub fn served_asker(envelope: &OpenAiExchangeEnvelope) -> Option<&str> {
+        match envelope.serving_provenance.as_ref() {
+            Some(provenance) => provenance.requested_by_node_id.as_deref(),
+            None if Self::is_plugin_served_success(envelope) => Self::failed_asker(envelope),
+            None => None,
+        }
+    }
+
+    /// A terminal success the host says another plugin's endpoint served: the
+    /// served-side signal (not a `RemoteMesh` requester half, not a failure).
+    pub fn is_plugin_served_success(envelope: &OpenAiExchangeEnvelope) -> bool {
+        envelope.serving_provenance.is_none()
+            && envelope.phase == Phase::Terminal
+            && matches!(envelope.status, Some(200..=299))
+            && envelope.failure_class.is_none()
+            && matches!(
+                envelope.dispatch_path,
+                DispatchPath::TypedFrontend | DispatchPath::RawProxy
+            )
+            && Self::served_by_other_plugin(envelope)
     }
 
     /// The mesh peer that asked for a failed exchange this node was to

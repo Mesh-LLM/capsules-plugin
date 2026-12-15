@@ -181,11 +181,14 @@ fn blocked_models_for(raw: Option<&str>) -> Vec<String> {
 ///
 /// `None` rather than a guess whenever the host did not name one.
 fn push_counterparty(envelope: &OpenAiExchangeEnvelope) -> Option<&str> {
-    let provenance = envelope.serving_provenance.as_ref()?;
     let counterparty = if envelope.dispatch_path == lifecycle_channel::DispatchPath::RemoteMesh {
-        provenance.served_by_node_id.as_deref()
+        envelope
+            .serving_provenance
+            .as_ref()?
+            .served_by_node_id
+            .as_deref()
     } else if ObservedLifecycleEvents::is_sealable_host_served(envelope) {
-        provenance.requested_by_node_id.as_deref()
+        ObservedLifecycleEvents::served_asker(envelope)
     } else {
         None
     };
@@ -694,9 +697,7 @@ fn seal_observed(
     // puts `serving_provenance` on a served 2xx only). So does a success served
     // by another plugin's endpoint, which has no provenance block: the model is
     // the provider's word, not checked.
-    let provider_stated = !failed
-        && envelope.serving_provenance.is_none()
-        && ObservedLifecycleEvents::served_by_other_plugin(envelope);
+    let provider_stated = ObservedLifecycleEvents::is_plugin_served_success(envelope);
     host_provenance.provider_stated = provider_stated;
     if (failed || provider_stated) && host_provenance.requested_by_node_id.is_none() {
         host_provenance.requested_by_node_id =
@@ -846,6 +847,21 @@ async fn agreement_model(
     }
 }
 
+/// The model an exchange's event names for an agreement lookup: the host's
+/// canonical ref, or, on a success another plugin's endpoint served, the model
+/// its provider stated (the one an agreement for it is keyed on, never this
+/// node's own model).
+fn stated_model(envelope: &OpenAiExchangeEnvelope) -> Option<String> {
+    envelope
+        .serving_provenance
+        .as_ref()
+        .and_then(|p| p.model_canonical_ref.clone())
+        .or_else(|| {
+            ObservedLifecycleEvents::is_plugin_served_success(envelope)
+                .then(|| envelope.model.clone())
+        })
+}
+
 /// The models a served exchange may cite a session for, tried in order: the
 /// one its event names; otherwise the host's id for the weights it states it
 /// served (a local GGUF, even on a node serving several models), then the
@@ -893,18 +909,12 @@ async fn settlement_legs_on_exchange(
     let Ok(envelope) = serde_json::from_slice::<OpenAiExchangeEnvelope>(body) else {
         return;
     };
-    let model = envelope
-        .serving_provenance
-        .as_ref()
-        .and_then(|p| p.model_canonical_ref.clone());
+    let model = stated_model(&envelope);
     let terminal = envelope.phase == lifecycle_channel::Phase::Terminal;
     if envelope.dispatch_path != lifecycle_channel::DispatchPath::RemoteMesh {
         // A host that names no model: this node's own, from its status.
         // Read only for a requester this node keeps a session with.
-        let requester_id = envelope
-            .serving_provenance
-            .as_ref()
-            .and_then(|p| p.requested_by_node_id.clone());
+        let requester_id = ObservedLifecycleEvents::served_asker(&envelope).map(str::to_string);
         let wanted = async {
             match requester_id {
                 Some(requester) => keeps_session_with(capsules, requester).await,
@@ -926,10 +936,7 @@ async fn settlement_legs_on_exchange(
         // Provider: the agreement this served exchange cites, decided at its
         // terminal event, before the served half is sealed below; the payee
         // leg uses the same decision (R12).
-        let requester = envelope
-            .serving_provenance
-            .as_ref()
-            .and_then(|p| p.requested_by_node_id.clone());
+        let requester = ObservedLifecycleEvents::served_asker(&envelope).map(str::to_string);
         if let (Some(exchange_id), Some(requester), lifecycle_channel::Phase::Terminal) = (
             envelope.exchange_id.as_deref(),
             requester.as_deref(),
@@ -3610,6 +3617,61 @@ mod push_eligibility_tests {
             ["serving_provenance"];
         assert!(p["usage"].is_null());
         assert_eq!(p["usage_reported"], false);
+    }
+
+    /// caps-609 review: an agreement lookup for a plugin-served success keys on
+    /// the model its provider stated, not this node's own; a failed one or a
+    /// requester half names none.
+    #[test]
+    fn a_plugin_served_success_looks_up_its_agreement_by_the_stated_model() {
+        let envelope =
+            |wire: &str| -> OpenAiExchangeEnvelope { serde_json::from_str(wire).unwrap() };
+        let served = envelope(
+            r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"served_by_plugin":"ollama"}"#,
+        );
+        assert_eq!(stated_model(&served).as_deref(), Some("llama3.2:3b"));
+        for wire in [
+            r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":502,"served_by_plugin":"ollama"}"#,
+            r#"{"dispatch_path":"remote_mesh","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama"}"#,
+            r#"{"dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200}"#,
+        ] {
+            assert_eq!(stated_model(&envelope(wire)), None, "{wire}");
+        }
+    }
+
+    /// caps-609 review: the asker of a plugin-served success comes from the top
+    /// of the event, so the push counterparty and the settlement peer see it;
+    /// a blank or absent asker names nobody, and a `RemoteMesh` requester half
+    /// that names a plugin carries no provider marker.
+    #[test]
+    fn a_plugin_served_success_names_its_asker_for_push_and_only_the_served_half_is_marked() {
+        let envelope =
+            |wire: &str| -> OpenAiExchangeEnvelope { serde_json::from_str(wire).unwrap() };
+        let served = envelope(
+            r#"{"exchange_id":"e1","dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama","requested_by_node_id":"peer-node-b"}"#,
+        );
+        assert_eq!(push_counterparty(&served), Some("peer-node-b"));
+        for wire in [
+            r#"{"exchange_id":"e2","dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama","requested_by_node_id":"  "}"#,
+            r#"{"exchange_id":"e3","dispatch_path":"raw_proxy","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama"}"#,
+        ] {
+            assert_eq!(push_counterparty(&envelope(wire)), None, "{wire}");
+        }
+        // The requester's own half of a proxied exchange: sealed as requested,
+        // never marked as the provider's statement.
+        let requested = envelope(
+            r#"{"exchange_id":"e4","dispatch_path":"remote_mesh","phase":"terminal","model":"m","status":200,"served_by_plugin":"ollama","requested_by_node_id":"peer-node-b"}"#,
+        );
+        assert!(ObservedLifecycleEvents::is_sealable_requester_side(
+            &requested
+        ));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").expect("open state");
+        let capsule = seal_observed_host_exchange(&capsules, None, &requested).expect("sealed");
+        let p = &capsule["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+            ["serving_provenance"];
+        assert!(p.get("model_stated_by_provider").is_none());
+        assert!(p.get("usage_reported").is_none());
     }
 
     /// evidencebook#69 finding 1, through the real adapter: a host-served
