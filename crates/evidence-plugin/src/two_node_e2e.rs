@@ -349,6 +349,84 @@ fn each_side_sealed_its_own_record_of_every_exchange() {
     }
 }
 
+/// An exchange the requester sent to a node that serves its model through an
+/// `openai-endpoint` backend (a real Ollama), once not streamed and once
+/// streamed (`E2E_OLLAMA_DIR`, `E2E_OLLAMA_EXPECTED`: the usage each response
+/// reported, in the order sent). The provider seals exactly one `served` half
+/// per request, never two; each pairs with the requester's `requested` half of
+/// the same request; it names the requester, states the model as the
+/// provider's own and attaches no weights or hardware; and its token counts are
+/// the ones the response reported, which the requester's half also holds.
+#[test]
+#[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
+fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side() {
+    let requester = Node::from_env("E2E_REQUESTER_DIR");
+    let ollama = Node::from_env("E2E_OLLAMA_DIR");
+    let model = std::env::var("E2E_OLLAMA_MODEL").expect("E2E_OLLAMA_MODEL names the model");
+    let expected: Vec<Value> = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::env::var("E2E_OLLAMA_EXPECTED").expect("E2E_OLLAMA_EXPECTED is a file"),
+        )
+        .expect("the expected usage file"),
+    )
+    .expect("a JSON array of the usage each response reported");
+    let of_model =
+        |half: &&Value| half.pointer("/model_attestation/model_id") == Some(&json!(model));
+    let provenance = |half: &Value| {
+        half.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance")
+            .cloned()
+            .expect("a mesh half carries serving_provenance")
+    };
+    let input_digest = |half: &Value| {
+        half.pointer("/model_attestation/compute_attestation/agent_input_digest")
+            .cloned()
+            .expect("a half binds its request")
+    };
+    let served_halves = ollama.halves("served");
+    let served: Vec<&Value> = served_halves.iter().filter(of_model).collect();
+    let requested_halves = requester.halves("requested");
+    let requested: Vec<&Value> = requested_halves.iter().filter(of_model).collect();
+    assert_eq!(
+        served.len(),
+        expected.len(),
+        "the provider sealed {} served halves of the backend's model for {} requests (a missing record or a double seal)",
+        served.len(),
+        expected.len()
+    );
+    assert_eq!(
+        requested.len(),
+        expected.len(),
+        "the requester sealed {} requested halves for {} requests",
+        requested.len(),
+        expected.len()
+    );
+    let requester_id = requester.peer_id();
+    for (at, (served, want)) in served.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            input_digest(served),
+            input_digest(requested[at]),
+            "request {at}: the two halves are of the same request"
+        );
+        let p = provenance(served);
+        assert_eq!(p["model_stated_by_provider"], true, "request {at}");
+        assert_eq!(p["requesting_party"], requester_id, "request {at}");
+        assert!(p["model"]["weights_digest"].is_null(), "request {at}");
+        assert!(p["model"]["identity_hash"].is_null(), "request {at}");
+        assert!(p["hardware"]["gpu"].is_null(), "request {at}");
+        assert_eq!(
+            p["usage"], *want,
+            "request {at}: the provider's token counts are the ones the response reported"
+        );
+        assert!(p.get("usage_reported").is_none(), "request {at}");
+        if let Some(buyer) = provenance(requested[at])
+            .get("usage")
+            .filter(|u| !u.is_null())
+        {
+            assert_eq!(buyer, want, "request {at}: the buyer's counts differ");
+        }
+    }
+}
+
 /// A record that did not come, unchanged, from the provider's announced key
 /// is refused, whatever sender id carries it: the key is the identity and
 /// the sender id a hint (D-34). The control first: the provider's real half

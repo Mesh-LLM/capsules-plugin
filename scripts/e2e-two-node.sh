@@ -12,6 +12,12 @@
 #
 # Usage: scripts/e2e-two-node.sh MESH_LLM_BIN PLUGIN_BIN MODEL_GGUF OUT_DIR
 #
+# With E2E_OLLAMA_ONLY=1 (and E2E_OLLAMA_MODEL, E2E_OLLAMA_ARCHIVE: the
+# openai-endpoint adapter's archive), only the Ollama leg runs: the provider
+# serves E2E_OLLAMA_MODEL through that adapter from a real Ollama server
+# (E2E_OLLAMA_URL, default http://127.0.0.1:11434/v1), and the requester asks
+# it once not streamed and once streamed (ollama_leg below).
+#
 # Run from the repository root, on a machine that may load the model, with
 # web-ui's dependencies installed (`pnpm install` in web-ui): the History
 # pages the nodes served are opened by web-ui's own test runner. The node
@@ -112,6 +118,9 @@ args = []
 
 [plugin.settings]
 EOF
+  # Another plugin for this node (the Ollama leg's adapter), after the
+  # capsules plugin's settings table.
+  if [ -n "${EXTRA_PLUGIN:-}" ]; then printf '\n%s\n' "$EXTRA_PLUGIN" >> "$home/config.toml"; fi
   env ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
@@ -180,6 +189,104 @@ history_page_answered() { history_page "$1" "$2" && jq -e '.outcome == "answered
 joined() { tool "$REQUESTER_CONSOLE" join '{}' > "$out/join-after.json" && jq -e '.joined == true' "$out/join-after.json"; }
 # holds KIND: the provider, as the reporter, keeps the requester's record.
 holds() { [ -f "$(plugin_data provider)/joins/$requester_id.$1.json" ]; }
+
+# --- the Ollama leg (E2E_OLLAMA_ONLY=1) -------------------------------------
+# A node that serves its model through the openai-endpoint adapter, from a real
+# Ollama server, and a requester that asks it once not streamed and once
+# streamed. The scenario check (two_node_e2e.rs) then wants one `served` half
+# on the provider per request, paired with the requester's `requested` half,
+# naming the requester, with the token counts the responses reported.
+ollama_leg() {
+  local url=${E2E_OLLAMA_URL:-http://127.0.0.1:11434/v1}
+  local model=${E2E_OLLAMA_MODEL:?E2E_OLLAMA_MODEL names the Ollama model}
+  local archive
+  archive=$(realpath "${E2E_OLLAMA_ARCHIVE:?E2E_OLLAMA_ARCHIVE is the openai-endpoint adapter archive}")
+  MODEL_NAME=$model
+  curl -fsS "$url/models" | jq -e --arg m "$model" 'any(.data[]; .id == $m)' > /dev/null \
+    || { echo "Ollama at $url does not list $model" >&2; return 1; }
+  echo "mesh-llm under test: $("$mesh_llm" --version 2>&1 | head -1)"
+
+  local home
+  home=$(node_home ollama)
+  mkdir -p "$home"
+  HOME=$home "$mesh_llm" plugins install --archive "$archive" --name openai-endpoint \
+    > "$logs/install-openai-endpoint.log" 2>&1 \
+    || { cat "$logs/install-openai-endpoint.log" >&2; return 1; }
+  EXTRA_PLUGIN="[runtime]
+mode = \"on_demand\"
+
+[[plugin]]
+name = \"openai-endpoint\"
+enabled = true
+
+[plugin.settings]
+url = \"$url\""
+  NODE_ENV=(CAPSULES_CHECKPOINT_CADENCE_SECONDS=5)
+  start_node ollama "$PROVIDER_API" "$PROVIDER_CONSOLE"
+  wait_for 300 "the Ollama node lists $model" lists_model "$PROVIDER_API"
+  token=$(status_field "$PROVIDER_CONSOLE" '.token')
+  local ollama_id
+  ollama_id=$(curl -fsS "http://127.0.0.1:$PROVIDER_CONSOLE/api/diagnostics/network" | jq -er '.node_id')
+  echo "ollama node id: $ollama_id"
+  EXTRA_PLUGIN=
+  NODE_ENV=(CAPSULES_CHECKPOINT_CADENCE_SECONDS=5)
+  start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" --client --join "$token"
+  wait_for 300 "the requester can route to the Ollama node's model" lists_model "$REQUESTER_API"
+
+  local expected="$out/ollama-expected.json" usage
+  echo '[]' > "$expected"
+  # ask N STREAMED(true|false): one chat completion to the Ollama node; the
+  # usage its response reported is kept, in the order asked.
+  ask() {
+    local body code
+    body=$(jq -cn --arg m "$model" --arg p "Reply with the number $1 and nothing else." --argjson s "$2" \
+      '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}
+       + (if $s then {stream: true, stream_options: {include_usage: true}} else {} end)')
+    code=$(curl -sS -o "$out/ollama-response-$1.txt" -w '%{http_code}' --max-time 180 \
+      -H 'content-type: application/json' -H "x-mesh-target: $ollama_id" \
+      -d "$body" "http://127.0.0.1:$REQUESTER_API/v1/chat/completions")
+    [ "$code" = 200 ] || { echo "ollama exchange $1 failed: HTTP $code" >&2; head -c 2000 "$out/ollama-response-$1.txt" >&2; return 1; }
+    if [ "$2" = true ]; then
+      usage=$(sed -n 's/^data: //p' "$out/ollama-response-$1.txt" | grep -v '^\[DONE\]' \
+        | jq -sc 'map(select(.usage != null)) | last | .usage')
+    else
+      usage=$(jq -c '.usage' "$out/ollama-response-$1.txt")
+    fi
+    echo "ollama exchange $1 (streamed=$2): HTTP $code, usage $usage"
+    [ "$usage" != null ] || { echo "Ollama reported no usage for exchange $1" >&2; return 1; }
+    jq -c --argjson u "$usage" \
+      '. + [{prompt_tokens: $u.prompt_tokens, completion_tokens: $u.completion_tokens, total_tokens: $u.total_tokens}]' \
+      "$expected" > "$expected.new" && mv "$expected.new" "$expected"
+  }
+  ask 1 false
+  ask 2 true
+
+  # The halves of this model on a node, by role.
+  model_halves() {
+    chain "$1" | jq -c --arg r "$2" --arg m "$model" \
+      'select(.model_attestation.compute_attestation["x-mesh-poc-v1"].role? == $r and .model_attestation.model_id == $m)' | wc -l
+  }
+  has_requested() { [ "$(model_halves requester requested)" -ge 2 ]; }
+  has_served() { [ "$(model_halves ollama served)" -ge 2 ]; }
+  wait_for 120 "the requester sealed both requested halves" has_requested
+  # Waited for a while only: a host that does not name the serving plugin never
+  # lets the provider seal it, and the scenario check says exactly that.
+  wait_for 60 "the Ollama node sealed both served halves" has_served || true
+  sleep 5
+  stop_nodes
+  mkdir -p "$out/data"
+  cp -a "$(plugin_data requester)" "$out/data/requester"
+  cp -a "$(plugin_data ollama)" "$out/data/ollama"
+  cd "$repo/crates/evidence-plugin"
+  E2E_REQUESTER_DIR=$out/data/requester E2E_OLLAMA_DIR=$out/data/ollama E2E_OLLAMA_MODEL=$model \
+    E2E_OLLAMA_EXPECTED=$expected \
+    cargo test --locked --bin capsules -- --ignored --test-threads=1 \
+    two_node_e2e::an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side
+}
+if [ "${E2E_OLLAMA_ONLY:-}" = 1 ]; then
+  ollama_leg
+  exit 0
+fi
 
 # The referee step's two twins are test keys that both nodes' operators
 # announce (crates/evidence-plugin/src/referee_e2e_setup.rs).
