@@ -385,7 +385,7 @@ describe('unlistedRecordsNote (#597)', () => {
   it('does not call a request a non-request: an exchange record with no row of its own gets its own line', () => {
     const folded = { unlisted_records: { total: 1, reasons: [{ reason: 'same_exchange', count: 1 }] } }
     expect(unlistedRecordsNote(folded, 7)).toBe(
-      'Peers and Requests list 6 of these 7 records. The other one has no row of its own there.'
+      'Requests has a row for 6 of these 7 records. The other one has no row of its own: it is a second record of a request already listed, a request with nothing to match it by, or not a request.'
     )
     const mixed = {
       unlisted_records: {
@@ -397,7 +397,7 @@ describe('unlistedRecordsNote (#597)', () => {
       }
     }
     expect(unlistedRecordsNote(mixed, 7)).toBe(
-      'Peers and Requests list 4 of these 7 records. The other 3 have no row of their own there.'
+      'Requests has a row for 4 of these 7 records. The other 3 have no row of their own: each is a second record of a request already listed, a request with nothing to match it by, or not a request.'
     )
   })
 

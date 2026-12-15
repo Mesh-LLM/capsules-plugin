@@ -125,13 +125,14 @@ export function unlistedRecordsNote(
   const reasons = Array.isArray(unlisted?.reasons) ? (unlisted.reasons as { reason?: unknown }[]) : []
   const kinds = reasons.map((entry) => entry.reason)
   const head = `Peers and Requests list ${rows - missing} of these ${rows} records.`
-  // A record of an exchange that has no row of its own (folded into another
-  // row, or with no key to tie it to one) is a request: never say it is not.
-  // DRAFT wording, pending Sherlock2.
+  // At least one unlisted record is a request: never say they are all not
+  // requests. Sherlock2's wording (Buzz, 2026-12-15); it names Requests only,
+  // since Peers still counts a request with no key.
   if (kinds.some((kind) => kind === 'same_exchange' || kind === 'uncorrelated')) {
+    const listed = `Requests has a row for ${rows - missing} of these ${rows} records.`
     return missing === 1
-      ? `${head} The other one has no row of its own there.`
-      : `${head} The other ${missing} have no row of their own there.`
+      ? `${listed} The other one has no row of its own: it is a second record of a request already listed, a request with nothing to match it by, or not a request.`
+      : `${listed} The other ${missing} have no row of their own: each is a second record of a request already listed, a request with nothing to match it by, or not a request.`
   }
   if (kinds.length === 1 && kinds[0] === 'policy_version') {
     return missing === 1
