@@ -193,6 +193,22 @@ describe('LedgerPageContent', () => {
     )
   })
 
+  // #591: 96 entries sealed, 4 covered records, 5 rows now (one sealed after the checkpoint).
+  it('the hero names the padding behind History’s number from the checkpoint, not from the row count', async () => {
+    const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneA).mockResolvedValue({
+      rows: [{}, {}, {}, {}, {}] as never,
+      operator: null,
+      witness_checkpoint_supplied: false,
+      card: { covered_leaf_count: 96, covered_record_count: 4 }
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    const note = await screen.findByTestId('hero-history-note')
+    expect(note).toHaveTextContent('The History page counts 96 entries sealed by this node’s latest checkpoint.')
+    expect(note).toHaveTextContent('4 of them are records listed here; the other 92 are padding entries')
+    expect(note).toHaveTextContent('Records sealed after that checkpoint are not in its number yet.')
+  })
+
   it('"Clean up records" opens the three-choice dialog, and Close shuts it without acting', async () => {
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })

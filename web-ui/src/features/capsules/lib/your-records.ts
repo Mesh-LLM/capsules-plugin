@@ -66,11 +66,34 @@ export function heroStatusLine(counts: HeroCounts): string {
   ].join(' · ')
 }
 
-/** Under the hero line (#591): the History page counts the entries its latest
- *  checkpoint covers (history-view-input.ts, `chain.entries`), not the records
- *  listed here, so its number can be higher. */
+/** Under the hero line when the node reports no checkpoint coverage (#591):
+ *  the History page counts the entries its latest checkpoint covers
+ *  (history-view-input.ts, `chain.entries`), not the records listed here. */
 export const HISTORY_COUNT_NOTE =
   'The History page counts entries in this node’s sealed log, up to its latest checkpoint, not the records listed here, so the two numbers can differ.'
+
+/** Under the hero line (#591): says what the entries History counts beyond
+ *  the records listed here are. The two figures come from the SAME latest
+ *  checkpoint on the node's card: `covered_leaf_count` (every entry it
+ *  covers, padding included; History's number) and `covered_record_count`
+ *  (the records among them). Never the current row count: rows sealed after
+ *  the checkpoint are not in History's number yet. Falls back to
+ *  [`HISTORY_COUNT_NOTE`] when the card lacks either figure. */
+export function historyCountNote(card: Record<string, unknown> | null | undefined): string {
+  const leaves = card?.covered_leaf_count
+  const records = card?.covered_record_count
+  if (typeof leaves !== 'number' || typeof records !== 'number' || records > leaves) return HISTORY_COUNT_NOTE
+  const entries = plural(leaves, 'entry', 'entries')
+  if (leaves === records) {
+    return `The History page counts ${entries} sealed by this node’s latest checkpoint: all of them are records listed here. Records sealed after that checkpoint are not in its number yet.`
+  }
+  const padding = leaves - records
+  return `The History page counts ${entries} sealed by this node’s latest checkpoint. ${records} of them ${
+    records === 1 ? 'is a record' : 'are records'
+  } listed here; the other ${padding} ${
+    padding === 1 ? 'is a padding entry' : 'are padding entries'
+  }, which this node adds before a checkpoint and which carry no exchange. Records sealed after that checkpoint are not in its number yet.`
+}
 
 // ---------------------------------------------------------------------------
 // Clean up records: exactly three options, each with its consequence

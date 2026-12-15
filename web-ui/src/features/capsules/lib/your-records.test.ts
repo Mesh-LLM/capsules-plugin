@@ -8,6 +8,8 @@ import {
   cleanupResultMessage,
   exchangeTextNotice,
   heroStatusLine,
+  historyCountNote,
+  HISTORY_COUNT_NOTE,
   lastCheckpointFact,
   nothingIsShared,
   WITNESS_RESTART_SAVED,
@@ -295,5 +297,26 @@ describe('exchangeTextNotice', () => {
     expect(exchangeTextNotice({ ...base, stored_text_count: 2 })).toBeNull()
     expect(exchangeTextNotice(base)).toBeNull()
     expect(exchangeTextNotice(null)).toBeNull()
+  })
+})
+
+describe('historyCountNote (#591)', () => {
+  it('says what the entries beyond the records are, singular and plural', () => {
+    expect(historyCountNote({ covered_leaf_count: 96, covered_record_count: 4 })).toContain(
+      '4 of them are records listed here; the other 92 are padding entries'
+    )
+    expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 1 })).toContain(
+      '1 of them is a record listed here; the other 1 is a padding entry'
+    )
+  })
+  it('says all entries are records when there is no padding', () => {
+    expect(historyCountNote({ covered_leaf_count: 3, covered_record_count: 3 })).toContain(
+      '3 entries sealed by this node’s latest checkpoint: all of them are records listed here'
+    )
+  })
+  it('falls back when either figure is missing or impossible', () => {
+    expect(historyCountNote(null)).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_record_count: 3 })).toBe(HISTORY_COUNT_NOTE)
+    expect(historyCountNote({ covered_leaf_count: 2, covered_record_count: 5 })).toBe(HISTORY_COUNT_NOTE)
   })
 })
