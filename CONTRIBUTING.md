@@ -197,6 +197,19 @@ request that changes the plugin's source, tests or dependencies, anything under 
 workflow (`scripts/e2e-scope.sh` reads the changed paths); add the `run-e2e` label to run it on any
 other pull request.
 
+A second job, `two nodes, an Ollama-served model`, runs the Ollama leg
+(`E2E_OLLAMA_ONLY=1`, `scripts/e2e-two-node.sh`): the provider serves
+`qwen2.5:0.5b` from a pinned Ollama through the pinned openai-endpoint
+adapter, and the requester asks it once not streamed and once streamed. The
+check (`an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side`)
+wants exactly one `served` record per request on the provider, paired with
+the requester's, naming the requester, carrying the token counts Ollama
+reported and marked as the provider's own statement of the model. It runs on
+mesh-llm built from the commit pinned as `MESH_LLM_OLLAMA_SHA` in
+`scripts/e2e-inputs.env` (the one that names the serving plugin) and must
+fail on the stock release for the provider's missing record. When a release
+carries that change, pin it and drop the source build.
+
 ## Test vectors
 
 `vectors/` holds pinned copies of external test vectors. Don't edit them here:
