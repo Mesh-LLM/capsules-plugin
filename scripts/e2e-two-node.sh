@@ -279,10 +279,16 @@ usage_of() {
   esac
   echo "${u:-null}"
 }
-# newest_field NODE ROLE JQ_PATH: a field of the newest half of ROLE, or empty.
-newest_field() {
-  chain "$1" | jq -r --arg r "$2" \
-    "select(.model_attestation.compute_attestation[\"x-mesh-poc-v1\"].role? == \$r) | ($3 // \"\")" | tail -n 1
+# halves_in CHAIN ROLE: the count of ROLE halves in a chain read once.
+halves_in() {
+  jq -c --arg r "$2" 'select(.model_attestation.compute_attestation["x-mesh-poc-v1"].role? == $r)' <<<"$1" | wc -l
+}
+# newest_in CHAIN ROLE JQ_PATH: a field of the newest half of ROLE in a chain
+# read once, or empty. (Reading a chain runs the plugin over the whole history,
+# so a case reads each node's chain once, not once per field.)
+newest_in() {
+  jq -r --arg r "$2" \
+    "select(.model_attestation.compute_attestation[\"x-mesh-poc-v1\"].role? == \$r) | ($3 // \"\")" <<<"$1" | tail -n 1
 }
 grew() { [ "$(halves "$1" "$2")" -gt "$3" ]; }
 # ask_type ID PATH STREAMED EXPECT: needs ASK_MODEL, ASK_TARGET (the node
@@ -307,16 +313,19 @@ ask_type() {
   else
     sleep 6
   fi
-  r1=$(halves requester requested)
-  s1=$(halves "$ASK_SERVER" served)
+  local rchain schain
+  rchain=$(chain requester)
+  schain=$(chain "$ASK_SERVER")
+  r1=$(halves_in "$rchain" requested)
+  s1=$(halves_in "$schain" served)
   rd=; sd=; rr=; sr=
   if [ "$r1" -gt "$r0" ]; then
-    rd=$(newest_field requester requested .model_attestation.compute_attestation.agent_input_digest)
-    rr=$(newest_field requester requested .effect.response_digest)
+    rd=$(newest_in "$rchain" requested .model_attestation.compute_attestation.agent_input_digest)
+    rr=$(newest_in "$rchain" requested .effect.response_digest)
   fi
   if [ "$s1" -gt "$s0" ]; then
-    sd=$(newest_field "$ASK_SERVER" served .model_attestation.compute_attestation.agent_input_digest)
-    sr=$(newest_field "$ASK_SERVER" served .effect.response_digest)
+    sd=$(newest_in "$schain" served .model_attestation.compute_attestation.agent_input_digest)
+    sr=$(newest_in "$schain" served .effect.response_digest)
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$path" "$streamed" "$code" "$expect" \
     "$complete" "$((r1 - r0))" "$((s1 - s0))" "${rd:--}" "${sd:--}" "${rr:--}" "${sr:--}" "$usage" >> "$REQUEST_TYPES"
