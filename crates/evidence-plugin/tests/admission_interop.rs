@@ -366,8 +366,8 @@ async fn a_setting_that_does_not_parse_fails_closed_and_the_plugin_keeps_running
 /// admitted to a peer that the host's status lists with one model is held
 /// while the agreement set-up starts, and released at the hold although the
 /// provider never answers; the set-up goes on and asks the host for an
-/// agreement stream. A denied request is answered at once and reads no
-/// status.
+/// agreement stream. A denied request starts no set-up: it reads no
+/// status and asks for no agreement stream.
 #[tokio::test]
 async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_is_not() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -379,7 +379,13 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
     let status = json!({
         "node_id": "c5e7af08d8",
         "serving_models": [],
-        "peers": [{"id": &ALLOWED[..10], "serving_models": ["local-gguf/sha256-74a4da8c"]}],
+        // The denied peer serves a model and has a key too, so a denied
+        // request that wrongly entered the set-up would get as far as reading
+        // the status and asking for a stream.
+        "peers": [
+            {"id": &ALLOWED[..10], "serving_models": ["local-gguf/sha256-74a4da8c"]},
+            {"id": &DENIED[..10], "serving_models": ["local-gguf/sha256-74a4da8c"]},
+        ],
     });
     let app = axum::Router::new().route(
         "/api/status",
@@ -392,7 +398,7 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let console = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let peer_keys = json!({ ALLOWED: "ab".repeat(32) }).to_string();
+    let peer_keys = json!({ ALLOWED: "ab".repeat(32), DENIED: "cd".repeat(32) }).to_string();
 
     let mut host = Host::spawn(&[
         ("CAPSULES_ADMISSION_ALLOW", ALLOWED),
@@ -416,18 +422,24 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
     );
     let handler = hook.handler.clone();
 
-    let started = Instant::now();
+    // A denied request is answered without the agreement set-up: it never
+    // starts one, so the host's status is not read and no agreement stream is
+    // asked for before its answer. This is asserted by what the plugin did,
+    // not by how long it took, which a loaded runner changes.
     let denied = host.select(&handler, &remote(DENIED), 1).await;
     assert_eq!(denied["decision"], "deny", "{denied}");
-    assert!(
-        started.elapsed() < Duration::from_millis(400),
-        "{:?}",
-        started.elapsed()
-    );
     assert_eq!(
         reads.load(Ordering::SeqCst),
         0,
         "a denied request reads no status"
+    );
+    assert!(
+        !host.others.iter().any(|payload| matches!(
+            payload,
+            Payload::OpenMeshStreamRequest(open) if open.channel == "x-capsules-agreement/1"
+        )),
+        "a denied request starts no agreement set-up: {:?}",
+        host.others
     );
 
     let started = Instant::now();
