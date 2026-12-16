@@ -389,6 +389,23 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
             .cloned()
             .expect("a half binds its request")
     };
+    // The provider must have observed every request first: a baseline that
+    // fails on a missing record is only that if the host reported the
+    // exchanges and nothing sealed them.
+    let observed = ollama
+        .lifecycle_events()
+        .into_iter()
+        .filter(|e| {
+            e["phase"] == json!("terminal")
+                && e["model"] == json!(model)
+                && e["status"] == json!(200)
+        })
+        .count();
+    assert!(
+        observed >= expected.len(),
+        "the provider observed {observed} successful terminals of {model} for {} requests",
+        expected.len()
+    );
     let served_halves = ollama.halves("served");
     let served: Vec<&Value> = served_halves.iter().filter(of_model).collect();
     let requested_halves = requester.halves("requested");
@@ -408,6 +425,16 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         expected.len()
     );
     let requester_id = requester.peer_id();
+    let digests: std::collections::BTreeSet<String> = served
+        .iter()
+        .map(|half| input_digest(half).as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(
+        digests.len() == expected.len() && !digests.contains(""),
+        "the served halves are of {} distinct requests, not {}",
+        digests.len(),
+        expected.len()
+    );
     for (at, (served, want)) in served.iter().zip(&expected).enumerate() {
         assert_eq!(
             input_digest(served),

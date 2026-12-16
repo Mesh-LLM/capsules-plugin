@@ -220,6 +220,7 @@ jobs:
             echo "ollama-sha=$OLLAMA_SHA256_LINUX_X86_64"
             echo "ollama-version=$OLLAMA_VERSION"
             echo "ollama-model=$OLLAMA_MODEL"
+            echo "ollama-manifest-sha=$OLLAMA_MODEL_MANIFEST_SHA256"
           } >> "$GITHUB_OUTPUT"
 
       - name: Check out the mesh-llm commit that names the serving plugin
@@ -260,6 +261,7 @@ jobs:
           SHA: ${{ steps.pins.outputs.ollama-sha }}
           VERSION: ${{ steps.pins.outputs.ollama-version }}
           MODEL: ${{ steps.pins.outputs.ollama-model }}
+          MANIFEST_SHA: ${{ steps.pins.outputs.ollama-manifest-sha }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ASSET" "https://github.com/ollama/ollama/releases/download/v$VERSION/$ASSET"
@@ -269,6 +271,8 @@ jobs:
           (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/v1/models > /dev/null 2>&1 && break; sleep 1; done
           ollama pull "$MODEL"
+          manifest="$HOME/.ollama/models/manifests/registry.ollama.ai/library/${MODEL%%:*}/${MODEL#*:}"
+          echo "$MANIFEST_SHA  $manifest" | sha256sum -c -
           curl -fsS http://127.0.0.1:11434/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)'
 
       - name: The Ollama leg (scripts/e2e.sh)

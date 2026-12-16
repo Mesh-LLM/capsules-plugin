@@ -99,7 +99,7 @@ if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
     echo "::error::the Ollama leg passed on stock mesh-llm $MESH_LLM_VERSION, which does not name the serving plugin"
     exit 1
   fi
-  echo "$stock_text" | grep -q "the provider sealed 0 served halves" \
+  grep -Fq "the provider sealed 0 served halves" <<< "$stock_text" \
     || { echo "$stock_text"; echo "::error::stock mesh-llm failed the Ollama leg, but not on the provider's missing record"; exit 1; }
   if [ "${E2E_ONLY_OLLAMA:-}" = 1 ]; then echo "e2e: ok (Ollama leg only)"; exit 0; fi
 fi
