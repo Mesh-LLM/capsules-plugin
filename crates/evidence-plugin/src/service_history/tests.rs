@@ -2243,7 +2243,11 @@ fn lab_write_referee_verdicts() {
         .filter(|r| crate::referee::half::served_by(r) == Some(provider.as_str()))
         .filter_map(|r| r["capsule_id"].as_str().map(str::to_string))
         .collect();
-    assert!(served.len() >= 5, "the provider served {} exchanges", served.len());
+    assert!(
+        served.len() >= 5,
+        "the provider served {} exchanges",
+        served.len()
+    );
     let key = lab_referee_key();
     std::fs::write(
         out.join("referee-key.txt"),
