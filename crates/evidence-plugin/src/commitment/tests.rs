@@ -189,11 +189,34 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             };
             earlier[key].as_str().map(str::to_string)
         });
-        // The shape that shares Service History is for a key that serves it
-        // (`/1`: the `service_history/3` and `/4` digests it reads).
+        // A shape that shares Service History says which definitions its
+        // book's key serves (`/3` and `/4` is `Revision::One`, `/5` and `/6`
+        // is `Revision::Three`); any other pair, or a missing one, fails.
+        let sharing = name.contains("Service History");
+        let revision = if sharing {
+            let served: BTreeSet<String> =
+                serde_json::from_value(shape["service_history_served"].clone())
+                    .unwrap_or_else(|_| panic!("{name}: no service_history_served"));
+            [
+                crate::service_history::Revision::One,
+                crate::service_history::Revision::Three,
+            ]
+            .into_iter()
+            .find(|r| {
+                crate::service_history::definition_digests(*r)
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+                    == served
+            })
+            .unwrap_or_else(|| panic!("{name}: served digests are neither revision's"))
+        } else {
+            assert!(shape.get("service_history_served").is_none(), "{name}");
+            crate::service_history::Revision::One
+        };
         let policy = Policy {
-            service_history: name.contains("Service History"),
-            service_history_revision: crate::service_history::Revision::One,
+            service_history: sharing,
+            service_history_revision: revision,
             ..policy
         };
         let tiers = policy.pack().tiers;
@@ -207,7 +230,7 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
                 serde_json::from_value(shape["reads"][tier].clone()).unwrap();
             // This plugin answers a counterparty both Service History
             // definitions its key serves under every setting, which the
-            // shape's counterparty tier does not read.
+            // shape's counterparty tier does not read (profile s3).
             if tier == "counterparty" && policy.service_history {
                 expected.extend(
                     crate::service_history::definition_digests(policy.service_history_revision)
@@ -221,7 +244,7 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             assert_eq!(policy.body()["settings"][kept], earlier[kept], "{name}");
         }
     }
-    assert_eq!(read, 3, "the plugin's three shapes");
+    assert_eq!(read, 4, "the plugin's four shapes");
 }
 
 /// The settlement count (`settlement-disclosure/mesh-v1`) is listed in the
