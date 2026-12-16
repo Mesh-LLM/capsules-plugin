@@ -322,22 +322,33 @@ pub fn hold_delivered_audit(
             .partition(|id| id.starts_with("exchange-digests:"))
     };
     let (our_bindings, our_ids) = ids_of(exchange);
-    let served = crate::evidence_panes::read_capsule_records(node.ledger_dir)
+    // The requester's own record of a failed exchange is not one this node
+    // served either.
+    let candidates: Vec<Value> = crate::evidence_panes::read_capsule_records(node.ledger_dir)
         .into_iter()
-        .find(|record| {
-            if served_by(record) != self_id.as_deref()
-                || requesting_party(record) != Some(sender)
-                || crate::evidence_panes::is_failed(record)
-            {
-                return false;
-            }
+        .filter(|record| {
+            served_by(record) == self_id.as_deref()
+                && requesting_party(record) == Some(sender)
+                && !crate::evidence_panes::is_failed(record)
+        })
+        .collect();
+    // An id both records name wins over the digest binding, wherever the
+    // record sits in the log; the binding pairs only a served record that
+    // carries no id of its own.
+    let by_id = candidates
+        .iter()
+        .find(|record| ids_of(record).1.iter().any(|id| our_ids.contains(id)));
+    let by_binding = || {
+        candidates.iter().find(|record| {
             let (bindings, ids) = ids_of(record);
-            if ids.is_empty() {
-                bindings.iter().any(|id| our_bindings.contains(id))
-            } else {
-                ids.iter().any(|id| our_ids.contains(id))
-            }
-        });
+            ids.is_empty() && bindings.iter().any(|id| our_bindings.contains(id))
+        })
+    };
+    let served = if crate::evidence_panes::is_failed(exchange) {
+        None
+    } else {
+        by_id.or_else(by_binding).cloned()
+    };
     let Some(served) = served else {
         return Ok(Err(REASON_AUDIT_NOT_ABOUT_THIS_NODE));
     };

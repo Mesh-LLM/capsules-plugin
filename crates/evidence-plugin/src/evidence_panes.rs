@@ -711,8 +711,10 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
                     artifacts.get(cited_id).map(|body| (cited_id, prov, body))
                 });
             // A peer's verdict record, if one is ever pushed, is not a half.
-            let cited =
-                cited.filter(|(_, _, body)| !crate::producer::capsule::is_receipt_audit(body));
+            let cited = cited.filter(|(_, _, body)| {
+                !crate::producer::capsule::is_receipt_audit(body)
+                    && !crate::producer::capsule::is_receipt_audit_received(body)
+            });
             if let Some((cited_id, prov, body)) = cited {
                 received_provenance.insert(cited_id.to_string(), prov);
                 resolved_foreign

@@ -4797,6 +4797,30 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
+        // An id both records name wins over an earlier bare record that only
+        // shares the digests.
+        let digests2 = "cd".repeat(32);
+        let leak = |d: &str| -> &'static str { Box::leak(d.to_string().into_boxed_str()) };
+        let mut bare = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+        bare.exchange_id = None;
+        bare.request_digest = Some(leak(&digests2));
+        bare.response_digest = Some(leak(&digests2));
+        bare.host_provenance.requested_by_node_id = Some("req-peer".to_string());
+        a.emit_for_observed_host_exchange(&bare).unwrap();
+        bare.exchange_id = Some("ordered");
+        let named = bare;
+        let named_served = a.emit_for_observed_host_exchange(&named).unwrap();
+        let mut theirs_o = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+        theirs_o.exchange_id = Some("ordered");
+        theirs_o.request_digest = Some(leak(&digests2));
+        theirs_o.response_digest = Some(leak(&digests2));
+        let theirs_o = r.emit_for_observed_host_exchange(&theirs_o).unwrap();
+        let ord = audit("passed", "aud-peer", Some("o1"), &theirs_o.capsule_id);
+        let held_o = door(&body(&ord, &theirs_o), "req-peer").expect("held");
+        assert_eq!(
+            held_o["receipt_audit"]["held_exchange_capsule_id"],
+            named_served.capsule_id
+        );
         // Matching by the request and response digests alone: refused when
         // this node's served record carries an id of its own (the requester's
         // record names none of them), paired when it carries none.
