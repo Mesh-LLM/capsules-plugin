@@ -275,6 +275,71 @@ pub fn counted_in_order(held: &[Option<HeldVerdict>]) -> Vec<Option<(String, Str
         .collect()
 }
 
+/// A receipt audit this node holds about itself (its `receipt_audit_received`
+/// record): one check, by a requesting node, of the receipt of an exchange
+/// this node served (ISH §5.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAudit {
+    pub audit_capsule_id: String,
+    /// The requesting node, which ran the audit.
+    pub requester: String,
+    /// The requester's record of the exchange.
+    pub exchange: String,
+    /// One check of that exchange's receipt, unique among the requester's
+    /// audits of it.
+    pub attempt: String,
+    /// `passed` or `failed`.
+    pub result: &'static str,
+}
+
+/// The receipt audit `record` holds, when it is this node's
+/// `receipt_audit_received` record of a result (`passed` or `failed`); `None`
+/// for any other record and any other status (`unverified`, `not_drawn` and
+/// `not_audited` are not results and never counted).
+pub fn audit_held(record: &Value) -> Option<HeldAudit> {
+    let block = record
+        .pointer("/model_attestation/compute_attestation")?
+        .get(crate::producer::capsule::RECEIPT_AUDIT_RECEIVED_BLOCK)?;
+    let text = |key: &str| {
+        block
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let result = match text("status")? {
+        "passed" => "passed",
+        "failed" => "failed",
+        _ => return None,
+    };
+    Some(HeldAudit {
+        audit_capsule_id: text("audit_capsule_id")?.to_string(),
+        requester: text("requesting_node_id")?.to_string(),
+        exchange: text("exchange_capsule_id")?.to_string(),
+        attempt: text("attempt_id")?.to_string(),
+        result,
+    })
+}
+
+/// For leaves `0..n` in order, the result each receipt audit counts as in the
+/// History (ISH §5.4, SH-17): the first held record of each attempt, which is
+/// the requester, the exchange and the attempt together, counts, and every
+/// later record of it counts nowhere, whether it repeats or contradicts the
+/// result. A prefix of the log gives the same cells at every later anchor.
+pub fn audits_counted_in_order(held: &[Option<HeldAudit>]) -> Vec<Option<String>> {
+    let mut seen: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
+    held.iter()
+        .map(|h| {
+            let h = h.as_ref()?;
+            seen.insert((
+                h.requester.as_str(),
+                h.exchange.as_str(),
+                h.attempt.as_str(),
+            ))
+            .then(|| h.result.to_string())
+        })
+        .collect()
+}
+
 /// The verdicts this node holds about itself, in the page's shape ([`counts_json`]):
 /// every bucket present, zero included, each with the capsule ids that make up its
 /// count. Counted as the History counts them (each (referee, pair) once, in chain

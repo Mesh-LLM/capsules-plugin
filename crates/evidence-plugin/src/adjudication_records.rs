@@ -190,6 +190,160 @@ fn verdict_json_with(
     })
 }
 
+// ---------------------------------------------------------------------
+// A receipt audit, delivered to the node it is about (#613)
+// ---------------------------------------------------------------------
+
+/// The member of a record-push body that marks a delivered receipt audit.
+/// The body is `{"receipt_audit_delivery": 1, "audit_capsule": <the
+/// requesting node's sealed `receipt_audit` record>, "exchange_capsule":
+/// <that node's sealed record of the exchange it audited>}`.
+pub const AUDIT_DELIVERY_MARKER: &str = "receipt_audit_delivery";
+pub const AUDIT_DELIVERY_VERSION: u64 = 1;
+/// The receipt audits held beside the ledger, as the verdicts are
+/// ([`RECEIVED_ADJUDICATIONS_FILENAME`]): never part of `capsules.jsonl`, the
+/// bridge seals the `receipt_audit_received` record that cites each.
+pub const RECEIVED_AUDITS_FILENAME: &str = "received-receipt-audits.jsonl";
+
+pub const REASON_AUDIT_UNVERIFIED: &str = "audit_unverified";
+pub const REASON_AUDIT_NOT_A_RESULT: &str = "audit_not_a_result";
+pub const REASON_AUDIT_NOT_ABOUT_THIS_NODE: &str = "not_about_this_node";
+pub const REASON_AUDIT_REQUEST_MALFORMED: &str = "request_malformed";
+
+pub fn is_audit_delivery_body(body: &Value) -> bool {
+    body.get(AUDIT_DELIVERY_MARKER).is_some()
+}
+
+/// Hold a receipt audit delivered over record-push by `sender`, the node that
+/// ran it (ISH §5.4, SH-17). `Ok(reply)` when it is held (or already was),
+/// `Err(reason)` for the caller to refuse with. What this checks, in order:
+///
+/// 1. the body is exactly the marker and the two records;
+/// 2. both records verify, and both are signed by the key `sender` announced:
+///    the audit is the requesting node's own, and so is the exchange record it
+///    cites (`exchange_capsule_id`);
+/// 3. the audit's status is `passed` or `failed` (any other status is not a
+///    result and is never held) and it states its attempt;
+/// 4. the audit names this node as its target and `sender` is not this node;
+/// 5. the exchange record is of an exchange this node served: it shares a
+///    correlation id with a record of this node's own that names this node
+///    as its server.
+///
+/// A repeat delivery of the same audit is answered from what is held. A later
+/// record of an attempt already held is held too: which one counts is decided
+/// when counting, by this node's log order (SH-17).
+pub fn hold_delivered_audit(
+    node: &crate::referee::hold::Node<'_>,
+    body: &Value,
+    sender: &str,
+    now: &str,
+) -> std::io::Result<Result<Value, &'static str>> {
+    use crate::referee::half::{record_checks, served_by, signer};
+    let exact = body.as_object().is_some_and(|o| {
+        o.len() == 3 && o.contains_key("audit_capsule") && o.contains_key("exchange_capsule")
+    });
+    if body.get(AUDIT_DELIVERY_MARKER).and_then(Value::as_u64) != Some(AUDIT_DELIVERY_VERSION)
+        || !exact
+    {
+        return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
+    }
+    let (audit, exchange) = (&body["audit_capsule"], &body["exchange_capsule"]);
+    let text = |v: &Value, key: &str| -> Option<String> {
+        v.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let (Some(audit_id), Some(exchange_id)) =
+        (text(audit, "capsule_id"), text(exchange, "capsule_id"))
+    else {
+        return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
+    };
+    let member = audit
+        .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/receipt_audit")
+        .and_then(Value::as_object);
+    let Some(member) = member else {
+        return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
+    };
+    let key = crate::peer_keys::announced_key_in(node.peer_keys, sender);
+    let signed_by_sender = |record: &Value| {
+        let signed = signer(record);
+        signed.is_some()
+            && signed == key
+            && record.get("key_id").and_then(Value::as_str) == signed.as_deref()
+    };
+    if !record_checks(audit)
+        || !record_checks(exchange)
+        || !signed_by_sender(audit)
+        || !signed_by_sender(exchange)
+        || crate::producer::capsule::audited_exchange(audit) != Some(exchange_id.as_str())
+    {
+        return Ok(Err(REASON_AUDIT_UNVERIFIED));
+    }
+    let status = member
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let attempt = member
+        .get("attempt_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    if !matches!(status, "passed" | "failed") {
+        return Ok(Err(REASON_AUDIT_NOT_A_RESULT));
+    }
+    let Some(attempt) = attempt else {
+        return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
+    };
+    let self_id = crate::peer_keys::peer_id_for_key_in(node.peer_keys, node.own_key_id);
+    if self_id.is_none()
+        || self_id.as_deref() == Some(sender)
+        || crate::producer::capsule::audit_target(audit) != self_id.as_deref()
+    {
+        return Ok(Err(REASON_AUDIT_NOT_ABOUT_THIS_NODE));
+    }
+    let held = crate::record_push_receive::json_lines(node.ledger_dir, RECEIVED_AUDITS_FILENAME)
+        .unwrap_or_default();
+    if let Some(row) = held
+        .iter()
+        .find(|row| row.get("audit_capsule_id").and_then(Value::as_str) == Some(&audit_id))
+    {
+        return Ok(Ok(audit_reply(row)));
+    }
+    let ours: std::collections::BTreeSet<String> =
+        crate::evidence_log::record_correlation_ids(exchange)
+            .into_iter()
+            .collect();
+    let served = crate::evidence_panes::read_capsule_records(node.ledger_dir)
+        .into_iter()
+        .find(|record| {
+            served_by(record) == self_id.as_deref()
+                && crate::evidence_log::record_correlation_ids(record)
+                    .iter()
+                    .any(|id| ours.contains(id))
+        });
+    let Some(served) = served else {
+        return Ok(Err(REASON_AUDIT_NOT_ABOUT_THIS_NODE));
+    };
+    let row = json!({
+        "audit_capsule_id": audit_id,
+        "status": status,
+        "requesting_node_id": sender,
+        "exchange_capsule_id": exchange_id,
+        "attempt_id": attempt,
+        "held_exchange_capsule_id": served.get("capsule_id").and_then(Value::as_str),
+        "received_at": now,
+        "audit_capsule": audit,
+    });
+    crate::record_push_receive::append(node.ledger_dir, RECEIVED_AUDITS_FILENAME, &row)?;
+    Ok(Ok(audit_reply(&row)))
+}
+
+fn audit_reply(held: &Value) -> Value {
+    let mut facts = held.as_object().cloned().unwrap_or_default();
+    facts.remove("audit_capsule");
+    json!({"status": "received", "receipt_audit": facts})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

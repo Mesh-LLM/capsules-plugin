@@ -1,0 +1,22 @@
+{
+  "name": "receipt_audit_held/1",
+  "kind": "projection",
+  "embeds": [],
+  "members": [
+    {"name": "audit", "required": true, "reads": ["model_attestation.compute_attestation.receipt_audit_received.audit_capsule_id"], "unit": "digest"},
+    {"name": "record", "required": true, "reads": ["capsule_id"], "unit": "digest"},
+    {"name": "inclusion", "required": true, "reads": ["the inclusion proof of record at the resolved anchor"], "unit": "proof"}
+  ],
+  "reads": [
+    "capsule_id",
+    "model_attestation.compute_attestation.receipt_audit_received.audit_capsule_id"
+  ],
+  "excludes": [
+    "record bodies, payloads, artifact text and any free text",
+    "the audit's result, the requesting node and the audited exchange",
+    "counterparty identity",
+    "timestamps other than those inside the anchor checkpoint",
+    "any member naming the requester"
+  ],
+  "spec": "https://github.com/Mesh-LLM/capsules-plugin/blob/main/docs/SERVICE-HISTORY.md"
+}

@@ -2285,6 +2285,23 @@ impl CapsuleState {
         )
     }
 
+    /// Seal the record that a requesting node's receipt audit of an exchange
+    /// this node served is held (see
+    /// `crate::producer::capsule::seal_receipt_audit_received_record`). The
+    /// caller seals one per audit capsule id.
+    pub fn emit_receipt_audit_received(
+        &self,
+        audit: &crate::producer::capsule::ReceivedAudit<'_>,
+    ) -> anyhow::Result<Option<EmittedCapsule>> {
+        self.emit_keyed_record(
+            crate::producer::capsule::RECEIPT_AUDIT_RECEIVED_BLOCK,
+            audit.audit_capsule_id,
+            |head, key| {
+                crate::producer::capsule::seal_receipt_audit_received_record(audit, head, key)
+            },
+        )
+    }
+
     /// Seal the courier's own record of a delivery its receiver refused (see
     /// `crate::producer::capsule::seal_adjudication_ack_refused_record`). One
     /// per verdict and refusing peer; a repeat seals nothing (`Ok(None)`).
@@ -4602,6 +4619,117 @@ pub(crate) mod tests {
         assert_eq!(seq_of(&third.capsule), (3, Some(2)));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #613: the audited node's receiving door. The requesting node `R` audits
+    /// an exchange `A` served and delivers the audit; `A` holds it only when
+    /// every check holds, seals `receipt_audit_received` once, and a refused
+    /// delivery never blocks a later valid one of the same attempt.
+    #[test]
+    fn a_delivered_receipt_audit_is_held_and_sealed_only_when_it_checks() {
+        let (rdir, adir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let r = CapsuleState::open(rdir.path(), "req-peer").expect("open requester");
+        let a = CapsuleState::open(adir.path(), "aud-peer").expect("open audited");
+        let key_hex = |s: &CapsuleState| hex::encode(s.signing_key().verifying_key().to_bytes());
+        let registry = serde_json::json!({
+            "req-peer": key_hex(&r), "aud-peer": key_hex(&a), "other-peer": "ee".repeat(32)
+        })
+        .to_string();
+        // The exchange: R's record of it, and A's own served record of it.
+        let exchange = |state: &CapsuleState, served_by: &str| {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some(served_by));
+            observed.exchange_id = Some("shared-exchange");
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let theirs = exchange(&r, "aud-peer");
+        exchange(&a, "aud-peer");
+        let audit = |status: &str, target: &str, attempt: Option<&str>, of: &str| {
+            let mut member = serde_json::json!({"status": status, "target_peer_id": target});
+            if let Some(attempt) = attempt {
+                member["attempt_id"] = attempt.into();
+            }
+            r.emit_receipt_audit(member, of, None).unwrap()
+        };
+        let door = |body: &Value, sender: &str| {
+            let node = crate::referee::hold::Node {
+                ledger_dir: a.ledger_dir(),
+                peer_keys: Some(&registry),
+                own_key_id: &key_hex(&a),
+            };
+            crate::adjudication_records::hold_delivered_audit(
+                &node,
+                body,
+                sender,
+                "2026-01-14T07:00:00Z",
+            )
+            .unwrap()
+        };
+        let body = |audit: &EmittedCapsule, exchange: &EmittedCapsule| {
+            serde_json::json!({
+                "receipt_audit_delivery": 1,
+                "audit_capsule": audit.capsule,
+                "exchange_capsule": exchange.capsule,
+            })
+        };
+
+        let good = audit("passed", "aud-peer", Some("a1"), &theirs.capsule_id);
+        // Not an audit result: never held.
+        for status in ["unverified", "not_drawn"] {
+            let rec = audit(status, "aud-peer", Some("a1"), &theirs.capsule_id);
+            assert_eq!(
+                door(&body(&rec, &theirs), "req-peer"),
+                Err("audit_not_a_result")
+            );
+        }
+        // Names another node as its target.
+        let elsewhere = audit("passed", "other-peer", Some("a2"), &theirs.capsule_id);
+        assert_eq!(
+            door(&body(&elsewhere, &theirs), "req-peer"),
+            Err("not_about_this_node")
+        );
+        // A sender that did not sign it (the audited node's own announced id).
+        assert_eq!(
+            door(&body(&good, &theirs), "other-peer"),
+            Err("audit_unverified")
+        );
+        // The audited node as sender: never counts its own audit.
+        assert_eq!(
+            door(&body(&good, &theirs), "aud-peer"),
+            Err("audit_unverified")
+        );
+        // No attempt stated.
+        let anonymous = audit("passed", "aud-peer", None, &theirs.capsule_id);
+        assert_eq!(
+            door(&body(&anonymous, &theirs), "req-peer"),
+            Err("request_malformed")
+        );
+        // An exchange this node never served.
+        let mut stranger = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+        stranger.exchange_id = Some("never-served");
+        let unserved = r.emit_for_observed_host_exchange(&stranger).unwrap();
+        let unrelated = audit("passed", "aud-peer", Some("a3"), &unserved.capsule_id);
+        assert_eq!(
+            door(&body(&unrelated, &unserved), "req-peer"),
+            Err("not_about_this_node")
+        );
+        // Nothing was held by any refusal, so the valid one still is.
+        let held = door(&body(&good, &theirs), "req-peer").expect("held");
+        assert_eq!(held["receipt_audit"]["status"], "passed");
+        // A repeat delivery is answered from what is held, once.
+        assert!(door(&body(&good, &theirs), "req-peer").is_ok());
+        crate::record_push_bridge::seal_received_audit(&a, &held["receipt_audit"]).unwrap();
+        crate::record_push_bridge::seal_received_audit(&a, &held["receipt_audit"]).unwrap();
+        let sealed = crate::evidence_panes::read_capsule_records(a.ledger_dir())
+            .iter()
+            .filter(|record| crate::verdict_counts::audit_held(record).is_some())
+            .count();
+        assert_eq!(sealed, 1);
+        let rows = crate::record_push_receive::json_lines(
+            a.ledger_dir(),
+            crate::adjudication_records::RECEIVED_AUDITS_FILENAME,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
     }
 
     /// The 2026-09-06 role ruling: `x-mesh-poc-v1.role`/`observation_point`

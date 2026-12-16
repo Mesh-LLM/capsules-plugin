@@ -245,6 +245,17 @@ fn signed_envelope(
                 view,
             )?)
         }
+        (Some(Derivation::Digest(d)), Subject::Correlation(id))
+            if d == crate::verdict_held::AUDIT_DEFINITION_DIGEST =>
+        {
+            Some(crate::verdict_held::entries_of(
+                crate::verdict_held::AUDIT,
+                id,
+                &served.record,
+                b.records,
+                view,
+            )?)
+        }
         _ => None,
     };
     let disclosure = if settlement_count::is_derivation(b.request.derivation.as_ref()) {
@@ -263,7 +274,9 @@ fn signed_envelope(
     let derive = |name: &str, _: &Subject, _: &evidencebook::substrate::StatedCheckpoint| {
         if name == crate::exchange_corroboration::DEFINITION_DIGEST {
             corroboration.clone().map(|v| ("entries".to_string(), v))
-        } else if name == crate::verdict_held::DEFINITION_DIGEST {
+        } else if name == crate::verdict_held::DEFINITION_DIGEST
+            || name == crate::verdict_held::AUDIT_DEFINITION_DIGEST
+        {
             held.clone().map(|v| ("entries".to_string(), v))
         } else if name == settlement_count::DEFINITION_DIGEST {
             disclosure
@@ -398,16 +411,42 @@ fn service_history_envelope(
         let verdicts = crate::service_history::verdict_counts(def, &cuts, &|i| {
             counted.get(i as usize).cloned().flatten()
         })?;
-        crate::service_history::artifact_with_verdicts(
-            def,
-            &card,
-            counts,
-            verdicts,
-            &anchor,
-            &served.record.log_id,
-            log_size,
-            witness_named,
-        )?
+        if def.has_audit_counts() {
+            // The receipt audits this node holds about itself, each attempt
+            // once in log order (ISH §5.4, SH-17), beside the verdicts and
+            // never added to them.
+            let audits: Vec<_> = leaves
+                .iter()
+                .take(log_size as usize)
+                .map(|l| l.audit.clone().filter(|_| !l.never_leaves))
+                .collect();
+            let audits_counted = crate::verdict_counts::audits_counted_in_order(&audits);
+            let audit_counts = crate::service_history::receipt_audit_counts(def, &cuts, &|i| {
+                audits_counted.get(i as usize).cloned().flatten()
+            })?;
+            crate::service_history::artifact_with_audits(
+                def,
+                &card,
+                counts,
+                verdicts,
+                audit_counts,
+                &anchor,
+                &served.record.log_id,
+                log_size,
+                witness_named,
+            )?
+        } else {
+            crate::service_history::artifact_with_verdicts(
+                def,
+                &card,
+                counts,
+                verdicts,
+                &anchor,
+                &served.record.log_id,
+                log_size,
+                witness_named,
+            )?
+        }
     } else {
         crate::service_history::artifact_for(
             def,
@@ -663,6 +702,7 @@ pub fn check_with(
         Some(Derivation::Digest(d))
             if d == crate::exchange_corroboration::DEFINITION_DIGEST
                 || d == crate::verdict_held::DEFINITION_DIGEST
+                || d == crate::verdict_held::AUDIT_DEFINITION_DIGEST
                 || d == settlement_count::DEFINITION_DIGEST
                 || crate::service_history::is_derivation(env.derivation.as_ref()) =>
         {
@@ -798,6 +838,22 @@ pub fn check_with(
             let leaves;
             (held, leaves) = crate::verdict_held::check_entries(&art, id, &served.cp)
                 .map_err(|why| CheckError::Answer(why.into()))?;
+            (served, leaves, Vec::new())
+        }
+        (Some(d), Subject::Correlation(id))
+            if d == crate::verdict_held::AUDIT_DEFINITION_DIGEST =>
+        {
+            let art = artifact_map(&env, derivation)?;
+            let served = anchor_checkpoint_only(&env, key)?;
+            check_names(&art, &served)?;
+            let leaves;
+            (held, leaves) = crate::verdict_held::check_entries_of(
+                crate::verdict_held::AUDIT,
+                &art,
+                id,
+                &served.cp,
+            )
+            .map_err(|why| CheckError::Answer(why.into()))?;
             (served, leaves, Vec::new())
         }
         (Some(d), Subject::FullHistory) if d == settlement_count::DEFINITION_DIGEST => {

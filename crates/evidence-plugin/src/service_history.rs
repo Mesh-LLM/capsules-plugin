@@ -418,11 +418,6 @@ pub fn definition_digest_verdicts() -> &'static str {
     Definition::active_verdicts().digest()
 }
 
-/// The digest that names `service_history/7`.
-pub fn definition_digest_audits() -> &'static str {
-    Definition::active_audits().digest()
-}
-
 /// Whether `derivation` names a Service History definition this node knows:
 /// `/3` or `/4`, or the `/0` ones it checks.
 pub fn is_derivation(derivation: Option<&Derivation>) -> bool {
@@ -586,6 +581,48 @@ pub(crate) fn verdict_counts(
     verdict: &dyn Fn(u64) -> Option<(String, String)>,
 ) -> Result<Value, Reason> {
     ish::verdict_counts(&def.0, chain, verdict).map_err(reason)
+}
+
+/// The `receipt_audit_counts` member under `def`: `audit(i)` is the result of
+/// the receipt audit the record at leaf `i` holds and that counts, `None`
+/// for any other record. See
+/// `agent_action_capsule::inference_history::receipt_audit_counts`.
+pub(crate) fn receipt_audit_counts(
+    def: &Definition,
+    chain: &[Cut<'_>],
+    audit: &dyn Fn(u64) -> Option<String>,
+) -> Result<Value, Reason> {
+    ish::receipt_audit_counts(&def.0, chain, audit).map_err(reason)
+}
+
+/// [`artifact_with_verdicts`] for a definition that also counts receipt
+/// audits (`/7`): both counts members, in the library's order.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn artifact_with_audits(
+    def: &Definition,
+    card: &[u8],
+    counts: Value,
+    verdicts: Value,
+    audits: Value,
+    anchor: &str,
+    stream: &str,
+    log_size: u64,
+    witness_named: Option<bool>,
+) -> Result<Vec<u8>, Reason> {
+    ish::artifact_with_members(
+        &def.0,
+        card,
+        counts,
+        vec![
+            (&ish::REFEREE_VERDICT, verdicts),
+            (&ish::RECEIPT_AUDIT, audits),
+        ],
+        witness_named,
+        anchor,
+        stream,
+        log_size,
+    )
+    .map_err(reason)
 }
 
 /// [`artifact_for`] for a definition that carries `verdict_counts`.
@@ -771,6 +808,24 @@ pub fn render(
             lines.push(format!(
                 "{} to {}: {what}: {value} (self_reported, held by this node, signed by the referee)",
                 period.from, period.to
+            ));
+        }
+    }
+    // Receipt audits (ISH §5.4): run by the requesting node, a party to the
+    // exchange and not an independent referee, so never shown as a verdict
+    // and never added to one.
+    for period in counts.audits.iter().flatten() {
+        for cell in &period.cells {
+            let value = match &cell.value {
+                Ok(n) => n.to_string(),
+                Err(why) if why == "complementary" => {
+                    "withheld (another withheld count could be derived from it)".to_string()
+                }
+                Err(_) => format!("withheld (under {floor})"),
+            };
+            lines.push(format!(
+                "{} to {}: receipt audits {}: {value} (self_reported, held by this node, run by the requesting node, a party to the exchange)",
+                period.from, period.to, cell.result
             ));
         }
     }

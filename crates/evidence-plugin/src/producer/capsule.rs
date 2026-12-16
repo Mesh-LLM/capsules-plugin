@@ -1354,6 +1354,68 @@ pub fn seal_receipt_audit_record(
     )
 }
 
+/// The block a node seals on its own chain when a requesting node's receipt
+/// audit of an exchange this node served is delivered and held
+/// (`crate::adjudication_records::hold_delivered_audit`).
+pub const RECEIPT_AUDIT_RECEIVED_BLOCK: &str = "receipt_audit_received";
+
+/// What a held receipt audit says, as its `receipt_audit_received` record
+/// carries it.
+pub struct ReceivedAudit<'a> {
+    pub audit_capsule_id: &'a str,
+    /// `passed` or `failed`: only a result is ever held.
+    pub status: &'a str,
+    /// The node that ran the audit: the sender, whose key signed it.
+    pub requesting_node_id: &'a str,
+    /// The requesting node's record of the exchange, as the audit cites it.
+    pub exchange_capsule_id: &'a str,
+    /// One check of that exchange's receipt, unique among the requesting
+    /// node's audits of it.
+    pub attempt_id: &'a str,
+    /// This node's own served record of the same exchange.
+    pub held_exchange_capsule_id: &'a str,
+    pub received_at: &'a str,
+}
+
+/// Seal the record that this node holds a receipt audit about itself: counted
+/// in its Service History (ISH §5.4) once a checkpoint covers it.
+pub fn seal_receipt_audit_received_record(
+    audit: &ReceivedAudit<'_>,
+    chain_head: Option<&str>,
+    signing_key: &ed25519_dalek::SigningKey,
+) -> Result<Value, SealError> {
+    let chain = chain_head.map(|parent| ChainLink {
+        parent_capsule_id: parent.to_string(),
+        relation: CHAIN_RELATION_FOLLOWS.to_string(),
+    });
+    let mut block = Map::new();
+    block.insert("audit_capsule_id".into(), json!(audit.audit_capsule_id));
+    block.insert("status".into(), json!(audit.status));
+    block.insert("requesting_node_id".into(), json!(audit.requesting_node_id));
+    block.insert(
+        "exchange_capsule_id".into(),
+        json!(audit.exchange_capsule_id),
+    );
+    block.insert("attempt_id".into(), json!(audit.attempt_id));
+    block.insert(
+        "held_exchange_capsule_id".into(),
+        json!(audit.held_exchange_capsule_id),
+    );
+    block.insert(
+        "received_at".into(),
+        json!(committed_time(audit.received_at)),
+    );
+    seal_local_citation(
+        format!("mesh-poc/receipt-audit-received/{}", audit.audit_capsule_id),
+        "n/a-receipt-audit-received",
+        RECEIPT_AUDIT_RECEIVED_BLOCK,
+        block,
+        None,
+        chain,
+        signing_key,
+    )
+}
+
 /// `references[].type` for a cited inclusion proof. PROVISIONAL: no CPB
 /// Artifact Type is registered for a CLL inclusion proof yet; hard-coded
 /// ahead of registration, like `REFERENCE_TYPE_CAPSULE`.

@@ -715,7 +715,22 @@ fn answer_from(
         return corroboration_answer(req, request_bytes, principal, responder, view);
     }
     if crate::verdict_held::is_derivation(req.derivation.as_ref()) {
-        return verdict_held_answer(req, request_bytes, responder, view);
+        return verdict_held_answer(
+            req,
+            request_bytes,
+            responder,
+            view,
+            crate::verdict_held::VERDICT,
+        );
+    }
+    if crate::verdict_held::is_audit_derivation(req.derivation.as_ref()) {
+        return verdict_held_answer(
+            req,
+            request_bytes,
+            responder,
+            view,
+            crate::verdict_held::AUDIT,
+        );
     }
     if crate::bundle_answer::is_derivation(req.derivation.as_ref()) {
         return bundle_answer(
@@ -924,16 +939,17 @@ fn verdict_held_answer(
     request_bytes: &[u8],
     responder: &Responder<'_>,
     view: &LogView<'_>,
+    kind: crate::verdict_held::Kind,
 ) -> Result<Value, Reason> {
     use crate::verdict_held as held;
     let index = view.index;
-    let anchor = match resolve::resolve(req, &held::VerdictView(view)) {
+    let anchor = match resolve::resolve(req, &held::HeldView(view, kind)) {
         Resolution::Artifact(anchor @ ResolvedAnchor::Anchor(_)) => anchor,
         Resolution::Artifact(ResolvedAnchor::ExchangeHalf(_)) => return Err(Reason::NoSuchSubject),
         Resolution::Refuse(reason) => return Err(reason),
     };
     let at = serving_position(view, &anchor)?;
-    let records = held::matching_records(req, &index.chain[at].record, view);
+    let records = held::matching_records_of(kind, req, &index.chain[at].record, view);
     if records.len() as u64 > MAX_ANSWER_RECORDS {
         return Err(Reason::CapacityExceeded);
     }
@@ -1423,7 +1439,9 @@ fn verify_response_inner(
     let Ok(req) = request::parse_json(sent) else {
         return not_evidence("the request sent is not a -00 request".into());
     };
-    if crate::verdict_held::is_derivation(req.derivation.as_ref()) {
+    if crate::verdict_held::is_derivation(req.derivation.as_ref())
+        || crate::verdict_held::is_audit_derivation(req.derivation.as_ref())
+    {
         return match crate::evidence_artifact::check_with(
             sent,
             &req,

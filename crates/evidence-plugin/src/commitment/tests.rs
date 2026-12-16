@@ -384,6 +384,7 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
             crate::service_history::DEFINITION_DIGEST,
             crate::service_history::DEFINITION_DIGEST_VERDICTS,
             crate::verdict_held::DEFINITION_DIGEST,
+            crate::verdict_held::AUDIT_DEFINITION_DIGEST,
             "checkpoint_range",
             crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
             crate::service_history::DEFINITION_DIGEST_REV3,
