@@ -370,13 +370,23 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
     let requester = Node::from_env("E2E_REQUESTER_DIR");
     let ollama = Node::from_env("E2E_OLLAMA_DIR");
     let model = std::env::var("E2E_OLLAMA_MODEL").expect("E2E_OLLAMA_MODEL names the model");
-    let expected: Vec<Value> = serde_json::from_str(
-        &std::fs::read_to_string(
-            std::env::var("E2E_OLLAMA_EXPECTED").expect("E2E_OLLAMA_EXPECTED is a file"),
-        )
-        .expect("the expected usage file"),
-    )
-    .expect("a JSON array of the usage each response reported");
+    // The usage each sealed request's response reported, in the order asked
+    // (the script keeps it in request-types.tsv; null where a protocol is not
+    // compared). The two chat cases must have reported theirs.
+    let sealed_rows: Vec<RequestRow> = request_rows()
+        .into_iter()
+        .filter(|row| row.expect.starts_with("sealed"))
+        .collect();
+    for row in &sealed_rows {
+        if row.path == "/v1/chat/completions" {
+            assert!(
+                !row.usage.is_null(),
+                "Ollama reported no usage for {}",
+                row.id
+            );
+        }
+    }
+    let expected: Vec<Value> = sealed_rows.iter().map(|row| row.usage.clone()).collect();
     let of_model =
         |half: &&Value| half.pointer("/model_attestation/model_id") == Some(&json!(model));
     let provenance = |half: &Value| {
@@ -450,18 +460,249 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         assert!(p["model"]["weights_digest"].is_null(), "request {at}");
         assert!(p["model"]["identity_hash"].is_null(), "request {at}");
         assert!(p["hardware"]["gpu"].is_null(), "request {at}");
-        assert_eq!(
-            p["usage"], *want,
-            "request {at}: the provider's token counts are the ones the response reported"
-        );
         assert!(p.get("usage_reported").is_none(), "request {at}");
-        if let Some(buyer) = provenance(requested[at])
-            .get("usage")
-            .filter(|u| !u.is_null())
-        {
-            assert_eq!(buyer, want, "request {at}: the buyer's counts differ");
+        // A protocol the script does not read counts from (want is null) is
+        // checked for its two halves only.
+        if !want.is_null() {
+            assert_eq!(
+                p["usage"], *want,
+                "request {at}: the provider's token counts are the ones the response reported"
+            );
+            if let Some(buyer) = provenance(requested[at])
+                .get("usage")
+                .filter(|u| !u.is_null())
+            {
+                assert_eq!(buyer, want, "request {at}: the buyer's counts differ");
+            }
         }
     }
+}
+
+/// One line of request-types.tsv: one request type the script asked, what the
+/// host answered and what each side sealed for it.
+#[derive(Debug, Clone, PartialEq)]
+struct RequestRow {
+    id: String,
+    path: String,
+    streamed: bool,
+    http: String,
+    /// `sealed`, or `none:CODE`: the host answers CODE and publishes no exchange.
+    expect: String,
+    /// `yes`/`no` for a streamed 200, else `n/a`.
+    complete: String,
+    requested_delta: usize,
+    served_delta: usize,
+    requested_digest: String,
+    served_digest: String,
+    requested_response_digest: String,
+    served_response_digest: String,
+    usage: Value,
+}
+
+impl RequestRow {
+    /// The host gaps this `sealed:TAG[,TAG]` case declares.
+    fn tags(&self) -> Vec<&str> {
+        self.expect
+            .strip_prefix("sealed:")
+            .map(|tags| tags.split(',').collect())
+            .unwrap_or_default()
+    }
+
+    fn has_tag(&self, tag: &str) -> bool {
+        self.tags().contains(&tag)
+    }
+}
+
+fn parse_request_types(text: &str) -> Vec<RequestRow> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 13, "request-types.tsv: not 13 fields: {line:?}");
+            RequestRow {
+                id: f[0].to_string(),
+                path: f[1].to_string(),
+                streamed: f[2] == "true",
+                http: f[3].to_string(),
+                expect: f[4].to_string(),
+                complete: f[5].to_string(),
+                requested_delta: f[6].parse().expect("a count"),
+                served_delta: f[7].parse().expect("a count"),
+                requested_digest: f[8].to_string(),
+                served_digest: f[9].to_string(),
+                requested_response_digest: f[10].to_string(),
+                served_response_digest: f[11].to_string(),
+                usage: serde_json::from_str(f[12]).unwrap_or(Value::Null),
+            }
+        })
+        .collect()
+}
+
+/// The script's rows when the run wrote them (the two-node and Ollama runs
+/// do), else none.
+fn request_rows_if_set() -> Vec<RequestRow> {
+    if std::env::var_os("E2E_REQUEST_TYPES").is_some() {
+        request_rows()
+    } else {
+        Vec::new()
+    }
+}
+
+fn request_rows() -> Vec<RequestRow> {
+    let path = std::env::var("E2E_REQUEST_TYPES")
+        .expect("E2E_REQUEST_TYPES names the script's request-types.tsv");
+    let rows = parse_request_types(&std::fs::read_to_string(&path).expect("request-types.tsv"));
+    assert!(!rows.is_empty(), "{path} lists no request type");
+    rows
+}
+
+#[test]
+fn request_types_file_is_read_field_by_field() {
+    let rows = parse_request_types(
+        "chat\t/v1/chat/completions\tfalse\t200\tsealed:response-digest-missing\tn/a\t1\t1\taa\taa\t-\t-\t{\"prompt_tokens\":1}\n\
+         embeddings\t/v1/embeddings\tfalse\t422\tnone:422\tn/a\t0\t0\t-\t-\t-\t-\tnull\n",
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].requested_digest, "aa");
+    assert!(rows[0].has_tag("response-digest-missing") && !rows[0].has_tag("other"));
+    assert_eq!(rows[0].usage["prompt_tokens"], 1);
+    assert!(!rows[1].streamed && rows[1].usage.is_null());
+    assert_eq!((rows[1].requested_delta, rows[1].served_delta), (0, 0));
+}
+
+/// Every request type the script asked (#617, #618) ended as declared. A
+/// `sealed` one: the host answered 200 (a streamed one ran to its last
+/// event), and the requester sealed exactly one `requested` half and the
+/// serving node exactly one `served` half of it, both bound to the same
+/// request digest, which is a real one (never the `unknown-request`
+/// placeholder), is not another request's, and is in each node's own log. A
+/// `sealed:TAG` one: the same, with the host gaps its tags declare, held to
+/// exactly that (`request-digest-differs`, `response-digest-missing`). A `failed:CODE` one: the host answered
+/// CODE and each side sealed a failed-exchange half. A `none:CODE` one: the
+/// host answered CODE and neither side sealed anything.
+/// Every deviation is listed in one failure, so a host that serves a type
+/// and seals nothing for it, or the stock host that seals nothing for a
+/// plugin-served model, is named type by type.
+#[test]
+#[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
+fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
+    let rows = request_rows();
+    let requester = Node::from_env("E2E_REQUESTER_DIR");
+    let server = Node::from_env(if std::env::var_os("E2E_PROVIDER_DIR").is_some() {
+        "E2E_PROVIDER_DIR"
+    } else {
+        "E2E_OLLAMA_DIR"
+    });
+    let digest_of = |half: &Value| {
+        half.pointer("/model_attestation/compute_attestation/agent_input_digest")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let requested: std::collections::BTreeSet<String> = requester
+        .halves("requested")
+        .iter()
+        .map(digest_of)
+        .collect();
+    let served: std::collections::BTreeSet<String> =
+        server.halves("served").iter().map(digest_of).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut problems = Vec::new();
+    for row in &rows {
+        let at = format!("{} ({}, streamed={})", row.id, row.path, row.streamed);
+        let real = |d: &str| !(d.is_empty() || d == "-" || d.starts_with("unknown-request:"));
+        if let Some(code) = row.expect.strip_prefix("none:") {
+            if row.http != code {
+                problems.push(format!("{at}: the host answered {}, not {code}", row.http));
+            }
+            if (row.requested_delta, row.served_delta) != (0, 0) {
+                problems.push(format!(
+                    "{at}: declared not sealed, but the requester sealed {} and the provider {} half(s): a served type the plugin seals, or a declaration to correct",
+                    row.requested_delta, row.served_delta
+                ));
+            }
+            continue;
+        }
+        let failed = row.expect.strip_prefix("failed:");
+        let want_http = failed.unwrap_or("200");
+        if row.http != want_http {
+            problems.push(format!(
+                "{at}: the host answered {}, not {want_http}",
+                row.http
+            ));
+        }
+        if row.streamed && row.http == "200" && row.complete != "yes" {
+            problems.push(format!("{at}: the stream did not run to its last event"));
+        }
+        if row.requested_delta != 1 {
+            problems.push(format!(
+                "{at}: the requester sealed {} requested half(s), not one",
+                row.requested_delta
+            ));
+        }
+        if row.served_delta != 1 {
+            problems.push(format!(
+                "{at}: the provider sealed {} served half(s), not one",
+                row.served_delta
+            ));
+        }
+        if row.requested_delta != 1 || row.served_delta != 1 {
+            continue;
+        }
+        let (rd, sd) = (&row.requested_digest, &row.served_digest);
+        if !requested.contains(rd) || !served.contains(sd) {
+            problems.push(format!("{at}: a half is not in the node's own log"));
+        }
+        if failed.is_some() {
+            // A request that never reached a model has no body to digest: the
+            // host gives both sides the same placeholder.
+            continue;
+        }
+        // A declared host gap is held to exactly what it says; when the host
+        // is fixed the check fails and the case is declared plainly `sealed`.
+        for tag in row.tags() {
+            if tag != "request-digest-differs" && tag != "response-digest-missing" {
+                problems.push(format!("{at}: unknown gap tag {tag}"));
+            }
+        }
+        if !real(rd) || !real(sd) {
+            problems.push(format!(
+                "{at}: the halves bind no real request digest ({rd}, {sd})"
+            ));
+            continue;
+        }
+        let differs = rd != sd;
+        if differs != row.has_tag("request-digest-differs") {
+            problems.push(if differs {
+                format!("{at}: the halves bind different request digests, undeclared")
+            } else {
+                format!("{at}: the halves now bind one request digest: drop request-digest-differs")
+            });
+        }
+        for digest in if differs { vec![rd, sd] } else { vec![rd] } {
+            if !seen.insert(digest.clone()) {
+                problems.push(format!("{at}: a request digest is another case's"));
+            }
+        }
+        let (rr, sr) = (&row.requested_response_digest, &row.served_response_digest);
+        let missing = rr == "-" || sr == "-";
+        if missing != row.has_tag("response-digest-missing") {
+            problems.push(if missing {
+                format!("{at}: a half carries no response digest, undeclared (requester {rr}, provider {sr})")
+            } else {
+                format!("{at}: both halves now carry a response digest: drop response-digest-missing")
+            });
+        } else if !missing && rr != sr {
+            problems.push(format!("{at}: the halves bind different response digests"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} of {} request types did not end as declared:\n{}",
+        problems.len(),
+        rows.len(),
+        problems.join("\n")
+    );
 }
 
 /// A record that did not come, unchanged, from the provider's announced key
@@ -654,7 +895,11 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
     let terminal = |events: Vec<Value>, path: &str| -> Vec<Value> {
         events
             .into_iter()
-            .filter(|e| e["phase"] == json!("terminal") && e["dispatch_path"] == json!(path))
+            .filter(|e| {
+                e["phase"] == json!("terminal")
+                    && e["dispatch_path"] == json!(path)
+                    && e["status"] == json!(200)
+            })
             .collect()
     };
     let served = terminal(run.provider.lifecycle_events(), "raw_proxy");
@@ -674,9 +919,25 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
             "the requester's event names the provider"
         );
     }
+    // Request types whose two halves bind different digests (a known host
+    // gap, declared `request-digest-differs` and held to that by
+    // every_request_type_...) cannot be matched by digest across the sides.
+    let gap_rows: Vec<RequestRow> = if std::env::var_os("E2E_REQUEST_TYPES").is_some() {
+        request_rows()
+            .into_iter()
+            .filter(|row| row.has_tag("request-digest-differs"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let gap_digests: std::collections::BTreeSet<String> = gap_rows
+        .iter()
+        .flat_map(|row| [row.requested_digest.clone(), row.served_digest.clone()])
+        .collect();
     let digests = |events: &[Value]| -> std::collections::BTreeSet<(String, String)> {
         events
             .iter()
+            .filter(|e| !gap_digests.contains(e["request_digest"].as_str().unwrap_or_default()))
             .map(|e| {
                 (
                     e["request_digest"].as_str().unwrap_or_default().to_string(),
@@ -718,17 +979,31 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
         .flatten()
         .flat_map(|row| row["confirmed_siblings"].as_array().into_iter().flatten())
         .collect();
+    // An exchange whose halves bind different digests cannot be confirmed
+    // against the provider's record (the same known gap).
     assert_eq!(
         confirmed.len(),
-        exchanges,
+        exchanges - gap_rows.len(),
         "each exchange is confirmed on the requester's page"
     );
+    // A half the host gave no response digest cannot be matched on it: the
+    // page says so (present-unverified) for exactly the declared cases.
+    let unverified: std::collections::BTreeSet<String> = request_rows_if_set()
+        .into_iter()
+        .filter(|row| row.has_tag("response-digest-missing"))
+        .map(|row| row.requested_digest)
+        .collect();
     for sibling in confirmed {
-        assert_eq!(
-            sibling["digest_match"]["state"],
-            json!("verified"),
-            "{sibling}"
-        );
+        let digest = sibling
+            .pointer("/mine/record/model_attestation/compute_attestation/agent_input_digest")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let want = if unverified.contains(digest) {
+            "present-unverified"
+        } else {
+            "verified"
+        };
+        assert_eq!(sibling["digest_match"]["state"], json!(want), "{sibling}");
     }
 
     assert!(
@@ -766,6 +1041,16 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
         .collect();
     assert_eq!(served_weights.len(), 1, "one model was served");
     for half in run.requester.halves("requested") {
+        // A failed exchange (a path the provider's router does not have) never
+        // reached a model: its half names none, and its digest is the
+        // placeholder.
+        let digest = half
+            .pointer("/model_attestation/compute_attestation/agent_input_digest")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if digest.starts_with("unknown-request:") {
+            continue;
+        }
         assert_eq!(
             crate::record_push_receive::weights_claims(&half),
             served_weights,
