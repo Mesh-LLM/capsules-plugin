@@ -339,7 +339,9 @@ impl Policy {
             identified.push(corroboration);
         }
         if self.share_standard_history && self.service_history {
-            identified.extend(service_history.iter().copied());
+            // The pair the profile's migration table lists; `/7` (receipt
+            // audit counts, #613) is answered to a counterparty only.
+            identified.extend(service_history.iter().copied().take(2));
         }
         // The count is answered to any proven node while the switch is on, so
         // the signed pack states it (profile §3, identified ceiling). It

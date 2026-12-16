@@ -202,7 +202,15 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
                 crate::service_history::Revision::Three,
             ]
             .into_iter()
-            .find(|r| crate::service_history::definition_digests(*r).map(str::to_string) == served)
+            // The shape names the pair every revision serves; `/7` is a third
+            // `/3` definition beyond it.
+            .find(|r| {
+                crate::service_history::definition_digests(*r)
+                    .into_iter()
+                    .take(2)
+                    .map(str::to_string)
+                    .eq(served.iter().cloned())
+            })
             .unwrap_or_else(|| panic!("{name}: served digests are neither revision's"))
         } else {
             assert!(shape.get("service_history_served").is_none(), "{name}");
