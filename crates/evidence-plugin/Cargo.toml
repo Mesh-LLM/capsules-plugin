@@ -217,7 +217,7 @@ capsule-engine = { git = "https://github.com/action-state-group/evidencebook", r
 # The lock holds three lines of this crate: 0.11.0 (capsule-evidence 0.0.13,
 # capsule-evidence-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
 # this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.19.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }
@@ -306,7 +306,8 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f118
 capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 # receipt_audit_counts (action-state-group/agent-action-capsule#990, PR 991):
-# the audit API is on main at this revision and in no release yet (v0.19.0's tag
-# predates it). Drop this line and raise the version requirement once a release
-# carries it (Mesh-LLM/capsules-plugin#613).
-agent-action-capsule = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d2dfce8f065ad9bfb4e60924e7262a04d5f9385a" }
+# the audit API is in the release tagged `crates/agent-action-capsule-v0.20.0`
+# (it contains d2dfce8f), which crates.io does not carry yet (max 0.19.0). Pin
+# the tag's commit until it is published, then drop this line and raise the
+# version requirement to 0.20.0 (Mesh-LLM/capsules-plugin#613).
+agent-action-capsule = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d05299a643c032dbe37a8ac3b6424772b38fa624" }
