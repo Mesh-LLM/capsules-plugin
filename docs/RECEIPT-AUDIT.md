@@ -7,10 +7,15 @@ record per verdict, beside the exchange record it audits, with the verdict in
 
 ## What a failed audit adds
 
-When an audit fails, the host keeps the evidence of the audited turn and names
+When an audit fails, a host that keeps the evidence of the audited turn names
 it on `exchange_finished` as `receipt_evidence_digest`, the SHA-256 of the
-file. The plugin copies the digest into the record and, when the operator has
-granted it, fetches the file so the owner can hand it to someone else to check.
+file. An ordinary node does not keep it yet: mesh-llm 8b7f1186 has the fetch
+but the host stores no evidence there
+([mesh-llm#3345](https://github.com/Mesh-LLM/mesh-llm/issues/3345), being
+fixed), so until that lands its failed audits carry no digest and the record
+has no fetch members. The plugin copies the digest into the record and, when
+the operator has granted it, fetches the file so the owner can hand it to
+someone else to check.
 
 | Member of `receipt_audit` | Meaning |
 | --- | --- |
@@ -39,7 +44,7 @@ The outcomes:
 
 Every outcome other than `kept` is also a `warn` line in the plugin's log with
 the reason. A failed audit with no `receipt_evidence_digest` (a node with no
-state directory, a failed write, or or a `receipt_peer_action` of `strike`)
+state directory, a failed write, or a `receipt_peer_action` of `strike`)
 records no fetch members. A record with a digest but
 no `receipt_evidence_fetch` means the plugin did not try the fetch: it was
 exiting, or could not write its journal entry.
