@@ -2214,3 +2214,55 @@ fn a_held_audit_is_answered_and_it_is_never_a_held_verdict() {
         Outcome::Refused { .. }
     ));
 }
+
+// ---------------------------------------------------------------------
+// Lab setup (#289): verdicts for a provider's served exchanges, from a test referee
+// ---------------------------------------------------------------------
+
+/// The lab's referee: a node id and a key a test announces to both nodes.
+const LAB_REFEREE: &str = "lab-referee";
+
+fn lab_referee_key() -> SigningKey {
+    SigningKey::from_bytes(&[0x77; 32])
+}
+
+/// Run by the lab script while the nodes are up, not by `cargo test`:
+/// `LAB_CHAIN` is the provider's chain lines, `LAB_PROVIDER` its node id and
+/// `LAB_OUT` where the referee's key and five signed `corroborated` verdicts
+/// go, each judging one of the provider's own served records against a twin
+/// that is neither it nor the referee.
+#[test]
+#[ignore = "run by the lab script with LAB_CHAIN, LAB_PROVIDER and LAB_OUT set"]
+fn lab_write_referee_verdicts() {
+    let chain = std::fs::read_to_string(std::env::var("LAB_CHAIN").unwrap()).unwrap();
+    let provider = std::env::var("LAB_PROVIDER").unwrap();
+    let out = std::path::PathBuf::from(std::env::var("LAB_OUT").unwrap());
+    let served: Vec<String> = chain
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| crate::referee::half::served_by(r) == Some(provider.as_str()))
+        .filter_map(|r| r["capsule_id"].as_str().map(str::to_string))
+        .collect();
+    assert!(served.len() >= 5, "the provider served {} exchanges", served.len());
+    let key = lab_referee_key();
+    std::fs::write(
+        out.join("referee-key.txt"),
+        hex::encode(key.verifying_key().to_bytes()),
+    )
+    .unwrap();
+    for (i, half) in served.iter().take(5).enumerate() {
+        let mut block = Map::new();
+        block.insert("verdict".into(), json!("corroborated"));
+        block.insert("referee_node_id".into(), json!(LAB_REFEREE));
+        block.insert("half_a_capsule_id".into(), json!(half));
+        block.insert(
+            "half_b_capsule_id".into(),
+            json!(hex::encode(Sha256::digest(format!("lab-twin-{i}")))),
+        );
+        block.insert("half_a_node_id".into(), json!(provider));
+        block.insert("half_b_node_id".into(), json!("lab-twin"));
+        block.insert("model_hash".into(), json!("lab-model"));
+        let verdict = crate::producer::capsule::seal_verdict_record(block, half, &key).unwrap();
+        std::fs::write(out.join(format!("verdict-{i}.json")), verdict.to_string()).unwrap();
+    }
+}
