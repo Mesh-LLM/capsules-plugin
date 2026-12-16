@@ -129,6 +129,14 @@ pub const DEFINITION_DOCUMENT_REV3: &str =
 pub const DEFINITION_DOCUMENT_VERDICTS_REV3: &str =
     include_str!("../../../derivations/service-history-6.json");
 
+/// `service_history/7`: [`DEFINITION_DOCUMENT_VERDICTS_REV3`] under
+/// `inference-service-history/4`, with the receipt audit counts member
+/// (ISH §5.4; Mesh-LLM/capsules-plugin#613). Served under a key whose revision
+/// record names `/3` too: `/4` adds a member and changes no cell of `/3`'s
+/// (ISH §6.1 item 10).
+pub const DEFINITION_DOCUMENT_AUDITS: &str =
+    include_str!("../../../derivations/service-history-7.json");
+
 /// `service_history/1`, `inference-service-history/0`: frozen, served by
 /// earlier releases, and only checked here.
 pub const LEGACY_DOCUMENT_1: &str = include_str!("../../../derivations/service-history-1.json");
@@ -151,6 +159,11 @@ pub const DEFINITION_DIGEST_REV3: &str =
 #[cfg(test)]
 pub const DEFINITION_DIGEST_VERDICTS_REV3: &str =
     "6e425072c717375f2dae0e57a037fdf5fee0f77863f3ae0d38e10f8fab11dc98";
+
+/// SHA-256 over the RFC 8785 bytes of [`DEFINITION_DOCUMENT_AUDITS`].
+#[cfg(test)]
+pub const DEFINITION_DIGEST_AUDITS: &str =
+    "b7b484646ba1a87404e8e87414fb1bef9efc7cd4160c0fd0146c7d810da12583";
 
 /// SHA-256 over the RFC 8785 bytes of [`LEGACY_DOCUMENT_1`] and
 /// [`LEGACY_DOCUMENT_2`]: what earlier releases served and listed.
@@ -195,7 +208,8 @@ pub enum Revision {
     /// under the keys earlier releases minted.
     One,
     /// `inference-service-history/3`: `service_history/5` and `/6`, served
-    /// under the keys this release mints.
+    /// under the keys this release mints, and `/7` (`/4`), which a `/3` key
+    /// serves beside them (ISH §6.1 item 10).
     Three,
 }
 
@@ -208,18 +222,23 @@ impl Revision {
     }
 
     fn of_profile(profile: &str) -> Option<Revision> {
+        if profile == ish::PROFILE_4 {
+            return Some(Revision::Three);
+        }
         [Revision::One, Revision::Three]
             .into_iter()
             .find(|r| r.profile() == profile)
     }
 
-    /// The `(plain, with verdict counts)` definitions this revision serves.
-    pub(crate) fn definitions(self) -> [&'static Definition; 2] {
+    /// The `(plain, with verdict counts)` definitions this revision serves,
+    /// and under `/3` also the one that adds receipt audit counts.
+    pub(crate) fn definitions(self) -> Vec<&'static Definition> {
         match self {
-            Revision::One => [Definition::active(), Definition::active_verdicts()],
-            Revision::Three => [
+            Revision::One => vec![Definition::active(), Definition::active_verdicts()],
+            Revision::Three => vec![
                 Definition::active_rev3(),
                 Definition::active_verdicts_rev3(),
+                Definition::active_audits(),
             ],
         }
     }
@@ -279,6 +298,13 @@ impl Definition {
         ACTIVE.get_or_init(|| load(DEFINITION_DOCUMENT_VERDICTS))
     }
 
+    /// `service_history/7`, `inference-service-history/4`
+    /// ([`DEFINITION_DOCUMENT_AUDITS`]), served under `/3` keys.
+    pub(crate) fn active_audits() -> &'static Definition {
+        static ACTIVE: std::sync::OnceLock<Definition> = std::sync::OnceLock::new();
+        ACTIVE.get_or_init(|| load(DEFINITION_DOCUMENT_AUDITS))
+    }
+
     /// `service_history/5`, served under `/3` keys ([`DEFINITION_DOCUMENT_REV3`]),
     /// under the same test-only policy override as [`Definition::active`].
     pub(crate) fn active_rev3() -> &'static Definition {
@@ -318,10 +344,15 @@ impl Definition {
         Revision::of_profile(self.0.profile())
     }
 
-    /// Whether this definition is `inference-service-history/3`, which adds
-    /// `witness_named` to the artifact.
+    /// Whether this definition is `inference-service-history/3` or `/4`,
+    /// which add `witness_named` to the artifact.
     pub(crate) fn is_revision_3(&self) -> bool {
-        self.0.profile() == ish::PROFILE_3
+        matches!(self.0.profile(), ish::PROFILE_3 | ish::PROFILE_4)
+    }
+
+    /// Whether this definition carries the receipt audit counts member.
+    pub(crate) fn has_audit_counts(&self) -> bool {
+        self.0.has_receipt_audit_counts()
     }
 
     /// Whether this definition carries the verdict counts member.
@@ -361,6 +392,7 @@ pub(crate) fn definition_for(derivation: Option<&Derivation>) -> Option<&'static
         Definition::active_verdicts(),
         Definition::active_rev3(),
         Definition::active_verdicts_rev3(),
+        Definition::active_audits(),
         Definition::legacy_1(),
         Definition::legacy_2(),
     ]
@@ -369,9 +401,10 @@ pub(crate) fn definition_for(derivation: Option<&Derivation>) -> Option<&'static
 }
 
 /// The digests of the definitions a key at `revision` serves, in order: the
-/// plain one and the one with verdict counts.
-pub(crate) fn definition_digests(revision: Revision) -> [&'static str; 2] {
-    revision.definitions().map(|d| d.digest())
+/// plain one, the one with verdict counts and, under `/3`, the one that also
+/// counts receipt audits.
+pub(crate) fn definition_digests(revision: Revision) -> Vec<&'static str> {
+    revision.definitions().iter().map(|d| d.digest()).collect()
 }
 
 /// The digest that names this node's Service History derivation
@@ -383,6 +416,11 @@ pub fn definition_digest() -> &'static str {
 /// The digest that names `service_history/4`.
 pub fn definition_digest_verdicts() -> &'static str {
     Definition::active_verdicts().digest()
+}
+
+/// The digest that names `service_history/7`.
+pub fn definition_digest_audits() -> &'static str {
+    Definition::active_audits().digest()
 }
 
 /// Whether `derivation` names a Service History definition this node knows:

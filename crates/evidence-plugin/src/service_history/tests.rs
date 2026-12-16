@@ -1429,7 +1429,31 @@ fn the_revision_three_definitions_are_pinned_and_belong_to_their_revision() {
     assert_eq!(Definition::legacy_1().revision(), None);
     assert_eq!(
         definition_digests(Revision::Three),
-        [DEFINITION_DIGEST_REV3, DEFINITION_DIGEST_VERDICTS_REV3]
+        [
+            DEFINITION_DIGEST_REV3,
+            DEFINITION_DIGEST_VERDICTS_REV3,
+            DEFINITION_DIGEST_AUDITS
+        ]
+    );
+    // `/7` (`inference-service-history/4`) is served under a `/3` key beside
+    // `/5` and `/6`, and is the one that counts receipt audits (ISH §5.4,
+    // §6.1 item 10).
+    assert_eq!(
+        Definition::active_audits().digest(),
+        DEFINITION_DIGEST_AUDITS
+    );
+    assert_eq!(definition_digest_audits(), DEFINITION_DIGEST_AUDITS);
+    assert_eq!(
+        Definition::active_audits().revision(),
+        Some(Revision::Three)
+    );
+    assert!(Definition::active_audits().has_audit_counts());
+    assert!(Definition::active_audits().has_verdict_counts());
+    assert!(Definition::active_audits().is_revision_3());
+    assert!(!Definition::active_verdicts_rev3().has_audit_counts());
+    assert_eq!(
+        digest_of_document(DEFINITION_DOCUMENT_AUDITS),
+        DEFINITION_DIGEST_AUDITS
     );
     assert_eq!(
         definition_for(Some(&Derivation::Digest(DEFINITION_DIGEST_REV3.into())))

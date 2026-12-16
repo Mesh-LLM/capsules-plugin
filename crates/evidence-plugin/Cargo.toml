@@ -304,3 +304,8 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f118
 # requirements.
 capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
+# receipt_audit_counts (action-state-group/agent-action-capsule#990, PR 991):
+# the audit API is on main at this revision and in no release yet (v0.19.0's tag
+# predates it). Drop this line and raise the version requirement once a release
+# carries it (Mesh-LLM/capsules-plugin#613).
+agent-action-capsule = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d2dfce8f065ad9bfb4e60924e7262a04d5f9385a" }

@@ -228,6 +228,7 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             if tier == "counterparty" && policy.service_history {
                 expected.extend(
                     crate::service_history::definition_digests(policy.service_history_revision)
+                        .into_iter()
                         .map(str::to_string),
                 );
             }
@@ -387,6 +388,7 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
             crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
             crate::service_history::DEFINITION_DIGEST_REV3,
             crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
+            crate::service_history::DEFINITION_DIGEST_AUDITS,
         ]
     );
     assert_eq!(
@@ -419,6 +421,7 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
         crate::service_history::DEFINITION_DIGEST_VERDICTS,
         crate::service_history::DEFINITION_DIGEST_REV3,
         crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
+        crate::service_history::DEFINITION_DIGEST_AUDITS,
     ];
     let without: Vec<&str> = DERIVATIONS
         .iter()
