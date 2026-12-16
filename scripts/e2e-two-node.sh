@@ -197,7 +197,8 @@ holds() { [ -f "$(plugin_data provider)/joins/$requester_id.$1.json" ]; }
 # same response digest); `sealed:TAG[,TAG]` (the same, with host gaps the check
 # holds to exactly: `request-digest-differs` (Mesh-LLM/capsules-plugin#625), the host
 # publishes a different request digest on each side, and
-# `response-digest-missing` (Mesh-LLM/capsules-plugin#626), a side's half carries none);
+# `requested-response-digest-missing` / `served-response-digest-missing`
+# (Mesh-LLM/capsules-plugin#626), that side's half carries none);
 # `failed:CODE` (the host answers CODE after the request reached the provider,
 # and each side seals a failed-exchange half); or `none:CODE` (the host answers
 # CODE and publishes no exchange for it, so nothing is sealed; the reason is
@@ -263,17 +264,20 @@ stream_complete() {
 }
 # usage_of PATH STREAMED FILE: the backend's token counts as the response gave
 # them (chat and completions only; null otherwise: the other protocols name
-# them differently and are not compared).
+# them differently and are not compared). Always exactly one JSON value.
 usage_of() {
+  local u=null
   case "$1" in
     /v1/chat/completions | /v1/completions)
       if [ "$2" = true ]; then
-        sed -n 's/^data: //p' "$3" | grep -v '^\[DONE\]' | jq -sc 'map(select(.usage != null)) | last | .usage // null' 2>/dev/null
+        u=$(sed -n 's/^data: //p' "$3" | { grep -v '^\[DONE\]' || true; } \
+          | jq -sc 'map(select(.usage != null)) | last | .usage // null')
       else
-        jq -c '.usage // null' "$3" 2>/dev/null
-      fi ;;
-    *) echo null ;;
-  esac | jq -c '. // null | if . == null then null else {prompt_tokens, completion_tokens, total_tokens} end' 2>/dev/null || echo null
+        u=$(jq -c '.usage // null' "$3")
+      fi || u=null
+      u=$(jq -c 'if . == null then null else {prompt_tokens, completion_tokens, total_tokens} end' <<<"${u:-null}") || u=null ;;
+  esac
+  echo "${u:-null}"
 }
 # newest_field NODE ROLE JQ_PATH: a field of the newest half of ROLE, or empty.
 newest_field() {
@@ -352,11 +356,11 @@ OWN_ENGINE_CASES=(
   "chat /v1/chat/completions false sealed"
   "chat-stream /v1/chat/completions true sealed"
   "completions /v1/completions false sealed"
-  "completions-stream /v1/completions true sealed:response-digest-missing"
+  "completions-stream /v1/completions true sealed:requested-response-digest-missing,served-response-digest-missing"
   "responses /v1/responses false sealed"
   "responses-stream /v1/responses true sealed"
   "messages /v1/messages false sealed:request-digest-differs"
-  "messages-stream /v1/messages true sealed:request-digest-differs,response-digest-missing"
+  "messages-stream /v1/messages true sealed:request-digest-differs,requested-response-digest-missing"
   "messages-count-tokens /v1/messages/count_tokens false sealed"
   "responses-compact /v1/responses/compact false failed:404"
   "systemone /v1/systemone false sealed"
@@ -373,24 +377,37 @@ OWN_ENGINE_CASES=(
 )
 
 # The cases the Ollama leg asks (mesh-llm built from MESH_LLM_OLLAMA_SHA, an
-# openai-endpoint node serving Ollama's qwen2.5:0.5b). What the chat protocol
-# serves is asked and must be sealed; paths the endpoint cannot serve are
-# declared with the code the host gives.
+# openai-endpoint node serving Ollama's qwen2.5:0.5b). The endpoint advertises
+# the chat workload, so the host's admission (not the plugin) answers 422 for
+# every path that needs another workload (embeddings, rerank, speech, audio
+# to text, OCR, images); a chat endpoint is dispatched the chat family and
+# the typed System One paths, which Ollama does not implement (404, a failed
+# exchange). These expectations come from reading mesh-llm e437163
+# (plugin/inference_routing.rs, network/openai/workload_routing.rs) and are
+# confirmed or corrected by the leg's own failure list.
 OLLAMA_CASES=(
   "chat /v1/chat/completions false sealed"
   "chat-stream /v1/chat/completions true sealed"
   "completions /v1/completions false sealed"
-  "completions-stream /v1/completions true sealed:response-digest-missing"
+  "completions-stream /v1/completions true sealed"
   "responses /v1/responses false sealed"
   "responses-stream /v1/responses true sealed"
   "messages /v1/messages false sealed"
   "messages-stream /v1/messages true sealed"
-  "embeddings /v1/embeddings false sealed"
-  "messages-count-tokens /v1/messages/count_tokens false none:200"
-  "responses-compact /v1/responses/compact false none:404"
+  "messages-count-tokens /v1/messages/count_tokens false sealed"
+  "responses-compact /v1/responses/compact false failed:404"
+  "systemone /v1/systemone false failed:404"
+  "systemone-bare /systemone false failed:404"
+  "decisions /v1/decisions false failed:404"
+  "embeddings /v1/embeddings false none:422"
+  "rerank /v1/rerank false none:422"
+  "audio-speech /v1/audio/speech false none:422"
+  "audio-transcriptions /v1/audio/transcriptions false none:422"
+  "audio-translations /v1/audio/translations false none:422"
   "documents-ocr /mesh/v1/documents/ocr false none:422"
   "images-similarity /mesh/v1/images/similarity false none:422"
   "images-depth /mesh/v1/images/depth false none:422"
+  "images-classify /skippy/v1/images/classify false none:422"
 )
 
 # --- the Ollama leg (E2E_OLLAMA_ONLY=1) -------------------------------------

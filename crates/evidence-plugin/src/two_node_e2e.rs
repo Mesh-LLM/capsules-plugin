@@ -387,8 +387,13 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         }
     }
     let expected: Vec<Value> = sealed_rows.iter().map(|row| row.usage.clone()).collect();
-    let of_model =
-        |half: &&Value| half.pointer("/model_attestation/model_id") == Some(&json!(model));
+    // Successful halves of the backend's model: a failed exchange (a path the
+    // backend does not implement) is checked by the request-type check.
+    let of_model = |half: &&Value| {
+        half.pointer("/model_attestation/model_id") == Some(&json!(model))
+            && half.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/outcome")
+                != Some(&json!("failed"))
+    };
     let provenance = |half: &Value| {
         half.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance")
             .cloned()
@@ -423,18 +428,21 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
     let served: Vec<&Value> = served_halves.iter().filter(of_model).collect();
     let requested_halves = requester.halves("requested");
     let requested: Vec<&Value> = requested_halves.iter().filter(of_model).collect();
-    assert_eq!(
-        served.len(),
-        expected.len(),
-        "the provider sealed {} served halves of the backend's model for {} requests (a missing record or a double seal)",
-        served.len(),
-        expected.len()
-    );
+    // The requester's halves first: a run in which the requester sealed
+    // nothing must not look like the stock host, whose provider alone seals
+    // nothing (scripts/e2e.sh expects the provider's message below).
     assert_eq!(
         requested.len(),
         expected.len(),
         "the requester sealed {} requested halves for {} requests",
         requested.len(),
+        expected.len()
+    );
+    assert_eq!(
+        served.len(),
+        expected.len(),
+        "the provider sealed {} served halves of the backend's model for {} requests (a missing record or a double seal)",
+        served.len(),
         expected.len()
     );
     let requester_id = requester.peer_id();
@@ -511,6 +519,12 @@ impl RequestRow {
     fn has_tag(&self, tag: &str) -> bool {
         self.tags().contains(&tag)
     }
+
+    /// A tag says a half of this side carries no response digest.
+    fn lacks_response_digest(&self) -> bool {
+        self.has_tag("requested-response-digest-missing")
+            || self.has_tag("served-response-digest-missing")
+    }
 }
 
 fn parse_request_types(text: &str) -> Vec<RequestRow> {
@@ -559,12 +573,12 @@ fn request_rows() -> Vec<RequestRow> {
 #[test]
 fn request_types_file_is_read_field_by_field() {
     let rows = parse_request_types(
-        "chat\t/v1/chat/completions\tfalse\t200\tsealed:response-digest-missing\tn/a\t1\t1\taa\taa\t-\t-\t{\"prompt_tokens\":1}\n\
+        "chat\t/v1/chat/completions\tfalse\t200\tsealed:requested-response-digest-missing\tn/a\t1\t1\taa\taa\t-\t-\t{\"prompt_tokens\":1}\n\
          embeddings\t/v1/embeddings\tfalse\t422\tnone:422\tn/a\t0\t0\t-\t-\t-\t-\tnull\n",
     );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].requested_digest, "aa");
-    assert!(rows[0].has_tag("response-digest-missing") && !rows[0].has_tag("other"));
+    assert!(rows[0].lacks_response_digest() && !rows[0].has_tag("other"));
     assert_eq!(rows[0].usage["prompt_tokens"], 1);
     assert!(!rows[1].streamed && rows[1].usage.is_null());
     assert_eq!((rows[1].requested_delta, rows[1].served_delta), (0, 0));
@@ -577,8 +591,9 @@ fn request_types_file_is_read_field_by_field() {
 /// request digest, which is a real one (never the `unknown-request`
 /// placeholder), is not another request's, and is in each node's own log. A
 /// `sealed:TAG` one: the same, with the host gaps its tags declare, held to
-/// exactly that (`request-digest-differs`, `response-digest-missing`). A `failed:CODE` one: the host answered
-/// CODE and each side sealed a failed-exchange half. A `none:CODE` one: the
+/// exactly that (`request-digest-differs`, `requested-response-digest-missing`,
+/// `served-response-digest-missing`). A `failed:CODE` one: the host answered
+/// CODE and each side sealed a failed-exchange half with `outcome` failed. A `none:CODE` one: the
 /// host answered CODE and neither side sealed anything.
 /// Every deviation is listed in one failure, so a host that serves a type
 /// and seals nothing for it, or the stock host that seals nothing for a
@@ -653,15 +668,55 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
         if !requested.contains(rd) || !served.contains(sd) {
             problems.push(format!("{at}: a half is not in the node's own log"));
         }
+        let outcome_of = |halves: &[Value], digest: &str| -> Option<String> {
+            halves
+                .iter()
+                .find(|half| digest_of(half) == digest)
+                .and_then(|half| {
+                    half.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/outcome")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+        };
+        let (requested_halves, served_halves) =
+            (requester.halves("requested"), server.halves("served"));
+        for (side, halves, digest) in [
+            ("requester", &requested_halves, rd),
+            ("provider", &served_halves, sd),
+        ] {
+            let outcome = outcome_of(halves, digest);
+            let is_failed = outcome.as_deref() == Some("failed");
+            if is_failed != failed.is_some() {
+                problems.push(format!(
+                    "{at}: the {side}'s half has outcome {outcome:?}, declared {}",
+                    if failed.is_some() {
+                        "failed"
+                    } else {
+                        "not failed"
+                    }
+                ));
+            }
+        }
         if failed.is_some() {
             // A request that never reached a model has no body to digest: the
-            // host gives both sides the same placeholder.
+            // host gives both sides the same placeholder, held exactly.
+            if !(rd.starts_with("unknown-request:") && rd == sd) {
+                problems.push(format!(
+                    "{at}: a failed exchange's halves bind {rd} and {sd}, not one placeholder"
+                ));
+            }
             continue;
         }
         // A declared host gap is held to exactly what it says; when the host
         // is fixed the check fails and the case is declared plainly `sealed`.
         for tag in row.tags() {
-            if tag != "request-digest-differs" && tag != "response-digest-missing" {
+            if ![
+                "request-digest-differs",
+                "requested-response-digest-missing",
+                "served-response-digest-missing",
+            ]
+            .contains(&tag)
+            {
                 problems.push(format!("{at}: unknown gap tag {tag}"));
             }
         }
@@ -685,15 +740,47 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
             }
         }
         let (rr, sr) = (&row.requested_response_digest, &row.served_response_digest);
-        let missing = rr == "-" || sr == "-";
-        if missing != row.has_tag("response-digest-missing") {
-            problems.push(if missing {
-                format!("{at}: a half carries no response digest, undeclared (requester {rr}, provider {sr})")
-            } else {
-                format!("{at}: both halves now carry a response digest: drop response-digest-missing")
-            });
-        } else if !missing && rr != sr {
+        for (side, digest, tag) in [
+            ("requester", rr, "requested-response-digest-missing"),
+            ("provider", sr, "served-response-digest-missing"),
+        ] {
+            let missing = digest == "-";
+            if missing != row.has_tag(tag) {
+                problems.push(if missing {
+                    format!("{at}: the {side}'s half carries no response digest, undeclared")
+                } else {
+                    format!("{at}: the {side}'s half now carries a response digest: drop {tag}")
+                });
+            }
+        }
+        if rr != "-" && sr != "-" && rr != sr {
             problems.push(format!("{at}: the halves bind different response digests"));
+        }
+        // The protocols whose counts are compared must have reported them.
+        if (row.path == "/v1/chat/completions" || row.path == "/v1/completions")
+            && row.usage.is_null()
+        {
+            problems.push(format!("{at}: no token usage was read from the response"));
+        }
+    }
+    // The request types every run must ask, so that dropping a case from the
+    // script cannot pass: each exchange path, streamed and not.
+    let mut seen_cases = std::collections::BTreeSet::new();
+    for row in &rows {
+        if !seen_cases.insert((row.path.clone(), row.streamed)) {
+            problems.push(format!("{} ({}): asked twice", row.id, row.path));
+        }
+    }
+    for path in [
+        "/v1/chat/completions",
+        "/v1/completions",
+        "/v1/responses",
+        "/v1/messages",
+    ] {
+        for streamed in [false, true] {
+            if !seen_cases.contains(&(path.to_string(), streamed)) {
+                problems.push(format!("{path} streamed={streamed}: never asked"));
+            }
         }
     }
     assert!(
@@ -990,7 +1077,7 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
     // page says so (present-unverified) for exactly the declared cases.
     let unverified: std::collections::BTreeSet<String> = request_rows_if_set()
         .into_iter()
-        .filter(|row| row.has_tag("response-digest-missing"))
+        .filter(|row| row.lacks_response_digest())
         .map(|row| row.requested_digest)
         .collect();
     for sibling in confirmed {
