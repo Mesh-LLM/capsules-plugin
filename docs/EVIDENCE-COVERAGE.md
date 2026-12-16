@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Evidence coverage: what each side seals today, and what proves it
 
-Answers [#610](https://github.com/Mesh-LLM/capsules-plugin/issues/610) (Steven's ask: evidence should work for every type of inference). For each way a request is served, each request type and each mode, it says whether the **buyer** (the requester's node, which seals a `requested` half) and the **provider** (the serving node, which seals a `served` half) seal their record today, and links the test or run that proves it.
+Answers [#610](https://github.com/Mesh-LLM/capsules-plugin/issues/610) (evidence should work for every type of inference). For each way a request is served, each request type and each mode, it says whether the **buyer** (the requester's node, which seals a `requested` half) and the **provider** (the serving node, which seals a `served` half) seal their record today, and links the test or run that proves it.
 
 Read at: capsules-plugin `main` @ `054fb09a`; mesh-llm `origin/main` @ `8b7f118` (host code is read-only here). As of 2026-12-15 CST.
 
@@ -27,6 +27,8 @@ The host side, read at the pinned SHA:
 
 ## 1. mesh-llm's own engine, one node serves
 
+Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617) is the one umbrella issue for this section's rows; its body lists the per-type work.
+
 | Request type | Mode | Buyer | Provider | Proof or gap |
 |---|---|---|---|---|
 | Chat completions | not streamed, free | **yes** | **yes** | Three exchanges asked of the provider by id ([`scripts/e2e-two-node.sh:380-394`](../scripts/e2e-two-node.sh)); the scenario check asserts each side's half ([`two_node_e2e.rs:313-315`](../crates/evidence-plugin/src/two_node_e2e.rs)). CI: job "two nodes, stock mesh-llm" in [run 49462846021](https://github.com/Mesh-LLM/capsules-plugin/actions/runs/49462846021) (nightly on `main`, 2026-12-15, success). |
@@ -51,7 +53,7 @@ Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/34
 |---|---|---|---|---|
 | Chat completions | not streamed, free | **yes** | **yes** | Ollama leg: one request, each side's half once, the provider's token counts equal to Ollama's and the buyer's equal to them when it holds any (`two_node_e2e.rs:453-463`) ([`two_node_e2e.rs:360-362`](../crates/evidence-plugin/src/two_node_e2e.rs), [`scripts/e2e-two-node.sh:238-258`](../scripts/e2e-two-node.sh)). CI: job "two nodes, an Ollama-served model" in [run 49683946416](https://github.com/Mesh-LLM/capsules-plugin/actions/runs/49683946416) (PR [#611](https://github.com/Mesh-LLM/capsules-plugin/pull/611), merged 2026-12-16 UTC). |
 | Chat completions | streamed, free | **yes** | **yes** | Same leg and run: the second request sets `stream: true` with `include_usage`. |
-| Chat completions | paid | no, not proven | no, not proven | Provider: unit test only ([`provider_receipt.rs:397-404`](../crates/evidence-plugin/src/provider_receipt.rs): the bundle finds the served record). No live paid exchange. Sherlock2 keeps this row open until one runs. Gap [#621](https://github.com/Mesh-LLM/capsules-plugin/issues/621). |
+| Chat completions | paid | no, not proven | no, not proven | Provider: unit test only ([`provider_receipt.rs:397-404`](../crates/evidence-plugin/src/provider_receipt.rs): the bundle finds the served record). No live paid exchange. This row stays open until a live paid request runs. Gap [#621](https://github.com/Mesh-LLM/capsules-plugin/issues/621). |
 | Completions, responses, Anthropic messages, embeddings, other task types | any | no, not proven | no, not proven | The leg asks chat completions only. The terminal event has the same shape for any path ([`lifecycle_channel.rs:936-940`](../crates/evidence-plugin/src/lifecycle_channel.rs)), and the host routes a path only to an endpoint whose protocol serves it. Gap [#618](https://github.com/Mesh-LLM/capsules-plugin/issues/618). |
 
 ## 4. Other serving plugins and openai-compatible backends (Flash-MoE, Slotstream, vLLM, LM Studio)
@@ -73,4 +75,4 @@ Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/34
 
 ## Keeping this current
 
-A change to what a node serves, what the terminal event names or which run asks which path updates the matching row in the same PR. A cell turns "yes" only when its link is a test or run that asserts that cell.
+A change to what a node serves, what the terminal event names or which run asks which path updates the matching row in the same PR. A cell turns "yes" only when its link is a test or run that asserts that cell. A row that groups request types is split in the same PR as soon as one of them is proven alone, so a yes never covers a type nothing ran.
