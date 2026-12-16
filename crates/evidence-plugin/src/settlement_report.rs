@@ -355,20 +355,43 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// Writes the executable `script` at `path`. A child process writes it
+    /// and is waited for, never this process: a write handle held here is
+    /// inherited by a process another test thread forks at that moment, and
+    /// running the script then fails with "Text file busy" (ETXTBSY) until
+    /// that process execs. The child holds the only write handle and is gone
+    /// before the script is run.
+    fn write_executable(path: &Path, script: &str) {
+        use std::io::Write;
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("cat > \"$0\"")
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// A stand-in capsulectl that prints `check` as `book report check` would,
     /// after checking it was asked the right thing.
     fn fake_capsulectl(dir: &Path, check: &str) -> PathBuf {
         let path = dir.join("capsulectl");
-        std::fs::write(
+        write_executable(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ \"$1 $2 $3 $4 $5\" = \"book report check --profile {PROFILE}\" ] || exit 9\n\
                  [ \"$XDG_CONFIG_HOME\" = \"{}\" ] || exit 8\necho '{check}'\n",
                 dir.join("report").join("config").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
     }
 
@@ -395,7 +418,7 @@ mod tests {
             ..Default::default()
         };
         let answered = answer(&setup).await;
-        assert_eq!(answered["state"], "report");
+        assert_eq!(answered["state"], "report", "{answered}");
         assert_eq!(answered["page"], "<!doctype html><p>report</p>");
         assert_eq!(answered["sealed_at"], "2026-11-01T19:45:33Z");
         assert_eq!(answered["date"], "2026-11-01");
@@ -412,7 +435,7 @@ mod tests {
             ..Default::default()
         };
         let answered = answer(&setup).await;
-        assert_eq!(answered["state"], "report");
+        assert_eq!(answered["state"], "report", "{answered}");
         assert_eq!(answered["sealed_at"], Value::Null);
         assert_eq!(answered["date"], Value::Null);
     }
@@ -427,14 +450,12 @@ mod tests {
         )
         .unwrap();
         let ctl = dir.path().join("capsulectl");
-        std::fs::write(
+        write_executable(
             &ctl,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ \"$CAPSULECTL_PLUGIN_ROOTS\" = /opt/capsulectl-plugins ] || exit 7\necho '{MATCH}'\n"
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let answered = answer(&Setup {
             report_dir: Some(report),
             capsulectl: Some(ctl),

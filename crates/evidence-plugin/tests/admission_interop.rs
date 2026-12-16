@@ -102,6 +102,24 @@ impl Host {
         }
     }
 
+    /// Reads what the plugin sends until `found` matches one of the messages
+    /// that answered none of this host's requests, whichever side of an
+    /// answer it arrived on. Bounded only by the hang guard: it waits for
+    /// the event, never for a duration.
+    async fn wait_for_other(&mut self, found: impl Fn(&Payload) -> bool) {
+        let wait = async {
+            while !self.others.iter().any(&found) {
+                let envelope = read_envelope(&mut self.stream)
+                    .await
+                    .expect("read envelope from plugin");
+                self.others.extend(envelope.payload);
+            }
+        };
+        if timeout(TEST_TIMEOUT, wait).await.is_err() {
+            panic!("the event never arrived; the plugin sent {:?}", self.others);
+        }
+    }
+
     async fn initialize(&mut self) -> proto::InitializeResponse {
         let id = self
             .send(Payload::InitializeRequest(proto::InitializeRequest {
@@ -363,17 +381,16 @@ async fn a_setting_that_does_not_parse_fails_closed_and_the_plugin_keeps_running
 }
 
 /// R11's hook path over the wire protocol. With a hold set, a request
-/// admitted to a peer that the host's status lists with one model is held
-/// while the agreement set-up starts, and released at the hold although the
-/// provider never answers; the set-up goes on and asks the host for an
-/// agreement stream. A denied request starts no set-up: it reads no
-/// status and asks for no agreement stream.
+/// admitted to a peer that the host's status lists with one model starts the
+/// agreement set-up even though the provider never answers: it reads the
+/// status and asks the host for an agreement stream. A denied request starts
+/// no set-up: it reads no status and asks for no agreement stream. How long
+/// the admitted request is held is a wall-clock budget, covered by the unit
+/// test in `agreement_bridge.rs`, not asserted here.
 #[tokio::test]
-async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_is_not() {
+async fn an_admitted_request_starts_an_agreement_set_up_and_a_denied_one_does_not() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use std::time::Instant;
-
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
     let status = json!({
@@ -442,14 +459,18 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
         host.others
     );
 
-    let started = Instant::now();
     let allowed = host.select(&handler, &remote(ALLOWED), 2).await;
-    let held = started.elapsed();
     assert_eq!(allowed["decision"], "allow", "{allowed}");
-    assert!(
-        held >= Duration::from_millis(450) && held < Duration::from_millis(1_750),
-        "held for the set-up, released at the hold: {held:?}"
-    );
+    // The admitted request starts the agreement set-up: it reads the
+    // provider's model once and asks the host for an agreement stream. The
+    // request is held for that set-up only up to a wall-clock budget (the
+    // unit test in agreement_bridge.rs covers it), so the stream request may
+    // reach the host before or after the answer: wait for the event itself.
+    let is_agreement_stream = |payload: &Payload| {
+        matches!(payload, Payload::OpenMeshStreamRequest(open)
+            if open.channel == "x-capsules-agreement/1" && open.target_peer_id == ALLOWED)
+    };
+    host.wait_for_other(is_agreement_stream).await;
     assert_eq!(
         reads.load(Ordering::SeqCst),
         1,
@@ -458,18 +479,17 @@ async fn an_admitted_request_is_held_for_its_agreement_set_up_and_a_denied_one_i
     let agreement_streams = host
         .others
         .iter()
-        .filter(|payload| {
-            matches!(payload, Payload::OpenMeshStreamRequest(open)
-                if open.channel == "x-capsules-agreement/1" && open.target_peer_id == ALLOWED)
-        })
+        .filter(|payload| is_agreement_stream(payload))
         .count();
     assert_eq!(
         agreement_streams, 1,
-        "the set-up asked for an agreement stream: {:?}",
+        "the set-up asked for one agreement stream: {:?}",
         host.others
     );
 
-    host.shutdown().await;
+    // Every run leaves its data directory behind unless the test removes it.
+    let data_dir = host.shutdown().await;
+    std::fs::remove_dir_all(&data_dir).expect("remove the plugin's data directory");
 }
 
 /// The exchange id goes back to the client as a header under the plugin's own
