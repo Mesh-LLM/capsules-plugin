@@ -309,6 +309,11 @@ pub fn hold_delivered_audit(
     {
         return Ok(Ok(audit_reply(row)));
     }
+    // The exchange is the one that shares a nonce or exchange id with the
+    // served record. The digest binding alone names two requests with the same
+    // prompt and answer alike, so it counts only for a served record that
+    // carries no nonce of its own (a host-served half).
+    let is_binding = |id: &String| id.starts_with("exchange-digests:");
     let ours: std::collections::BTreeSet<String> =
         crate::evidence_log::record_correlation_ids(exchange)
             .into_iter()
@@ -316,10 +321,17 @@ pub fn hold_delivered_audit(
     let served = crate::evidence_panes::read_capsule_records(node.ledger_dir)
         .into_iter()
         .find(|record| {
-            served_by(record) == self_id.as_deref()
-                && crate::evidence_log::record_correlation_ids(record)
-                    .iter()
-                    .any(|id| ours.contains(id))
+            if served_by(record) != self_id.as_deref() {
+                return false;
+            }
+            let theirs = crate::evidence_log::record_correlation_ids(record);
+            let (bindings, nonces): (Vec<&String>, Vec<&String>) =
+                theirs.iter().partition(|id| is_binding(id));
+            if nonces.is_empty() {
+                bindings.iter().any(|id| ours.contains(*id))
+            } else {
+                nonces.iter().any(|id| ours.contains(*id))
+            }
         });
     let Some(served) = served else {
         return Ok(Err(REASON_AUDIT_NOT_ABOUT_THIS_NODE));

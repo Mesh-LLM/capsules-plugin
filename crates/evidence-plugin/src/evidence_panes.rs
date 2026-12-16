@@ -1366,6 +1366,9 @@ pub(crate) fn label_role(record: &Value) -> &'static str {
     if crate::producer::capsule::is_receipt_audit(record) {
         return "receipt_audit";
     }
+    if crate::producer::capsule::is_receipt_audit_received(record) {
+        return "receipt_audit_received";
+    }
     if is_failed(record) {
         return "failed";
     }

@@ -418,6 +418,11 @@ pub fn definition_digest_verdicts() -> &'static str {
     Definition::active_verdicts().digest()
 }
 
+/// The digest of the `/6` definition (verdict counts under a `/3` key).
+pub fn definition_digest_verdicts_rev3() -> &'static str {
+    Definition::active_verdicts_rev3().digest()
+}
+
 /// Whether `derivation` names a Service History definition this node knows:
 /// `/3` or `/4`, or the `/0` ones it checks.
 pub fn is_derivation(derivation: Option<&Derivation>) -> bool {

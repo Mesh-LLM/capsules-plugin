@@ -760,11 +760,22 @@ async fn ask_card(
     // lists none on a boundary, leaves the counts unread, never a failed card.
     if let (CardOutcome::Read(card), Some(key_id)) = (&mut outcome, key_id.as_deref()) {
         if let Some(anchor) = card.boundary_anchor.clone() {
-            if let Some(history) =
-                send_request(context, peer, &verdicts_request(&anchor), capsules).await
-            {
+            // A key serves one revision only: `/4` under a `/1` key, `/6`
+            // under a `/3` key, so ask for `/4` and fall back to `/6`.
+            for digest in [
+                crate::service_history::definition_digest_verdicts(),
+                crate::service_history::definition_digest_verdicts_rev3(),
+            ] {
+                let Some(history) =
+                    send_request(context, peer, &verdicts_request(&anchor, digest), capsules).await
+                else {
+                    continue;
+                };
                 card.verdicts =
                     read_verdicts(&history.sent, &history.answer, key_id, &witness_keys);
+                if card.verdicts.is_some() {
+                    break;
+                }
             }
         }
     }
@@ -850,14 +861,15 @@ pub fn read_card(
 }
 
 /// The Evidence Request for `peer`'s Service History with verdict counts
-/// (`service_history/4`), pinned to `boundary_anchor`: a History is answered
-/// only under an `expected_pin` on a period boundary.
-pub fn verdicts_request(boundary_anchor: &str) -> Value {
+/// (`service_history/4`, or `/6` under a `/3` key: `derivation`), pinned to
+/// `boundary_anchor`: a History is answered only under an `expected_pin` on a
+/// period boundary.
+pub fn verdicts_request(boundary_anchor: &str, derivation: &str) -> Value {
     json!({
         "profile": "evidence-interop/1",
         "subject": {"full_history": null},
         "coverage": {"expected_pin": boundary_anchor},
-        "derivation": crate::service_history::definition_digest_verdicts(),
+        "derivation": derivation,
     })
 }
 

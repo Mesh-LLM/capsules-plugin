@@ -1359,6 +1359,16 @@ pub fn seal_receipt_audit_record(
 /// (`crate::adjudication_records::hold_delivered_audit`).
 pub const RECEIPT_AUDIT_RECEIVED_BLOCK: &str = "receipt_audit_received";
 
+/// Whether `record` is a held, delivered receipt audit
+/// ([`RECEIPT_AUDIT_RECEIVED_BLOCK`]): about an exchange, never one, so no
+/// reader counts it as a served or requested exchange.
+pub fn is_receipt_audit_received(record: &Value) -> bool {
+    record
+        .pointer("/model_attestation/compute_attestation")
+        .and_then(|ca| ca.get(RECEIPT_AUDIT_RECEIVED_BLOCK))
+        .is_some()
+}
+
 /// What a held receipt audit says, as its `receipt_audit_received` record
 /// carries it.
 pub struct ReceivedAudit<'a> {

@@ -1862,7 +1862,8 @@ fn key_hex() -> String {
 
 /// What admission reads from the node's answer to its verdicts request.
 fn read_peer_verdicts(dir: &Path, anchor: &str) -> Option<crate::admission::base::PeerVerdicts> {
-    let request = crate::admission::base::verdicts_request(anchor);
+    let request =
+        crate::admission::base::verdicts_request(anchor, super::definition_digest_verdicts());
     let wire = answered(ask(dir, &request));
     crate::admission::base::read_verdicts(&signed(&request), &wire, &key_hex(), &Default::default())
 }
@@ -1884,6 +1885,35 @@ fn admission_reads_a_peers_published_corroborated_counts() {
     assert!(read.contradicted[1].other_published);
     assert_eq!(read.contradicted[1].cell.total, None);
     assert_eq!(read.contradicted[1].cell.suppressed, "below_floor");
+}
+
+#[test]
+fn admission_reads_verdict_counts_from_a_peer_whose_key_serves_the_third_revision() {
+    // A `/3` key refuses `/4` and serves `/6`: the same counts, one ask later.
+    let (dir, cps) = node_with_corroborated(5);
+    record_for_test_at(dir.path(), &key(), Revision::Three);
+    crate::witness_named::record_start(dir.path(), 0, false).unwrap();
+    let anchor = cps[3].anchor();
+    let refused =
+        crate::admission::base::verdicts_request(&anchor, super::definition_digest_verdicts());
+    assert!(matches!(
+        ask(dir.path(), &refused),
+        Outcome::Refused {
+            reason: Reason::DerivationUnsupported,
+            ..
+        }
+    ));
+    let request =
+        crate::admission::base::verdicts_request(&anchor, super::definition_digest_verdicts_rev3());
+    let wire = answered(ask(dir.path(), &request));
+    let read = crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &key_hex(),
+        &Default::default(),
+    )
+    .expect("/6 verifies under a /3 key");
+    assert_eq!(read.corroborated[1].total, Some(5));
 }
 
 #[test]
@@ -1928,7 +1958,10 @@ fn a_history_without_verdict_counts_or_a_refusal_reads_as_none() {
         &Default::default()
     )
     .is_none());
-    let request = crate::admission::base::verdicts_request(&cps[3].anchor());
+    let request = crate::admission::base::verdicts_request(
+        &cps[3].anchor(),
+        super::definition_digest_verdicts(),
+    );
     let wire = answered(ask(dir.path(), &request));
     let other = hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes());
     assert!(crate::admission::base::read_verdicts(
@@ -1988,8 +2021,19 @@ fn audit_received(i: usize, requester: &str, exchange: &str, attempt: &str, stat
 /// A node whose week 1 holds the given audit records (leaves 12 and on), and
 /// whose key serves `/3`, so it serves `/7` too.
 fn node_with_audits(audits: Vec<Value>) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    node_with_audits_after(Vec::new(), audits)
+}
+
+/// [`node_with_audits`] with `early` audits sealed in week 0.
+fn node_with_audits_after(
+    early: Vec<Value>,
+    audits: Vec<Value>,
+) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
     let dir = tempfile::tempdir().unwrap();
     let mut ledger = ledger();
+    for (i, audit) in early.into_iter().enumerate() {
+        ledger[2 + i] = audit;
+    }
     // The asker (node-z) must be a counterparty some record names, or the
     // node answers it nothing; one verdict in week 0 names it.
     ledger[11] = received(99, "corroborated", "h1");
@@ -2110,6 +2154,23 @@ fn four_audits_are_under_the_floor_and_the_same_attempt_id_on_two_exchanges_coun
     let (dir, cps) = node_with_audits(same_id);
     let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
     assert_eq!(audit_cell(&art, 1, "passed")["value"], json!(5));
+}
+
+#[test]
+fn an_attempt_counted_in_an_earlier_period_is_not_counted_again_in_a_later_one() {
+    // a0 failed in week 0; its later `passed` in week 1 counts nowhere, so
+    // week 1's five rows are four attempts: under the floor.
+    let early = vec![audit_received(50, "node-z", "ex0", "a0", "failed")];
+    let audits: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    let (dir, cps) = node_with_audits_after(early, audits);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(
+        audit_cell(&art, 1, "passed")["suppressed"],
+        json!("below_floor"),
+        "{art:?}"
+    );
 }
 
 #[test]

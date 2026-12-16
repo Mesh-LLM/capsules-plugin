@@ -4724,12 +4724,50 @@ pub(crate) mod tests {
             .filter(|record| crate::verdict_counts::audit_held(record).is_some())
             .count();
         assert_eq!(sealed, 1);
+        // The seal itself, past the receiver's pre-check (two deliveries racing
+        // through it), seals once: the ledger's index holds the audit's key.
+        let again_received = crate::producer::capsule::ReceivedAudit {
+            audit_capsule_id: held["receipt_audit"]["audit_capsule_id"].as_str().unwrap(),
+            status: "passed",
+            requesting_node_id: "req-peer",
+            exchange_capsule_id: "x",
+            attempt_id: "a1",
+            held_exchange_capsule_id: "y",
+            received_at: "2026-01-14T07:00:00Z",
+        };
+        assert!(a
+            .emit_receipt_audit_received(&again_received)
+            .unwrap()
+            .is_none());
+        // A held audit is about an exchange, never one: no served count.
+        let received = crate::evidence_panes::read_capsule_records(a.ledger_dir())
+            .into_iter()
+            .find(|record| crate::verdict_counts::audit_held(record).is_some())
+            .unwrap();
+        assert_ne!(crate::evidence_panes::label_role(&received), "served");
+        assert!(crate::evidence_log::leaf_facts(&received).served.is_none());
         let rows = crate::record_push_receive::json_lines(
             a.ledger_dir(),
             crate::adjudication_records::RECEIVED_AUDITS_FILENAME,
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
+        // Two requests with the same prompt and answer share their digests but
+        // not their nonce: the audit of the second pairs with the second
+        // served record, never the first.
+        let again = |state: &CapsuleState| {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("second-exchange");
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let theirs2 = again(&r);
+        let served2 = again(&a);
+        let second = audit("passed", "aud-peer", Some("a9"), &theirs2.capsule_id);
+        let held2 = door(&body(&second, &theirs2), "req-peer").expect("held");
+        assert_eq!(
+            held2["receipt_audit"]["held_exchange_capsule_id"],
+            served2.capsule_id
+        );
     }
 
     /// The 2026-09-06 role ruling: `x-mesh-poc-v1.role`/`observation_point`
