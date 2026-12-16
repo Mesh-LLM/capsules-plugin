@@ -270,9 +270,16 @@ jobs:
           ollama --version
           (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/v1/models > /dev/null 2>&1 && break; sleep 1; done
+          # The registry's manifest for the tag must be the pinned one, and the
+          # pulled model must hold exactly the blobs it names (Ollama rewrites
+          # the manifest file it stores, so the layers are compared, not the file).
+          name=${MODEL%%:*}; tag=${MODEL#*:}
+          curl -fsSL --retry 3 -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            -o "$RUNNER_TEMP/manifest.json" "https://registry.ollama.ai/v2/library/$name/manifests/$tag"
+          echo "$MANIFEST_SHA  $RUNNER_TEMP/manifest.json" | sha256sum -c -
           ollama pull "$MODEL"
-          manifest="$HOME/.ollama/models/manifests/registry.ollama.ai/library/${MODEL%%:*}/${MODEL#*:}"
-          echo "$MANIFEST_SHA  $manifest" | sha256sum -c -
+          blobs='[.config.digest, (.layers[].digest)] | sort'
+          [ "$(jq -c "$blobs" "$RUNNER_TEMP/manifest.json")" = "$(jq -c "$blobs" "$HOME/.ollama/models/manifests/registry.ollama.ai/library/$name/$tag")" ]
           curl -fsS http://127.0.0.1:11434/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)'
 
       - name: The Ollama leg (scripts/e2e.sh)
