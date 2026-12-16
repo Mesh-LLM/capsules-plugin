@@ -1861,10 +1861,7 @@ fn key_hex() -> String {
 }
 
 /// What admission reads from the node's answer to its verdicts request.
-fn read_peer_verdicts(
-    dir: &Path,
-    anchor: &str,
-) -> Option<Vec<capsule_engine::admission::ServedPeriod>> {
+fn read_peer_verdicts(dir: &Path, anchor: &str) -> Option<crate::admission::base::PeerVerdicts> {
     let request = crate::admission::base::verdicts_request(anchor);
     let wire = answered(ask(dir, &request));
     crate::admission::base::read_verdicts(&signed(&request), &wire, &key_hex(), &Default::default())
@@ -1873,26 +1870,40 @@ fn read_peer_verdicts(
 #[test]
 fn admission_reads_a_peers_published_corroborated_counts() {
     let (dir, cps) = node_with_corroborated(5);
-    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let periods = &read.corroborated;
     // Week 0 holds none (below the floor); week 1 holds 5, which the floor
     // lets through; week 2 starts after the anchor's last period.
     assert_eq!(periods[0].total, None);
     assert_eq!(periods[0].suppressed, "below_floor");
     assert_eq!(periods[1].total, Some(5));
     assert_eq!(periods[1].suppressed, "");
+    // The other class is read apart: week 1's published corroborated total
+    // is "another class published" for the contradicted row, whose own cell
+    // there is under the floor.
+    assert!(read.contradicted[1].other_published);
+    assert_eq!(read.contradicted[1].cell.total, None);
+    assert_eq!(read.contradicted[1].cell.suppressed, "below_floor");
 }
 
 #[test]
 fn counts_below_the_floor_stay_suppressed_in_what_admission_reads() {
     // 4 corroborated verdicts is under the floor of 5: no count is read.
     let (dir, cps) = node_with_corroborated(4);
-    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let periods = &read.corroborated;
     assert!(periods.iter().all(|p| p.total.is_none()), "{periods:?}");
     assert_eq!(periods[1].suppressed, "below_floor");
-    // Adverse verdicts are a different class: 5 contradicted add nothing here.
+    assert!(read.contradicted.iter().all(|p| !p.other_published));
+    // Adverse verdicts are a different class: 5 contradicted add nothing to
+    // the corroborated reading, and are published in their own cell.
     let (dir, cps) = node_with_verdicts();
-    let periods = read_peer_verdicts(dir.path(), &cps[3].anchor()).unwrap();
-    assert!(periods.iter().all(|p| p.total.is_none()), "{periods:?}");
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).unwrap();
+    assert!(
+        read.corroborated.iter().all(|p| p.total.is_none()),
+        "{read:?}"
+    );
+    assert_eq!(read.contradicted[1].cell.total, Some(5));
 }
 
 #[test]

@@ -73,7 +73,7 @@ impl Threshold {
 /// What a peer above the threshold needs: the `performed_and_settled` row or
 /// the `corroboration` row passing. A book that cannot be read passes
 /// neither.
-pub fn history_of_its_own(rows: [RowResult; 6]) -> bool {
+pub fn history_of_its_own(rows: [RowResult; 8]) -> bool {
     ROWS.iter().zip(rows).any(|(row, result)| {
         matches!(*row, "performed_and_settled" | "corroboration") && result == RowResult::Pass
     })
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn a_settled_exchange_or_its_corroboration_is_history_and_no_other_row_is() {
         let only = |id: &str| {
-            let mut rows = [RowResult::NotRead; 6];
+            let mut rows = [RowResult::NotRead; 8];
             rows[ROWS.iter().position(|r| *r == id).expect("a row")] = RowResult::Pass;
             history_of_its_own(rows)
         };
@@ -172,8 +172,8 @@ mod tests {
                 "{row}"
             );
         }
-        assert!(!history_of_its_own([RowResult::NotRead; 6]));
-        assert!(!history_of_its_own([RowResult::Fail; 6]));
+        assert!(!history_of_its_own([RowResult::NotRead; 8]));
+        assert!(!history_of_its_own([RowResult::Fail; 8]));
     }
 
     #[test]

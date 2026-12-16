@@ -72,7 +72,7 @@ fn no_card_read_yet_is_not_read_and_queues_one_ask() {
     let at = Instant::now();
     let read = base.read_keyed(PEER, at, Utc::now());
     assert_eq!(read.card, None);
-    assert_eq!(read.rows, [RowResult::NotRead; 6], "nothing read yet");
+    assert_eq!(read.rows, [RowResult::NotRead; 8], "nothing read yet");
     assert_eq!(asks.try_recv().as_deref(), Ok(PEER));
     base.read_keyed(PEER, at, Utc::now());
     assert!(asks.try_recv().is_err(), "one ask in flight per peer");
@@ -875,7 +875,7 @@ fn deal(amount: &str) -> engine::Inputs {
 fn a_peer_with_no_card_and_no_book_is_go() {
     let (base, _dir) = base();
     let read = base.read_keyed(PEER, Instant::now(), Utc::now());
-    assert_eq!(read.rows, [RowResult::NotRead; 6]);
+    assert_eq!(read.rows, [RowResult::NotRead; 8]);
     assert_eq!(read.decision.verdict, engine::Verdict::Go);
     assert_eq!(read.decision.source, "rows");
     assert_eq!(read.decision.tier.as_deref(), Some("T0"));
@@ -1419,4 +1419,87 @@ fn a_line_that_is_not_utf8_leaves_the_rows_not_read() {
         assert_eq!(facts_of(&base), None, "terminator {terminator:?}");
         assert_eq!(local_facts(dir.path()), None, "terminator {terminator:?}");
     }
+}
+
+// ---------------------------------------------------------------------
+// The two verdict rows over a peer's published counts (#289, evidencebook#1954)
+// ---------------------------------------------------------------------
+
+fn card_with_verdicts(verdicts: Option<PeerVerdicts>) -> CardOutcome {
+    CardOutcome::Read(Card {
+        artifact_digest: "c".repeat(64),
+        first_checkpoint_at: Some(Utc::now() - chrono::Duration::days(30)),
+        key_id: KEY.to_string(),
+        receipts: AnchorReceipts::default(),
+        derivation: CARD_FORM.to_string(),
+        boundary_anchor: None,
+        verdicts,
+    })
+}
+
+fn period(total: Option<i64>, suppressed: &str) -> engine::ServedPeriod {
+    engine::ServedPeriod {
+        from: engine::Timestamp::parse_rfc3339("2026-01-05T00:00:00Z").unwrap(),
+        to: engine::Timestamp::parse_rfc3339("2026-01-12T00:00:00Z").unwrap(),
+        total,
+        suppressed: suppressed.into(),
+    }
+}
+
+/// The two rows' results for a card that publishes `verdicts`, and the
+/// decision's verdict (a recorded row never moves it).
+fn verdict_rows(verdicts: Option<PeerVerdicts>) -> (RowResult, RowResult, engine::Verdict) {
+    let (base, _dir) = base();
+    let at = Instant::now();
+    base.record_card(PEER, card_with_verdicts(verdicts), at);
+    let read = base.read_keyed(PEER, at, Utc::now());
+    for id in ["verdicts_corroborated", "verdicts_contradicted"] {
+        let row = read.decision.rows.iter().find(|r| r.row == id).unwrap();
+        assert_eq!(row.effect.as_str(), "none", "{id} decides nothing");
+    }
+    (read.rows[6], read.rows[7], read.decision.verdict)
+}
+
+#[test]
+fn the_verdict_rows_pass_fail_or_are_not_read_by_what_the_peer_publishes() {
+    let below = || period(None, engine::SUPPRESSED_BELOW_FLOOR);
+    let cell = |c, k, other| PeerVerdicts {
+        corroborated: vec![c],
+        contradicted: vec![engine::ContradictedPeriod {
+            cell: k,
+            other_published: other,
+        }],
+    };
+    // A published corroborated total passes the first row, and a contradicted
+    // cell under the floor beside a published class passes the second.
+    assert_eq!(
+        verdict_rows(Some(cell(period(Some(5), ""), below(), true))),
+        (RowResult::Pass, RowResult::Pass, engine::Verdict::Go)
+    );
+    // A published contradicted total fails the second row and never decides.
+    assert_eq!(
+        verdict_rows(Some(cell(period(Some(5), ""), period(Some(5), ""), true))),
+        (RowResult::Pass, RowResult::Fail, engine::Verdict::Go)
+    );
+    // Under the floor (4 withheld) corroborated counts for nothing: not read.
+    assert_eq!(
+        verdict_rows(Some(cell(below(), below(), false))),
+        (RowResult::NotRead, RowResult::NotRead, engine::Verdict::Go)
+    );
+    // Complementary suppression of the contradicted cell is not a pass.
+    assert_eq!(
+        verdict_rows(Some(cell(
+            period(Some(5), ""),
+            period(None, engine::SUPPRESSED_COMPLEMENTARY),
+            true
+        )))
+        .1,
+        RowResult::NotRead
+    );
+    // No published verdict counts, or no card: not read, and the pack's
+    // `missing: NO` for a new peer is not tripped by a recorded row.
+    assert_eq!(
+        verdict_rows(None),
+        (RowResult::NotRead, RowResult::NotRead, engine::Verdict::Go)
+    );
 }

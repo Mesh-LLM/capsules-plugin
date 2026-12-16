@@ -896,7 +896,7 @@ mod tests {
                 },
                 derivation: base::CARD_FORM.to_string(),
                 boundary_anchor: None,
-                verdicts: None,
+                verdicts: Some(base::PeerVerdicts::published_for_test()),
             }),
             at,
         );
@@ -1229,7 +1229,7 @@ mod tests {
             );
             assert_eq!(
                 block["rows"].as_array().map(Vec::len),
-                Some(6),
+                Some(8),
                 "the peer is still named, so its rows are read"
             );
         }
