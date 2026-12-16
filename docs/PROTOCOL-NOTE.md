@@ -123,6 +123,17 @@ already observes on the mesh channel. So the closure is *seal-on-observe*:
    only a real GGUF has, so the plugin's own synthetic stub is never
    double-sealed) and the channel handler seals a capsule from the observed
    provenance + usage + request digest via `emit_for_observed_host_exchange`.
+2a. **Served by another plugin's endpoint (openai-endpoint: Ollama, vLLM,
+   LM Studio).** The host names the serving plugin in the terminal event's
+   `served_by_plugin` and, on a success, the QUIC-authenticated asker in
+   `requested_by_node_id`; no `serving_provenance` rides along. A terminal 2xx
+   naming a plugin other than this one is also sealed on observe, once, as a
+   served record: `model_stated_by_provider: true` (the model is the provider's
+   statement, not checked), no weights, hardware or quantization, the backend's
+   reported token counts, and `usage_reported: false` instead of a zero when it
+   reported none. This plugin's own exchanges (`served_by_plugin` equal to its
+   own id, blank or absent) are never sealed here: its HTTP handler already
+   sealed them.
 3. **Request-bytes binding.** The capsule's `agent_input_digest` must bind the
    REAL request bytes. The host now forwards a `request_digest` on the terminal
    event — the canonical JSON-DIGEST (RFC 8785 JCS over the profile-normalized,

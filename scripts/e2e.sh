@@ -75,6 +75,35 @@ test -x "$mesh_llm"
   cargo test --locked --bin capsules --features test-period-policy --no-run
 )
 
+# The Ollama leg, when a mesh-llm that names the serving plugin is given
+# (E2E_OLLAMA_MESH_LLM: its binary; a real Ollama server must be listening at
+# E2E_OLLAMA_URL, default http://127.0.0.1:11434/v1, and list $OLLAMA_MODEL;
+# E2E_OLLAMA_RUNTIME: the native runtime directory that build needs, if any).
+# That build must pass; the stock release above must FAIL the same check on the
+# provider's missing record, which shows the check tests the host's signal and
+# not only the plugin. E2E_ONLY_OLLAMA=1 stops after it.
+if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
+  case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64) adapter=$ADAPTER_ASSET_LINUX_X86_64 adapter_sha=$ADAPTER_SHA256_LINUX_X86_64 ;;
+    Darwin/arm64) adapter=$ADAPTER_ASSET_DARWIN_ARM64 adapter_sha=$ADAPTER_SHA256_DARWIN_ARM64 ;;
+  esac
+  fetch "$adapter" "https://github.com/Mesh-LLM/openai-endpoint-plugin/releases/download/v$ADAPTER_VERSION/$adapter" "$adapter_sha"
+  plugin_bin=$root/crates/evidence-plugin/target/debug/capsules
+  ollama_env=(E2E_OLLAMA_ONLY=1 E2E_OLLAMA_MODEL="$OLLAMA_MODEL" E2E_OLLAMA_ARCHIVE="$inputs/$adapter")
+  echo "e2e: Ollama leg, mesh-llm $E2E_OLLAMA_MESH_LLM (must pass)"
+  env "${ollama_env[@]}" ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
+    scripts/e2e-two-node.sh "$E2E_OLLAMA_MESH_LLM" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-branch"
+  echo "e2e: Ollama leg, stock mesh-llm $MESH_LLM_VERSION (must fail on the provider's missing record)"
+  if stock_text=$(env "${ollama_env[@]}" scripts/e2e-two-node.sh "$mesh_llm" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
+    echo "$stock_text"
+    echo "::error::the Ollama leg passed on stock mesh-llm $MESH_LLM_VERSION, which does not name the serving plugin"
+    exit 1
+  fi
+  grep -Fq "the provider sealed 0 served halves" <<< "$stock_text" \
+    || { echo "$stock_text"; echo "::error::stock mesh-llm failed the Ollama leg, but not on the provider's missing record"; exit 1; }
+  if [ "${E2E_ONLY_OLLAMA:-}" = 1 ]; then echo "e2e: ok (Ollama leg only)"; exit 0; fi
+fi
+
 # Two nodes, three exchanges, a third node corroborates, then the scenario
 # checks; the History pages the nodes served are opened by web-ui's runner.
 scripts/e2e-two-node.sh "$mesh_llm" crates/evidence-plugin/target/debug/capsules \

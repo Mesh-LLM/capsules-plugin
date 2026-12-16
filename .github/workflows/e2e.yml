@@ -189,3 +189,130 @@ jobs:
           path: ${{ runner.temp }}/e2e/logs/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The same two nodes, with the provider serving an Ollama model through the
+  # openai-endpoint adapter (Mesh-LLM/capsules-plugin#609): one request not
+  # streamed and one streamed, each sealed once by each side with the token
+  # counts Ollama reported. mesh-llm is built from the commit pinned in
+  # scripts/e2e-inputs.env (MESH_LLM_OLLAMA_SHA) until a release names the
+  # serving plugin; the stock release must fail the same check.
+  ollama:
+    name: two nodes, an Ollama-served model
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12 (the action publishes no release tags)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - id: pins
+        run: |
+          . scripts/e2e-inputs.env
+          {
+            echo "mesh-sha=$MESH_LLM_OLLAMA_SHA"
+            echo "ollama-asset=$OLLAMA_ASSET_LINUX_X86_64"
+            echo "ollama-sha=$OLLAMA_SHA256_LINUX_X86_64"
+            echo "ollama-version=$OLLAMA_VERSION"
+            echo "ollama-model=$OLLAMA_MODEL"
+            echo "ollama-manifest-sha=$OLLAMA_MODEL_MANIFEST_SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the mesh-llm commit that names the serving plugin
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Mesh-LLM/mesh-llm
+          ref: ${{ steps.pins.outputs.mesh-sha }}
+          path: .deps/mesh-llm
+          persist-credentials: false
+
+      - name: Install the build packages and just
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config libssl-dev libdbus-1-dev mold lld jq lsof zstd
+          cargo install just --locked --version 1.58.0
+
+      # The pinned Skippy release publishes the native runtime (the same step
+      # mesh-llm's own smoke job runs); the host is built from source.
+      - name: Build mesh-llm at the pinned commit
+        working-directory: .deps/mesh-llm
+        env:
+          MESH_LLM_SKIP_UI: "1"
+          RUSTC_WRAPPER: ""
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          # mesh-llm builds with its own current stable toolchain.
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          scripts/prepare-ort-build-dirs.sh
+          scripts/fetch-skippy-runtime.sh skippy-runtime cpu
+          just mesh
+          test -x target/debug/mesh-llm
+
+      - name: Install the pinned Ollama and pull the model
+        env:
+          ASSET: ${{ steps.pins.outputs.ollama-asset }}
+          SHA: ${{ steps.pins.outputs.ollama-sha }}
+          VERSION: ${{ steps.pins.outputs.ollama-version }}
+          MODEL: ${{ steps.pins.outputs.ollama-model }}
+          MANIFEST_SHA: ${{ steps.pins.outputs.ollama-manifest-sha }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ASSET" "https://github.com/ollama/ollama/releases/download/v$VERSION/$ASSET"
+          echo "$SHA  $RUNNER_TEMP/$ASSET" | sha256sum -c -
+          sudo tar -I zstd -xf "$RUNNER_TEMP/$ASSET" -C /usr/local
+          ollama --version
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/v1/models > /dev/null 2>&1 && break; sleep 1; done
+          # The registry's manifest for the tag must be the pinned one, and
+          # every blob it names must be in the store: Ollama checks each
+          # blob's digest as it pulls, and rewrites the manifest file it keeps,
+          # so that file is not compared.
+          name=${MODEL%%:*}; tag=${MODEL#*:}
+          curl -fsSL --retry 3 -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            -o "$RUNNER_TEMP/manifest.json" "https://registry.ollama.ai/v2/library/$name/manifests/$tag"
+          echo "$MANIFEST_SHA  $RUNNER_TEMP/manifest.json" | sha256sum -c -
+          ollama pull "$MODEL"
+          for digest in $(jq -r '.config.digest, .layers[].digest' "$RUNNER_TEMP/manifest.json"); do
+            blob="$HOME/.ollama/models/blobs/${digest/:/-}"
+            test -f "$blob" || { echo "the pulled model lacks blob $digest" >&2; ls "$HOME/.ollama/models/blobs" >&2; exit 1; }
+          done
+          curl -fsS http://127.0.0.1:11434/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)'
+
+      - name: The Ollama leg (scripts/e2e.sh)
+        env:
+          E2E_OLLAMA_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
+          E2E_OLLAMA_RUNTIME: ${{ github.workspace }}/.deps/mesh-llm/skippy-runtime
+          E2E_ONLY_OLLAMA: "1"
+        run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e"
+
+      - name: Record what was tested
+        if: always()
+        env:
+          MESH_SHA: ${{ steps.pins.outputs.mesh-sha }}
+        run: |
+          . scripts/e2e-inputs.env
+          {
+            echo "capsules-plugin: $GITHUB_SHA"
+            echo "mesh-llm (host that names the serving plugin): Mesh-LLM/mesh-llm@$MESH_SHA, built from source"
+            echo "mesh-llm (red baseline): stock v$MESH_LLM_VERSION release, sha256 $MESH_LLM_SHA256_LINUX_X86_64"
+            echo "Ollama: v$OLLAMA_VERSION (sha256 $OLLAMA_SHA256_LINUX_X86_64), model $OLLAMA_MODEL"
+            echo "openai-endpoint adapter: v$ADAPTER_VERSION (sha256 $ADAPTER_SHA256_LINUX_X86_64)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the node logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-ollama-node-logs
+          path: |
+            ${{ runner.temp }}/e2e/ollama-branch/logs/
+            ${{ runner.temp }}/e2e/ollama-stock/logs/
+          if-no-files-found: ignore
+          retention-days: 7
