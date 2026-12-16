@@ -394,6 +394,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// caps-609 acceptance 5: a paid exchange served through another plugin's
+    /// endpoint (an Ollama behind openai-endpoint) is sealed by the observe
+    /// path, and the provider's receipt bundle finds that record as its
+    /// served half, with the legs it noted.
+    #[test]
+    fn the_bundle_finds_the_record_of_an_exchange_served_by_another_plugin() {
+        let (_a, dir) = dirs();
+        let (a, ()) = (tempfile::tempdir().unwrap(), ());
+        two_nodes(a.path(), dir.path(), WALLET);
+        let state = CapsuleState::open(dir.path(), "provider-node").unwrap();
+        let wire = format!(
+            r#"{{"exchange_id":"{HOST_EXCHANGE}","dispatch_path":"raw_proxy","phase":"terminal","model":"llama3.2:3b","status":200,"served_by_plugin":"ollama","requested_by_node_id":"payer-node","usage":{{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}}}"#
+        );
+        let envelope: crate::lifecycle_channel::OpenAiExchangeEnvelope =
+            serde_json::from_str(&wire).unwrap();
+        let sealed = crate::seal_observed_host_exchange(&state, None, &envelope).expect("sealed");
+        cut(&state);
+        let bundle = bundle(state.ledger_dir(), &key(&state), HOST_EXCHANGE)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(bundle["root"], sealed["capsule_id"], "the served record");
+        let records = bundle["records"].as_array().unwrap();
+        assert_eq!(records.len(), 3, "the served record and two legs");
+    }
+
     #[test]
     fn no_payment_no_served_record_and_no_checkpoint_are_refusals() {
         let (_a, dir) = dirs();
