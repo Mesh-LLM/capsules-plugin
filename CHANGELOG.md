@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **The vendored disclosure-pack vectors move to evidencebook 2df37e5 and the shapes test reads the Service History revision per shape (Mesh-LLM/capsules-plugin#634).** `vectors/disclosure-pack/` gains the shape for a `/3` key, and `the_pack_lists_what_the_profile_reads_from_the_earlier_member` picks `Revision::One` or `Revision::Three` from each shape's `service_history_served` and rejects any other pair. No plugin behavior changes.
 - **The plugin moves to the capsule-evidence names (Mesh-LLM/capsules-plugin#604).** `capsule-emit` and `capsule-emit-artifact` become `capsule-evidence` 0.0.18 and `capsule-evidence-artifact` 0.0.6 (with the matching git patch), the `capsule_emit` module becomes `capsule_evidence`, and the install text and docs follow. agent-action-capsule goes to 0.19.0 (a hand bump), CLL to 0.8, and the evidencebook pins and vendored disclosure-pack vectors are moved to the rev that names the renamed store; a signed refusal is checked with the carriage evidence the new checker reads. A model reference of the form `repo@rev/file` is no longer refused by the deal profile scan.
 
 ### Fixed

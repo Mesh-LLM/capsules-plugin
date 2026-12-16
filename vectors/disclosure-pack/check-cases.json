@@ -13,6 +13,14 @@
    "definition": "Mesh-LLM/capsules-plugin derivations/service-history-4.json"
   },
   {
+   "digest": "6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be0f9",
+   "definition": "Mesh-LLM/capsules-plugin derivations/service-history-5.json"
+  },
+  {
+   "digest": "6e425072c717375f2dae0e57a037fdf5fee0f77863f3ae0d38e10f8fab11dc98",
+   "definition": "Mesh-LLM/capsules-plugin derivations/service-history-6.json"
+  },
+  {
    "digest": "4bb371d34b195831017aff7da15cec952f0dbdb053da323b762fe44a839103db",
    "definition": "Mesh-LLM/capsules-plugin derivations/settlement-disclosure-1.json"
   }
