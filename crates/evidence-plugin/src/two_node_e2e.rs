@@ -655,13 +655,13 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
         }
         if row.requested_delta != 1 {
             problems.push(format!(
-                "{at}: the requester sealed {} requested half(s), not one",
+                "{at}: the requester sealed {} requested halves, not one",
                 row.requested_delta
             ));
         }
         if row.served_delta != 1 {
             problems.push(format!(
-                "{at}: the provider sealed {} served half(s), not one",
+                "{at}: the provider sealed {} served halves, not one",
                 row.served_delta
             ));
         }
