@@ -194,21 +194,15 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
         // is `Revision::Three`); any other pair, or a missing one, fails.
         let sharing = name.contains("Service History");
         let revision = if sharing {
-            let served: BTreeSet<String> =
+            let served: [String; 2] =
                 serde_json::from_value(shape["service_history_served"].clone())
-                    .unwrap_or_else(|_| panic!("{name}: no service_history_served"));
+                    .unwrap_or_else(|_| panic!("{name}: no service_history_served pair"));
             [
                 crate::service_history::Revision::One,
                 crate::service_history::Revision::Three,
             ]
             .into_iter()
-            .find(|r| {
-                crate::service_history::definition_digests(*r)
-                    .map(str::to_string)
-                    .into_iter()
-                    .collect::<BTreeSet<_>>()
-                    == served
-            })
+            .find(|r| crate::service_history::definition_digests(*r).map(str::to_string) == served)
             .unwrap_or_else(|| panic!("{name}: served digests are neither revision's"))
         } else {
             assert!(shape.get("service_history_served").is_none(), "{name}");
