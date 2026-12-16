@@ -325,6 +325,9 @@ pub type SealVerdict<'a> = dyn Fn(VerdictRecord<'_>) -> Option<String> + 'a;
 pub struct AuditTrail {
     held: Mutex<Held>,
     bound: Duration,
+    /// Fetches the evidence of a failed audit before its record is sealed
+    /// (`receipt_evidence`); unset, a verdict is sealed as it came.
+    evidence: std::sync::OnceLock<crate::receipt_evidence::Worker>,
 }
 
 #[derive(Default)]
@@ -352,7 +355,20 @@ impl AuditTrail {
         Self {
             held: Mutex::default(),
             bound,
+            evidence: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Route failed verdicts that name evidence to this worker; once.
+    pub(crate) fn set_evidence_worker(
+        &self,
+        worker: crate::receipt_evidence::Worker,
+    ) -> Result<(), ()> {
+        self.evidence.set(worker).map_err(|_| ())
+    }
+
+    pub(crate) fn evidence_worker(&self) -> Option<&crate::receipt_evidence::Worker> {
+        self.evidence.get()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -500,6 +516,18 @@ impl AuditTrail {
     fn run(&self, jobs: Vec<Job>, seal: &SealVerdict<'_>) {
         let mut jobs = VecDeque::from(jobs);
         while let Some(job) = jobs.pop_front() {
+            // A failed audit's evidence is fetched first, by a worker no
+            // caller waits for (`receipt_evidence`); a timeout record has none.
+            if let (None, Some(worker)) = (&job.times_out, self.evidence.get()) {
+                if crate::receipt_evidence::submit(
+                    worker,
+                    &job.member,
+                    &job.exchange_capsule_id,
+                    job.prior_capsule_id.as_deref(),
+                ) {
+                    continue;
+                }
+            }
             let written = seal(VerdictRecord {
                 member: job.member,
                 exchange_capsule_id: &job.exchange_capsule_id,
@@ -1373,5 +1401,182 @@ mod tests {
             );
         }
         assert_eq!(trail.lock().audits.len(), MAX_HELD);
+    }
+
+    /// capsules-plugin#616: a failed audit's evidence is fetched by the worker
+    /// on every path that dispatches the verdict, once, and sealed in order.
+    mod evidence {
+        use super::*;
+        use crate::receipt_evidence::{install, Seal, Source};
+        use std::sync::{atomic::AtomicUsize, atomic::Ordering, Arc, Mutex as StdMutex};
+
+        const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        struct Fake {
+            fetches: Arc<AtomicUsize>,
+            answer: Result<&'static [u8], &'static str>,
+        }
+
+        impl Source for Fake {
+            async fn fetch(&self, _digest: &str, out: &mut tokio::fs::File) -> Result<u64, String> {
+                {
+                    use tokio::io::AsyncWriteExt;
+                    self.fetches.fetch_add(1, Ordering::SeqCst);
+                    match self.answer {
+                        Ok(bytes) => {
+                            out.write_all(bytes).await.map_err(|e| e.to_string())?;
+                            Ok(bytes.len() as u64)
+                        }
+                        Err(message) => Err(message.to_string()),
+                    }
+                }
+            }
+        }
+
+        type Records = Arc<StdMutex<Vec<(Value, String, Option<String>)>>>;
+
+        fn worker(
+            trail: &AuditTrail,
+            answer: Result<&'static [u8], &'static str>,
+            data: &std::path::Path,
+        ) -> (Arc<AtomicUsize>, Records) {
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let records = Records::default();
+            let kept = records.clone();
+            let seal: Seal = Arc::new(move |record| {
+                let mut kept = kept.lock().unwrap();
+                kept.push((
+                    record.member,
+                    record.exchange_capsule_id.to_string(),
+                    record.prior_capsule_id.map(str::to_string),
+                ));
+                Some(format!("w-{}", kept.len()))
+            });
+            install(
+                trail,
+                Fake {
+                    fetches: fetches.clone(),
+                    answer,
+                },
+                data.to_path_buf(),
+                seal,
+            );
+            (fetches, records)
+        }
+
+        async fn sealed_by_worker(
+            records: &Records,
+            count: usize,
+        ) -> Vec<(Value, String, Option<String>)> {
+            for _ in 0..200 {
+                if records.lock().unwrap().len() >= count {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            records.lock().unwrap().clone()
+        }
+
+        fn failed(exchange: &str, attempt: &str) -> Value {
+            let mut event = verdict(exchange, attempt, "failed");
+            event["receipt_evidence_digest"] = json!(DIGEST);
+            event
+        }
+
+        #[tokio::test]
+        async fn a_verdict_before_the_seal_is_fetched_once_and_sealed_with_the_outcome() {
+            let data = tempfile::tempdir().unwrap();
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            let (fetches, records) = worker(&trail, Ok(b"proof"), data.path());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_event(&failed("ex", "at"), &keeping(&sealed));
+            trail.on_event(&failed("ex", "at"), &keeping(&sealed));
+            assert!(sealed.borrow().is_empty());
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            let records = sealed_by_worker(&records, 1).await;
+            assert!(
+                sealed.borrow().is_empty(),
+                "the fetch path seals nothing inline"
+            );
+            assert_eq!(records.len(), 1);
+            assert_eq!(fetches.load(Ordering::SeqCst), 1);
+            let member = &records[0].0;
+            assert_eq!(member["status"], "failed");
+            assert_eq!(member["receipt_evidence_digest"], DIGEST);
+            assert_eq!(member["receipt_evidence_fetch"], "kept");
+            assert_eq!(member["receipt_evidence_bytes"], 5);
+            assert_eq!(records[0].1, "capsule");
+            // Sealed, so nothing is journaled any more.
+            let journal = crate::receipt_evidence::dir(data.path()).join("pending");
+            for _ in 0..100 {
+                if std::fs::read_dir(&journal).map_or(true, |mut d| d.next().is_none()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(std::fs::read_dir(&journal).unwrap().next().is_none());
+        }
+
+        #[tokio::test]
+        async fn a_late_failed_verdict_follows_the_unverified_record() {
+            let data = tempfile::tempdir().unwrap();
+            let (trail, sealed) = (AuditTrail::with_bound(Duration::ZERO), Sealed::default());
+            let (fetches, records) = worker(&trail, Err("receipt evidence not found"), data.path());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            trail.sweep(&keeping(&sealed));
+            trail.on_event(&failed("ex", "at"), &keeping(&sealed));
+            let records = sealed_by_worker(&records, 1).await;
+            assert_eq!(statuses(&sealed), ["unverified"]);
+            assert_eq!(records.len(), 1);
+            assert_eq!(fetches.load(Ordering::SeqCst), 1);
+            assert_eq!(records[0].0["receipt_evidence_fetch"], "not_found");
+            assert!(records[0].0.get("receipt_evidence_bytes").is_none());
+            assert_eq!(
+                (records[0].1.as_str(), records[0].2.as_deref()),
+                ("capsule", Some("v-1"))
+            );
+        }
+
+        #[tokio::test]
+        async fn only_a_failed_verdict_with_a_digest_is_fetched_and_a_mismatch_is_not() {
+            let data = tempfile::tempdir().unwrap();
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            let (fetches, records) = worker(&trail, Ok(b"proof"), data.path());
+            // Passed, and failed with no digest: sealed inline, no fetch.
+            for (ex, status) in [("a", "passed"), ("b", "failed")] {
+                trail.on_event(&pending(ex, ex), &keeping(&sealed));
+                trail.on_sealed(ex, "capsule", &keeping(&sealed));
+                trail.on_event(&verdict(ex, ex, status), &keeping(&sealed));
+            }
+            assert_eq!(statuses(&sealed), ["passed", "failed"]);
+            // A failed verdict for another attempt of the peer is unverified.
+            trail.on_event(&pending("c", "c1"), &keeping(&sealed));
+            trail.on_sealed("c", "capsule", &keeping(&sealed));
+            trail.on_event(&failed("c", "other-attempt"), &keeping(&sealed));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(fetches.load(Ordering::SeqCst), 0);
+            assert!(records.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn drain_waits_for_the_verdicts_the_worker_owes() {
+            let data = tempfile::tempdir().unwrap();
+            let (trail, sealed) = (AuditTrail::default(), Sealed::default());
+            let (_fetches, records) = worker(&trail, Ok(b"proof"), data.path());
+            trail.on_event(&pending("ex", "at"), &keeping(&sealed));
+            trail.on_sealed("ex", "capsule", &keeping(&sealed));
+            trail.on_event(&failed("ex", "at"), &keeping(&sealed));
+            crate::receipt_evidence::drain(&trail, Duration::from_secs(5)).await;
+            assert_eq!(records.lock().unwrap().len(), 1);
+            // After the drain a failed verdict is sealed as it came, with no
+            // fetch, by the caller.
+            trail.on_event(&pending("late", "l1"), &keeping(&sealed));
+            trail.on_sealed("late", "capsule", &keeping(&sealed));
+            trail.on_event(&failed("late", "l1"), &keeping(&sealed));
+            assert_eq!(statuses(&sealed), ["failed"]);
+            assert!(sealed.borrow()[0].0.get("receipt_evidence_fetch").is_none());
+            assert_eq!(records.lock().unwrap().len(), 1);
+        }
     }
 }

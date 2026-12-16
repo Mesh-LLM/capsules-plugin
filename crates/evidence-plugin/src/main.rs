@@ -65,6 +65,7 @@ mod policy_seal;
 #[allow(dead_code)]
 mod producer;
 mod provider_receipt;
+mod receipt_evidence;
 mod receipt_page;
 mod record_push_bridge;
 #[cfg(test)]
@@ -2676,6 +2677,8 @@ async fn main() -> anyhow::Result<()> {
     let data_dir_for_stream = Arc::new(data_dir.clone());
     let self_peer_for_join = self_peer.clone();
     let data_dir_for_join = data_dir.clone();
+    let data_dir_for_evidence = data_dir.clone();
+    let capsules_for_evidence = capsules.clone();
     let signing_key_for_join = own_signing_key.clone();
     let admission_address = match admission {
         Some((listener, address)) => {
@@ -2986,6 +2989,17 @@ async fn main() -> anyhow::Result<()> {
             );
             // The base policy's card asks and local refresh (`admission::base`).
             admission_for_rows.start(context.owned());
+            // A failed receipt audit's evidence, fetched when the operator
+            // granted it (`receipt_evidence`).
+            {
+                let capsules = capsules_for_evidence.clone();
+                receipt_evidence::install(
+                    exchange_ctx::audits(),
+                    context.owned(),
+                    data_dir_for_evidence.clone(),
+                    Arc::new(move |record| seal_verdict(&capsules, record)),
+                );
+            }
             Box::pin(async move {
                 peer_keys::announced::start(announces, PLUGIN_ID);
                 announce_own_key(
@@ -3006,6 +3020,8 @@ async fn main() -> anyhow::Result<()> {
     // Before the data-directory lock drops: a write of the ask path that is
     // still on the blocking pool (its caller may have given up on it) must end
     // first, or a restarted node could write beside it (#535).
+    // A failed audit's verdict still being fetched is recorded first.
+    receipt_evidence::drain(exchange_ctx::audits(), std::time::Duration::from_secs(15)).await;
     let _ = tokio::task::spawn_blocking(|| blocking_writes::global().close_and_drain()).await;
     ran
 }

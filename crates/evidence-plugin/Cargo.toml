@@ -102,7 +102,7 @@ mutant-referee-hold-skips-asked-check = []
 mutant-referee-ignores-split-margin = []
 
 [dependencies]
-mesh-llm-plugin = "0.80"
+mesh-llm-plugin = "0.81"
 tokio = { version = "1", features = ["full"] }
 # The ledger's re-entrant append turn (`capsule_evidence::CapsuleState`): std's
 # `ReentrantLock` is not stable. Already in the tree through tokio and others.
@@ -287,12 +287,14 @@ strip = true
 opt-level = 3
 
 # `PluginContext::announce_plugin_key` (host capability `plugin_keys.v1`,
-# mesh-llm #2299) is in mesh-llm 0.79.0 and later, but crates.io has no
-# mesh-llm-plugin past 0.78.1. Taken from the v0.80.0 release commit until a
-# published mesh-llm-plugin carries it; then this goes and the requirement
-# above moves to that release.
+# mesh-llm #2299) is in mesh-llm 0.79.0 and later, and
+# `PluginContext::request_receipt_evidence` (`receipt_evidence.v1`, mesh-llm
+# PR 3380) is in 0.81.0 plus that PR, but crates.io has no mesh-llm-plugin
+# past 0.78.1. Taken from the PR 3380 merge commit until a published
+# mesh-llm-plugin carries both; then this goes and the requirement above
+# moves to that release.
 [patch.crates-io]
-mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "2b9e64aecdcebaa4242d0718e257bbd59cbf2575" }
+mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
 # The store evidencebook re-exports takes its artifact store from
 # capsule-evidence (the repository capsule-evidence became) at this revision, so
 # capsule-evidence and capsule-evidence-artifact come from it too: records pass through
