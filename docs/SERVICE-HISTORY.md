@@ -27,7 +27,7 @@ totals `/1` withholds. Every key minted before revision records existed listed `
 - A node writes `keys/ish-revision` beside `keys/node-key.pem` when it mints its key, naming that
   key's id and its revision: `inference-service-history/3` for a key minted by this release, `/1`
   for one minted by the release before it. Only then does it serve that revision's definitions
-  (`service_history/5` and `/6` for `/3`, `/3` and `/4` for `/1`) and list them in its commitment.
+  (`service_history/5`, `/6` and `/7` for `/3`, `/3` and `/4` for `/1`) and list them in its commitment.
 - A node whose key has no such record (any key minted before revision records existed, or one whose
   record was lost) serves no Service History at all, `/0` included: it refuses all six definitions
   `derivation_unsupported`, lists none, and its History page shows only the history card. A record naming
@@ -53,7 +53,7 @@ Their digests are `6754b001c66fb1da12fd15cdca72fcef79bc8616577ac546ec1419efd54be
 `6e425072c717375f2dae0e57a037fdf5fee0f77863f3ae0d38e10f8fab11dc98`.
 
 - **A key serves exactly one revision** (ISH §6.1 item 10). A node mints new keys with a `/3`
-  record in `keys/ish-revision` and serves and lists `service_history/5` and `/6` only; a key with a
+  record in `keys/ish-revision` and serves and lists `service_history/5`, `/6` and `/7` only; a key with a
   `/1` record keeps serving and listing `/3` and `/4` only, and each refuses the other's definitions
   `derivation_unsupported`. Moving a node from `/1` to `/3` takes a new key, which starts a new
   History.
@@ -326,8 +326,8 @@ smaller count, which `verdict_held/1` above checks against the delivery, not the
 limits small counts; it does not hide who asked: where one party's own asks make up a count, that
 party can tell (ISH §5.3, §12). The verdicts counted
 here are a different set from the ones this node's own admission reads (`verdict_counts::fold`,
-those it asked for). No admission reads `verdict_counts` yet, and the row that will read it never
-refuses on it alone. The text of the profile that counts verdicts this node did not ask for is ISH
+those it asked for). Admission reads a peer's published counts (see below), and the rows that read
+them never refuse on their own. The text of the profile that counts verdicts this node did not ask for is ISH
 §5.3 (action-state-group/agent-action-capsule#614). The shared conformance vectors for the member
 are
 [`vectors/inference-service-history-verdicts-v0/`](https://github.com/action-state-group/agent-action-capsule/tree/main/vectors/inference-service-history-verdicts-v0)
@@ -335,3 +335,39 @@ in agent-action-capsule (#617); they do not cover the delivery or the ask by dig
 which this implementation tests by its own tests. The ask is the host's, not the profile's (SH-15):
 one implementation cannot yet check
 another's omissions, so do not assume any node can ask any other. Nothing here scores or ranks a node.
+
+## Admission reads a peer's published verdict counts (#289)
+
+Admission asks the peer for `service_history/4` (`/6` under a `/3` key), pinned to the latest
+period-boundary checkpoint its card lists, verifies it like the card, and takes the `corroborated`
+cells of the closed periods as the engine's `served.verdicts`. A cell under the floor of 5, or
+withheld by complementary suppression, stays withheld: the plugin never maps it to a count. A peer
+with no verified History, no verdict member or a refusal feeds none (`not_read`). The two
+record-only rows (corroborated, contradicted, last 4 closed weeks) are the engine's check; they
+never refuse a peer on their own.
+
+## Revision `/3`: `service_history/7`, receipt audits this node holds about itself (#613)
+
+[`derivations/service-history-7.json`](../derivations/service-history-7.json) is `service_history/6`
+under `inference-service-history/4` (ISH §5.4, SH-17) with a `receipt_audit_counts` member beside
+`verdict_counts`: how many receipt audits (`passed`, `failed`) a requesting node ran of exchanges this
+node served. Its digest is `b7b484646ba1a87404e8e87414fb1bef9efc7cd4160c0fd0146c7d810da12583`. A `/3`
+key serves it beside `/5` and `/6` without a new key (ISH §6.1 item 10).
+
+- **Receiving.** The requesting node delivers a sealed audit over record-push under
+  `{"receipt_audit_delivery": 1, "audit_capsule": ..., "exchange_capsule": ...}`. This node holds it
+  in `received-receipt-audits.jsonl` and seals a `receipt_audit_received` record only when both
+  records verify and are signed by the sender's announced key, the audit's status is `passed` or
+  `failed` and it states an `attempt_id`, it names this node as its target, the sender is not this
+  node, and the exchange record shares a correlation id with this node's own served record of it.
+  `unverified`, `not_drawn` and `not_audited` are never held. (The sending half is a later change; the
+  attempt identifier is the host's, SH-17.)
+- **Counting.** Each attempt (requester, exchange, attempt id) counts once: the first held record of
+  it in this node's log, in the period that committed it. Later records of it count nowhere. The
+  floor is 5 per result with complementary suppression, labelled `self_reported` and run by the
+  requesting node, a party to the exchange. An audit is never added to a referee verdict count.
+- **Omission, `receipt_audit_held/1`.** As `verdict_held/1` asks about a verdict, this asks, by the
+  audit's capsule id, whether this node holds the audit
+  ([`derivations/receipt-audit-held-1.json`](../derivations/receipt-audit-held-1.json), digest
+  `3a50834b31c9db6a23b546e1f22421779817c92c86b3c17742038d9c29eaf5d5`): the record's digest and an
+  inclusion proof, or the signed `no_such_subject`. `verdict_held/1` stays referee-only.

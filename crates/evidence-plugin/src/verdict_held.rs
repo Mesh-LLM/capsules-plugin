@@ -97,33 +97,10 @@ pub fn is_derivation(derivation: Option<&Derivation>) -> bool {
     matches!(derivation, Some(Derivation::Digest(d)) if d == DEFINITION_DIGEST)
 }
 
-/// Resolution for this derivation: a correlation is held only when some
-/// record of this node holds the verdict of that capsule id.
-pub(crate) struct VerdictView<'a, 'b>(pub &'a LogView<'b>);
-
-/// [`VerdictView`] for any [`Kind`].
+/// Resolution for a held-derivation: a correlation is held only when some
+/// record of this node holds what that [`Kind`] asks about (a verdict, or a
+/// receipt audit) of that capsule id.
 pub(crate) struct HeldView<'a, 'b>(pub &'a LogView<'b>, pub Kind);
-
-impl resolve::Responder for VerdictView<'_, '_> {
-    fn holds_record(&self, digest: &str) -> bool {
-        HeldView(self.0, VERDICT).holds_record(digest)
-    }
-    fn holds_correlation(&self, id: &str) -> bool {
-        HeldView(self.0, VERDICT).holds_correlation(id)
-    }
-    fn cites_exchange(&self, half_digest: &str) -> bool {
-        HeldView(self.0, VERDICT).cites_exchange(half_digest)
-    }
-    fn positional_ordering(&self) -> bool {
-        HeldView(self.0, VERDICT).positional_ordering()
-    }
-    fn anchors(&self) -> Vec<Anchor> {
-        HeldView(self.0, VERDICT).anchors()
-    }
-    fn derivation_forms(&self, derivation: &Derivation) -> Option<Vec<SubjectForm>> {
-        HeldView(self.0, VERDICT).derivation_forms(derivation)
-    }
-}
 
 impl resolve::Responder for HeldView<'_, '_> {
     fn holds_record(&self, digest: &str) -> bool {
@@ -158,17 +135,8 @@ pub(crate) fn holds(leaf: &crate::evidence_log::Leaf, id: &str) -> bool {
             .is_some_and(|v| v.verdict_capsule_id == id)
 }
 
-/// The leaf indices holding the verdict the subject names, committed under
+/// The leaf indices holding what the subject names, committed under
 /// `anchor`.
-pub(crate) fn matching_records(
-    req: &Request,
-    anchor: &CheckpointRecord,
-    view: &LogView<'_>,
-) -> Vec<u64> {
-    matching_records_of(VERDICT, req, anchor, view)
-}
-
-/// [`matching_records`] for any [`Kind`].
 pub(crate) fn matching_records_of(
     kind: Kind,
     req: &Request,
