@@ -392,18 +392,21 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
     // The provider must have observed every request first: a baseline that
     // fails on a missing record is only that if the host reported the
     // exchanges and nothing sealed them.
-    let observed = ollama
+    let observed: std::collections::BTreeSet<String> = ollama
         .lifecycle_events()
         .into_iter()
         .filter(|e| {
             e["phase"] == json!("terminal")
                 && e["model"] == json!(model)
                 && e["status"] == json!(200)
+                && e["failure_class"].is_null()
         })
-        .count();
+        .map(|e| e["request_digest"].as_str().unwrap_or_default().to_string())
+        .collect();
     assert!(
-        observed >= expected.len(),
-        "the provider observed {observed} successful terminals of {model} for {} requests",
+        observed.len() >= expected.len() && !observed.contains(""),
+        "the provider observed {} distinct successful terminals of {model} for {} requests",
+        observed.len(),
         expected.len()
     );
     let served_halves = ollama.halves("served");
