@@ -381,21 +381,22 @@ OWN_ENGINE_CASES=(
 # the chat workload, so the host's admission (not the plugin) answers 422 for
 # every path that needs another workload (embeddings, rerank, speech, audio
 # to text, OCR, images, the typed System One paths); a chat endpoint is
-# dispatched the chat family, and /v1/responses/compact, which Ollama does not
-# implement (404, a failed exchange). These expectations come from reading mesh-llm e437163
+# dispatched the chat family: Ollama answers /v1/responses/compact, and refuses
+# /v1/messages/count_tokens with 503, a failed exchange. The same host gaps as
+# the own-engine run (#625, #626) show on its messages and streamed cases. These expectations come from reading mesh-llm e437163
 # (plugin/inference_routing.rs, network/openai/workload_routing.rs) and are
 # confirmed or corrected by the leg's own failure list.
 OLLAMA_CASES=(
   "chat /v1/chat/completions false sealed"
   "chat-stream /v1/chat/completions true sealed"
   "completions /v1/completions false sealed"
-  "completions-stream /v1/completions true sealed"
+  "completions-stream /v1/completions true sealed:requested-response-digest-missing,served-response-digest-missing"
   "responses /v1/responses false sealed"
   "responses-stream /v1/responses true sealed"
-  "messages /v1/messages false sealed"
-  "messages-stream /v1/messages true sealed"
-  "messages-count-tokens /v1/messages/count_tokens false sealed"
-  "responses-compact /v1/responses/compact false failed:404"
+  "messages /v1/messages false sealed:request-digest-differs"
+  "messages-stream /v1/messages true sealed:request-digest-differs,requested-response-digest-missing"
+  "messages-count-tokens /v1/messages/count_tokens false failed:503"
+  "responses-compact /v1/responses/compact false sealed"
   "systemone /v1/systemone false none:422"
   "systemone-bare /systemone false none:422"
   "decisions /v1/decisions false none:422"

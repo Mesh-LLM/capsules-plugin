@@ -457,11 +457,15 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         expected.len()
     );
     for (at, (served, want)) in served.iter().zip(&expected).enumerate() {
-        assert_eq!(
-            input_digest(served),
-            input_digest(requested[at]),
-            "request {at}: the two halves are of the same request"
-        );
+        // A request type whose halves bind different request digests (a
+        // declared host gap, #625) is paired by order alone.
+        if !sealed_rows[at].has_tag("request-digest-differs") {
+            assert_eq!(
+                input_digest(served),
+                input_digest(requested[at]),
+                "request {at}: the two halves are of the same request"
+            );
+        }
         let p = provenance(served);
         assert_eq!(p["model_stated_by_provider"], true, "request {at}");
         assert_eq!(p["requesting_party"], requester_id, "request {at}");
