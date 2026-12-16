@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Tier 2: two unmodified mesh-llm nodes on this machine, each running the
 # plugin. The provider serves the model; the requester serves nothing, joins
-# the provider's mesh, and sends it chat completions over the mesh. A third
+# the provider's mesh, and sends it chat completions over the mesh, then every
+# other request type the host names (ask_type, OWN_ENGINE_CASES). A third
 # node, the corroborator, joins afterwards, is party to no exchange, and asks
 # each of the two for its half of one of them. Once all the nodes have
 # stopped, the scenario checks (crates/evidence-plugin/src/two_node_e2e.rs)
@@ -16,7 +17,7 @@
 # openai-endpoint adapter's archive), only the Ollama leg runs: the provider
 # serves E2E_OLLAMA_MODEL through that adapter from a real Ollama server
 # (E2E_OLLAMA_URL, default http://127.0.0.1:11434/v1), and the requester asks
-# it once not streamed and once streamed (ollama_leg below).
+# it every path its protocol serves, streamed and not (ollama_leg below).
 #
 # Run from the repository root, on a machine that may load the model, with
 # web-ui's dependencies installed (`pnpm install` in web-ui): the History
@@ -394,10 +395,11 @@ OLLAMA_CASES=(
 
 # --- the Ollama leg (E2E_OLLAMA_ONLY=1) -------------------------------------
 # A node that serves its model through the openai-endpoint adapter, from a real
-# Ollama server, and a requester that asks it once not streamed and once
-# streamed. The scenario check (two_node_e2e.rs) then wants one `served` half
-# on the provider per request, paired with the requester's `requested` half,
-# naming the requester, with the token counts the responses reported.
+# Ollama server, and a requester that asks it every request type of
+# OLLAMA_CASES. The scenario checks (two_node_e2e.rs) then want one `served`
+# half on the provider per sealed request, paired with the requester's
+# `requested` half, naming the requester, with the token counts the responses
+# reported.
 ollama_leg() {
   local url=${E2E_OLLAMA_URL:-http://127.0.0.1:11434/v1}
   local model=${E2E_OLLAMA_MODEL:?E2E_OLLAMA_MODEL names the Ollama model}
