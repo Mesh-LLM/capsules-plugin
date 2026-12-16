@@ -297,6 +297,14 @@ fn is_verdict_delivery(body_bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the push body is a receipt audit delivered by the node that ran it
+/// (`crate::adjudication_records::hold_delivered_audit`).
+fn is_audit_delivery(body_bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body_bytes)
+        .map(|body| crate::adjudication_records::is_audit_delivery_body(&body))
+        .unwrap_or(false)
+}
+
 /// `compute_attestation.agent_input_digest` / `agent_output_digest` off a
 /// received foreign capsule body -- carried onto the citing record so the
 /// pane's digest-first `exchange_key_for` correlator can group it with this
@@ -336,6 +344,27 @@ async fn bridge_inbound_record_push(
     // A referee's verdict delivered over the same stream goes through the
     // same door (`crate::referee::hold`); when it is held, this node's
     // `adjudication_received` record is sealed before the courier is told.
+    // A receipt audit delivered over the same stream: when it is held, this
+    // node's `receipt_audit_received` record is sealed before the sender is
+    // told (the same seal-before-ack as a verdict).
+    if is_audit_delivery(&capsule_bytes) {
+        let (reply, _) = receive_pushed_record(&capsules, &sender_peer_id, &capsule_bytes).await?;
+        let reply_bytes = match reply.get("receipt_audit") {
+            Some(held) if reply.get("status").and_then(|s| s.as_str()) == Some("received") => {
+                match seal_received_audit(&capsules, held) {
+                    Ok(()) => serde_json::to_vec(&reply)?,
+                    Err(error) => {
+                        tracing::warn!(%error, received_from = %sender_peer_id, "a delivered receipt audit was held but its record did not seal -- refusing instead of acking");
+                        seal_failed_refusal()
+                    }
+                }
+            }
+            _ => serde_json::to_vec(&reply)?,
+        };
+        write_half.write_all(&reply_bytes).await?;
+        write_half.shutdown().await?;
+        return Ok(());
+    }
     if is_verdict_delivery(&capsule_bytes) {
         let (reply, _) = receive_pushed_record(&capsules, &sender_peer_id, &capsule_bytes).await?;
         let reply_bytes = match reply.get("adjudication") {
@@ -450,6 +479,59 @@ pub(crate) fn seal_received_verdict(
         text("received_at").unwrap_or_default(),
         judged,
     )?;
+    Ok(())
+}
+
+/// Seal this node's `receipt_audit_received` record for an audit
+/// `crate::adjudication_records::hold_delivered_audit` held (`held`: the
+/// reply's `receipt_audit` facts). One per audit capsule id: a repeat delivery
+/// seals nothing more.
+pub(crate) fn seal_received_audit(
+    capsules: &CapsuleState,
+    held: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let text = |key: &str| held.get(key).and_then(|v| v.as_str());
+    let (
+        Some(audit_capsule_id),
+        Some(status),
+        Some(requesting_node_id),
+        Some(exchange_capsule_id),
+        Some(attempt_id),
+        Some(held_exchange_capsule_id),
+    ) = (
+        text("audit_capsule_id"),
+        text("status"),
+        text("requesting_node_id"),
+        text("exchange_capsule_id"),
+        text("attempt_id"),
+        text("held_exchange_capsule_id"),
+    )
+    else {
+        anyhow::bail!("the held receipt audit's facts are incomplete");
+    };
+    let already = crate::evidence_panes::read_capsule_records(capsules.ledger_dir())
+        .iter()
+        .any(|record| {
+            record
+                .pointer(&format!(
+                    "/model_attestation/compute_attestation/{}/audit_capsule_id",
+                    crate::producer::capsule::RECEIPT_AUDIT_RECEIVED_BLOCK
+                ))
+                .and_then(|v| v.as_str())
+                == Some(audit_capsule_id)
+        });
+    if already {
+        return Ok(());
+    }
+    capsules.emit_receipt_audit_received(&crate::producer::capsule::ReceivedAudit {
+        audit_capsule_id,
+        status,
+        requesting_node_id,
+        exchange_capsule_id,
+        attempt_id,
+        held_exchange_capsule_id,
+        received_at: text("received_at").unwrap_or_default(),
+    })?;
     Ok(())
 }
 

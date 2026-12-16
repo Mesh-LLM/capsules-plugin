@@ -147,6 +147,9 @@ pub struct Leaf {
     /// A verdict this node holds about itself, delivered to it
     /// (`verdict_counts::held_about_self`): what `service_history/4` counts.
     pub verdict: Option<crate::verdict_counts::HeldVerdict>,
+    /// A receipt audit this node holds about itself, delivered to it
+    /// (`verdict_counts::audit_held`): what `service_history/7` counts.
+    pub audit: Option<crate::verdict_counts::HeldAudit>,
 }
 
 /// Test seam: a writer that acts between `refresh`'s read of the capsules
@@ -551,6 +554,7 @@ impl LedgerIndex {
             failed: crate::evidence_panes::is_failed(&record),
             facts: leaf_facts(&record),
             verdict: crate::verdict_counts::held_about_self(&record),
+            audit: crate::verdict_counts::audit_held(&record),
         });
         Ok(())
     }

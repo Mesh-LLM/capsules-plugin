@@ -1429,7 +1429,30 @@ fn the_revision_three_definitions_are_pinned_and_belong_to_their_revision() {
     assert_eq!(Definition::legacy_1().revision(), None);
     assert_eq!(
         definition_digests(Revision::Three),
-        [DEFINITION_DIGEST_REV3, DEFINITION_DIGEST_VERDICTS_REV3]
+        [
+            DEFINITION_DIGEST_REV3,
+            DEFINITION_DIGEST_VERDICTS_REV3,
+            DEFINITION_DIGEST_AUDITS
+        ]
+    );
+    // `/7` (`inference-service-history/4`) is served under a `/3` key beside
+    // `/5` and `/6`, and is the one that counts receipt audits (ISH §5.4,
+    // §6.1 item 10).
+    assert_eq!(
+        Definition::active_audits().digest(),
+        DEFINITION_DIGEST_AUDITS
+    );
+    assert_eq!(
+        Definition::active_audits().revision(),
+        Some(Revision::Three)
+    );
+    assert!(Definition::active_audits().has_audit_counts());
+    assert!(Definition::active_audits().has_verdict_counts());
+    assert!(Definition::active_audits().is_revision_3());
+    assert!(!Definition::active_verdicts_rev3().has_audit_counts());
+    assert_eq!(
+        digest_of_document(DEFINITION_DOCUMENT_AUDITS),
+        DEFINITION_DIGEST_AUDITS
     );
     assert_eq!(
         definition_for(Some(&Derivation::Digest(DEFINITION_DIGEST_REV3.into())))
@@ -1803,4 +1826,566 @@ fn real_receipts_beside_a_revision_3_history_count_once_per_checkpoint_and_key()
         "{lines:?}"
     );
     assert!(!lines.iter().any(|l| l.contains("repeat")), "{lines:?}");
+}
+
+// ---------------------------------------------------------------------
+// Admission reads a peer's published verdict counts (#289 acceptance 4)
+// ---------------------------------------------------------------------
+
+/// A node whose week 1 holds 5 corroborated verdicts, the floor.
+fn node_with_corroborated(n: usize) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ledger = ledger();
+    for i in 0..n {
+        ledger[12 + i] = received(i, "corroborated", "h1");
+    }
+    write_jsonl(&dir.path().join("capsules.jsonl"), &ledger);
+    let cps = checkpoints_cut_at(
+        &ledger,
+        &key(),
+        &[
+            (6, "2026-01-07T10:00:00Z"),
+            (12, WEEK_1),
+            (20, "2026-01-14T08:00:00Z"),
+            (30, WEEK_2),
+        ],
+    );
+    let lines: Vec<Value> = cps.iter().map(CorpusCheckpoint::line).collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
+    record_for_test(dir.path(), &key());
+    (dir, cps)
+}
+
+fn key_hex() -> String {
+    hex::encode(key().verifying_key().to_bytes())
+}
+
+/// What admission reads from the node's answer to its verdicts request.
+fn read_peer_verdicts(dir: &Path, anchor: &str) -> Option<crate::admission::base::PeerVerdicts> {
+    let request =
+        crate::admission::base::verdicts_request(anchor, super::definition_digest_verdicts());
+    let wire = answered(ask(dir, &request));
+    crate::admission::base::read_verdicts(&signed(&request), &wire, &key_hex(), &Default::default())
+}
+
+#[test]
+fn admission_reads_a_peers_published_corroborated_counts() {
+    let (dir, cps) = node_with_corroborated(5);
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let periods = &read.corroborated;
+    // Week 0 holds none (below the floor); week 1 holds 5, which the floor
+    // lets through; week 2 starts after the anchor's last period.
+    assert_eq!(periods[0].total, None);
+    assert_eq!(periods[0].suppressed, "below_floor");
+    assert_eq!(periods[1].total, Some(5));
+    assert_eq!(periods[1].suppressed, "");
+    // The other class is read apart: week 1's published corroborated total
+    // is "another class published" for the contradicted row, whose own cell
+    // there is under the floor.
+    assert!(read.contradicted[1].other_published);
+    assert_eq!(read.contradicted[1].cell.total, None);
+    assert_eq!(read.contradicted[1].cell.suppressed, "below_floor");
+}
+
+#[test]
+fn admission_reads_verdict_counts_from_a_peer_whose_key_serves_the_third_revision() {
+    // A `/3` key refuses `/4` and serves `/6`: the same counts, one ask later.
+    let (dir, cps) = node_with_corroborated(5);
+    record_for_test_at(dir.path(), &key(), Revision::Three);
+    crate::witness_named::record_start(dir.path(), 0, false).unwrap();
+    let anchor = cps[3].anchor();
+    let refused =
+        crate::admission::base::verdicts_request(&anchor, super::definition_digest_verdicts());
+    assert!(matches!(
+        ask(dir.path(), &refused),
+        Outcome::Refused {
+            reason: Reason::DerivationUnsupported,
+            ..
+        }
+    ));
+    let request =
+        crate::admission::base::verdicts_request(&anchor, super::definition_digest_verdicts_rev3());
+    let wire = answered(ask(dir.path(), &request));
+    let read = crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &key_hex(),
+        &Default::default(),
+    )
+    .expect("/6 verifies under a /3 key");
+    assert_eq!(read.corroborated[1].total, Some(5));
+}
+
+#[test]
+fn counts_below_the_floor_stay_suppressed_in_what_admission_reads() {
+    // 4 corroborated verdicts is under the floor of 5: no count is read.
+    let (dir, cps) = node_with_corroborated(4);
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).expect("the History verifies");
+    let periods = &read.corroborated;
+    assert!(periods.iter().all(|p| p.total.is_none()), "{periods:?}");
+    assert_eq!(periods[1].suppressed, "below_floor");
+    assert!(read.contradicted.iter().all(|p| !p.other_published));
+    // Adverse verdicts are a different class: 5 contradicted add nothing to
+    // the corroborated reading, and are published in their own cell.
+    let (dir, cps) = node_with_verdicts();
+    let read = read_peer_verdicts(dir.path(), &cps[3].anchor()).unwrap();
+    assert!(
+        read.corroborated.iter().all(|p| p.total.is_none()),
+        "{read:?}"
+    );
+    assert_eq!(read.contradicted[1].cell.total, Some(5));
+}
+
+#[test]
+fn a_history_without_verdict_counts_or_a_refusal_reads_as_none() {
+    let (dir, cps) = node_with_corroborated(5);
+    // `service_history/3` carries no verdict member.
+    let request = history_request(&cps[3].anchor());
+    let wire = answered(ask(dir.path(), &request));
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &key_hex(),
+        &Default::default()
+    )
+    .is_none());
+    // A refusal, and a key that is not the responder's, read nothing.
+    let refusal = json!({"reason": "policy_declined"});
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &refusal,
+        &key_hex(),
+        &Default::default()
+    )
+    .is_none());
+    let request = crate::admission::base::verdicts_request(
+        &cps[3].anchor(),
+        super::definition_digest_verdicts(),
+    );
+    let wire = answered(ask(dir.path(), &request));
+    let other = hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes());
+    assert!(crate::admission::base::read_verdicts(
+        &signed(&request),
+        &wire,
+        &other,
+        &Default::default()
+    )
+    .is_none());
+}
+
+#[test]
+fn a_card_names_the_boundary_anchor_the_verdicts_ask_is_pinned_to() {
+    let (dir, cps) = node_with_corroborated(5);
+    let request = json!({"subject": {"full_history": null},
+                         "coverage": {"expected_pin": cps[3].anchor()},
+                         "derivation": "history_card/2"});
+    let wire = answered(ask(dir.path(), &request));
+    let crate::admission::base::CardOutcome::Read(card) = crate::admission::base::read_card(
+        &signed(&request),
+        &wire,
+        Some(&key_hex()),
+        &Default::default(),
+    ) else {
+        panic!("the card reads");
+    };
+    // The newest listed checkpoint on a week boundary: the 3rd cut (WEEK_1)
+    // or the last (WEEK_2), whichever the card lists last.
+    assert_eq!(
+        card.boundary_anchor.as_deref(),
+        Some(cps[3].anchor().as_str())
+    );
+    assert!(card.verdicts.is_none());
+}
+
+// ---------------------------------------------------------------------
+// service_history/7: receipt audits this node holds about itself (#613)
+// ---------------------------------------------------------------------
+
+/// One receipt audit delivered to node-a by `requester` and held: attempt
+/// `attempt` of `exchange`, with `status`.
+fn audit_received(i: usize, requester: &str, exchange: &str, attempt: &str, status: &str) -> Value {
+    crate::evidence_request_parity::sealed(json!({
+        "action_type": "inference",
+        "model_attestation": {"compute_attestation": {"receipt_audit_received": {
+            "audit_capsule_id": hex::encode(Sha256::digest(format!("audit-{i}"))),
+            "status": status,
+            "requesting_node_id": requester,
+            "exchange_capsule_id": exchange,
+            "attempt_id": attempt,
+            "held_exchange_capsule_id": format!("served-{exchange}"),
+            "received_at": "2026-01-14T07:00:00Z",
+        }}},
+    }))
+}
+
+/// A node whose week 1 holds the given audit records (leaves 12 and on), and
+/// whose key serves `/3`, so it serves `/7` too.
+fn node_with_audits(audits: Vec<Value>) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    node_with_audits_after(Vec::new(), audits)
+}
+
+/// [`node_with_audits`] with `early` audits sealed in week 0.
+fn node_with_audits_after(
+    early: Vec<Value>,
+    audits: Vec<Value>,
+) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    node_with_audits_naming("node-z", early, audits)
+}
+
+/// [`node_with_audits_after`] whose only named counterparty is `party`.
+fn node_with_audits_naming(
+    party: &str,
+    early: Vec<Value>,
+    audits: Vec<Value>,
+) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ledger = ledger();
+    for (i, audit) in early.into_iter().enumerate() {
+        ledger[2 + i] = audit;
+    }
+    // The asker (node-z) must be a counterparty some record names, or the
+    // node answers it nothing; one verdict in week 0 names it.
+    // `/7` goes only to a counterparty: a served record names node-z as one.
+    ledger[11] = served(
+        party,
+        "a",
+        "confirmed",
+        "10.000",
+        json!({"nonce": "z-nonce"}),
+    );
+    for (i, audit) in audits.into_iter().enumerate() {
+        ledger[12 + i] = audit;
+    }
+    write_jsonl(&dir.path().join("capsules.jsonl"), &ledger);
+    let cps = checkpoints_cut_at(
+        &ledger,
+        &key(),
+        &[
+            (6, "2026-01-07T10:00:00Z"),
+            (12, WEEK_1),
+            (20, "2026-01-14T08:00:00Z"),
+            (30, WEEK_2),
+        ],
+    );
+    let lines: Vec<Value> = cps.iter().map(CorpusCheckpoint::line).collect();
+    write_jsonl(&dir.path().join("checkpoints.jsonl"), &lines);
+    record_for_test(dir.path(), &key());
+    record_for_test_at(dir.path(), &key(), Revision::Three);
+    crate::witness_named::record_start(dir.path(), 0, false).unwrap();
+    (dir, cps)
+}
+
+fn audits_request(cps: &[CorpusCheckpoint]) -> Value {
+    json!({"profile": "evidence-interop/1", "subject": {"full_history": null},
+           "coverage": {"expected_pin": cps[3].anchor()}, "derivation": DEFINITION_DIGEST_AUDITS})
+}
+
+/// The cell of `result` in period `period` of `/7`'s `receipt_audit_counts`.
+fn audit_cell(art: &Map<String, Value>, period: usize, result: &str) -> Value {
+    art["receipt_audit_counts"]["periods"][period]["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["dimension"]["result"] == json!(result))
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn receipt_audits_are_counted_once_per_attempt_beside_the_verdicts() {
+    // Five distinct attempts passed; a repeat of attempt a0 that contradicts
+    // it (failed) and a repeat that agrees are counted nowhere; one `failed`
+    // is under the floor.
+    let mut audits: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    audits.push(audit_received(5, "node-z", "ex0", "a0", "failed"));
+    audits.push(audit_received(6, "node-z", "ex0", "a0", "passed"));
+    audits.push(audit_received(7, "node-z", "ex9", "a9", "failed"));
+    let (dir, cps) = node_with_audits(audits);
+    let request = audits_request(&cps);
+    let wire = answered(ask(dir.path(), &request));
+    let art = artifact_of(&wire);
+    assert_eq!(art["derivation"], json!(DEFINITION_DIGEST_AUDITS));
+    assert_eq!(
+        art["declared"],
+        json!([
+            "history_card",
+            "period_counts",
+            "receipt_audit_counts",
+            "verdict_counts"
+        ])
+    );
+    let m = &art["receipt_audit_counts"];
+    assert_eq!(m["check"], json!("receipt_audit"));
+    assert_eq!(m["signed_by"], json!("requesting_node"));
+    assert_eq!(audit_cell(&art, 1, "passed")["value"], json!(5));
+    assert_eq!(audit_cell(&art, 1, "failed")["value"], Value::Null);
+    assert_eq!(
+        audit_cell(&art, 1, "failed")["suppressed"],
+        json!("below_floor")
+    );
+    // Week 0 holds none: both withheld, never a count of 0.
+    assert_eq!(
+        audit_cell(&art, 0, "passed")["suppressed"],
+        json!("below_floor")
+    );
+    // Audits are never a verdict: the referee cells hold nothing for them.
+    assert_eq!(
+        art["verdict_counts"]["periods"][1]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["value"].as_u64().is_some())
+            .count(),
+        0
+    );
+    let v = verified(&request, &wire);
+    assert_eq!(v["state"], json!("artifact"), "{v}");
+    assert!(lines_of(&v).contains(
+        &"2026-01-12T00:00:00Z to 2026-01-19T00:00:00Z: receipt audits passed: 5 (self_reported, held by this node, run by the requesting node, a party to the exchange)".to_string()
+    ), "{v}");
+}
+
+#[test]
+fn four_audits_are_under_the_floor_and_the_same_attempt_id_on_two_exchanges_counts_twice() {
+    // Four attempts: withheld.
+    let four: Vec<Value> = (0..4)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    let (dir, cps) = node_with_audits(four);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(
+        audit_cell(&art, 1, "passed")["suppressed"],
+        json!("below_floor")
+    );
+    // The same attempt id on five exchanges is five attempts, and two
+    // requesters' identical (exchange, attempt) are two attempts.
+    let mut same_id: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), "a0", "passed"))
+        .collect();
+    same_id.truncate(3);
+    same_id.push(audit_received(3, "other", "ex0", "a0", "passed"));
+    same_id.push(audit_received(4, "other", "ex1", "a0", "passed"));
+    let (dir, cps) = node_with_audits(same_id);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(audit_cell(&art, 1, "passed")["value"], json!(5));
+}
+
+#[test]
+fn one_attempt_on_one_served_exchange_counts_once_however_the_requester_reseals_its_half() {
+    // Five audits of one attempt, each citing a different requester record of
+    // the exchange but the same served record here: one attempt, under the
+    // floor. Five distinct served exchanges are five attempts.
+    let same_served: Vec<Value> = (0..5)
+        .map(|i| {
+            let mut a = audit_received(i, "node-z", &format!("variant{i}"), "a0", "passed");
+            a["model_attestation"]["compute_attestation"]["receipt_audit_received"]
+                ["held_exchange_capsule_id"] = json!("served-one");
+            crate::evidence_request_parity::sealed(a)
+        })
+        .collect();
+    let (dir, cps) = node_with_audits(same_served);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(
+        audit_cell(&art, 1, "passed")["suppressed"],
+        json!("below_floor"),
+        "{art:?}"
+    );
+}
+
+#[test]
+fn receipt_audit_counts_go_only_to_a_counterparty_never_to_an_identified_asker() {
+    let audits = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+            .collect()
+    };
+    // No record names the asker (node-z) here: it is a proven node, not a
+    // counterparty, and gets no `/7`.
+    let others: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-q", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    let (dir, cps) = node_with_audits_naming("node-a", Vec::new(), others);
+    let outcome = ask(dir.path(), &audits_request(&cps));
+    assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
+    // Named as a counterparty, the same asker is answered.
+    let (dir, cps) = node_with_audits(audits(5));
+    answered(ask(dir.path(), &audits_request(&cps)));
+}
+
+#[test]
+fn an_attempt_counted_in_an_earlier_period_is_not_counted_again_in_a_later_one() {
+    // a0 failed in week 0; its later `passed` in week 1 counts nowhere, so
+    // week 1's five rows are four attempts: under the floor.
+    let early = vec![audit_received(50, "node-z", "ex0", "a0", "failed")];
+    let audits: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    let (dir, cps) = node_with_audits_after(early, audits);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(
+        audit_cell(&art, 1, "passed")["suppressed"],
+        json!("below_floor"),
+        "{art:?}"
+    );
+}
+
+#[test]
+fn a_result_after_an_unverified_audit_counts_and_an_unverified_never_does() {
+    let mut audits: Vec<Value> = (0..4)
+        .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    // An `unverified` record of attempt a4 is held by nobody (never delivered),
+    // but should one be sealed it counts for no one; its result then does.
+    audits.push(audit_received(4, "node-z", "ex4", "a4", "unverified"));
+    audits.push(audit_received(5, "node-z", "ex4", "a4", "passed"));
+    let (dir, cps) = node_with_audits(audits);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(audit_cell(&art, 1, "passed")["value"], json!(5));
+}
+
+#[test]
+fn a_definition_without_audits_keeps_its_answer_and_a_node_on_one_still_serves_six() {
+    let (dir, cps) = node_with_audits(
+        (0..5)
+            .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+            .collect(),
+    );
+    let mut six = audits_request(&cps);
+    six["derivation"] = json!(DEFINITION_DIGEST_VERDICTS_REV3);
+    let art = artifact_of(&answered(ask(dir.path(), &six)));
+    assert_eq!(
+        art["declared"],
+        json!(["history_card", "period_counts", "verdict_counts"])
+    );
+    assert!(art.get("receipt_audit_counts").is_none());
+}
+
+// ---------------------------------------------------------------------
+// receipt_audit_held/1 (#613): whether the node holds a receipt audit
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_receipt_audit_held_definition_is_the_file_and_differs_from_verdict_held() {
+    use crate::verdict_held::{
+        AUDIT_DEFINITION_DIGEST, AUDIT_DEFINITION_DOCUMENT, DEFINITION_DIGEST,
+    };
+    assert_eq!(
+        digest_of_document(AUDIT_DEFINITION_DOCUMENT),
+        AUDIT_DEFINITION_DIGEST
+    );
+    assert_ne!(AUDIT_DEFINITION_DIGEST, DEFINITION_DIGEST);
+}
+
+fn audit_id(i: usize) -> String {
+    hex::encode(Sha256::digest(format!("audit-{i}")))
+}
+
+fn audit_held_request(id: &str, pin: &str) -> Value {
+    json!({"subject": {"correlation": id}, "coverage": {"expected_pin": pin},
+           "derivation": crate::verdict_held::AUDIT_DEFINITION_DIGEST})
+}
+
+#[test]
+fn a_held_audit_is_answered_and_it_is_never_a_held_verdict() {
+    use crate::verdict_held::{request_for, AUDIT_DEFINITION_DIGEST};
+    let (dir, cps) = node_with_audits(
+        (0..5)
+            .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+            .collect(),
+    );
+    let anchor = cps[3].anchor();
+    let request = audit_held_request(&audit_id(0), &anchor);
+    let wire = answered(ask(dir.path(), &request));
+    let art = artifact_of(&wire);
+    assert_eq!(art["derivation"], json!(AUDIT_DEFINITION_DIGEST));
+    let entries = art["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["audit"], json!(audit_id(0)));
+    // Ids, a digest and a proof only: never the result, the requester or the exchange.
+    let mut keys: Vec<&String> = entries[0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["audit", "inclusion", "record"]);
+    let v = verified(&request, &wire);
+    assert_eq!(v["state"], json!("artifact"), "{v}");
+    assert_eq!(v["held"], json!(1));
+    // Not held: an audit this node never sealed is the signed `no_such_subject`.
+    let missing = audit_held_request(&audit_id(99), &anchor);
+    let Outcome::Refused { wire: refusal, .. } = ask(dir.path(), &missing) else {
+        panic!("an audit that is not held must be refused");
+    };
+    assert_eq!(
+        verified(&missing, &refusal)["reason"],
+        json!("no_such_subject")
+    );
+    // `verdict_held/1` is referee-only: the same id is not a verdict held, and
+    // a verdict id is not an audit held.
+    let as_verdict = request_for(&audit_id(0), &anchor);
+    assert!(matches!(
+        ask(dir.path(), &as_verdict),
+        Outcome::Refused { .. }
+    ));
+    let (vdir, vcps) = node_with_verdicts();
+    let verdict_as_audit = audit_held_request(&verdict_id(0), &vcps[3].anchor());
+    assert!(matches!(
+        ask(vdir.path(), &verdict_as_audit),
+        Outcome::Refused { .. }
+    ));
+}
+
+// ---------------------------------------------------------------------
+// Lab setup (#289): verdicts for a provider's served exchanges, from a test referee
+// ---------------------------------------------------------------------
+
+/// The lab's referee: a node id and a key a test announces to both nodes.
+const LAB_REFEREE: &str = "lab-referee";
+
+fn lab_referee_key() -> SigningKey {
+    SigningKey::from_bytes(&[0x77; 32])
+}
+
+/// Run by the lab script while the nodes are up, not by `cargo test`:
+/// `LAB_CHAIN` is the provider's chain lines, `LAB_PROVIDER` its node id and
+/// `LAB_OUT` where the referee's key and five signed `corroborated` verdicts
+/// go, each judging one of the provider's own served records against a twin
+/// that is neither it nor the referee.
+#[test]
+#[ignore = "run by the lab script with LAB_CHAIN, LAB_PROVIDER and LAB_OUT set"]
+fn lab_write_referee_verdicts() {
+    let chain = std::fs::read_to_string(std::env::var("LAB_CHAIN").unwrap()).unwrap();
+    let provider = std::env::var("LAB_PROVIDER").unwrap();
+    let out = std::path::PathBuf::from(std::env::var("LAB_OUT").unwrap());
+    let served: Vec<String> = chain
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| crate::referee::half::served_by(r) == Some(provider.as_str()))
+        .filter_map(|r| r["capsule_id"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        served.len() >= 5,
+        "the provider served {} exchanges",
+        served.len()
+    );
+    let key = lab_referee_key();
+    std::fs::write(
+        out.join("referee-key.txt"),
+        hex::encode(key.verifying_key().to_bytes()),
+    )
+    .unwrap();
+    for (i, half) in served.iter().take(5).enumerate() {
+        let mut block = Map::new();
+        block.insert("verdict".into(), json!("corroborated"));
+        block.insert("referee_node_id".into(), json!(LAB_REFEREE));
+        block.insert("half_a_capsule_id".into(), json!(half));
+        block.insert(
+            "half_b_capsule_id".into(),
+            json!(hex::encode(Sha256::digest(format!("lab-twin-{i}")))),
+        );
+        block.insert("half_a_node_id".into(), json!(provider));
+        block.insert("half_b_node_id".into(), json!("lab-twin"));
+        block.insert("model_hash".into(), json!("lab-model"));
+        let verdict = crate::producer::capsule::seal_verdict_record(block, half, &key).unwrap();
+        std::fs::write(out.join(format!("verdict-{i}.json")), verdict.to_string()).unwrap();
+    }
 }

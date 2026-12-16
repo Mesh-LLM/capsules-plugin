@@ -18,7 +18,7 @@ dependencies = [
  "checkpointed-local-log 0.8.0",
  "curve25519-dalek",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
  "hex",
  "ml-dsa",
  "p256",
@@ -29,14 +29,13 @@ dependencies = [
 
 [[package]]
 name = "agent-action-capsule"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b85941900cd5c964b7ec00d08b2321cfdd14d6d29766d83005fbbc8fa75e9a65"
+version = "0.20.0"
+source = "git+https://github.com/action-state-group/agent-action-capsule?rev=d05299a643c032dbe37a8ac3b6424772b38fa624#d05299a643c032dbe37a8ac3b6424772b38fa624"
 dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log 0.10.0",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.10.0",
  "hex",
  "ml-dsa",
  "p256",
@@ -327,7 +326,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "capsule-engine"
 version = "0.1.0"
-source = "git+https://github.com/action-state-group/capsule-engine?rev=b84d7d0f2d48f9acdf79880dc1e3fa059aba1355#b84d7d0f2d48f9acdf79880dc1e3fa059aba1355"
+source = "git+https://github.com/action-state-group/evidencebook?rev=0ba373f501538a0e65ea6612f7a1f1033e730dca#0ba373f501538a0e65ea6612f7a1f1033e730dca"
 dependencies = [
  "hex",
  "serde",
@@ -385,7 +384,7 @@ dependencies = [
  "checkpointed-local-log 0.8.0",
  "ciborium",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
  "hex",
  "libc",
  "rand_core 0.6.4",
@@ -911,7 +910,7 @@ dependencies = [
 name = "evidence-plugin"
 version = "0.1.28"
 dependencies = [
- "agent-action-capsule 0.19.0",
+ "agent-action-capsule 0.20.0",
  "anyhow",
  "axum",
  "base64 0.22.1",
@@ -923,7 +922,7 @@ dependencies = [
  "ciborium",
  "coset",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
  "evidencebook",
  "evidencebook-deal",
  "getrandom 0.2.17",
@@ -970,6 +969,23 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "k256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "evidence-request"
+version = "0.10.0"
+source = "git+https://github.com/action-state-group/agent-action-capsule?rev=d05299a643c032dbe37a8ac3b6424772b38fa624#d05299a643c032dbe37a8ac3b6424772b38fa624"
+dependencies = [
+ "base64 0.22.1",
+ "ciborium",
+ "ed25519-dalek",
+ "hex",
+ "k256",
+ "p256",
  "serde",
  "serde_json",
  "sha2 0.10.9",

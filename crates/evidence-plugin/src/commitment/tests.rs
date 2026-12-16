@@ -202,7 +202,15 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
                 crate::service_history::Revision::Three,
             ]
             .into_iter()
-            .find(|r| crate::service_history::definition_digests(*r).map(str::to_string) == served)
+            // The shape names the pair every revision serves; `/7` is a third
+            // `/3` definition beyond it.
+            .find(|r| {
+                crate::service_history::definition_digests(*r)
+                    .into_iter()
+                    .take(2)
+                    .map(str::to_string)
+                    .eq(served.iter().cloned())
+            })
             .unwrap_or_else(|| panic!("{name}: served digests are neither revision's"))
         } else {
             assert!(shape.get("service_history_served").is_none(), "{name}");
@@ -228,6 +236,7 @@ fn the_pack_lists_what_the_profile_reads_from_the_earlier_member() {
             if tier == "counterparty" && policy.service_history {
                 expected.extend(
                     crate::service_history::definition_digests(policy.service_history_revision)
+                        .into_iter()
                         .map(str::to_string),
                 );
             }
@@ -383,10 +392,12 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
             crate::service_history::DEFINITION_DIGEST,
             crate::service_history::DEFINITION_DIGEST_VERDICTS,
             crate::verdict_held::DEFINITION_DIGEST,
+            crate::verdict_held::AUDIT_DEFINITION_DIGEST,
             "checkpoint_range",
             crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
             crate::service_history::DEFINITION_DIGEST_REV3,
             crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
+            crate::service_history::DEFINITION_DIGEST_AUDITS,
         ]
     );
     assert_eq!(
@@ -419,6 +430,7 @@ fn the_answers_lists_are_pinned_and_follow_the_settings() {
         crate::service_history::DEFINITION_DIGEST_VERDICTS,
         crate::service_history::DEFINITION_DIGEST_REV3,
         crate::service_history::DEFINITION_DIGEST_VERDICTS_REV3,
+        crate::service_history::DEFINITION_DIGEST_AUDITS,
     ];
     let without: Vec<&str> = DERIVATIONS
         .iter()

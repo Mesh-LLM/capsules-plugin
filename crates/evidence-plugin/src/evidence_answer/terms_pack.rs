@@ -66,6 +66,7 @@ pub(crate) fn registry_for(
 fn is_own_definition(id: &str) -> bool {
     id == crate::exchange_corroboration::DEFINITION_DIGEST
         || id == crate::verdict_held::DEFINITION_DIGEST
+        || id == crate::verdict_held::AUDIT_DEFINITION_DIGEST
         || id == crate::evidence_artifact::settlement_count::DEFINITION_DIGEST
         || crate::service_history::is_derivation(Some(&Derivation::Digest(id.to_string())))
 }

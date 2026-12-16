@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::producer::capsule::{
     ADJUDICATION_ACK_REFUSED_BLOCK, ADJUDICATION_ISSUED_BLOCK, ADJUDICATION_RECEIVED_BLOCK,
     CHECKPOINT_EQUIVOCATION_BLOCK, CITATION_PURPOSE_CHECKPOINT_EQUIVOCATION,
-    SETTLEMENT_EXTENSION_KEY,
+    RECEIPT_AUDIT_RECEIVED_BLOCK, SETTLEMENT_EXTENSION_KEY,
 };
 use crate::producer::ledger::{counterparty_citation_keys, Ledger, RecoveryReport};
 
@@ -108,13 +108,17 @@ pub fn record_index_keys(capsule: &Value) -> Vec<String> {
     {
         keys.push(settlement_event_key(event_ref));
     }
-    for block in [ADJUDICATION_ISSUED_BLOCK, ADJUDICATION_RECEIVED_BLOCK] {
-        if let Some(verdict) = attestation
+    for (block, field) in [
+        (ADJUDICATION_ISSUED_BLOCK, "verdict_capsule_id"),
+        (ADJUDICATION_RECEIVED_BLOCK, "verdict_capsule_id"),
+        (RECEIPT_AUDIT_RECEIVED_BLOCK, "audit_capsule_id"),
+    ] {
+        if let Some(subject) = attestation
             .get(block)
-            .and_then(|b| b.get("verdict_capsule_id"))
+            .and_then(|b| b.get(field))
             .and_then(Value::as_str)
         {
-            keys.push(adjudication_key(block, verdict));
+            keys.push(adjudication_key(block, subject));
         }
     }
     if let Some(refused) = attestation.get(ADJUDICATION_ACK_REFUSED_BLOCK) {

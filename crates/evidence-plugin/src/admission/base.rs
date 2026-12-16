@@ -84,7 +84,7 @@ pub const PACK_ID: &str = "asg/mesh_admission_base/1.0.0";
 /// pinned load then fails until this is updated with it
 /// (`policies/admission/mesh-base/README.md`).
 pub const DEFINITION_DIGEST: &str =
-    "4469ec02808c0c0e83434a53d60886692abc0965b224604179357868f028496b";
+    "37c67c3c2a973f81b6ac270502fbd85ebb7a689d5cf066329068beab512d84b3";
 /// The pack's compiled `pack-definition.json`, embedded as committed.
 pub const DEFINITION: &[u8] =
     include_bytes!("../../../../policies/admission/mesh-base/pack-definition.json");
@@ -150,13 +150,15 @@ impl RowResult {
 }
 
 /// The rows in the order a record lists them.
-pub const ROWS: [&str; 6] = [
+pub const ROWS: [&str; 8] = [
     "identity",
     "key_age",
     "performed_and_settled",
     "disputes",
     "corroboration",
     "witnessed_card",
+    "verdicts_corroborated",
+    "verdicts_contradicted",
 ];
 
 /// A verified history card, as the rows read it.
@@ -175,6 +177,13 @@ pub struct Card {
     /// The card form the peer answered ([`CARD_FORM`] or
     /// [`OLDER_CARD_FORM`]), which the sealed admission record names.
     pub derivation: String,
+    /// The latest checkpoint the card lists that sits on a period boundary:
+    /// the anchor a Service History is asked for under (#289).
+    pub boundary_anchor: Option<String>,
+    /// The peer's published `corroborated` verdict counts, per closed
+    /// period, as its verified Service History states them; `None` until
+    /// that History is read, or when it has none (#289).
+    pub verdicts: Option<PeerVerdicts>,
 }
 
 /// The witness receipts on a card's anchor (the checkpoint it is served
@@ -284,7 +293,7 @@ pub struct Facts {
 /// What the rows read for one attempt.
 #[derive(Debug)]
 pub struct Read {
-    pub rows: [RowResult; 6],
+    pub rows: [RowResult; 8],
     /// The card cited, when one was read.
     pub card: Option<CardCite>,
     /// The evaluator's decision under the base pack, its rows included.
@@ -470,6 +479,17 @@ impl Base {
                         counted: card.receipts.counted,
                         checkpoints: 1,
                         presented: card.receipts.presented,
+                    }),
+                    served: card.verdicts.clone().map(|verdicts| {
+                        let (length_s, floor) = crate::service_history::period_policy();
+                        engine::Served {
+                            length_s,
+                            floor,
+                            periods: Vec::new(),
+                            verdicts: Some(verdicts.corroborated),
+                            contradicted: Some(verdicts.contradicted),
+                            verdicts_only: true,
+                        }
                     }),
                     ..engine::Card::default()
                 },
@@ -732,12 +752,44 @@ async fn ask_card(
     }
     let crate::mesh_evidence_bridge::Answered { sent, answer, .. } = answered;
     let registry = crate::peer_keys::registry();
-    read_card(
-        &sent,
-        &answer,
-        crate::peer_keys::announced_key_in(registry.as_deref(), peer).as_deref(),
-        &crate::checkpoint_cadence::active_witness_keys(),
-    )
+    let key_id = crate::peer_keys::announced_key_in(registry.as_deref(), peer);
+    let witness_keys = crate::checkpoint_cadence::active_witness_keys();
+    let mut outcome = read_card(&sent, &answer, key_id.as_deref(), &witness_keys);
+    // The verdict counts are a second ask, a Service History pinned to a
+    // boundary checkpoint the card lists. A peer that does not serve one, or
+    // lists none on a boundary, leaves the counts unread, never a failed card.
+    if let (CardOutcome::Read(card), Some(key_id)) = (&mut outcome, key_id.as_deref()) {
+        if let Some(anchor) = card.boundary_anchor.clone() {
+            // A key serves one revision only: `/4` under a `/1` key, `/6`
+            // under a `/3` key, so ask for `/4` and fall back to `/6`.
+            for digest in [
+                crate::service_history::definition_digest_verdicts(),
+                crate::service_history::definition_digest_verdicts_rev3(),
+            ] {
+                let Some(history) =
+                    send_request(context, peer, &verdicts_request(&anchor, digest), capsules).await
+                else {
+                    tracing::info!(%peer, derivation = digest, "verdict counts: no answer");
+                    continue;
+                };
+                card.verdicts =
+                    read_verdicts(&history.sent, &history.answer, key_id, &witness_keys);
+                tracing::info!(
+                    %peer,
+                    derivation = digest,
+                    refused = history.answer.get("reason").and_then(|r| r.as_str()),
+                    read = card.verdicts.is_some(),
+                    "verdict counts asked"
+                );
+                if card.verdicts.is_some() {
+                    break;
+                }
+            }
+        } else {
+            tracing::info!(%peer, "verdict counts: the card lists no period-boundary checkpoint");
+        }
+    }
+    outcome
 }
 
 /// One card ask in `form`, or `None` when it was not answered.
@@ -747,13 +799,17 @@ async fn send_card(
     form: &str,
     capsules: Option<&Arc<crate::capsule_evidence::CapsuleState>>,
 ) -> Option<crate::mesh_evidence_bridge::Answered> {
-    match crate::mesh_evidence_bridge::send_evidence_request(
-        context,
-        peer,
-        &card_request_as(form),
-        capsules,
-    )
-    .await
+    send_request(context, peer, &card_request_as(form), capsules).await
+}
+
+/// One Evidence Request to `peer`, or `None` when it was not answered.
+async fn send_request(
+    context: &mut mesh_llm_plugin::PluginContext<'_>,
+    peer: &str,
+    request: &Value,
+    capsules: Option<&Arc<crate::capsule_evidence::CapsuleState>>,
+) -> Option<crate::mesh_evidence_bridge::Answered> {
+    match crate::mesh_evidence_bridge::send_evidence_request(context, peer, request, capsules).await
     {
         Ok(answered) => Some(answered),
         Err(error) => {
@@ -764,7 +820,7 @@ async fn send_card(
                 crate::mesh_evidence_bridge::SendError::NotRecorded(_)
                     | crate::mesh_evidence_bridge::SendError::NotSent(_)
             ) {
-                tracing::warn!(%peer, ?error, form, "admission's history card ask was not sent: it could not be sealed in time");
+                tracing::warn!(%peer, ?error, "admission's history ask was not sent: it could not be sealed in time");
             }
             None
         }
@@ -807,9 +863,182 @@ pub fn read_card(
                 .ok()
                 .and_then(|r| r.get("derivation")?.as_str().map(str::to_string))
                 .unwrap_or_default(),
+            boundary_anchor: checked.boundary_anchor,
+            verdicts: None,
         }),
         _ => CardOutcome::Unverifiable,
     }
+}
+
+/// The Evidence Request for `peer`'s Service History with verdict counts
+/// (`service_history/4`, or `/6` under a `/3` key: `derivation`), pinned to
+/// `boundary_anchor`: a History is answered only under an `expected_pin` on a
+/// period boundary.
+pub fn verdicts_request(boundary_anchor: &str, derivation: &str) -> Value {
+    json!({
+        "profile": "evidence-interop/1",
+        "subject": {"full_history": null},
+        "coverage": {"expected_pin": boundary_anchor},
+        "derivation": derivation,
+    })
+}
+
+/// A peer's published verdict counts as the engine's two rows read them
+/// (evidencebook#1954): the closed periods' `corroborated` cells, and its
+/// `contradicted` cells with whether another class has a published total.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerVerdicts {
+    pub corroborated: Vec<engine::ServedPeriod>,
+    pub contradicted: Vec<engine::ContradictedPeriod>,
+}
+
+#[cfg(test)]
+impl PeerVerdicts {
+    /// One closed week with 5 corroborated verdicts published and a
+    /// contradicted cell under the floor: both rows pass.
+    pub fn published_for_test() -> Self {
+        let (from, to) = (
+            engine::Timestamp::parse_rfc3339("2026-01-05T00:00:00Z").unwrap(),
+            engine::Timestamp::parse_rfc3339("2026-01-12T00:00:00Z").unwrap(),
+        );
+        Self {
+            corroborated: vec![engine::ServedPeriod {
+                from,
+                to,
+                total: Some(5),
+                suppressed: String::new(),
+            }],
+            contradicted: vec![engine::ContradictedPeriod {
+                cell: engine::ServedPeriod {
+                    from,
+                    to,
+                    total: None,
+                    suppressed: engine::SUPPRESSED_BELOW_FLOOR.into(),
+                },
+                other_published: true,
+            }],
+        }
+    }
+}
+
+/// The `corroborated` totals of a verified Service History's verdict counts,
+/// one per closed period, in the engine's reading: a published total stays
+/// as it is, a suppressed cell keeps its reason, and a period with no such
+/// cell is left out of the list (never counted). The four results stay
+/// separate counts (ISH §5.3): no other is read or added.
+fn corroborated_periods(
+    periods: &[crate::service_history::VerdictPeriod],
+) -> Vec<engine::ServedPeriod> {
+    periods
+        .iter()
+        .filter_map(|period| {
+            let (from, to) = (
+                engine::Timestamp::parse_rfc3339(&period.from).ok()?,
+                engine::Timestamp::parse_rfc3339(&period.to).ok()?,
+            );
+            let cell = period
+                .cells
+                .iter()
+                .find(|c| c.result == "corroborated" && c.model_hash.is_none())?;
+            Some(match &cell.value {
+                Ok(n) => engine::ServedPeriod {
+                    from,
+                    to,
+                    total: i64::try_from(*n).ok(),
+                    suppressed: String::new(),
+                },
+                Err(reason) => engine::ServedPeriod {
+                    from,
+                    to,
+                    total: None,
+                    suppressed: reason.clone(),
+                },
+            })
+        })
+        .collect()
+}
+
+/// The `contradicted` cell of each closed period, with whether the
+/// corroborated, inconclusive or not_comparable class has a published total
+/// there. A period whose answer carries no such cell reads as neither a total
+/// nor a reason (the engine then reads it as not read, never as zero).
+fn contradicted_periods(
+    periods: &[crate::service_history::VerdictPeriod],
+) -> Vec<engine::ContradictedPeriod> {
+    periods
+        .iter()
+        .filter_map(|period| {
+            let (from, to) = (
+                engine::Timestamp::parse_rfc3339(&period.from).ok()?,
+                engine::Timestamp::parse_rfc3339(&period.to).ok()?,
+            );
+            let cell = match period
+                .cells
+                .iter()
+                .filter(|c| c.model_hash.is_none())
+                .find(|c| c.result == "contradicted")
+                .map(|c| &c.value)
+            {
+                Some(Ok(n)) => engine::ServedPeriod {
+                    from,
+                    to,
+                    total: i64::try_from(*n).ok(),
+                    suppressed: String::new(),
+                },
+                Some(Err(reason)) => engine::ServedPeriod {
+                    from,
+                    to,
+                    total: None,
+                    suppressed: reason.clone(),
+                },
+                None => engine::ServedPeriod {
+                    from,
+                    to,
+                    total: None,
+                    suppressed: String::new(),
+                },
+            };
+            let other_published = period
+                .cells
+                .iter()
+                .filter(|c| c.model_hash.is_none())
+                .any(|c| {
+                    matches!(
+                        c.result.as_str(),
+                        "corroborated" | "inconclusive" | "not_comparable"
+                    ) && c.value.is_ok()
+                });
+            Some(engine::ContradictedPeriod {
+                cell,
+                other_published,
+            })
+        })
+        .collect()
+}
+
+/// The peer's `corroborated` verdict counts in `answer` to the request
+/// `sent`, verified under `key_id` like its card; `None` when the answer
+/// is a refusal, does not verify, or carries no verdict counts.
+pub fn read_verdicts(
+    sent: &[u8],
+    answer: &Value,
+    key_id: &str,
+    witness_keys: &std::collections::BTreeMap<String, String>,
+) -> Option<PeerVerdicts> {
+    if answer.get("reason").is_some() {
+        return None;
+    }
+    let key = crate::mesh_evidence_bridge::verifying_key(key_id)?;
+    let request = evidence_request::request::parse_json(sent).ok()?;
+    let witness_key =
+        |ts_url: &str| crate::evidence_answer::configured_witness_key(witness_keys, ts_url);
+    let checked =
+        crate::evidence_artifact::check(sent, &request, answer, &key, &witness_key).ok()?;
+    let periods = checked.history?.verdicts?;
+    Some(PeerVerdicts {
+        corroborated: corroborated_periods(&periods),
+        contradicted: contradicted_periods(&periods),
+    })
 }
 
 /// The local rows' inputs from this node's own chain at `ledger_dir`, read

@@ -103,3 +103,22 @@ rows:
     check: card.witness_label
     from: T0
     on_fail: "record"
+  # Two rows (#289, Sherlock2's ruling): the verdicts the peer publishes about
+  # itself in its Service History (`service_history/4` or `/6`), read over the
+  # last 4 closed weeks. The classes are never added to one another, and
+  # neither row decides anything: a peer that publishes no verdict counts
+  # reads not_read, which is no more a missing input than the rows above.
+  - id: verdicts_corroborated
+    statement: The peer published a corroborated verdict total in the last 4 closed weeks.
+    source: card
+    check: card.verdicts_corroborated
+    params: {window: 4}
+    from: T0
+    on_fail: "record"
+  - id: verdicts_contradicted
+    statement: The peer's own published verdict counts show fewer than 5 contradicted verdicts in each of the last 4 closed weeks, not none (the counts are the peer's own statement).
+    source: card
+    check: card.verdicts_contradicted
+    params: {window: 4}
+    from: T0
+    on_fail: "record"

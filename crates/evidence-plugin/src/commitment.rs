@@ -156,7 +156,7 @@ fn duration_seconds(s: &str) -> Option<u64> {
 /// and `checkpoint_range` are the subjects, named like the derivations; the
 /// unranged `checkpoints` leaves the list once its full answer no longer fits
 /// ([`Policy::checkpoints`]).
-pub static DERIVATIONS: std::sync::LazyLock<[&str; 11]> = std::sync::LazyLock::new(|| {
+pub static DERIVATIONS: std::sync::LazyLock<[&str; 13]> = std::sync::LazyLock::new(|| {
     [
         "checkpoints",
         evidence_request::registry::DERIVATION_HISTORY_CARD,
@@ -165,10 +165,12 @@ pub static DERIVATIONS: std::sync::LazyLock<[&str; 11]> = std::sync::LazyLock::n
         crate::service_history::definition_digest(),
         crate::service_history::definition_digest_verdicts(),
         crate::verdict_held::DEFINITION_DIGEST,
+        crate::verdict_held::AUDIT_DEFINITION_DIGEST,
         CHECKPOINT_RANGE,
         crate::evidence_artifact::settlement_count::DEFINITION_DIGEST,
         crate::service_history::Definition::active_rev3().digest(),
         crate::service_history::Definition::active_verdicts_rev3().digest(),
+        crate::service_history::Definition::active_audits().digest(),
     ]
 });
 
@@ -337,7 +339,9 @@ impl Policy {
             identified.push(corroboration);
         }
         if self.share_standard_history && self.service_history {
-            identified.extend(service_history);
+            // The pair the profile's migration table lists; `/7` (receipt
+            // audit counts, #613) is answered to a counterparty only.
+            identified.extend(service_history.iter().copied().take(2));
         }
         // The count is answered to any proven node while the switch is on, so
         // the signed pack states it (profile §3, identified ceiling). It

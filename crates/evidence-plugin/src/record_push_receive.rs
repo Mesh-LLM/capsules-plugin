@@ -271,6 +271,44 @@ fn receive_checked(
         };
     }
 
+    // A receipt audit delivered by the node that ran it
+    // (`crate::adjudication_records::hold_delivered_audit`): the same policy
+    // gate and sender requirement as a delivered verdict.
+    if parsed
+        .get(crate::adjudication_records::AUDIT_DELIVERY_MARKER)
+        .is_some()
+        && parsed.is_object()
+    {
+        if node.record_at_completion_off {
+            return Ok(refuse(REASON_POLICY_DECLINE));
+        }
+        let Some(sender) = sender.filter(|s| !s.is_empty()) else {
+            return Ok(refuse(REASON_SIGNATURE_UNVERIFIED));
+        };
+        let own_key_id = hex::encode(node.signing_key.verifying_key().to_bytes());
+        let registry = crate::peer_keys::merged(node.peer_keys, node.announced);
+        let door = crate::referee::hold::Node {
+            ledger_dir: node.ledger_dir,
+            peer_keys: registry.as_deref(),
+            own_key_id: &own_key_id,
+        };
+        return match crate::adjudication_records::hold_delivered_audit(&door, &parsed, sender, now)?
+        {
+            Ok(reply) => Ok(reply),
+            Err(reason) => {
+                let entry = json!({
+                    "capsule_id": null,
+                    "claimed_sender_peer_id": sender,
+                    "reason": reason,
+                    "rejected_at": now,
+                });
+                let limit = node.rejected_log_limit / UNAUTHENTICATED_LOG_SHARE;
+                append_capped(node.ledger_dir, REJECTED_PUSHES_FILENAME, &entry, limit)?;
+                Ok(refuse(reason))
+            }
+        };
+    }
+
     let (half, bundle, malformed) = match parsed.get(BUNDLE_MARKER) {
         Some(_) if parsed.is_object() => {
             if !bundle_exact(&parsed) {

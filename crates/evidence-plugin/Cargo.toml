@@ -200,13 +200,14 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # the same revision.
 evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", version = "=0.0.26", features = ["shelf"] }
 evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
-# Admission's price rule (#105) is decided by capsule-engine's guard with its
-# asg/inference terms pack (capsule-engine#265, `rust/capsule-engine`), the
-# evaluator Muse's Go guard shares vectors with, so the plugin runs no second
-# one. Its admission evaluator (`capsule_engine::admission`, capsule-engine#265
-# and #268) decides the base pack (#178). Not on crates.io: pinned by the
-# merge commit.
-capsule-engine = { git = "https://github.com/action-state-group/capsule-engine", rev = "b84d7d0f2d48f9acdf79880dc1e3fa059aba1355" }
+# Admission's price rule (#105) is decided by the capsule engine's guard with
+# its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
+# with, so the plugin runs no second one. Its admission evaluator
+# (`capsule_engine::admission`) decides the base pack (#178). The engine moved
+# from the archived capsule-engine repository to evidencebook's
+# `engine/rust/capsule-engine`; this is the head of evidencebook#1957 (the two
+# peer-verdict rows, #1954), to be moved to evidencebook main once it merges.
+capsule-engine = { git = "https://github.com/action-state-group/evidencebook", rev = "0ba373f501538a0e65ea6612f7a1f1033e730dca" }
 # Class 1 verification of a received half (capsule-evidence main moved it here),
 # and, with `inference-history`, the Service History's derivation and checks
 # (`service_history`, evidencebook#322). 0.14.0 adds Evidence Bundle -03 History
@@ -216,7 +217,7 @@ capsule-engine = { git = "https://github.com/action-state-group/capsule-engine",
 # The lock holds three lines of this crate: 0.11.0 (capsule-evidence 0.0.13,
 # capsule-evidence-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
 # this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.19.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }
@@ -304,3 +305,9 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f118
 # requirements.
 capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
+# receipt_audit_counts (action-state-group/agent-action-capsule#990, PR 991):
+# the audit API is in the release tagged `crates/agent-action-capsule-v0.20.0`
+# (it contains d2dfce8f), which crates.io does not carry yet (max 0.19.0). Pin
+# the tag's commit until it is published, then drop this line and raise the
+# version requirement to 0.20.0 (Mesh-LLM/capsules-plugin#613).
+agent-action-capsule = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d05299a643c032dbe37a8ac3b6424772b38fa624" }

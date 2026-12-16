@@ -38,24 +38,76 @@ pub const DEFINITION_DOCUMENT: &str = include_str!("../../../derivations/verdict
 pub const DEFINITION_DIGEST: &str =
     "f457ecb2cd0089c83129365593d3d4f8cf1e52a99424d85d1041c042fc5e0418";
 
-/// The members every entry carries, and nothing else.
-const ENTRY_MEMBERS: [&str; 3] = ["inclusion", "record", "verdict"];
+/// What a "do you hold D?" derivation asks about: `verdict_held/1` asks about
+/// a referee's verdict, `receipt_audit_held/1`
+/// (`crate::receipt_audit_held`) about a receipt audit. The two share one
+/// resolution, entry shape and check, and differ only in their digest, what
+/// the leaf holds and the entry's first member's name.
+#[derive(Clone, Copy)]
+pub(crate) struct Kind {
+    pub digest: &'static str,
+    /// The entry's member naming what is held, besides `inclusion` and `record`.
+    pub member: &'static str,
+    pub holds: fn(&crate::evidence_log::Leaf, &str) -> bool,
+}
+
+/// `verdict_held/1`: a referee's verdict this node holds about itself.
+pub(crate) const VERDICT: Kind = Kind {
+    digest: DEFINITION_DIGEST,
+    member: "verdict",
+    holds,
+};
+
+/// The definition document of `receipt_audit_held/1`: whether this node holds a
+/// receipt audit about itself (#613), asked by the audit's capsule id. The
+/// same shape as `verdict_held/1` beside it, answering audits only; the
+/// referee verdict derivation above never answers one.
+#[cfg(test)]
+pub const AUDIT_DEFINITION_DOCUMENT: &str =
+    include_str!("../../../derivations/receipt-audit-held-1.json");
+
+/// SHA-256 over the RFC 8785 bytes of [`AUDIT_DEFINITION_DOCUMENT`].
+pub const AUDIT_DEFINITION_DIGEST: &str =
+    "3a50834b31c9db6a23b546e1f22421779817c92c86b3c17742038d9c29eaf5d5";
+
+/// `receipt_audit_held/1`: a receipt audit this node holds about itself.
+pub(crate) const AUDIT: Kind = Kind {
+    digest: AUDIT_DEFINITION_DIGEST,
+    member: "audit",
+    holds: holds_audit,
+};
+
+/// Whether `derivation` names `receipt_audit_held/1`.
+pub fn is_audit_derivation(derivation: Option<&Derivation>) -> bool {
+    matches!(derivation, Some(Derivation::Digest(d)) if d == AUDIT_DEFINITION_DIGEST)
+}
+
+/// Whether `leaf` is a record of this node holding the receipt audit `id`
+/// (never one that stays on this node, as [`holds`]).
+pub(crate) fn holds_audit(leaf: &crate::evidence_log::Leaf, id: &str) -> bool {
+    !leaf.never_leaves
+        && leaf
+            .audit
+            .as_ref()
+            .is_some_and(|a| a.audit_capsule_id == id)
+}
 
 /// Whether `derivation` names this one.
 pub fn is_derivation(derivation: Option<&Derivation>) -> bool {
     matches!(derivation, Some(Derivation::Digest(d)) if d == DEFINITION_DIGEST)
 }
 
-/// Resolution for this derivation: a correlation is held only when some
-/// record of this node holds the verdict of that capsule id.
-pub(crate) struct VerdictView<'a, 'b>(pub &'a LogView<'b>);
+/// Resolution for a held-derivation: a correlation is held only when some
+/// record of this node holds what that [`Kind`] asks about (a verdict, or a
+/// receipt audit) of that capsule id.
+pub(crate) struct HeldView<'a, 'b>(pub &'a LogView<'b>, pub Kind);
 
-impl resolve::Responder for VerdictView<'_, '_> {
+impl resolve::Responder for HeldView<'_, '_> {
     fn holds_record(&self, digest: &str) -> bool {
         self.0.holds_record(digest)
     }
     fn holds_correlation(&self, id: &str) -> bool {
-        self.0.index.leaves.iter().any(|l| holds(l, id))
+        self.0.index.leaves.iter().any(|l| (self.1.holds)(l, id))
     }
     fn cites_exchange(&self, half_digest: &str) -> bool {
         self.0.cites_exchange(half_digest)
@@ -67,7 +119,8 @@ impl resolve::Responder for VerdictView<'_, '_> {
         self.0.anchors()
     }
     fn derivation_forms(&self, derivation: &Derivation) -> Option<Vec<SubjectForm>> {
-        is_derivation(Some(derivation)).then(|| vec![SubjectForm::Correlation])
+        matches!(derivation, Derivation::Digest(d) if d == self.1.digest)
+            .then(|| vec![SubjectForm::Correlation])
     }
 }
 
@@ -82,9 +135,10 @@ pub(crate) fn holds(leaf: &crate::evidence_log::Leaf, id: &str) -> bool {
             .is_some_and(|v| v.verdict_capsule_id == id)
 }
 
-/// The leaf indices holding the verdict the subject names, committed under
+/// The leaf indices holding what the subject names, committed under
 /// `anchor`.
-pub(crate) fn matching_records(
+pub(crate) fn matching_records_of(
+    kind: Kind,
     req: &Request,
     anchor: &CheckpointRecord,
     view: &LogView<'_>,
@@ -97,7 +151,7 @@ pub(crate) fn matching_records(
         .leaves
         .iter()
         .enumerate()
-        .filter(|(i, l)| (*i as u64) < covered && holds(l, id))
+        .filter(|(i, l)| (*i as u64) < covered && (kind.holds)(l, id))
         .map(|(i, _)| i as u64)
         .collect()
 }
@@ -111,6 +165,17 @@ pub(crate) fn entries(
     records: &[u64],
     view: &LogView<'_>,
 ) -> Result<Value, Reason> {
+    entries_of(VERDICT, id, anchor, records, view)
+}
+
+/// [`entries`] for any [`Kind`].
+pub(crate) fn entries_of(
+    kind: Kind,
+    id: &str,
+    anchor: &CheckpointRecord,
+    records: &[u64],
+    view: &LogView<'_>,
+) -> Result<Value, Reason> {
     if records.is_empty() {
         return Err(Reason::NoSuchSubject);
     }
@@ -119,7 +184,7 @@ pub(crate) fn entries(
         let record = view.record_at(i).ok_or(Reason::CapacityExceeded)?;
         let proof = crate::evidence_artifact::inclusion(view, i, anchor.mmr_size)?;
         entries.push(json!({
-            "verdict": id,
+            kind.member: id,
             "record": record.digest,
             "inclusion": hex::encode(proof),
         }));
@@ -147,6 +212,18 @@ pub(crate) fn check_entries(
     id: &str,
     cp: &DecodedCheckpointCose,
 ) -> Result<(Vec<String>, Vec<u64>), &'static str> {
+    check_entries_of(VERDICT, art, id, cp)
+}
+
+/// [`check_entries`] for any [`Kind`].
+pub(crate) fn check_entries_of(
+    kind: Kind,
+    art: &Map<String, Value>,
+    id: &str,
+    cp: &DecodedCheckpointCose,
+) -> Result<(Vec<String>, Vec<u64>), &'static str> {
+    let mut expected = ["inclusion", "record", kind.member];
+    expected.sort_unstable();
     let covered = leaf_count(cp.mmr_size).map_err(|_| "the anchor checkpoint is malformed")?;
     let entries = art
         .get("entries")
@@ -159,12 +236,12 @@ pub(crate) fn check_entries(
         let map = entry.as_object().ok_or("an entry is malformed")?;
         let mut members: Vec<&str> = map.keys().map(String::as_str).collect();
         members.sort_unstable();
-        if members != ENTRY_MEMBERS {
+        if members != expected {
             return Err("an entry does not carry exactly the derivation's members");
         }
         let text = |k: &str| map.get(k).and_then(Value::as_str);
-        if text("verdict") != Some(id) {
-            return Err("an entry is for another verdict");
+        if text(kind.member) != Some(id) {
+            return Err("an entry is for another subject");
         }
         let record = text("record")
             .filter(|h| is_digest(h))

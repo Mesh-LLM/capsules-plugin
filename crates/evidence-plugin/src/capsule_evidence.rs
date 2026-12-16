@@ -2285,6 +2285,23 @@ impl CapsuleState {
         )
     }
 
+    /// Seal the record that a requesting node's receipt audit of an exchange
+    /// this node served is held (see
+    /// `crate::producer::capsule::seal_receipt_audit_received_record`). The
+    /// caller seals one per audit capsule id.
+    pub fn emit_receipt_audit_received(
+        &self,
+        audit: &crate::producer::capsule::ReceivedAudit<'_>,
+    ) -> anyhow::Result<Option<EmittedCapsule>> {
+        self.emit_keyed_record(
+            crate::producer::capsule::RECEIPT_AUDIT_RECEIVED_BLOCK,
+            audit.audit_capsule_id,
+            |head, key| {
+                crate::producer::capsule::seal_receipt_audit_received_record(audit, head, key)
+            },
+        )
+    }
+
     /// Seal the courier's own record of a delivery its receiver refused (see
     /// `crate::producer::capsule::seal_adjudication_ack_refused_record`). One
     /// per verdict and refusing peer; a repeat seals nothing (`Ok(None)`).
@@ -4602,6 +4619,256 @@ pub(crate) mod tests {
         assert_eq!(seq_of(&third.capsule), (3, Some(2)));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #613: the audited node's receiving door. The requesting node `R` audits
+    /// an exchange `A` served and delivers the audit; `A` holds it only when
+    /// every check holds, seals `receipt_audit_received` once, and a refused
+    /// delivery never blocks a later valid one of the same attempt.
+    #[test]
+    fn a_delivered_receipt_audit_is_held_and_sealed_only_when_it_checks() {
+        let (rdir, adir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let odir = tempfile::tempdir().unwrap();
+        let other_state = CapsuleState::open(odir.path(), "other-peer").expect("open third node");
+        let r = CapsuleState::open(rdir.path(), "req-peer").expect("open requester");
+        let a = CapsuleState::open(adir.path(), "aud-peer").expect("open audited");
+        let key_hex = |s: &CapsuleState| hex::encode(s.signing_key().verifying_key().to_bytes());
+        let registry = serde_json::json!({
+            "req-peer": key_hex(&r), "aud-peer": key_hex(&a), "other-peer": key_hex(&other_state)
+        })
+        .to_string();
+        // The exchange: R's record of it, and A's own served record of it.
+        let exchange = |state: &CapsuleState, served_by: &str| {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some(served_by));
+            observed.exchange_id = Some("shared-exchange");
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let theirs = exchange(&r, "aud-peer");
+        let served_here = |state: &CapsuleState, id: &str, by: &str| {
+            // The audited node served it locally, over the mesh from `by`.
+            let mut observed = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+            observed.exchange_id = Some(id);
+            observed.host_provenance.requested_by_node_id = Some(by.to_string());
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        served_here(&a, "shared-exchange", "req-peer");
+        let audit = |status: &str, target: &str, attempt: Option<&str>, of: &str| {
+            let mut member = serde_json::json!({"status": status, "target_peer_id": target});
+            if let Some(attempt) = attempt {
+                member["attempt_id"] = attempt.into();
+            }
+            r.emit_receipt_audit(member, of, None).unwrap()
+        };
+        let door = |body: &Value, sender: &str| {
+            let node = crate::referee::hold::Node {
+                ledger_dir: a.ledger_dir(),
+                peer_keys: Some(&registry),
+                own_key_id: &key_hex(&a),
+            };
+            crate::adjudication_records::hold_delivered_audit(
+                &node,
+                body,
+                sender,
+                "2026-01-14T07:00:00Z",
+            )
+            .unwrap()
+        };
+        let body = |audit: &EmittedCapsule, exchange: &EmittedCapsule| {
+            serde_json::json!({
+                "receipt_audit_delivery": 1,
+                "audit_capsule": audit.capsule,
+                "exchange_capsule": exchange.capsule,
+            })
+        };
+
+        let good = audit("passed", "aud-peer", Some("a1"), &theirs.capsule_id);
+        // Not an audit result: never held.
+        for status in ["unverified", "not_drawn"] {
+            let rec = audit(status, "aud-peer", Some("a1"), &theirs.capsule_id);
+            assert_eq!(
+                door(&body(&rec, &theirs), "req-peer"),
+                Err("audit_not_a_result")
+            );
+        }
+        // Names another node as its target.
+        let elsewhere = audit("passed", "other-peer", Some("a2"), &theirs.capsule_id);
+        assert_eq!(
+            door(&body(&elsewhere, &theirs), "req-peer"),
+            Err("not_about_this_node")
+        );
+        // A sender that did not sign it (the audited node's own announced id).
+        assert_eq!(
+            door(&body(&good, &theirs), "other-peer"),
+            Err("audit_unverified")
+        );
+        // The audited node as sender: never counts its own audit.
+        assert_eq!(
+            door(&body(&good, &theirs), "aud-peer"),
+            Err("audit_unverified")
+        );
+        // No attempt stated.
+        let anonymous = audit("passed", "aud-peer", None, &theirs.capsule_id);
+        assert_eq!(
+            door(&body(&anonymous, &theirs), "req-peer"),
+            Err("request_malformed")
+        );
+        // An exchange this node never served.
+        let mut stranger = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+        stranger.exchange_id = Some("never-served");
+        let unserved = r.emit_for_observed_host_exchange(&stranger).unwrap();
+        let unrelated = audit("passed", "aud-peer", Some("a3"), &unserved.capsule_id);
+        assert_eq!(
+            door(&body(&unrelated, &unserved), "req-peer"),
+            Err("not_about_this_node")
+        );
+        // Nothing was held by any refusal, so the valid one still is.
+        let held = door(&body(&good, &theirs), "req-peer").expect("held");
+        assert_eq!(held["receipt_audit"]["status"], "passed");
+        // A repeat delivery is answered from what is held, once.
+        assert!(door(&body(&good, &theirs), "req-peer").is_ok());
+        crate::record_push_bridge::seal_received_audit(&a, &held["receipt_audit"]).unwrap();
+        crate::record_push_bridge::seal_received_audit(&a, &held["receipt_audit"]).unwrap();
+        let sealed = crate::evidence_panes::read_capsule_records(a.ledger_dir())
+            .iter()
+            .filter(|record| crate::verdict_counts::audit_held(record).is_some())
+            .count();
+        assert_eq!(sealed, 1);
+        // The seal itself, past the receiver's pre-check (two deliveries racing
+        // through it), seals once: the ledger's index holds the audit's key.
+        let again_received = crate::producer::capsule::ReceivedAudit {
+            audit_capsule_id: held["receipt_audit"]["audit_capsule_id"].as_str().unwrap(),
+            status: "passed",
+            requesting_node_id: "req-peer",
+            exchange_capsule_id: "x",
+            attempt_id: "a1",
+            held_exchange_capsule_id: "y",
+            received_at: "2026-01-14T07:00:00Z",
+        };
+        assert!(a
+            .emit_receipt_audit_received(&again_received)
+            .unwrap()
+            .is_none());
+        // The exchange's own requester is the only sender it counts from: a
+        // third node that learned the id and signed its own records is
+        // refused, and so is an exchange whose requester this node never
+        // learned.
+        let third = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("shared-exchange");
+            let exchange = other_state
+                .emit_for_observed_host_exchange(&observed)
+                .unwrap();
+            let mut member = serde_json::json!({"status": "failed", "target_peer_id": "aud-peer", "attempt_id": "t1"});
+            member["attempt_id"] = "t1".into();
+            (
+                other_state
+                    .emit_receipt_audit(member, &exchange.capsule_id, None)
+                    .unwrap(),
+                exchange,
+            )
+        };
+        assert_eq!(
+            door(&body(&third.0, &third.1), "other-peer"),
+            Err("not_about_this_node")
+        );
+        // A served record that never learned its requester ("unknown") is
+        // matched by no sender.
+        served_here(&a, "unknown-requester", "unknown");
+        let unk_theirs = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("unknown-requester");
+            r.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let unk = audit("passed", "aud-peer", Some("u1"), &unk_theirs.capsule_id);
+        assert_eq!(
+            door(&body(&unk, &unk_theirs), "req-peer"),
+            Err("not_about_this_node")
+        );
+        // A held audit is about an exchange, never one: no served count.
+        let received = crate::evidence_panes::read_capsule_records(a.ledger_dir())
+            .into_iter()
+            .find(|record| crate::verdict_counts::audit_held(record).is_some())
+            .unwrap();
+        assert_ne!(crate::evidence_panes::label_role(&received), "served");
+        assert!(crate::evidence_log::leaf_facts(&received).served.is_none());
+        let rows = crate::record_push_receive::json_lines(
+            a.ledger_dir(),
+            crate::adjudication_records::RECEIVED_AUDITS_FILENAME,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        // An id both records name wins over an earlier bare record that only
+        // shares the digests.
+        let digests2 = "cd".repeat(32);
+        let leak = |d: &str| -> &'static str { Box::leak(d.to_string().into_boxed_str()) };
+        let mut bare = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+        bare.exchange_id = None;
+        bare.request_digest = Some(leak(&digests2));
+        bare.response_digest = Some(leak(&digests2));
+        bare.host_provenance.requested_by_node_id = Some("req-peer".to_string());
+        a.emit_for_observed_host_exchange(&bare).unwrap();
+        bare.exchange_id = Some("ordered");
+        let named = bare;
+        let named_served = a.emit_for_observed_host_exchange(&named).unwrap();
+        let mut theirs_o = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+        theirs_o.exchange_id = Some("ordered");
+        theirs_o.request_digest = Some(leak(&digests2));
+        theirs_o.response_digest = Some(leak(&digests2));
+        let theirs_o = r.emit_for_observed_host_exchange(&theirs_o).unwrap();
+        let ord = audit("passed", "aud-peer", Some("o1"), &theirs_o.capsule_id);
+        let held_o = door(&body(&ord, &theirs_o), "req-peer").expect("held");
+        assert_eq!(
+            held_o["receipt_audit"]["held_exchange_capsule_id"],
+            named_served.capsule_id
+        );
+        // Matching by the request and response digests alone: refused when
+        // this node's served record carries an id of its own (the requester's
+        // record names none of them), paired when it carries none.
+        let digests = "ab".repeat(32);
+        let with_digests = |state: &CapsuleState, id: Option<&'static str>, by: Option<&str>| {
+            let mut observed = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+            observed.exchange_id = id;
+            observed.request_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.response_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.host_provenance.requested_by_node_id = by.map(str::to_string);
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let r_half = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = None;
+            observed.request_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.response_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            r.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        with_digests(&a, Some("has-its-own-id"), Some("req-peer"));
+        let d1 = audit("passed", "aud-peer", Some("d1"), &r_half.capsule_id);
+        assert_eq!(
+            door(&body(&d1, &r_half), "req-peer"),
+            Err("not_about_this_node")
+        );
+        let served_bare = with_digests(&a, None, Some("req-peer"));
+        let d2 = audit("passed", "aud-peer", Some("d2"), &r_half.capsule_id);
+        let paired = door(&body(&d2, &r_half), "req-peer").expect("paired by digests");
+        assert_eq!(
+            paired["receipt_audit"]["held_exchange_capsule_id"],
+            served_bare.capsule_id
+        );
+        // Two requests with the same prompt and answer share their digests but
+        // not their nonce: the audit of the second pairs with the second
+        // served record, never the first.
+        let again = |state: &CapsuleState| {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("second-exchange");
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let theirs2 = again(&r);
+        let served2 = served_here(&a, "second-exchange", "req-peer");
+        let second = audit("passed", "aud-peer", Some("a9"), &theirs2.capsule_id);
+        let held2 = door(&body(&second, &theirs2), "req-peer").expect("held");
+        assert_eq!(
+            held2["receipt_audit"]["held_exchange_capsule_id"],
+            served2.capsule_id
+        );
     }
 
     /// The 2026-09-06 role ruling: `x-mesh-poc-v1.role`/`observation_point`
