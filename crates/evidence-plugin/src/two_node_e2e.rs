@@ -757,10 +757,15 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
             problems.push(format!("{at}: the halves bind different response digests"));
         }
         // The protocols whose counts are compared must have reported them.
-        if (row.path == "/v1/chat/completions" || row.path == "/v1/completions")
-            && row.usage.is_null()
-        {
-            problems.push(format!("{at}: no token usage was read from the response"));
+        if row.path == "/v1/chat/completions" || row.path == "/v1/completions" {
+            let counts = ["prompt_tokens", "completion_tokens", "total_tokens"]
+                .map(|field| row.usage[field].as_u64());
+            if counts.iter().any(Option::is_none) {
+                problems.push(format!(
+                    "{at}: the response's token usage lacks a count ({})",
+                    row.usage
+                ));
+            }
         }
     }
     // The request types every run must ask, so that dropping a case from the
@@ -781,6 +786,11 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
             if !seen_cases.contains(&(path.to_string(), streamed)) {
                 problems.push(format!("{path} streamed={streamed}: never asked"));
             }
+        }
+    }
+    for path in ["/v1/messages/count_tokens", "/v1/embeddings"] {
+        if !seen_cases.contains(&(path.to_string(), false)) {
+            problems.push(format!("{path}: never asked"));
         }
     }
     assert!(

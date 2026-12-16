@@ -380,9 +380,9 @@ OWN_ENGINE_CASES=(
 # openai-endpoint node serving Ollama's qwen2.5:0.5b). The endpoint advertises
 # the chat workload, so the host's admission (not the plugin) answers 422 for
 # every path that needs another workload (embeddings, rerank, speech, audio
-# to text, OCR, images); a chat endpoint is dispatched the chat family and
-# the typed System One paths, which Ollama does not implement (404, a failed
-# exchange). These expectations come from reading mesh-llm e437163
+# to text, OCR, images, the typed System One paths); a chat endpoint is
+# dispatched the chat family, and /v1/responses/compact, which Ollama does not
+# implement (404, a failed exchange). These expectations come from reading mesh-llm e437163
 # (plugin/inference_routing.rs, network/openai/workload_routing.rs) and are
 # confirmed or corrected by the leg's own failure list.
 OLLAMA_CASES=(
@@ -396,9 +396,9 @@ OLLAMA_CASES=(
   "messages-stream /v1/messages true sealed"
   "messages-count-tokens /v1/messages/count_tokens false sealed"
   "responses-compact /v1/responses/compact false failed:404"
-  "systemone /v1/systemone false failed:404"
-  "systemone-bare /systemone false failed:404"
-  "decisions /v1/decisions false failed:404"
+  "systemone /v1/systemone false none:422"
+  "systemone-bare /systemone false none:422"
+  "decisions /v1/decisions false none:422"
   "embeddings /v1/embeddings false none:422"
   "rerank /v1/rerank false none:422"
   "audio-speech /v1/audio/speech false none:422"
