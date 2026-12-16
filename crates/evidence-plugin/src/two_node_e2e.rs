@@ -788,7 +788,27 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
             }
         }
     }
-    for path in ["/v1/messages/count_tokens", "/v1/embeddings"] {
+    // Every other path both runs ask; the Ollama leg also asks image
+    // classification (a path only the newer host names).
+    let mut single = vec![
+        "/v1/messages/count_tokens",
+        "/v1/responses/compact",
+        "/v1/embeddings",
+        "/v1/rerank",
+        "/v1/audio/speech",
+        "/v1/audio/transcriptions",
+        "/v1/audio/translations",
+        "/v1/systemone",
+        "/systemone",
+        "/v1/decisions",
+        "/mesh/v1/documents/ocr",
+        "/mesh/v1/images/similarity",
+        "/mesh/v1/images/depth",
+    ];
+    if std::env::var_os("E2E_OLLAMA_DIR").is_some() {
+        single.push("/skippy/v1/images/classify");
+    }
+    for path in single {
         if !seen_cases.contains(&(path.to_string(), false)) {
             problems.push(format!("{path}: never asked"));
         }
