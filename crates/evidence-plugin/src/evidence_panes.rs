@@ -730,6 +730,9 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
         } else if crate::producer::capsule::is_receipt_audit(&record) {
             // A verdict about an exchange, not one: no pane lists or counts it.
             receipt_audit_count += 1;
+        } else if crate::producer::capsule::is_receipt_audit_received(&record) {
+            // A held audit about an exchange this node served, not one.
+            receipt_audit_count += 1;
         } else if is_local_routing_choice(&record) {
             // Ours (Pane A), never an exchange half (Pane B/C).
             choice_records.push(record);

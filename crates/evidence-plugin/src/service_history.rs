@@ -418,6 +418,11 @@ pub fn definition_digest_verdicts() -> &'static str {
     Definition::active_verdicts().digest()
 }
 
+/// Whether `derivation` names the receipt audit counts definition (`/7`).
+pub fn is_audit_counts(derivation: Option<&Derivation>) -> bool {
+    matches!(derivation, Some(Derivation::Digest(d)) if d == Definition::active_audits().digest())
+}
+
 /// The digest of the `/6` definition (verdict counts under a `/3` key).
 pub fn definition_digest_verdicts_rev3() -> &'static str {
     Definition::active_verdicts_rev3().digest()

@@ -2029,6 +2029,15 @@ fn node_with_audits_after(
     early: Vec<Value>,
     audits: Vec<Value>,
 ) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
+    node_with_audits_naming("node-z", early, audits)
+}
+
+/// [`node_with_audits_after`] whose only named counterparty is `party`.
+fn node_with_audits_naming(
+    party: &str,
+    early: Vec<Value>,
+    audits: Vec<Value>,
+) -> (tempfile::TempDir, Vec<CorpusCheckpoint>) {
     let dir = tempfile::tempdir().unwrap();
     let mut ledger = ledger();
     for (i, audit) in early.into_iter().enumerate() {
@@ -2036,7 +2045,14 @@ fn node_with_audits_after(
     }
     // The asker (node-z) must be a counterparty some record names, or the
     // node answers it nothing; one verdict in week 0 names it.
-    ledger[11] = received(99, "corroborated", "h1");
+    // `/7` goes only to a counterparty: a served record names node-z as one.
+    ledger[11] = served(
+        party,
+        "a",
+        "confirmed",
+        "10.000",
+        json!({"nonce": "z-nonce"}),
+    );
     for (i, audit) in audits.into_iter().enumerate() {
         ledger[12 + i] = audit;
     }
@@ -2154,6 +2170,48 @@ fn four_audits_are_under_the_floor_and_the_same_attempt_id_on_two_exchanges_coun
     let (dir, cps) = node_with_audits(same_id);
     let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
     assert_eq!(audit_cell(&art, 1, "passed")["value"], json!(5));
+}
+
+#[test]
+fn one_attempt_on_one_served_exchange_counts_once_however_the_requester_reseals_its_half() {
+    // Five audits of one attempt, each citing a different requester record of
+    // the exchange but the same served record here: one attempt, under the
+    // floor. Five distinct served exchanges are five attempts.
+    let same_served: Vec<Value> = (0..5)
+        .map(|i| {
+            let mut a = audit_received(i, "node-z", &format!("variant{i}"), "a0", "passed");
+            a["model_attestation"]["compute_attestation"]["receipt_audit_received"]
+                ["held_exchange_capsule_id"] = json!("served-one");
+            crate::evidence_request_parity::sealed(a)
+        })
+        .collect();
+    let (dir, cps) = node_with_audits(same_served);
+    let art = artifact_of(&answered(ask(dir.path(), &audits_request(&cps))));
+    assert_eq!(
+        audit_cell(&art, 1, "passed")["suppressed"],
+        json!("below_floor"),
+        "{art:?}"
+    );
+}
+
+#[test]
+fn receipt_audit_counts_go_only_to_a_counterparty_never_to_an_identified_asker() {
+    let audits = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| audit_received(i, "node-z", &format!("ex{i}"), &format!("a{i}"), "passed"))
+            .collect()
+    };
+    // No record names the asker (node-z) here: it is a proven node, not a
+    // counterparty, and gets no `/7`.
+    let others: Vec<Value> = (0..5)
+        .map(|i| audit_received(i, "node-q", &format!("ex{i}"), &format!("a{i}"), "passed"))
+        .collect();
+    let (dir, cps) = node_with_audits_naming("node-a", Vec::new(), others);
+    let outcome = ask(dir.path(), &audits_request(&cps));
+    assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
+    // Named as a counterparty, the same asker is answered.
+    let (dir, cps) = node_with_audits(audits(5));
+    answered(ask(dir.path(), &audits_request(&cps)));
 }
 
 #[test]

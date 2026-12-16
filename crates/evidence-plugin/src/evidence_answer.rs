@@ -520,6 +520,11 @@ fn needs_counterparty(req: &Request, responder: &Responder<'_>) -> bool {
     if settlement_count::is_derivation(req.derivation.as_ref()) {
         return false;
     }
+    // Receipt audit counts (`service_history/7`) go only to a counterparty,
+    // as the signed pack lists them: the identified tier reads the pair.
+    if crate::service_history::is_audit_counts(req.derivation.as_ref()) {
+        return true;
+    }
     if carries_records(req) {
         policy_gate_applies()
     } else {

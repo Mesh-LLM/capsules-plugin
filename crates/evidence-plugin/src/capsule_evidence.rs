@@ -4797,6 +4797,38 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
+        // Matching by the request and response digests alone: refused when
+        // this node's served record carries an id of its own (the requester's
+        // record names none of them), paired when it carries none.
+        let digests = "ab".repeat(32);
+        let with_digests = |state: &CapsuleState, id: Option<&'static str>, by: Option<&str>| {
+            let mut observed = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+            observed.exchange_id = id;
+            observed.request_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.response_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.host_provenance.requested_by_node_id = by.map(str::to_string);
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let r_half = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = None;
+            observed.request_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            observed.response_digest = Some(Box::leak(digests.clone().into_boxed_str()));
+            r.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        with_digests(&a, Some("has-its-own-id"), Some("req-peer"));
+        let d1 = audit("passed", "aud-peer", Some("d1"), &r_half.capsule_id);
+        assert_eq!(
+            door(&body(&d1, &r_half), "req-peer"),
+            Err("not_about_this_node")
+        );
+        let served_bare = with_digests(&a, None, Some("req-peer"));
+        let d2 = audit("passed", "aud-peer", Some("d2"), &r_half.capsule_id);
+        let paired = door(&body(&d2, &r_half), "req-peer").expect("paired by digests");
+        assert_eq!(
+            paired["receipt_audit"]["held_exchange_capsule_id"],
+            served_bare.capsule_id
+        );
         // Two requests with the same prompt and answer share their digests but
         // not their nonce: the audit of the second pairs with the second
         // served record, never the first.

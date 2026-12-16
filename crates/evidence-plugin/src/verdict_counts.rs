@@ -283,7 +283,9 @@ pub struct HeldAudit {
     pub audit_capsule_id: String,
     /// The requesting node, which ran the audit.
     pub requester: String,
-    /// The requester's record of the exchange.
+    /// This node's own served record of the exchange the audit was matched
+    /// to: stable however the requester re-seals its half, so a requester
+    /// cannot count one attempt twice by varying its own record.
     pub exchange: String,
     /// One check of that exchange's receipt, unique among the requester's
     /// audits of it.
@@ -314,7 +316,7 @@ pub fn audit_held(record: &Value) -> Option<HeldAudit> {
     Some(HeldAudit {
         audit_capsule_id: text("audit_capsule_id")?.to_string(),
         requester: text("requesting_node_id")?.to_string(),
-        exchange: text("exchange_capsule_id")?.to_string(),
+        exchange: text("held_exchange_capsule_id")?.to_string(),
         attempt: text("attempt_id")?.to_string(),
         result,
     })

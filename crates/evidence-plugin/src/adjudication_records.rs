@@ -309,28 +309,33 @@ pub fn hold_delivered_audit(
     {
         return Ok(Ok(audit_reply(row)));
     }
-    // The exchange is the one that shares a nonce or exchange id with the
-    // served record. The digest binding alone names two requests with the same
-    // prompt and answer alike, so it counts only for a served record that
-    // carries no nonce of its own (a host-served half).
-    let is_binding = |id: &String| id.starts_with("exchange-digests:");
-    let ours: std::collections::BTreeSet<String> =
-        crate::evidence_log::record_correlation_ids(exchange)
+    // The exchange is the one the requester's record and this node's served
+    // record both name by a nonce or an exchange id (never `unknown`). The
+    // digest binding alone names two requests with the same prompt and answer
+    // alike, so it counts only for a served record that carries no nonce or
+    // exchange id of its own (a host-served half). A failed exchange is not
+    // one this node served (ISH §5.4 item 1).
+    let ids_of = |record: &Value| -> (Vec<String>, Vec<String>) {
+        crate::evidence_log::record_correlation_ids(record)
             .into_iter()
-            .collect();
+            .filter(|id| id != "unknown")
+            .partition(|id| id.starts_with("exchange-digests:"))
+    };
+    let (our_bindings, our_ids) = ids_of(exchange);
     let served = crate::evidence_panes::read_capsule_records(node.ledger_dir)
         .into_iter()
         .find(|record| {
-            if served_by(record) != self_id.as_deref() || requesting_party(record) != Some(sender) {
+            if served_by(record) != self_id.as_deref()
+                || requesting_party(record) != Some(sender)
+                || crate::evidence_panes::is_failed(record)
+            {
                 return false;
             }
-            let theirs = crate::evidence_log::record_correlation_ids(record);
-            let (bindings, nonces): (Vec<&String>, Vec<&String>) =
-                theirs.iter().partition(|id| is_binding(id));
-            if nonces.is_empty() {
-                bindings.iter().any(|id| ours.contains(*id))
+            let (bindings, ids) = ids_of(record);
+            if ids.is_empty() {
+                bindings.iter().any(|id| our_bindings.contains(id))
             } else {
-                nonces.iter().any(|id| ours.contains(*id))
+                ids.iter().any(|id| our_ids.contains(id))
             }
         });
     let Some(served) = served else {
