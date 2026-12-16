@@ -1,0 +1,75 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Evidence coverage: what each side seals today, and what proves it
+
+Answers [#610](https://github.com/Mesh-LLM/capsules-plugin/issues/610) (Steven's ask: evidence should work for every type of inference). For each way a request is served, each request type and each mode, it says whether the **buyer** (the requester's node, which seals a `requested` half) and the **provider** (the serving node, which seals a `served` half) seal their record today, and links the test or run that proves it.
+
+Read at: capsules-plugin `main` @ `054fb09a`; mesh-llm `origin/main` @ `8b7f118` (host code is read-only here). As of 2026-12-15 CST.
+
+## How to read a cell
+
+- **yes**: a test or run asserts that side's sealed record for exactly that case. The link is the proof.
+- **no, not proven**: nothing runs this case, or only a unit test does. The link, when there is one, is what exists instead; it is not a proof of sealing. Every such cell names its gap issue.
+- **no, broken**: shown failing. None today.
+- **no, upstream**: the plugin cannot seal it until the host publishes the event. The gap issue names the host ask.
+
+"Free" is a request with no payment attached; "paid" carries a deal. The standing runs are free traffic (`two_node_e2e.rs:779`).
+
+## What decides whether a record is sealed
+
+The plugin seals from the host's `openai.exchange.v1` terminal event. Its predicates read the dispatch path, the status, a failure class and, for another plugin's endpoint, the serving plugin the host names (`lifecycle_channel.rs:442-522`). They do not read the request type or whether the response streamed. So a type or mode is covered when the host publishes that event for it and a run shows both records.
+
+The host side, read at the pinned SHA:
+
+- A request served locally publishes the event for any request but a tokenize call (`network/openai/ingress.rs:988-1013`, `:1060`). The buyer's `RemoteMesh` pair is published where the request is routed to a peer (`ingress/missing_model.rs:99-115`, `ingress/exchange_events.rs:414`).
+- The plugin hook admission knows only chat completions, completions, responses and responses/compact (`exchange_admission.rs:309-316`). That list gates the hook, not the lifecycle event, so it does not say Anthropic messages or embeddings go unsealed.
+- A plugin endpoint is chosen by path and protocol (`plugin/inference_routing.rs:37`): a path the endpoint's protocol does not serve never reaches it.
+- The task paths the host names: `/v1/chat/completions`, `/v1/completions`, `/v1/responses` (`/compact`), `/v1/messages` (`/count_tokens`), `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/embeddings`, `/v1/rerank`, `/v1/audio/speech`, `/v1/realtime`, `/mesh/v1/documents/ocr`, `/mesh/v1/images/similarity`, `/mesh/v1/images/depth`, `/skippy/v1/images/classify` (`network/openai/workload_routing.rs:61-84`).
+
+## 1. mesh-llm's own engine, one node serves
+
+| Request type | Mode | Buyer | Provider | Proof or gap |
+|---|---|---|---|---|
+| Chat completions | not streamed, free | **yes** | **yes** | Three exchanges asked of the provider by id ([`scripts/e2e-two-node.sh:380-394`](../scripts/e2e-two-node.sh)); the scenario check asserts each side's half ([`two_node_e2e.rs:313-315`](../crates/evidence-plugin/src/two_node_e2e.rs)). CI: job "two nodes, stock mesh-llm" in [run 49462846021](https://github.com/Mesh-LLM/capsules-plugin/actions/runs/49462846021) (nightly on `main`, 2026-12-15, success). |
+| Chat completions | streamed, free | no, not proven | no, not proven | No run asks `stream: true` of the own engine. The host's streaming test checks delivery, not sealing (mesh-llm `ingress/live_streaming_tests.rs:20`). Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617). |
+| Chat completions | paid | no, not proven | no, not proven | Unit tests only: a paid exchange's bundle ([`deal_receipt.rs:1191`](../crates/evidence-plugin/src/deal_receipt.rs)), a paid failed exchange ([`provider_receipt.rs:510`](../crates/evidence-plugin/src/provider_receipt.rs)). The lab hand run [#503](https://github.com/Mesh-LLM/capsules-plugin/issues/503) is open. Gap [#621](https://github.com/Mesh-LLM/capsules-plugin/issues/621). |
+| Completions, responses (`/compact`), Anthropic messages | streamed and not, free and paid | no, not proven | no, not proven | No run asks these paths. Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617). |
+| Embeddings | not streamed, free and paid | no, not proven | no, not proven | No run. Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617). |
+| Other task types (rerank, audio, OCR, images, realtime) | free and paid | no, not proven | no, not proven | No run. Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617). |
+
+## 2. Split across nodes
+
+| Request type | Mode | Buyer | Provider | Proof or gap |
+|---|---|---|---|---|
+| Any | any | no, not proven | no, upstream | No host emits `skippy.stage.v1` ([`split_stage.rs:19`](../crates/evidence-plugin/src/split_stage.rs), [design section 8](DESIGN-split-stage-records.md)). A split request is one exchange between the requester and the coordinator; the other stage nodes seal nothing for their slice. The plugin's split code has unit tests only ([`split_stage.rs:681`](../crates/evidence-plugin/src/split_stage.rs) onward). Gap [#620](https://github.com/Mesh-LLM/capsules-plugin/issues/620). |
+
+## 3. A plugin endpoint: openai-endpoint (Ollama)
+
+Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/3406) (open), which names the serving plugin and the asker on the terminal event. The run builds mesh-llm from the commit pinned in `scripts/e2e-inputs.env` (`MESH_LLM_OLLAMA_SHA`, line 41); the stock release must fail it, and does by design. On a stock host this section is "no": the provider seals nothing for a plugin-served exchange (`lifecycle_channel.rs:936-955`).
+
+| Request type | Mode | Buyer | Provider | Proof or gap |
+|---|---|---|---|---|
+| Chat completions | not streamed, free | **yes** | **yes** | Ollama leg: one request, each side's half once, token counts equal to Ollama's ([`two_node_e2e.rs:360-362`](../crates/evidence-plugin/src/two_node_e2e.rs), [`scripts/e2e-two-node.sh:238-258`](../scripts/e2e-two-node.sh)). CI: job "two nodes, an Ollama-served model" in [run 49683946416](https://github.com/Mesh-LLM/capsules-plugin/actions/runs/49683946416) (PR [#611](https://github.com/Mesh-LLM/capsules-plugin/pull/611), merged 2026-12-16 UTC). |
+| Chat completions | streamed, free | **yes** | **yes** | Same leg and run: the second request sets `stream: true` with `include_usage`. |
+| Chat completions | paid | no, not proven | no, not proven | Provider: unit test only ([`provider_receipt.rs:397-404`](../crates/evidence-plugin/src/provider_receipt.rs): the bundle finds the served record). No live paid exchange. Sherlock2 keeps this row open until one runs. Gap [#621](https://github.com/Mesh-LLM/capsules-plugin/issues/621). |
+| Completions, responses, Anthropic messages, embeddings, other task types | any | no, not proven | no, not proven | The leg asks chat completions only. The terminal event has the same shape for any path ([`lifecycle_channel.rs:936-940`](../crates/evidence-plugin/src/lifecycle_channel.rs)), and the host routes a path only to an endpoint whose protocol serves it. Gap [#618](https://github.com/Mesh-LLM/capsules-plugin/issues/618). |
+
+## 4. Other serving plugins and openai-compatible backends (Flash-MoE, Slotstream, vLLM, LM Studio)
+
+| Request type | Mode | Buyer | Provider | Proof or gap |
+|---|---|---|---|---|
+| Any | any | no, not proven | no, not proven | Only Ollama is exercised. The host's signal and the plugin's sealing path are the same for any plugin that serves a request ([`lifecycle_channel.rs:936-940`](../crates/evidence-plugin/src/lifecycle_channel.rs)), but no run shows it. Gap [#618](https://github.com/Mesh-LLM/capsules-plugin/issues/618). |
+
+## 5. Virtual models
+
+| Request type | Mode | Buyer | Provider | Proof or gap |
+|---|---|---|---|---|
+| Any | any | no, not proven | no, not proven | A virtual-model request is answered by `try_handle_virtual_model` (mesh-llm `ingress.rs:1379`). `network/openai/virtual_model/` and `nested_inference.rs` use neither `OpenAiExchangeEnvelope` nor `exchange_events_channel`, so whether the outer exchange or its nested model calls are sealed is unproven. Gap [#619](https://github.com/Mesh-LLM/capsules-plugin/issues/619). |
+
+## Related
+
+- [#612](https://github.com/Mesh-LLM/capsules-plugin/issues/612): whether both sides of a request shared through Buzz's Shared compute are recorded (a test to run).
+- [#503](https://github.com/Mesh-LLM/capsules-plugin/issues/503): the paid payer/provider hand run on the lab nodes; it feeds the own-engine paid row.
+
+## Keeping this current
+
+A change to what a node serves, what the terminal event names or which run asks which path updates the matching row in the same PR. A cell turns "yes" only when its link is a test or run that asserts that cell.
