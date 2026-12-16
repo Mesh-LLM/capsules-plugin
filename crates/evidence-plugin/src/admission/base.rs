@@ -769,14 +769,24 @@ async fn ask_card(
                 let Some(history) =
                     send_request(context, peer, &verdicts_request(&anchor, digest), capsules).await
                 else {
+                    tracing::info!(%peer, derivation = digest, "verdict counts: no answer");
                     continue;
                 };
                 card.verdicts =
                     read_verdicts(&history.sent, &history.answer, key_id, &witness_keys);
+                tracing::info!(
+                    %peer,
+                    derivation = digest,
+                    refused = history.answer.get("reason").and_then(|r| r.as_str()),
+                    read = card.verdicts.is_some(),
+                    "verdict counts asked"
+                );
                 if card.verdicts.is_some() {
                     break;
                 }
             }
+        } else {
+            tracing::info!(%peer, "verdict counts: the card lists no period-boundary checkpoint");
         }
     }
     outcome
