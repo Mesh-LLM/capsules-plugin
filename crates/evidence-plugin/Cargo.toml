@@ -207,7 +207,7 @@ evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook"
 # from the archived capsule-engine repository to evidencebook's
 # `engine/rust/capsule-engine`; this is the head of evidencebook#1957 (the two
 # peer-verdict rows, #1954), to be moved to evidencebook main once it merges.
-capsule-engine = { git = "https://github.com/action-state-group/evidencebook", rev = "e346fa5f705e69a160d78e9d520791c271b5fc4a" }
+capsule-engine = { git = "https://github.com/action-state-group/evidencebook", rev = "0ba373f501538a0e65ea6612f7a1f1033e730dca" }
 # Class 1 verification of a received half (capsule-evidence main moved it here),
 # and, with `inference-history`, the Service History's derivation and checks
 # (`service_history`, evidencebook#322). 0.14.0 adds Evidence Bundle -03 History
