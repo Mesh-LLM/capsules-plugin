@@ -107,14 +107,16 @@ impl Host {
     /// answer it arrived on. Bounded only by the hang guard: it waits for
     /// the event, never for a duration.
     async fn wait_for_other(&mut self, found: impl Fn(&Payload) -> bool) {
-        while !self.others.iter().any(&found) {
-            let envelope = timeout(TEST_TIMEOUT, read_envelope(&mut self.stream))
-                .await
-                .unwrap_or_else(|_| {
-                    panic!("the event never arrived; the plugin sent {:?}", self.others)
-                })
-                .expect("read envelope from plugin");
-            self.others.extend(envelope.payload);
+        let wait = async {
+            while !self.others.iter().any(&found) {
+                let envelope = read_envelope(&mut self.stream)
+                    .await
+                    .expect("read envelope from plugin");
+                self.others.extend(envelope.payload);
+            }
+        };
+        if timeout(TEST_TIMEOUT, wait).await.is_err() {
+            panic!("the event never arrived; the plugin sent {:?}", self.others);
         }
     }
 
