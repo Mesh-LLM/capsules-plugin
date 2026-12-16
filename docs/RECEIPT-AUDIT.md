@@ -10,12 +10,12 @@ record per verdict, beside the exchange record it audits, with the verdict in
 When an audit fails, the host keeps the evidence of the audited turn and names
 it on `exchange_finished` as `receipt_evidence_digest`, the SHA-256 of the
 file. The plugin copies the digest into the record and, when the operator has
-granted it, fetches the file so a third party can recheck the audit.
+granted it, fetches the file so the owner can hand it to someone else to check.
 
 | Member of `receipt_audit` | Meaning |
 | --- | --- |
 | `receipt_evidence_digest` | The host's name for the evidence: the SHA-256 of its bytes. Present only when the host sent it. |
-| `receipt_evidence_fetch` | What the fetch ended with, on a `failed` verdict that has a digest: `kept`, `not_granted`, `unsupported`, `not_found` or `failed`. |
+| `receipt_evidence_fetch` | What the fetch ended with, on a `failed` verdict that has a digest, when a fetch was tried: `kept`, `not_granted`, `unsupported`, `not_found` or `failed`. |
 | `receipt_evidence_bytes` | The size of the kept file. Only with `kept`. |
 
 The outcomes:
@@ -33,12 +33,16 @@ The outcomes:
   oldest first (64 files, 1 GiB), which is why the plugin fetches as soon as
   the verdict arrives.
 - `failed`: anything else, such as a refusal the plugin does not know, a hash
-  or size mismatch, a disk error, or a host that took over 60 seconds. The
-  log line says which.
+  or size mismatch, a disk error, or a host that took over 60 seconds. On
+  Windows the host refuses named pipes for now, so a granted fetch there ends
+  here. The log line says which.
 
 Every outcome other than `kept` is also a `warn` line in the plugin's log with
-the host's message. A failed audit with no `receipt_evidence_digest` (a node
-with no state directory, a failed write, or a strike) records no fetch members.
+the reason. A failed audit with no `receipt_evidence_digest` (a node with no
+state directory, a failed write, or or a `receipt_peer_action` of `strike`)
+records no fetch members. A record with a digest but
+no `receipt_evidence_fetch` means the plugin did not try the fetch: it was
+exiting, or could not write its journal entry.
 
 The evidence bytes never go into a capsule. They hold the audited prompt's
 token ids and activations, so they stay on the node. The record carries the
@@ -47,12 +51,21 @@ is the one the host named.
 
 ## Where the files are and how long they stay
 
-`<data dir>/receipt-evidence/<digest>`, in a directory only the plugin's
-account can open (0700; the files are 0600). They are outside the host's own
-cap, so the plugin keeps its own: the newest 64 files and 1 GiB, the oldest
-removed first when a new one is stored. To delete one, remove the file; the
-record keeps its digest and loses nothing else. The plugin never sends these
-files anywhere: handing one to someone is the owner's act.
+`<data dir>/receipt-evidence/<digest>`, where `<data dir>` is
+`CAPSULES_DATA_DIR` if set, else `$XDG_DATA_HOME/capsules`, else
+`~/.local/share/capsules` (see
+[INSTALL.md](../INSTALL.md#where-the-records-are-kept)). On Unix the directory
+is open only to the plugin's account (0700; the files are 0600). They are
+outside the host's own cap, so the plugin keeps its own: about the newest 64
+files and 1 GiB, the oldest removed first when a new one is stored (the file
+just stored is always kept). There is no time limit: on a node with few failed
+audits, a file stays until you delete it.
+
+To delete one, remove the file. The record doesn't change: it still says
+`kept`, with the digest and size. The host has its own copy under
+`receipt-evidence/` in its identity state directory, named by time rather than
+digest, so delete that too if you want the evidence gone. The plugin never
+sends these files anywhere: handing one to someone is the owner's act.
 
 ## Granting the plugin the evidence
 
