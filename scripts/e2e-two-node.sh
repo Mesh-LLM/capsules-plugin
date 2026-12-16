@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Tier 2: two unmodified mesh-llm nodes on this machine, each running the
 # plugin. The provider serves the model; the requester serves nothing, joins
-# the provider's mesh, and sends it chat completions over the mesh. A third
+# the provider's mesh, and sends it chat completions over the mesh, then every
+# other request type the host names (ask_type, OWN_ENGINE_CASES). A third
 # node, the corroborator, joins afterwards, is party to no exchange, and asks
 # each of the two for its half of one of them. Once all the nodes have
 # stopped, the scenario checks (crates/evidence-plugin/src/two_node_e2e.rs)
@@ -16,7 +17,7 @@
 # openai-endpoint adapter's archive), only the Ollama leg runs: the provider
 # serves E2E_OLLAMA_MODEL through that adapter from a real Ollama server
 # (E2E_OLLAMA_URL, default http://127.0.0.1:11434/v1), and the requester asks
-# it once not streamed and once streamed (ollama_leg below).
+# it every path its protocol serves, streamed and not (ollama_leg below).
 #
 # Run from the repository root, on a machine that may load the model, with
 # web-ui's dependencies installed (`pnpm install` in web-ui): the History
@@ -190,12 +191,242 @@ joined() { tool "$REQUESTER_CONSOLE" join '{}' > "$out/join-after.json" && jq -e
 # holds KIND: the provider, as the reporter, keeps the requester's record.
 holds() { [ -f "$(plugin_data provider)/joins/$requester_id.$1.json" ]; }
 
+# --- every request type, asked of the provider, sealed once by each side ----
+# A case is "ID PATH STREAMED EXPECT". EXPECT is `sealed` (the host serves it
+# and each side seals one half of it, bound to the same request digest and the
+# same response digest); `sealed:TAG[,TAG]` (the same, with host gaps the check
+# holds to exactly: `request-digest-differs` (Mesh-LLM/capsules-plugin#625), the host
+# publishes a different request digest on each side, and
+# `requested-response-digest-missing` / `served-response-digest-missing`
+# (Mesh-LLM/capsules-plugin#626), that side's half carries none);
+# `failed:CODE` (the host answers CODE after the request reached the provider,
+# and each side seals a failed-exchange half); or `none:CODE` (the host answers
+# CODE and publishes no exchange for it, so nothing is sealed; the reason is
+# beside the case). ask_type asks one case, alone, and writes one line to
+# request-types.tsv: what the host answered and how many halves each side
+# sealed for it, with their request digests. It never fails on what it sees:
+# the scenario check (two_node_e2e.rs, every_request_type_...) reads the file
+# and fails with every deviation at once, so a host that seals nothing (the
+# stock-host baseline of the Ollama leg) still reaches it.
+REQUEST_TYPES=$out/request-types.tsv
+# case_body ID PATH STREAMED MODEL: the request body; every prompt is unique,
+# so every request has its own digest.
+case_body() {
+  local id=$1 path=$2 s=$3 m=$4 p="Reply with the word $1 and nothing else."
+  case "$path" in
+    /v1/chat/completions)
+      jq -cn --arg m "$m" --arg p "$p" --argjson s "$s" \
+        '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}
+         + (if $s then {stream: true, stream_options: {include_usage: true}} else {} end)' ;;
+    /v1/completions)
+      jq -cn --arg m "$m" --arg p "$p" --argjson s "$s" \
+        '{model: $m, prompt: $p, max_tokens: 8, temperature: 0}
+         + (if $s then {stream: true, stream_options: {include_usage: true}} else {} end)' ;;
+    /v1/responses)
+      jq -cn --arg m "$m" --arg p "$p" --argjson s "$s" \
+        '{model: $m, input: $p, max_output_tokens: 16}
+         + (if $s then {stream: true} else {} end)' ;;
+    /v1/messages)
+      jq -cn --arg m "$m" --arg p "$p" --argjson s "$s" \
+        '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8}
+         + (if $s then {stream: true} else {} end)' ;;
+    /v1/messages/count_tokens)
+      jq -cn --arg m "$m" --arg p "$p" '{model: $m, messages: [{role: "user", content: $p}]}' ;;
+    /v1/responses/compact) jq -cn --arg m "$m" --arg p "$p" '{model: $m, input: $p}' ;;
+    /v1/embeddings) jq -cn --arg m "$m" --arg p "$p" '{model: $m, input: $p}' ;;
+    /v1/rerank) jq -cn --arg m "$m" --arg p "$p" '{model: $m, query: $p, documents: ["a", "b"]}' ;;
+    /v1/audio/speech) jq -cn --arg m "$m" --arg p "$p" '{model: $m, input: $p, voice: "alloy"}' ;;
+    /v1/audio/transcriptions | /v1/audio/translations)
+      printf -- '--e2eboundary\r\nContent-Disposition: form-data; name="model"\r\n\r\n%s\r\n--e2eboundary\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\nRIFF\r\n--e2eboundary--\r\n' "$m" ;;
+    /v1/systemone | /systemone)
+      jq -cn --arg m "$m" --arg p "$p" \
+        '{model: $m, state: $p, questions: {billing: {type: "noul", instructions: "Is this a billing issue?"}}}' ;;
+    /v1/decisions)
+      jq -cn --arg m "$m" --arg p "$p" \
+        '{model: $m, input: $p, questions: [{type: "predicate", name: "urgent", instructions: "Does this need action today?"}]}' ;;
+    *) jq -cn --arg m "$m" '{model: $m}' ;;
+  esac
+}
+case_ctype() {
+  case "$1" in
+    /v1/audio/transcriptions | /v1/audio/translations) echo 'multipart/form-data; boundary=e2eboundary' ;;
+    *) echo application/json ;;
+  esac
+}
+# stream_complete PATH FILE: the streamed body ran to its protocol's last event.
+stream_complete() {
+  case "$1" in
+    /v1/chat/completions | /v1/completions) grep -q '^data: \[DONE\]' "$2" ;;
+    /v1/responses) grep -q -E '^event: response\.(completed|incomplete)' "$2" ;;
+    /v1/messages) grep -q '^event: message_stop' "$2" ;;
+    *) return 0 ;;
+  esac
+}
+# usage_of PATH STREAMED FILE: the backend's token counts as the response gave
+# them (chat and completions only; null otherwise: the other protocols name
+# them differently and are not compared). Always exactly one JSON value.
+usage_of() {
+  local u=null
+  case "$1" in
+    /v1/chat/completions | /v1/completions)
+      if [ "$2" = true ]; then
+        u=$(sed -n 's/^data: //p' "$3" | { grep -v '^\[DONE\]' || true; } \
+          | jq -sc 'map(select(.usage != null)) | last | .usage // null')
+      else
+        u=$(jq -c '.usage // null' "$3")
+      fi || u=null
+      u=$(jq -c 'if . == null then null else {prompt_tokens, completion_tokens, total_tokens} end' <<<"${u:-null}") || u=null ;;
+  esac
+  echo "${u:-null}"
+}
+# halves_in CHAIN ROLE: the count of ROLE halves in a chain read once.
+halves_in() {
+  jq -c --arg r "$2" 'select(.model_attestation.compute_attestation["x-mesh-poc-v1"].role? == $r)' <<<"$1" | wc -l
+}
+# newest_in CHAIN ROLE JQ_PATH: a field of the newest half of ROLE in a chain
+# read once, or empty. (Reading a chain runs the plugin over the whole history,
+# so a case reads each node's chain once, not once per field.)
+newest_in() {
+  jq -r --arg r "$2" \
+    "select(.model_attestation.compute_attestation[\"x-mesh-poc-v1\"].role? == \$r) | ($3 // \"\")" <<<"$1" | tail -n 1
+}
+grew() { [ "$(halves "$1" "$2")" -gt "$3" ]; }
+# ask_type ID PATH STREAMED EXPECT: needs ASK_MODEL, ASK_TARGET (the node
+# asked), ASK_SERVER (the node that seals the served half) and the requester.
+ask_type() {
+  local id=$1 path=$2 streamed=$3 expect=$4 body code r0 s0 r1 s1 rd sd complete=n/a usage=null
+  body=$(case_body "$id" "$path" "$streamed" "$ASK_MODEL")
+  r0=$(halves requester requested)
+  s0=$(halves "$ASK_SERVER" served)
+  code=$(curl -sS -o "$out/request-$id.txt" -w '%{http_code}' --max-time 180 \
+    -H "content-type: $(case_ctype "$path")" -H "x-mesh-target: $ASK_TARGET" \
+    --data-binary "$body" "http://127.0.0.1:$REQUESTER_API$path") || code=curl-failed
+  if [ "$code" = 200 ] && [ "$streamed" = true ]; then
+    if stream_complete "$path" "$out/request-$id.txt"; then complete=yes; else complete=no; fi
+  fi
+  [ "$code" = 200 ] && usage=$(usage_of "$path" "$streamed" "$out/request-$id.txt")
+  if [ "${expect#none:}" = "$expect" ]; then
+    # The provider's wait is short and never fatal: a host that does not name
+    # the serving plugin never lets the provider seal it (see ollama_leg).
+    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || true
+    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || true
+  else
+    sleep 6
+  fi
+  local rchain schain
+  rchain=$(chain requester)
+  schain=$(chain "$ASK_SERVER")
+  r1=$(halves_in "$rchain" requested)
+  s1=$(halves_in "$schain" served)
+  rd=; sd=; rr=; sr=
+  if [ "$r1" -gt "$r0" ]; then
+    rd=$(newest_in "$rchain" requested .model_attestation.compute_attestation.agent_input_digest)
+    rr=$(newest_in "$rchain" requested .effect.response_digest)
+  fi
+  if [ "$s1" -gt "$s0" ]; then
+    sd=$(newest_in "$schain" served .model_attestation.compute_attestation.agent_input_digest)
+    sr=$(newest_in "$schain" served .effect.response_digest)
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$path" "$streamed" "$code" "$expect" \
+    "$complete" "$((r1 - r0))" "$((s1 - s0))" "${rd:--}" "${sd:--}" "${rr:--}" "${sr:--}" "$usage" >> "$REQUEST_TYPES"
+  echo "request type $id ($path, streamed=$streamed): HTTP $code, expected $expect, requested +$((r1 - r0)), served +$((s1 - s0))"
+}
+# run_cases CASE...: each "ID PATH STREAMED EXPECT", in order.
+run_cases() {
+  : > "$REQUEST_TYPES"
+  local c
+  for c in "$@"; do
+    # shellcheck disable=SC2086
+    set -- $c
+    ask_type "$1" "$2" "$3" "$4"
+  done
+}
+# exchange_cases CASE...: how many of them are successful exchanges with a
+# record on each side (not `none:` and not `failed:`), which the counts of held
+# records are checked against.
+exchange_cases() { local n=0 c; for c in "$@"; do case "$c" in *" none:"* | *" failed:"*) ;; *) n=$((n + 1)) ;; esac; done; echo "$n"; }
+
+# The cases the own-engine run asks (mesh-llm v0.79.0, serving a chat model),
+# as the first run of them answered. Chat, completions, responses, messages,
+# its token count, System One and decisions are served by a chat model and
+# sealed, streamed and not where they stream. Anthropic messages are sealed on
+# both sides under different request digests (Mesh-LLM/capsules-plugin#625); a streamed
+# completion and a streamed message lack a response digest on a side
+# (Mesh-LLM/capsules-plugin#626).
+# /v1/responses/compact is no route in v0.79.0: the provider's router answers
+# 404 and each side seals a failed-exchange half. The task paths below need a
+# served model advertising their workload (embedding, rerank, speech,
+# audio-to-text, document OCR, image similarity, depth), which a chat model
+# does not, so the host's admission answers 422 before any exchange exists
+# (network/openai/workload_routing.rs:60-70, 299). /v1/realtime is a GET
+# WebSocket upgrade handed to a relay that publishes no exchange event
+# (ingress/realtime_relay.rs:46-57); it is not asked here.
+OWN_ENGINE_CASES=(
+  "chat /v1/chat/completions false sealed"
+  "chat-stream /v1/chat/completions true sealed"
+  "completions /v1/completions false sealed"
+  "completions-stream /v1/completions true sealed:requested-response-digest-missing,served-response-digest-missing"
+  "responses /v1/responses false sealed"
+  "responses-stream /v1/responses true sealed"
+  "messages /v1/messages false sealed:request-digest-differs"
+  "messages-stream /v1/messages true sealed:request-digest-differs,requested-response-digest-missing"
+  "messages-count-tokens /v1/messages/count_tokens false sealed"
+  "responses-compact /v1/responses/compact false failed:404"
+  "systemone /v1/systemone false sealed"
+  "systemone-bare /systemone false sealed"
+  "decisions /v1/decisions false sealed"
+  "embeddings /v1/embeddings false none:422"
+  "rerank /v1/rerank false none:422"
+  "audio-speech /v1/audio/speech false none:422"
+  "audio-transcriptions /v1/audio/transcriptions false none:422"
+  "audio-translations /v1/audio/translations false none:422"
+  "documents-ocr /mesh/v1/documents/ocr false none:422"
+  "images-similarity /mesh/v1/images/similarity false none:422"
+  "images-depth /mesh/v1/images/depth false none:422"
+)
+
+# The cases the Ollama leg asks (mesh-llm built from MESH_LLM_OLLAMA_SHA, an
+# openai-endpoint node serving Ollama's qwen2.5:0.5b). The endpoint advertises
+# the chat workload, so the host's admission (not the plugin) answers 422 for
+# every path that needs another workload (embeddings, rerank, speech, audio
+# to text, OCR, images, the typed System One paths); a chat endpoint is
+# dispatched the chat family: Ollama answers /v1/responses/compact, and refuses
+# /v1/messages/count_tokens with 503, a failed exchange. The same host gaps as
+# the own-engine run (#625, #626) show on its messages and streamed cases. These expectations come from reading mesh-llm e437163
+# (plugin/inference_routing.rs, network/openai/workload_routing.rs) and are
+# confirmed or corrected by the leg's own failure list.
+OLLAMA_CASES=(
+  "chat /v1/chat/completions false sealed"
+  "chat-stream /v1/chat/completions true sealed"
+  "completions /v1/completions false sealed"
+  "completions-stream /v1/completions true sealed:requested-response-digest-missing,served-response-digest-missing"
+  "responses /v1/responses false sealed"
+  "responses-stream /v1/responses true sealed"
+  "messages /v1/messages false sealed:request-digest-differs"
+  "messages-stream /v1/messages true sealed:request-digest-differs,requested-response-digest-missing"
+  "messages-count-tokens /v1/messages/count_tokens false failed:503"
+  "responses-compact /v1/responses/compact false sealed"
+  "systemone /v1/systemone false none:422"
+  "systemone-bare /systemone false none:422"
+  "decisions /v1/decisions false none:422"
+  "embeddings /v1/embeddings false none:422"
+  "rerank /v1/rerank false none:422"
+  "audio-speech /v1/audio/speech false none:422"
+  "audio-transcriptions /v1/audio/transcriptions false none:422"
+  "audio-translations /v1/audio/translations false none:422"
+  "documents-ocr /mesh/v1/documents/ocr false none:422"
+  "images-similarity /mesh/v1/images/similarity false none:422"
+  "images-depth /mesh/v1/images/depth false none:422"
+  "images-classify /skippy/v1/images/classify false none:422"
+)
+
 # --- the Ollama leg (E2E_OLLAMA_ONLY=1) -------------------------------------
 # A node that serves its model through the openai-endpoint adapter, from a real
-# Ollama server, and a requester that asks it once not streamed and once
-# streamed. The scenario check (two_node_e2e.rs) then wants one `served` half
-# on the provider per request, paired with the requester's `requested` half,
-# naming the requester, with the token counts the responses reported.
+# Ollama server, and a requester that asks it every request type of
+# OLLAMA_CASES. The scenario checks (two_node_e2e.rs) then want one `served`
+# half on the provider per sealed request, paired with the requester's
+# `requested` half, naming the requester, with the token counts the responses
+# reported.
 ollama_leg() {
   local url=${E2E_OLLAMA_URL:-http://127.0.0.1:11434/v1}
   local model=${E2E_OLLAMA_MODEL:?E2E_OLLAMA_MODEL names the Ollama model}
@@ -233,45 +464,29 @@ url = \"$url\""
   start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" --client --join "$token"
   wait_for 300 "the requester can route to the Ollama node's model" lists_model "$REQUESTER_API"
 
-  local expected="$out/ollama-expected.json" usage
-  echo '[]' > "$expected"
-  # ask N STREAMED(true|false): one chat completion to the Ollama node; the
-  # usage its response reported is kept, in the order asked.
-  ask() {
-    local body code
-    body=$(jq -cn --arg m "$model" --arg p "Reply with the number $1 and nothing else." --argjson s "$2" \
-      '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}
-       + (if $s then {stream: true, stream_options: {include_usage: true}} else {} end)')
-    code=$(curl -sS -o "$out/ollama-response-$1.txt" -w '%{http_code}' --max-time 180 \
-      -H 'content-type: application/json' -H "x-mesh-target: $ollama_id" \
-      -d "$body" "http://127.0.0.1:$REQUESTER_API/v1/chat/completions")
-    [ "$code" = 200 ] || { echo "ollama exchange $1 failed: HTTP $code" >&2; head -c 2000 "$out/ollama-response-$1.txt" >&2; return 1; }
-    if [ "$2" = true ]; then
-      usage=$(sed -n 's/^data: //p' "$out/ollama-response-$1.txt" | grep -v '^\[DONE\]' \
-        | jq -sc 'map(select(.usage != null)) | last | .usage')
-    else
-      usage=$(jq -c '.usage' "$out/ollama-response-$1.txt")
-    fi
-    echo "ollama exchange $1 (streamed=$2): HTTP $code, usage $usage"
-    [ "$usage" != null ] || { echo "Ollama reported no usage for exchange $1" >&2; return 1; }
-    jq -c --argjson u "$usage" \
-      '. + [{prompt_tokens: $u.prompt_tokens, completion_tokens: $u.completion_tokens, total_tokens: $u.total_tokens}]' \
-      "$expected" > "$expected.new" && mv "$expected.new" "$expected"
-  }
-  ask 1 false
-  ask 2 true
+  # Every path the openai-endpoint protocol serves, asked of the Ollama node
+  # (#618). The host routes a plugin endpoint by path and protocol
+  # (protocol_serves_path, mesh-llm plugin/inference_routing.rs): a chat
+  # backend is served chat, completions, responses and messages, and, as
+  # that function's comment says, embeddings, rerank, speech and audio
+  # transcription by chat compatibility; document and image tasks are never
+  # served by a chat endpoint. Ollama itself answers what it implements.
+  ASK_MODEL=$model ASK_TARGET=$ollama_id ASK_SERVER=ollama
+  run_cases "${OLLAMA_CASES[@]}"
+  local sealed
+  sealed=$(exchange_cases "${OLLAMA_CASES[@]}")
 
   # The halves of this model on a node, by role.
   model_halves() {
     chain "$1" | jq -c --arg r "$2" --arg m "$model" \
       'select(.model_attestation.compute_attestation["x-mesh-poc-v1"].role? == $r and .model_attestation.model_id == $m)' | wc -l
   }
-  has_requested() { [ "$(model_halves requester requested)" -ge 2 ]; }
-  has_served() { [ "$(model_halves ollama served)" -ge 2 ]; }
-  wait_for 120 "the requester sealed both requested halves" has_requested
+  has_requested() { [ "$(model_halves requester requested)" -ge "$sealed" ]; }
+  has_served() { [ "$(model_halves ollama served)" -ge "$sealed" ]; }
+  wait_for 120 "the requester sealed every requested half" has_requested || true
   # Waited for a while only: a host that does not name the serving plugin never
   # lets the provider seal it, and the scenario check says exactly that.
-  wait_for 60 "the Ollama node sealed both served halves" has_served || true
+  wait_for 60 "the Ollama node sealed every served half" has_served || true
   sleep 5
   stop_nodes
   mkdir -p "$out/data"
@@ -279,9 +494,10 @@ url = \"$url\""
   cp -a "$(plugin_data ollama)" "$out/data/ollama"
   cd "$repo/crates/evidence-plugin"
   E2E_REQUESTER_DIR=$out/data/requester E2E_OLLAMA_DIR=$out/data/ollama E2E_OLLAMA_MODEL=$model \
-    E2E_OLLAMA_EXPECTED=$expected \
+    E2E_REQUEST_TYPES=$REQUEST_TYPES \
     cargo test --locked --bin capsules -- --ignored --test-threads=1 \
-    two_node_e2e::an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side
+    two_node_e2e::an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side \
+    two_node_e2e::every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared
 }
 if [ "${E2E_OLLAMA_ONLY:-}" = 1 ]; then
   ollama_leg
@@ -407,6 +623,21 @@ holds_providers_record() {
   [ -f "$file" ] && [ "$(wc -l < "$file")" -ge "$EXCHANGES" ]
 }
 wait_for 120 "the requester holds the provider's record of each exchange" holds_providers_record
+
+# --- every other request type (#617) ----------------------------------------
+# After the first exchanges, so the steps below that key on them keep their
+# inputs. Every sealed case is one more exchange for the counts that follow.
+ASK_MODEL=$MODEL_NAME ASK_TARGET=$provider_id ASK_SERVER=provider
+run_cases "${OWN_ENGINE_CASES[@]}"
+EXCHANGES_TOTAL=$((EXCHANGES + $(exchange_cases "${OWN_ENGINE_CASES[@]}")))
+holds_every_record() {
+  local file
+  file=$(plugin_data requester)/ledger/received-capsules.jsonl
+  [ -f "$file" ] && [ "$(wc -l < "$file")" -ge "$EXCHANGES_TOTAL" ]
+}
+# Not fatal: a request type that was not sealed is the check's finding, with
+# its name; the run goes on to produce the rest of its evidence.
+wait_for 120 "the requester holds the provider's record of every sealed exchange" holds_every_record || true
 
 # --- node to node: the requester asks the provider for its history card -----
 # Answered by evidencebook's builder on the provider (evidencebook#35) and
@@ -667,8 +898,8 @@ cp -a "$(plugin_data corroborator)" "$out/data/corroborator"
 # Built with test-period-policy (CAPSULES_TEST_PERIOD_LENGTH_S is exported
 # above), so the checks know the Service History definition the nodes ran.
 cd "$repo/crates/evidence-plugin"
-E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES \
-  E2E_JOIN_DIR=$out E2E_UNANSWERED_PEER=$unanswered_peer E2E_CORROBORATOR_DIR=$out/data/corroborator \
+E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
+  E2E_REQUEST_TYPES=$REQUEST_TYPES E2E_JOIN_DIR=$out E2E_UNANSWERED_PEER=$unanswered_peer E2E_CORROBORATOR_DIR=$out/data/corroborator \
   cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 two_node_e2e::
 
 # --- the History pages the live nodes served, built and opened offline ------
