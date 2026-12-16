@@ -4628,11 +4628,13 @@ pub(crate) mod tests {
     #[test]
     fn a_delivered_receipt_audit_is_held_and_sealed_only_when_it_checks() {
         let (rdir, adir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let odir = tempfile::tempdir().unwrap();
+        let other_state = CapsuleState::open(odir.path(), "other-peer").expect("open third node");
         let r = CapsuleState::open(rdir.path(), "req-peer").expect("open requester");
         let a = CapsuleState::open(adir.path(), "aud-peer").expect("open audited");
         let key_hex = |s: &CapsuleState| hex::encode(s.signing_key().verifying_key().to_bytes());
         let registry = serde_json::json!({
-            "req-peer": key_hex(&r), "aud-peer": key_hex(&a), "other-peer": "ee".repeat(32)
+            "req-peer": key_hex(&r), "aud-peer": key_hex(&a), "other-peer": key_hex(&other_state)
         })
         .to_string();
         // The exchange: R's record of it, and A's own served record of it.
@@ -4642,7 +4644,14 @@ pub(crate) mod tests {
             state.emit_for_observed_host_exchange(&observed).unwrap()
         };
         let theirs = exchange(&r, "aud-peer");
-        exchange(&a, "aud-peer");
+        let served_here = |state: &CapsuleState, id: &str, by: &str| {
+            // The audited node served it locally, over the mesh from `by`.
+            let mut observed = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+            observed.exchange_id = Some(id);
+            observed.host_provenance.requested_by_node_id = Some(by.to_string());
+            state.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        served_here(&a, "shared-exchange", "req-peer");
         let audit = |status: &str, target: &str, attempt: Option<&str>, of: &str| {
             let mut member = serde_json::json!({"status": status, "target_peer_id": target});
             if let Some(attempt) = attempt {
@@ -4739,6 +4748,42 @@ pub(crate) mod tests {
             .emit_receipt_audit_received(&again_received)
             .unwrap()
             .is_none());
+        // The exchange's own requester is the only sender it counts from: a
+        // third node that learned the id and signed its own records is
+        // refused, and so is an exchange whose requester this node never
+        // learned.
+        let third = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("shared-exchange");
+            let exchange = other_state
+                .emit_for_observed_host_exchange(&observed)
+                .unwrap();
+            let mut member = serde_json::json!({"status": "failed", "target_peer_id": "aud-peer", "attempt_id": "t1"});
+            member["attempt_id"] = "t1".into();
+            (
+                other_state
+                    .emit_receipt_audit(member, &exchange.capsule_id, None)
+                    .unwrap(),
+                exchange,
+            )
+        };
+        assert_eq!(
+            door(&body(&third.0, &third.1), "other-peer"),
+            Err("not_about_this_node")
+        );
+        // A served record that never learned its requester ("unknown") is
+        // matched by no sender.
+        served_here(&a, "unknown-requester", "unknown");
+        let unk_theirs = {
+            let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+            observed.exchange_id = Some("unknown-requester");
+            r.emit_for_observed_host_exchange(&observed).unwrap()
+        };
+        let unk = audit("passed", "aud-peer", Some("u1"), &unk_theirs.capsule_id);
+        assert_eq!(
+            door(&body(&unk, &unk_theirs), "req-peer"),
+            Err("not_about_this_node")
+        );
         // A held audit is about an exchange, never one: no served count.
         let received = crate::evidence_panes::read_capsule_records(a.ledger_dir())
             .into_iter()
@@ -4761,7 +4806,7 @@ pub(crate) mod tests {
             state.emit_for_observed_host_exchange(&observed).unwrap()
         };
         let theirs2 = again(&r);
-        let served2 = again(&a);
+        let served2 = served_here(&a, "second-exchange", "req-peer");
         let second = audit("passed", "aud-peer", Some("a9"), &theirs2.capsule_id);
         let held2 = door(&body(&second, &theirs2), "req-peer").expect("held");
         assert_eq!(

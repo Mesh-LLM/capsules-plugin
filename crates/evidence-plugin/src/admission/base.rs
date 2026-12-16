@@ -84,7 +84,7 @@ pub const PACK_ID: &str = "asg/mesh_admission_base/1.0.0";
 /// pinned load then fails until this is updated with it
 /// (`policies/admission/mesh-base/README.md`).
 pub const DEFINITION_DIGEST: &str =
-    "440656a1b15ae86fd875fa983219ce43fc1555e2b60f50c7e23d00a23599dae7";
+    "37c67c3c2a973f81b6ac270502fbd85ebb7a689d5cf066329068beab512d84b3";
 /// The pack's compiled `pack-definition.json`, embedded as committed.
 pub const DEFINITION: &[u8] =
     include_bytes!("../../../../policies/admission/mesh-base/pack-definition.json");

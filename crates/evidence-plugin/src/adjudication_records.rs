@@ -321,7 +321,7 @@ pub fn hold_delivered_audit(
     let served = crate::evidence_panes::read_capsule_records(node.ledger_dir)
         .into_iter()
         .find(|record| {
-            if served_by(record) != self_id.as_deref() {
+            if served_by(record) != self_id.as_deref() || requesting_party(record) != Some(sender) {
                 return false;
             }
             let theirs = crate::evidence_log::record_correlation_ids(record);
@@ -348,6 +348,19 @@ pub fn hold_delivered_audit(
     });
     crate::record_push_receive::append(node.ledger_dir, RECEIVED_AUDITS_FILENAME, &row)?;
     Ok(Ok(audit_reply(&row)))
+}
+
+/// The node this node's own record says asked for the exchange
+/// (`serving_provenance.requesting_party`, taken from the authenticated
+/// connection). `unknown` names no one. A delivered audit counts only from
+/// that node (ISH §5.4 item 1): another node that learned the exchange id
+/// could otherwise sign its own "exchange record" and put a result on this
+/// node's history.
+fn requesting_party(record: &Value) -> Option<&str> {
+    record
+        .pointer("/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/requesting_party")
+        .and_then(Value::as_str)
+        .filter(|party| !party.is_empty() && *party != "unknown")
 }
 
 fn audit_reply(held: &Value) -> Value {

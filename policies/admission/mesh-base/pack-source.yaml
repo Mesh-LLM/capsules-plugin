@@ -116,7 +116,7 @@ rows:
     from: T0
     on_fail: "record"
   - id: verdicts_contradicted
-    statement: The peer published no contradicted verdict total in the last 4 closed weeks.
+    statement: The peer's own published verdict counts show fewer than 5 contradicted verdicts in each of the last 4 closed weeks, not none (the counts are the peer's own statement).
     source: card
     check: card.verdicts_contradicted
     params: {window: 4}

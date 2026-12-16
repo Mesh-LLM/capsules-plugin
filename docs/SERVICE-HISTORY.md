@@ -339,12 +339,14 @@ another's omissions, so do not assume any node can ask any other. Nothing here s
 ## Admission reads a peer's published verdict counts (#289)
 
 Admission asks the peer for `service_history/4` (`/6` under a `/3` key), pinned to the latest
-period-boundary checkpoint its card lists, verifies it like the card, and takes the `corroborated`
-cells of the closed periods as the engine's `served.verdicts`. A cell under the floor of 5, or
-withheld by complementary suppression, stays withheld: the plugin never maps it to a count. A peer
-with no verified History, no verdict member or a refusal feeds none (`not_read`). The two
-record-only rows (corroborated, contradicted, last 4 closed weeks) are the engine's check; they
-never refuse a peer on their own.
+period-boundary checkpoint its card lists, verifies it like the card, and passes the `corroborated` and
+`contradicted` cells of the closed periods to the engine (`served.verdicts` and `served.contradicted`).
+A cell under the floor of 5, or withheld by complementary suppression, stays withheld: the plugin
+never maps it to a count. A peer with no verified History, no verdict member or a refusal feeds none
+(`not_read`). The engine reads them only under a weekly period with floor 5. The two rows
+(`verdicts_corroborated`, `verdicts_contradicted`, last 4 closed weeks) are recorded and never refuse a
+peer on their own. A contradicted pass means fewer than 5 in each week, not none, and the counts are the
+peer's own statement.
 
 ## Revision `/3`: `service_history/7`, receipt audits this node holds about itself (#613)
 
