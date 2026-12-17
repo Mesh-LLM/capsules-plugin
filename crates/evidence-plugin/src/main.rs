@@ -375,7 +375,6 @@ async fn observe_exchange_event(
             checkpoints_for_seal.as_ref(),
             &envelope,
         );
-        note_push_owed(&capsules_for_seal, &envelope, sealed.as_ref());
         (envelope, sealed)
     })
     .await
@@ -1392,162 +1391,35 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
-    queue_completion_push(
-        context.owned(),
-        capsules.clone(),
-        checkpoints.cloned(),
-        peer_id.to_string(),
-        self_id.to_string(),
-        capsule_json,
-        split_stage_records.to_vec(),
-    );
-}
-
-/// Write down, at the seal itself, that this node's just-sealed `capsule` is
-/// owed to the exchange's counterparty, when a completion push would go: a
-/// stop between the seal and the peer's `received` then leaves the push to the
-/// next start's replay, not lost (#646). Runs where the seal ran, before
-/// anything else can intervene.
-fn note_push_owed(
-    capsules: &CapsuleState,
-    envelope: &OpenAiExchangeEnvelope,
-    capsule: Option<&Value>,
-) {
-    if share_policy::record_at_completion_is_off() {
-        return;
-    }
-    let (Some(capsule), Some(peer_id)) = (capsule, push_counterparty(envelope)) else {
-        return;
-    };
-    let Some(capsule_id) = capsule.get("capsule_id").and_then(Value::as_str) else {
-        return;
-    };
-    if let Err(error) = record_push_bridge::add_pending(capsules.ledger_dir(), capsule_id, peer_id)
-    {
-        tracing::warn!(%error, %peer_id, "could not record the completion push as owed; a restart before it settles would lose it");
-    }
-}
-
-/// Queue the push of `capsule_json` to `peer_id`; once it settles
-/// ([`record_push_bridge::push_settled`]) it is no longer owed.
-fn queue_completion_push(
-    mut context: mesh_llm_plugin::PluginContext<'static>,
-    capsules: Arc<CapsuleState>,
-    checkpoints: Option<checkpoint_cadence::CheckpointHandle>,
-    peer_id: String,
-    self_id: String,
-    capsule_json: Value,
-    split_stage_records: Vec<Value>,
-) {
-    let capsule_id = capsule_json
-        .get("capsule_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    // One push of a record to a peer at a time: a replay never doubles one the
-    // handler already queued.
-    if !record_push_bridge::begin_push(&capsule_id, &peer_id) {
-        return;
-    }
+    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let (checkpoints, peer_id) = (checkpoints.cloned(), peer_id.to_string());
+    let (self_id, split_stage_records) = (self_id.to_string(), split_stage_records.to_vec());
     record_push_bridge::queue_push(&peer_id.clone(), async move {
         let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
-        // Decided after the coverage wait, just before the bytes go out. A
-        // push the policy withholds is settled: it is not owed.
-        let settled = if !push_allowed(&capsules, &capsule_json) {
-            true
-        } else {
-            let pushed = record_push_bridge::push_capsule_to_peer(
-                &mut context,
-                &peer_id,
-                &self_id,
-                &capsule_json,
-                coverage.as_ref(),
-                &split_stage_records,
-                record_push_bridge::own_binding(&capsules).as_ref(),
-                &|| push_allowed(&capsules, &capsule_json),
-            )
-            .await;
-            match &pushed {
-                Ok(_) => {
-                    tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
-                }
-                Err(error) => {
-                    tracing::warn!(%error, %peer_id, "record-push at completion failed");
-                }
-            }
-            record_push_bridge::push_settled(&pushed)
-        };
-        if settled {
-            if let Err(error) =
-                record_push_bridge::clear_pending(capsules.ledger_dir(), &capsule_id, &peer_id)
-            {
-                tracing::warn!(%error, %peer_id, "could not clear a settled completion push");
-            }
-        }
-        record_push_bridge::end_push(&capsule_id, &peer_id);
-    });
-}
-
-/// Send again, once per process, the completion pushes a stop left owed
-/// ([`record_push_bridge::PENDING_FILE`]): at the first channel message once
-/// this node's own peer id is known. A push that still does not settle stays
-/// owed for the next start. Split-stage records are not kept, so a replayed
-/// split half goes without them (the requester reads them as not received).
-fn start_pending_push_replay(
-    context: &mesh_llm_plugin::PluginContext<'_>,
-    capsules: &Arc<CapsuleState>,
-    checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
-    self_peer: &self_peer::SelfPeer,
-) {
-    static CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(self_id) = self_peer.current() else {
-        return;
-    };
-    if share_policy::record_at_completion_is_off()
-        || CLAIMED.load(std::sync::atomic::Ordering::SeqCst)
-    {
-        return;
-    }
-    let owed = match record_push_bridge::pending_pushes(capsules.ledger_dir()) {
-        Ok(owed) => owed,
-        Err(error) => {
-            // Not claimed: the next event reads it again, and nothing writes
-            // over a file that could not be read.
-            tracing::warn!(%error, "the owed completion pushes could not be read; trying again at the next event");
+        // Decided after the coverage wait, just before the bytes go out.
+        if !push_allowed(&capsules, &capsule_json) {
             return;
         }
-    };
-    CLAIMED.store(true, std::sync::atomic::Ordering::SeqCst);
-    if !owed.is_empty() {
-        tracing::info!(
-            count = owed.len(),
-            "sending again the completion pushes a stop left owed"
-        );
-    }
-    for (capsule_id, peer_id) in owed {
-        let capsule = match capsules.lookup(&capsule_id) {
-            Ok(Some(entry)) => entry.capsule,
-            Ok(None) => {
-                tracing::warn!(%capsule_id, "an owed completion push names a record not in the ledger; dropped");
-                let _ =
-                    record_push_bridge::clear_pending(capsules.ledger_dir(), &capsule_id, &peer_id);
-                continue;
+        match record_push_bridge::push_capsule_to_peer(
+            &mut context,
+            &peer_id,
+            &self_id,
+            &capsule_json,
+            coverage.as_ref(),
+            &split_stage_records,
+            record_push_bridge::own_binding(&capsules).as_ref(),
+            &|| push_allowed(&capsules, &capsule_json),
+        )
+        .await
+        {
+            Ok(_) => {
+                tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
             }
             Err(error) => {
-                tracing::warn!(%error, %capsule_id, "an owed completion push could not be read; kept for the next start");
-                continue;
+                tracing::warn!(%error, %peer_id, "record-push at completion failed");
             }
-        };
-        queue_completion_push(
-            context.owned(),
-            capsules.clone(),
-            checkpoints.cloned(),
-            peer_id,
-            self_id.clone(),
-            capsule,
-            Vec::new(),
-        );
-    }
+        }
+    });
 }
 
 /// The shared split state: the collector, and main records sealed on the
@@ -1614,7 +1486,6 @@ fn seal_released_splits(
                 )
             }
         };
-        note_push_owed(capsules, &ready.envelope, sealed.as_ref());
         if let Some(main) = sealed {
             splits
                 .pushes
@@ -2905,7 +2776,6 @@ async fn main() -> anyhow::Result<()> {
             Box::pin(async move {
                 drain_split_pushes(context, &capsules, &splits, checkpoints.as_ref(), &self_peer).await;
                 start_leg_catch_up(context, &capsules, checkpoints.as_ref(), &self_peer);
-                start_pending_push_replay(context, &capsules, checkpoints.as_ref(), &self_peer);
                 if message.channel == split_stage::SKIPPY_STAGE_CHANNEL {
                     handle_stage_event(context, &message.body, &capsules, &splits, checkpoints.as_ref(), &self_peer)
                         .await;
@@ -3098,12 +2968,6 @@ async fn main() -> anyhow::Result<()> {
             // earliest point a catch-up push can name its sender, so it
             // starts here, not only at the first channel message.
             start_leg_catch_up(
-                context,
-                &capsules_for_events,
-                checkpoints_for_events.as_ref(),
-                &self_peer,
-            );
-            start_pending_push_replay(
                 context,
                 &capsules_for_events,
                 checkpoints_for_events.as_ref(),
