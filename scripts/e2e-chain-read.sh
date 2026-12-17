@@ -18,6 +18,8 @@
 # which would report its own, empty, children; FILE holds the output.
 # shellcheck disable=SC2034 # CHILD_CPU is read by chain_read
 children_cpu() {
+  # A comma-decimal locale makes `times` and awk print and read "0,17".
+  local LC_ALL=C
   times > "$1"
   CHILD_CPU=$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); t += a[1] * 60 + a[2] } printf "%.2f", t }' "$1")
 }
@@ -35,7 +37,7 @@ chain_read() {
   rm -f "$tf"
   if [ -n "$text" ]; then n=$(grep -c '' <<<"$text"); printf '%s\n' "$text"; fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$node" "$n" "$((SECONDS - started))" "$rc" \
-    "$(awk -v a="$cpu0" -v b="$cpu1" 'BEGIN { printf "%.2f", b - a }')" >> "$out/chain-reads.tsv"
+    "$(LC_ALL=C awk -v a="$cpu0" -v b="$cpu1" 'BEGIN { printf "%.2f", b - a }')" >> "$out/chain-reads.tsv"
   return "$rc"
 }
 

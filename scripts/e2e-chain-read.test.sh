@@ -72,5 +72,9 @@ chain_read requester >/dev/null
 touch "$FAKE_DIR/BURN"
 chain_read requester >/dev/null
 [ "$(tail -n 1 "$out/chain-reads.tsv" | cut -f5 | awk '{ print ($1 >= 0.10) }')" = 1 ] || fail "a busy read shows no CPU: $(tail -n 1 "$out/chain-reads.tsv")"
+# A comma-decimal locale must not break the column (it printed "0,17").
+LC_ALL=de_DE.UTF-8 chain_read requester >/dev/null
+tail -n 1 "$out/chain-reads.tsv" | grep -Eq $'\t[0-9]+\.[0-9]{2}$' || fail "CPU column under a comma locale: $(tail -n 1 "$out/chain-reads.tsv")"
+[ "$(tail -n 1 "$out/chain-reads.tsv" | cut -f5 | awk '{ print ($1 >= 0.10) }')" = 1 ] || fail "a busy read under a comma locale shows no CPU: $(tail -n 1 "$out/chain-reads.tsv")"
 rm "$FAKE_DIR/BURN"
 echo "e2e-chain-read.test: ok"
