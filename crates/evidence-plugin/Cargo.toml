@@ -216,7 +216,7 @@ capsule-engine = { git = "https://github.com/action-state-group/evidencebook", r
 # 0.15.0 adds `inference-service-history/1` (action-state-group/agent-action-capsule#671,
 # Mesh-LLM/capsules-plugin#335).
 # The lock holds two lines of this crate: 0.17.0 (the capsule-evidence stores'
-# and evidence-request's) and this one. No value of this crate's types crosses between them.
+# and the pinned evidencebook-deal's) and this one. No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
