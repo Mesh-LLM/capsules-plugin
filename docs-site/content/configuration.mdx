@@ -70,7 +70,7 @@ never sent to a peer.
 | Stopping routing to a peer after N contradictions | a request to your own host | **off** | `stop_routing_after_contradictions` (needs `allow_peer_blocks = true` for this plugin in mesh-llm's config) |
 | Signed checkpoints of the log | the witness services you name | **off**: no witness is contacted until you name one | `witness` |
 | A signed commitment to public Nostr relays (latest checkpoint and history card), and signed answers to requests addressed to this node's mailbox there | public relays, readable by anyone who reads them | **off** | `advertise_evidence_requests` |
-| Each deal's receipt carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
+| Each deal's receipt, with the seller's billed token counts, carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
 
 A signed request proves who a node is when its key is bound to that node:
 announced by the mesh host, or listed in your `peer_keys`. A request signed by
@@ -103,7 +103,7 @@ start: restart the node after changing them. Defaults below are from the reviewe
 | `share_record_at_completion` | enum | `"counterparty"` | Push your sealed record of each exchange to the counterparty. Symmetric: `"off"` means you don't receive theirs either. Asks are checked and held either way. |
 | `share_adjudications` | enum | `"deliver_to_subjects"` | Deliver referee verdicts to the nodes they judge, who can ack or dispute on their own side. A delivered verdict cannot be recalled. |
 | `share_settlement_count` | enum | `"on"` | Give a node whose signed request proves who it is the signed count of your Lightning settlements when it asks. |
-| `share_settlement_receipts` | enum | `"off"` | Let the settlement report carry each deal's receipt. |
+| `share_settlement_receipts` | enum | `"off"` | Let the settlement report carry each deal's receipt, with the token counts the seller billed for the exchange. |
 | `advertise_evidence_requests` | enum | `"off"` | Publish your signed commitment to public Nostr relays (it carries your latest checkpoint and history card, which show your log's size), and read and answer the evidence requests addressed to this node's mailbox there. Every asker there is treated as a stranger; requests and answers are not encrypted, so whoever reads the relay sees both. Off: nothing is published or read. |
 | `adjudicate_differing_twins` | enum | `"off"` | Send the prompt and both answers to a third node to re-answer. Once per pair, never retried. |
 | `stop_routing_after_contradictions` | integer | unset (`0`/empty: never) | Stop routing to a peer after this many contradictions you asked for and that signature-checked, once per referee and pair. With N of 2 or more, no single referee can trigger it. Needs the host's `allow_peer_blocks = true` for this plugin. |
