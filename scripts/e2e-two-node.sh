@@ -103,6 +103,12 @@ trap 'exit 143' TERM
 # added with `setting` once the node runs, since mesh-llm refuses to start
 # with settings it cannot check against an installed plugin's schema.
 # NODE_ENV holds the node's extra environment.
+# Every node binds its mesh QUIC socket to 127.0.0.1 (--bind-ip), so a node
+# advertises only its loopback address and the nodes, which all run on this
+# machine, dial each other there. Without it a node advertises its LAN, VPN and
+# IPv6 addresses (relays are off), and on the maintainer's macOS arm64 machine
+# the requester could not dial them from the same host: its join timed out at
+# "the requester can route" (Mesh-LLM/capsules-plugin#643).
 NODE_ENV=()
 start_node() {
   local name=$1 api=$2 console=$3
@@ -128,7 +134,7 @@ EOF
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
-    --disable-iroh-relays --log-format json "$@" \
+    --disable-iroh-relays --bind-ip 127.0.0.1 --log-format json "$@" \
     > "$logs/$name.log" 2>&1 &
   pids+=("$!")
 }
