@@ -8,17 +8,34 @@
 # chain keeps growing while the run goes (checkpoints, service-history
 # periods), so a read costs more the longer the run has been going. Each read
 # appends one line to $out/chain-reads.tsv, NODE, lines read, seconds, exit
-# status, so a run's log shows what grows.
+# status, CPU seconds (user + system) of the read process, so a run's log shows
+# what grows and whether a slow read computes (CPU close to the seconds) or
+# waits (CPU far below them: the machine is busy with something else).
+
+# children_cpu FILE: sets CHILD_CPU to the user + system CPU seconds of the
+# child processes this shell has waited for so far (bash `times`, second
+# line). It runs `times` in the calling shell, never in a command substitution,
+# which would report its own, empty, children; FILE holds the output.
+# shellcheck disable=SC2034 # CHILD_CPU is read by chain_read
+children_cpu() {
+  times > "$1"
+  CHILD_CPU=$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); t += a[1] * 60 + a[2] } printf "%.2f", t }' "$1")
+}
 
 # chain_read NODE: NODE's chain, one record per line. Exit 0 with nothing
 # printed is an empty chain (capsules chain-lines defines it so); a non-zero
 # exit is a failed read, which the caller must not take for zero records.
 # shellcheck disable=SC2154 # plugin and out come from the sourcing script
 chain_read() {
-  local node=$1 started=$SECONDS text rc=0 n=0
+  local node=$1 started=$SECONDS text rc=0 n=0 cpu0 cpu1 tf
+  tf=$(mktemp "$out/times.XXXXXX")
+  children_cpu "$tf"; cpu0=$CHILD_CPU
   text=$("$plugin" chain-lines --data-dir "$(plugin_data "$node")") || rc=$?
+  children_cpu "$tf"; cpu1=$CHILD_CPU
+  rm -f "$tf"
   if [ -n "$text" ]; then n=$(grep -c '' <<<"$text"); printf '%s\n' "$text"; fi
-  printf '%s\t%s\t%s\t%s\n' "$node" "$n" "$((SECONDS - started))" "$rc" >> "$out/chain-reads.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$node" "$n" "$((SECONDS - started))" "$rc" \
+    "$(awk -v a="$cpu0" -v b="$cpu1" 'BEGIN { printf "%.2f", b - a }')" >> "$out/chain-reads.tsv"
   return "$rc"
 }
 

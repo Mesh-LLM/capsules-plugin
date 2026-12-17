@@ -345,7 +345,7 @@ ask_type() {
   # What this case's chain reads cost (#639): how many, their seconds, and the
   # longest chain read, so a run's log shows what grows.
   reads=$(tail -n +"$((reads0 + 1))" "$out/chain-reads.tsv" \
-    | awk -F'\t' '{c++; t += $3; if ($2 > m) m = $2} END {printf "%d reads, %ds, longest chain %d records", c, t, m}')
+    | awk -F'\t' '{c++; t += $3; u += $5; if ($2 > m) m = $2} END {printf "%d reads, %ds (%.1fs CPU), longest chain %d records", c, t, u, m}')
   echo "request type $id ($path, streamed=$streamed): HTTP $code, expected $expect, requested +$((r1 - r0)), served +$((s1 - s0)); chain: $reads"
 }
 # run_cases CASE...: each "ID PATH STREAMED EXPECT", in order.
