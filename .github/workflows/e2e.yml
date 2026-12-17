@@ -84,7 +84,11 @@ jobs:
     # Nightly, by hand, or on a pull request the scope job selects.
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Over 10 minutes by design (slow-test rule): flagged, not cut short.
+    # Each request type reads both chains, and a read costs more as the run
+    # goes on (scripts/e2e-chain-read.sh, #639); 40 minutes cut a run at 8 of 17
+    # scenario tests.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

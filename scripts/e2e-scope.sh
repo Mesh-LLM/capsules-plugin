@@ -17,7 +17,7 @@ base=${1:?usage: $0 BASE_REF}
 # `git diff` with SIGPIPE under pipefail.
 # --no-renames: a file moved out of these paths counts too.
 changed=$(git diff --name-only --no-renames "$base...HEAD")
-if grep -Eq '^(crates/evidence-plugin/(src/|tests/|Cargo\.(toml|lock)$)|web-ui/|policies/|loop/(joins|reporter)/|scripts/(e2e-two-node\.sh|e2e\.sh|e2e-out-dir\.sh|e2e-cleanup\.test\.sh|e2e-scope\.sh|failed-tests\.sh|e2e-inputs\.env)$|rust-toolchain\.toml$|derivations/|\.github/workflows/e2e\.yml$)' <<< "$changed"; then
+if grep -Eq '^(crates/evidence-plugin/(src/|tests/|Cargo\.(toml|lock)$)|web-ui/|policies/|loop/(joins|reporter)/|scripts/(e2e-two-node\.sh|e2e\.sh|e2e-out-dir\.sh|e2e-chain-read\.sh|e2e-chain-read\.test\.sh|e2e-cleanup\.test\.sh|e2e-scope\.sh|failed-tests\.sh|e2e-inputs\.env)$|rust-toolchain\.toml$|derivations/|\.github/workflows/e2e\.yml$)' <<< "$changed"; then
   echo true
 else
   echo false

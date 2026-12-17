@@ -53,7 +53,9 @@ node_home() { echo "$out/nodes/$1"; }
 plugin_data() { echo "$(node_home "$1")/.local/share/capsules"; }
 # A node's chain and its checkpoints, in the capsules.jsonl and
 # checkpoints.jsonl line formats, read from its shelf while it runs.
-chain() { "$plugin" chain-lines --data-dir "$(plugin_data "$1")" 2>/dev/null; }
+# shellcheck source=e2e-chain-read.sh
+. "$(dirname "$0")/e2e-chain-read.sh"
+chain() { chain_read "$1" 2>/dev/null; }
 checkpoints() { "$plugin" chain-checkpoints --data-dir "$(plugin_data "$1")" 2>/dev/null; }
 
 # The token lets anyone join the mesh while it runs; it never reaches a log
@@ -294,10 +296,12 @@ grew() { [ "$(halves "$1" "$2")" -gt "$3" ]; }
 # ask_type ID PATH STREAMED EXPECT: needs ASK_MODEL, ASK_TARGET (the node
 # asked), ASK_SERVER (the node that seals the served half) and the requester.
 ask_type() {
-  local id=$1 path=$2 streamed=$3 expect=$4 body code r0 s0 r1 s1 rd sd complete=n/a usage=null
+  local id=$1 path=$2 streamed=$3 expect=$4 body code r0 s0 r1 s1 rd sd complete=n/a usage=null reads0 reads timedout_r= timedout_s=
   body=$(case_body "$id" "$path" "$streamed" "$ASK_MODEL")
-  r0=$(halves requester requested)
-  s0=$(halves "$ASK_SERVER" served)
+  reads0=$(wc -l < "$out/chain-reads.tsv")
+  read_pair "$ASK_SERVER"
+  r0=$(halves_in "$RCHAIN" requested)
+  s0=$(halves_in "$SCHAIN" served)
   code=$(curl -sS -o "$out/request-$id.txt" -w '%{http_code}' --max-time 180 \
     -H "content-type: $(case_ctype "$path")" -H "x-mesh-target: $ASK_TARGET" \
     --data-binary "$body" "http://127.0.0.1:$REQUESTER_API$path") || code=curl-failed
@@ -308,32 +312,40 @@ ask_type() {
   if [ "${expect#none:}" = "$expect" ]; then
     # The provider's wait is short and never fatal: a host that does not name
     # the serving plugin never lets the provider seal it (see ollama_leg).
-    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || true
-    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || true
+    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || timedout_r=y
+    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || timedout_s=y
   else
     sleep 6
   fi
-  local rchain schain
-  rchain=$(chain requester)
-  schain=$(chain "$ASK_SERVER")
-  r1=$(halves_in "$rchain" requested)
-  s1=$(halves_in "$schain" served)
+  read_pair "$ASK_SERVER"
+  # A side whose wait ran out has not been seen to seal: read it again after
+  # the other, as the reads once were in turn, so a half that lands as the
+  # wait ends still counts for this case.
+  [ -z "$timedout_r" ] || RCHAIN=$(chain_read requester)
+  [ -z "$timedout_s" ] || SCHAIN=$(chain_read "$ASK_SERVER")
+  r1=$(halves_in "$RCHAIN" requested)
+  s1=$(halves_in "$SCHAIN" served)
   rd=; sd=; rr=; sr=
   if [ "$r1" -gt "$r0" ]; then
-    rd=$(newest_in "$rchain" requested .model_attestation.compute_attestation.agent_input_digest)
-    rr=$(newest_in "$rchain" requested .effect.response_digest)
+    rd=$(newest_in "$RCHAIN" requested .model_attestation.compute_attestation.agent_input_digest)
+    rr=$(newest_in "$RCHAIN" requested .effect.response_digest)
   fi
   if [ "$s1" -gt "$s0" ]; then
-    sd=$(newest_in "$schain" served .model_attestation.compute_attestation.agent_input_digest)
-    sr=$(newest_in "$schain" served .effect.response_digest)
+    sd=$(newest_in "$SCHAIN" served .model_attestation.compute_attestation.agent_input_digest)
+    sr=$(newest_in "$SCHAIN" served .effect.response_digest)
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$path" "$streamed" "$code" "$expect" \
     "$complete" "$((r1 - r0))" "$((s1 - s0))" "${rd:--}" "${sd:--}" "${rr:--}" "${sr:--}" "$usage" >> "$REQUEST_TYPES"
-  echo "request type $id ($path, streamed=$streamed): HTTP $code, expected $expect, requested +$((r1 - r0)), served +$((s1 - s0))"
+  # What this case's chain reads cost (#639): how many, their seconds, and the
+  # longest chain read, so a run's log shows what grows.
+  reads=$(tail -n +"$((reads0 + 1))" "$out/chain-reads.tsv" \
+    | awk -F'\t' '{c++; t += $3; if ($2 > m) m = $2} END {printf "%d reads, %ds, longest chain %d records", c, t, m}')
+  echo "request type $id ($path, streamed=$streamed): HTTP $code, expected $expect, requested +$((r1 - r0)), served +$((s1 - s0)); chain: $reads"
 }
 # run_cases CASE...: each "ID PATH STREAMED EXPECT", in order.
 run_cases() {
   : > "$REQUEST_TYPES"
+  touch "$out/chain-reads.tsv"
   local c
   for c in "$@"; do
     # shellcheck disable=SC2086

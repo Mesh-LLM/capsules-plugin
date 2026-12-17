@@ -45,7 +45,7 @@ for path in \
   crates/evidence-plugin/src/main.rs crates/evidence-plugin/src/referee/service.rs \
   crates/evidence-plugin/tests/interop.rs crates/evidence-plugin/Cargo.toml crates/evidence-plugin/Cargo.lock \
   web-ui/package.json web-ui/src/page.tsx policies/p.json loop/joins/j.txt loop/reporter/r.txt \
-  scripts/e2e-two-node.sh scripts/e2e.sh scripts/e2e-out-dir.sh scripts/e2e-cleanup.test.sh scripts/e2e-scope.sh \
+  scripts/e2e-two-node.sh scripts/e2e.sh scripts/e2e-out-dir.sh scripts/e2e-chain-read.sh scripts/e2e-chain-read.test.sh scripts/e2e-cleanup.test.sh scripts/e2e-scope.sh \
   scripts/failed-tests.sh scripts/e2e-inputs.env rust-toolchain.toml derivations/d.json .github/workflows/e2e.yml; do
   expect true "$path"
 done
