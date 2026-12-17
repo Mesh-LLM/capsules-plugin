@@ -164,6 +164,11 @@ fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<
                 record: crate::record_push_receive::record_id(&held)?.to_string(),
                 signed_by: "responder".to_string(),
                 counterparty: "asker".to_string(),
+                // `false` keeps the verdict this proof gave before the field
+                // existed. The store reads it as "may never be served" only
+                // from what the asker's own copy shows, and this adapter does
+                // not look for that, so it never relaxes a broken promise.
+                may_be_unservable: false,
             })
         })
         .collect()

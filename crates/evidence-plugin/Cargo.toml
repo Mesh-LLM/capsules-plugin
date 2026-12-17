@@ -191,14 +191,16 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # The node's shelf (`shelf`, evidencebook#254 §7): the chain is one host log
 # on it. 0.0.12 is the first release with it, on checkpointed-local-log 0.4.0.
 # Pinned exactly: the shelf's file is a cross-language contract. Pinned to
-# evidencebook main at 8cecc899 until the next release carries it; then back
-# to a version. That revision re-exports capsule-evidence's store at a5112f01,
-# whose `policy_check` (evidencebook#1138, the check of a signed refusal,
-# `peer_commitments`) reads a `policy_declined` as policy only with the pinned
-# checkpoint the asker held (evidencebook#1529, #1559).
-# The x-deal profiles are their own crate there (`evidencebook-deal`), taken at
-# the same revision.
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", version = "=0.0.26", features = ["shelf"] }
+# evidencebook main at 17adb1bf (the deprecation of the crate, #430) until the
+# 0.0.27 release, the one that carries the subject convention (evidencebook#1012);
+# then `=0.0.27` from crates.io. That revision re-exports the published
+# capsule-evidence-store 0.0.2, whose `policy_check` (evidencebook#1138, the
+# check of a signed refusal, `peer_commitments`) reads a `policy_declined` as
+# policy only with the pinned checkpoint the asker held (evidencebook#1529,
+# #1559).
+# The x-deal profiles are their own crate there (`evidencebook-deal`), still
+# taken at acc9f640 (it is not published, #464).
+evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "17adb1bf59160292d0228789934b869842b183b9", version = "=0.0.26", features = ["shelf"] }
 evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
@@ -296,13 +298,13 @@ opt-level = 3
 # moves to that release.
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
-# The store evidencebook re-exports takes its artifact store from
-# capsule-evidence (the repository capsule-evidence became) at this revision, so
-# capsule-evidence and capsule-evidence-artifact come from it too: records pass through
-# one artifact `Store` trait. It also carries the SCRAPI dispatch
-# (Mesh-LLM/capsules-plugin#458). Until capsule-evidence and capsule-evidence-artifact
-# release with record classes; then drop these two lines and raise the version
-# requirements.
+# `evidencebook-deal` (git, acc9f640) takes its store, and with it its artifact
+# store, from capsule-evidence at this revision; the published store behind
+# `evidencebook` takes the registry artifact. These rows make capsule-evidence
+# and capsule-evidence-artifact come from this revision for both, so records
+# pass through one artifact `Store` trait. It also carries the SCRAPI dispatch
+# (Mesh-LLM/capsules-plugin#458). Until `evidencebook-deal` is published (#464);
+# then drop these two lines and raise the version requirements.
 capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
 # receipt_audit_counts (action-state-group/agent-action-capsule#990, PR 991):

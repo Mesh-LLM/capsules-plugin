@@ -396,6 +396,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "capsule-evidence-store"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65e230a5e7f83280551b91072f7bc9cff90031f90349c985675b6abdded9383f"
+dependencies = [
+ "agent-action-capsule 0.17.0",
+ "base64 0.22.1",
+ "capsule-evidence-artifact",
+ "checkpointed-local-log 0.8.0",
+ "ciborium",
+ "ed25519-dalek",
+ "evidence-request 0.8.1",
+ "hex",
+ "libc",
+ "rand_core 0.6.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "cc"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -923,7 +946,7 @@ dependencies = [
  "coset",
  "ed25519-dalek",
  "evidence-request 0.8.1",
- "evidencebook",
+ "evidencebook 0.0.26 (git+https://github.com/action-state-group/evidencebook?rev=17adb1bf59160292d0228789934b869842b183b9)",
  "evidencebook-deal",
  "getrandom 0.2.17",
  "hex",
@@ -995,9 +1018,20 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.26"
+source = "git+https://github.com/action-state-group/evidencebook?rev=17adb1bf59160292d0228789934b869842b183b9#17adb1bf59160292d0228789934b869842b183b9"
+dependencies = [
+ "capsule-evidence-store 0.0.2",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "evidencebook"
+version = "0.0.26"
 source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753#acc9f640d457a71b199b6b38471e59cdb5cd5753"
 dependencies = [
- "capsule-evidence-store",
+ "capsule-evidence-store 0.0.1",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -1010,7 +1044,7 @@ source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d45
 dependencies = [
  "agent-action-capsule 0.17.0",
  "boon",
- "evidencebook",
+ "evidencebook 0.0.26 (git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753)",
  "hex",
  "hmac",
  "icu_casemap",
