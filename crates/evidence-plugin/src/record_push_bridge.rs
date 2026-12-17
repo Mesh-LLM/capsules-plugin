@@ -1149,10 +1149,135 @@ pub async fn push_capsule_to_peer(
         }
         None => gated_send(context, peer_id, self_peer_id, capsule_json, gate).await?,
     };
-    if response.get("reason").is_some() {
-        anyhow::bail!("peer {peer_id} refused record-push: {response}");
+    if let Some(reason) = response.get("reason") {
+        return Err(PushRefused {
+            peer_id: peer_id.to_string(),
+            reason: reason.as_str().unwrap_or_default().to_string(),
+            response: response.to_string(),
+        }
+        .into());
     }
     Ok(response)
+}
+
+/// A peer's refusal of a record-push, kept typed so a caller can tell a
+/// refusal that a re-push can cure from a final one
+/// ([`PushRefused::is_retriable`]). Displays as it always did.
+#[derive(Debug)]
+pub struct PushRefused {
+    pub peer_id: String,
+    pub reason: String,
+    response: String,
+}
+
+impl std::fmt::Display for PushRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "peer {} refused record-push: {}",
+            self.peer_id, self.response
+        )
+    }
+}
+
+impl std::error::Error for PushRefused {}
+
+impl PushRefused {
+    /// Only `citing_record_seal_failed` ends well on a re-push: the peer holds
+    /// the record and its citing-record seal failed, and the protocol leaves
+    /// the retry of that seal to the next push ([`SEAL_FAILED_REFUSAL_REASON`]).
+    /// Every other refusal (`policy_decline` and the rest) is the peer's
+    /// decision about this record.
+    pub fn is_retriable(&self) -> bool {
+        self.reason == SEAL_FAILED_REFUSAL_REASON
+    }
+}
+
+/// What a push that ended in `result` leaves for a pending completion push:
+/// settled (the peer returned `received`, or refused for good) or still owed
+/// (a transport error, a timeout, a re-pushable refusal).
+pub fn push_settled<T>(result: &anyhow::Result<T>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(error) => error
+            .downcast_ref::<PushRefused>()
+            .is_some_and(|refused| !refused.is_retriable()),
+    }
+}
+
+/// The file of completion pushes not yet settled, one `{capsule_id, peer}`
+/// line each, in the ledger directory (node-local, never served). A record is
+/// written here before its push is queued and dropped once the push settles
+/// ([`push_settled`]), so a restart between the seal and the peer's `received`
+/// (Mesh-LLM/capsules-plugin#646) leaves the push owed, not lost: the next
+/// start sends it again ([`pending_pushes`]).
+pub const PENDING_FILE: &str = "pending-completion-pushes.jsonl";
+
+static PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn pending_lock() -> std::sync::MutexGuard<'static, ()> {
+    PENDING_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Every owed completion push, `(capsule_id, peer_id)`, oldest first.
+pub fn pending_pushes(dir: &std::path::Path) -> Vec<(String, String)> {
+    let _guard = pending_lock();
+    read_pending(dir)
+}
+
+fn read_pending(dir: &std::path::Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(dir.join(PENDING_FILE)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|v| {
+            Some((
+                v.get("capsule_id")?.as_str()?.to_string(),
+                v.get("peer")?.as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
+fn write_pending(dir: &std::path::Path, rows: &[(String, String)]) -> std::io::Result<()> {
+    let mut text = String::new();
+    for (capsule_id, peer) in rows {
+        text.push_str(&serde_json::json!({"capsule_id": capsule_id, "peer": peer}).to_string());
+        text.push('\n');
+    }
+    let tmp = dir.join(format!("{PENDING_FILE}.tmp"));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, dir.join(PENDING_FILE))
+}
+
+/// Record that the push of `capsule_id` to `peer` is owed (idempotent).
+pub fn add_pending(dir: &std::path::Path, capsule_id: &str, peer: &str) -> std::io::Result<()> {
+    let _guard = pending_lock();
+    let mut rows = read_pending(dir);
+    let row = (capsule_id.to_string(), peer.to_string());
+    if !rows.contains(&row) {
+        rows.push(row);
+        write_pending(dir, &rows)?;
+    }
+    Ok(())
+}
+
+/// Record that the push of `capsule_id` to `peer` is settled.
+pub fn clear_pending(dir: &std::path::Path, capsule_id: &str, peer: &str) -> std::io::Result<()> {
+    let _guard = pending_lock();
+    let rows = read_pending(dir);
+    let kept: Vec<_> = rows
+        .iter()
+        .filter(|(c, p)| !(c == capsule_id && p == peer))
+        .cloned()
+        .collect();
+    if kept.len() != rows.len() {
+        write_pending(dir, &kept)?;
+    }
+    Ok(())
 }
 
 /// The bundle with what it carries beside the half. A receiver that reads
@@ -2313,5 +2438,73 @@ mod queue_push_tests {
         });
         let next = tokio::time::timeout(Duration::from_secs(10), seen.recv()).await;
         assert_eq!(next.unwrap(), Some("next"));
+    }
+}
+
+#[cfg(test)]
+mod caps_646_tests {
+    use super::*;
+
+    fn refused(reason: &str) -> anyhow::Result<()> {
+        Err(PushRefused {
+            peer_id: "p".into(),
+            reason: reason.into(),
+            response: format!("{{\"reason\":\"{reason}\"}}"),
+        }
+        .into())
+    }
+
+    // #646: a push owed at a stop is found by the next start, and settles once.
+    #[test]
+    fn an_owed_push_survives_a_restart_until_it_settles() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(pending_pushes(dir.path()).is_empty());
+        add_pending(dir.path(), "cap-a", "peer-1").unwrap();
+        add_pending(dir.path(), "cap-a", "peer-1").unwrap(); // idempotent
+        add_pending(dir.path(), "cap-b", "peer-2").unwrap();
+        // "restart": nothing but the file carries it.
+        assert_eq!(
+            pending_pushes(dir.path()),
+            vec![
+                ("cap-a".into(), "peer-1".into()),
+                ("cap-b".into(), "peer-2".into())
+            ]
+        );
+        clear_pending(dir.path(), "cap-a", "peer-1").unwrap();
+        clear_pending(dir.path(), "cap-a", "peer-1").unwrap();
+        assert_eq!(
+            pending_pushes(dir.path()),
+            vec![("cap-b".into(), "peer-2".into())]
+        );
+    }
+
+    // The peer wrote the record but the sender never saw `received`: the push
+    // is still owed, and the replay may repeat it (the receiver dedups).
+    #[test]
+    fn a_push_without_an_answer_stays_owed() {
+        assert!(!push_settled::<()>(&Err(anyhow::anyhow!(
+            "timeout reading the reply"
+        ))));
+    }
+
+    #[test]
+    fn received_settles_a_push() {
+        assert!(push_settled(&Ok(serde_json::json!({"status": "received"}))));
+    }
+
+    #[test]
+    fn a_final_refusal_is_not_retried() {
+        assert!(push_settled(&refused("policy_decline")));
+    }
+
+    #[test]
+    fn a_failed_citing_seal_is_retried_until_received() {
+        let first = refused(SEAL_FAILED_REFUSAL_REASON);
+        assert!(!push_settled(&first));
+        assert!(first
+            .unwrap_err()
+            .to_string()
+            .contains("refused record-push"));
+        assert!(push_settled(&Ok(serde_json::json!({"status": "received"}))));
     }
 }

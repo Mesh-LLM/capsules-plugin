@@ -1,0 +1,3 @@
+### Fixed
+
+- **A completion push a restart interrupted is sent again, and the plugin logs why it exits (Mesh-LLM/capsules-plugin#646).** A sealed record whose push to its counterparty has not settled is kept in `pending-completion-pushes.jsonl` in the ledger directory and sent again at the next start; a push settles when the peer returns `received` or refuses for good (`policy_decline` and the like), and a transport error, a timeout or `citing_record_seal_failed` leaves it owed. The plugin now logs the result of its runtime (the host ended the connection or asked it to shut down, or an error) and any panic with its place, where it logged nothing before a restart. A replayed split half goes without its stage records.
