@@ -946,7 +946,7 @@ dependencies = [
  "coset",
  "ed25519-dalek",
  "evidence-request 0.8.1",
- "evidencebook 0.0.26 (git+https://github.com/action-state-group/evidencebook?rev=17adb1bf59160292d0228789934b869842b183b9)",
+ "evidencebook 0.0.27",
  "evidencebook-deal",
  "getrandom 0.2.17",
  "hex",
@@ -1018,9 +1018,9 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=17adb1bf59160292d0228789934b869842b183b9#17adb1bf59160292d0228789934b869842b183b9"
+source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753#acc9f640d457a71b199b6b38471e59cdb5cd5753"
 dependencies = [
- "capsule-evidence-store 0.0.2",
+ "capsule-evidence-store 0.0.1",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -1028,10 +1028,11 @@ dependencies = [
 
 [[package]]
 name = "evidencebook"
-version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753#acc9f640d457a71b199b6b38471e59cdb5cd5753"
+version = "0.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be13c149019c243fef9dd793c2b53c80054a60c5679ade140f58a392a4765dde"
 dependencies = [
- "capsule-evidence-store 0.0.1",
+ "capsule-evidence-store 0.0.2",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -1044,7 +1045,7 @@ source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d45
 dependencies = [
  "agent-action-capsule 0.17.0",
  "boon",
- "evidencebook 0.0.26 (git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753)",
+ "evidencebook 0.0.26",
  "hex",
  "hmac",
  "icu_casemap",
