@@ -190,17 +190,16 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # and evidence-request lines as above.
 # The node's shelf (`shelf`, evidencebook#254 §7): the chain is one host log
 # on it. 0.0.12 is the first release with it, on checkpointed-local-log 0.4.0.
-# Pinned exactly: the shelf's file is a cross-language contract. Pinned to
-# evidencebook main at 17adb1bf (the deprecation of the crate, #430) until the
-# 0.0.27 release, the one that carries the subject convention (evidencebook#1012);
-# then `=0.0.27` from crates.io. That revision re-exports the published
+# Pinned exactly: the shelf's file is a cross-language contract. 0.0.27 is the
+# crate's last release (deprecated, evidencebook#2060): it carries the subject
+# convention (evidencebook#1012) and re-exports the published
 # capsule-evidence-store 0.0.2, whose `policy_check` (evidencebook#1138, the
 # check of a signed refusal, `peer_commitments`) reads a `policy_declined` as
 # policy only with the pinned checkpoint the asker held (evidencebook#1529,
-# #1559).
+# #1559). The store's own crate is where its changes are made.
 # The x-deal profiles are their own crate there (`evidencebook-deal`), still
 # taken at acc9f640 (it is not published, #464).
-evidencebook = { git = "https://github.com/action-state-group/evidencebook", rev = "17adb1bf59160292d0228789934b869842b183b9", version = "=0.0.26", features = ["shelf"] }
+evidencebook = { version = "=0.0.27", features = ["shelf"] }
 evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
@@ -216,9 +215,8 @@ capsule-engine = { git = "https://github.com/action-state-group/evidencebook", r
 # members and the `same_key` join to `bundle::composed` (Mesh-LLM/capsules-plugin#331);
 # 0.15.0 adds `inference-service-history/1` (action-state-group/agent-action-capsule#671,
 # Mesh-LLM/capsules-plugin#335).
-# The lock holds three lines of this crate: 0.11.0 (capsule-evidence 0.0.13,
-# capsule-evidence-artifact), 0.12.0 (evidencebook 0.0.24, which pins `^0.12`) and
-# this one. No value of this crate's types crosses between them.
+# The lock holds two lines of this crate: 0.17.0 (the capsule-evidence stores'
+# and the pinned evidencebook-deal's) and this one. No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
