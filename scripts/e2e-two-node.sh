@@ -296,7 +296,7 @@ grew() { [ "$(halves "$1" "$2")" -gt "$3" ]; }
 # ask_type ID PATH STREAMED EXPECT: needs ASK_MODEL, ASK_TARGET (the node
 # asked), ASK_SERVER (the node that seals the served half) and the requester.
 ask_type() {
-  local id=$1 path=$2 streamed=$3 expect=$4 body code r0 s0 r1 s1 rd sd complete=n/a usage=null reads0 reads
+  local id=$1 path=$2 streamed=$3 expect=$4 body code r0 s0 r1 s1 rd sd complete=n/a usage=null reads0 reads timedout_r= timedout_s=
   body=$(case_body "$id" "$path" "$streamed" "$ASK_MODEL")
   reads0=$(wc -l < "$out/chain-reads.tsv")
   read_pair "$ASK_SERVER"
@@ -312,12 +312,17 @@ ask_type() {
   if [ "${expect#none:}" = "$expect" ]; then
     # The provider's wait is short and never fatal: a host that does not name
     # the serving plugin never lets the provider seal it (see ollama_leg).
-    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || true
-    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || true
+    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || timedout_r=y
+    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || timedout_s=y
   else
     sleep 6
   fi
   read_pair "$ASK_SERVER"
+  # A side whose wait ran out has not been seen to seal: read it again after
+  # the other, as the reads once were in turn, so a half that lands as the
+  # wait ends still counts for this case.
+  [ -z "$timedout_r" ] || RCHAIN=$(chain_read requester)
+  [ -z "$timedout_s" ] || SCHAIN=$(chain_read "$ASK_SERVER")
   r1=$(halves_in "$RCHAIN" requested)
   s1=$(halves_in "$SCHAIN" served)
   rd=; sd=; rr=; sr=
