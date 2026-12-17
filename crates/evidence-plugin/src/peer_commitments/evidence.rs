@@ -164,6 +164,11 @@ fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<
                 record: crate::record_push_receive::record_id(&held)?.to_string(),
                 signed_by: "responder".to_string(),
                 counterparty: "asker".to_string(),
+                // Set only from what this node's own copy shows (the store's
+                // rule); a held record signed by the responder and naming this
+                // node is a promise it can serve, so a `no_such_subject` for it
+                // stays a broken promise.
+                may_be_unservable: false,
             })
         })
         .collect()
