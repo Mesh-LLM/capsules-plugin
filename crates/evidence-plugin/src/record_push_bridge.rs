@@ -1160,6 +1160,25 @@ pub async fn push_capsule_to_peer(
     Ok(response)
 }
 
+/// The sharing policy no longer lets this record go to `peer_id`: decided
+/// here, and the policy check fails closed, so it settles the push.
+#[derive(Debug)]
+pub struct PushWithheld {
+    peer_id: String,
+}
+
+impl std::fmt::Display for PushWithheld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the push to {} is withheld: the sharing policy no longer allows it",
+            self.peer_id
+        )
+    }
+}
+
+impl std::error::Error for PushWithheld {}
+
 /// A peer's refusal of a record-push, kept typed so a caller can tell a
 /// refusal that a re-push can cure from a final one
 /// ([`PushRefused::is_retriable`]). Displays as it always did.
@@ -1196,12 +1215,17 @@ impl PushRefused {
 /// What a push that ended in `result` leaves for a pending completion push:
 /// settled (the peer returned `received`, or refused for good) or still owed
 /// (a transport error, a timeout, a re-pushable refusal).
-pub fn push_settled<T>(result: &anyhow::Result<T>) -> bool {
+pub fn push_settled(result: &anyhow::Result<serde_json::Value>) -> bool {
     match result {
-        Ok(_) => true,
-        Err(error) => error
-            .downcast_ref::<PushRefused>()
-            .is_some_and(|refused| !refused.is_retriable()),
+        // Only the peer's own `received` settles; any other answer is not an
+        // acknowledgement.
+        Ok(response) => accepted(response),
+        Err(error) => {
+            error.downcast_ref::<PushWithheld>().is_some()
+                || error
+                    .downcast_ref::<PushRefused>()
+                    .is_some_and(|refused| !refused.is_retriable())
+        }
     }
 }
 
@@ -1222,16 +1246,21 @@ fn pending_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Every owed completion push, `(capsule_id, peer_id)`, oldest first.
-pub fn pending_pushes(dir: &std::path::Path) -> Vec<(String, String)> {
+/// An unreadable file is an error, never an empty list: a caller must not
+/// take it for "nothing owed" and then rewrite the file over what it holds.
+pub fn pending_pushes(dir: &std::path::Path) -> std::io::Result<Vec<(String, String)>> {
     let _guard = pending_lock();
     read_pending(dir)
 }
 
-fn read_pending(dir: &std::path::Path) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read_to_string(dir.join(PENDING_FILE)) else {
-        return Vec::new();
+fn read_pending(dir: &std::path::Path) -> std::io::Result<Vec<(String, String)>> {
+    let text = match std::fs::read_to_string(dir.join(PENDING_FILE)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    text.lines()
+    Ok(text
+        .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter_map(|v| {
             Some((
@@ -1239,7 +1268,7 @@ fn read_pending(dir: &std::path::Path) -> Vec<(String, String)> {
                 v.get("peer")?.as_str()?.to_string(),
             ))
         })
-        .collect()
+        .collect())
 }
 
 fn write_pending(dir: &std::path::Path, rows: &[(String, String)]) -> std::io::Result<()> {
@@ -1253,10 +1282,32 @@ fn write_pending(dir: &std::path::Path, rows: &[(String, String)]) -> std::io::R
     std::fs::rename(tmp, dir.join(PENDING_FILE))
 }
 
+static IN_FLIGHT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<(String, String)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Take the one slot of `(capsule_id, peer)`'s push in this process: false
+/// when one is already queued or running, so a replay never doubles a push the
+/// handler just queued.
+pub fn begin_push(capsule_id: &str, peer: &str) -> bool {
+    IN_FLIGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((capsule_id.to_string(), peer.to_string()))
+}
+
+/// Give the slot back once the push ended, settled or not.
+pub fn end_push(capsule_id: &str, peer: &str) {
+    IN_FLIGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&(capsule_id.to_string(), peer.to_string()));
+}
+
 /// Record that the push of `capsule_id` to `peer` is owed (idempotent).
 pub fn add_pending(dir: &std::path::Path, capsule_id: &str, peer: &str) -> std::io::Result<()> {
     let _guard = pending_lock();
-    let mut rows = read_pending(dir);
+    let mut rows = read_pending(dir)?;
     let row = (capsule_id.to_string(), peer.to_string());
     if !rows.contains(&row) {
         rows.push(row);
@@ -1268,7 +1319,7 @@ pub fn add_pending(dir: &std::path::Path, capsule_id: &str, peer: &str) -> std::
 /// Record that the push of `capsule_id` to `peer` is settled.
 pub fn clear_pending(dir: &std::path::Path, capsule_id: &str, peer: &str) -> std::io::Result<()> {
     let _guard = pending_lock();
-    let rows = read_pending(dir);
+    let rows = read_pending(dir)?;
     let kept: Vec<_> = rows
         .iter()
         .filter(|(c, p)| !(c == capsule_id && p == peer))
@@ -1402,7 +1453,10 @@ async fn gated_send(
     gate: Gate<'_>,
 ) -> anyhow::Result<serde_json::Value> {
     if !gate() {
-        anyhow::bail!("the push to {peer_id} is withheld: the sharing policy no longer allows it");
+        return Err(PushWithheld {
+            peer_id: peer_id.to_string(),
+        }
+        .into());
     }
     send_push(context, peer_id, self_peer_id, body, Some(gate)).await
 }
@@ -1499,7 +1553,10 @@ pub(crate) async fn send_push(
     // The connection may have taken a while: the policy is asked once more
     // after it is up and before a byte is written.
     if gate.is_some_and(|gate| !gate()) {
-        anyhow::bail!("the push to {peer_id} is withheld: the sharing policy no longer allows it");
+        return Err(PushWithheld {
+            peer_id: peer_id.to_string(),
+        }
+        .into());
     }
 
     let mut wire = Vec::with_capacity(self_peer_id.len() + 1);
@@ -2445,7 +2502,7 @@ mod queue_push_tests {
 mod caps_646_tests {
     use super::*;
 
-    fn refused(reason: &str) -> anyhow::Result<()> {
+    fn refused(reason: &str) -> anyhow::Result<serde_json::Value> {
         Err(PushRefused {
             peer_id: "p".into(),
             reason: reason.into(),
@@ -2458,13 +2515,13 @@ mod caps_646_tests {
     #[test]
     fn an_owed_push_survives_a_restart_until_it_settles() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(pending_pushes(dir.path()).is_empty());
+        assert!(pending_pushes(dir.path()).unwrap().is_empty());
         add_pending(dir.path(), "cap-a", "peer-1").unwrap();
         add_pending(dir.path(), "cap-a", "peer-1").unwrap(); // idempotent
         add_pending(dir.path(), "cap-b", "peer-2").unwrap();
         // "restart": nothing but the file carries it.
         assert_eq!(
-            pending_pushes(dir.path()),
+            pending_pushes(dir.path()).unwrap(),
             vec![
                 ("cap-a".into(), "peer-1".into()),
                 ("cap-b".into(), "peer-2".into())
@@ -2473,7 +2530,7 @@ mod caps_646_tests {
         clear_pending(dir.path(), "cap-a", "peer-1").unwrap();
         clear_pending(dir.path(), "cap-a", "peer-1").unwrap();
         assert_eq!(
-            pending_pushes(dir.path()),
+            pending_pushes(dir.path()).unwrap(),
             vec![("cap-b".into(), "peer-2".into())]
         );
     }
@@ -2482,7 +2539,7 @@ mod caps_646_tests {
     // is still owed, and the replay may repeat it (the receiver dedups).
     #[test]
     fn a_push_without_an_answer_stays_owed() {
-        assert!(!push_settled::<()>(&Err(anyhow::anyhow!(
+        assert!(!push_settled(&Err(anyhow::anyhow!(
             "timeout reading the reply"
         ))));
     }
@@ -2506,5 +2563,40 @@ mod caps_646_tests {
             .to_string()
             .contains("refused record-push"));
         assert!(push_settled(&Ok(serde_json::json!({"status": "received"}))));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_received_does_not_settle() {
+        assert!(!push_settled(&Ok(serde_json::json!({}))));
+    }
+
+    #[test]
+    fn a_withheld_push_is_settled() {
+        let withheld: anyhow::Result<serde_json::Value> = Err(PushWithheld {
+            peer_id: "p".into(),
+        }
+        .into());
+        assert!(push_settled(&withheld));
+    }
+
+    #[test]
+    fn an_unreadable_pending_file_is_an_error_and_is_never_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the file belongs: reading it fails, not NotFound.
+        std::fs::create_dir(dir.path().join(PENDING_FILE)).unwrap();
+        assert!(pending_pushes(dir.path()).is_err());
+        assert!(add_pending(dir.path(), "cap-a", "peer-1").is_err());
+        assert!(dir.path().join(PENDING_FILE).is_dir());
+    }
+
+    #[test]
+    fn one_push_per_record_and_peer_is_in_flight() {
+        assert!(begin_push("cap-x", "peer-9"));
+        assert!(!begin_push("cap-x", "peer-9"));
+        assert!(begin_push("cap-x", "peer-8"));
+        end_push("cap-x", "peer-9");
+        assert!(begin_push("cap-x", "peer-9"));
+        end_push("cap-x", "peer-9");
+        end_push("cap-x", "peer-8");
     }
 }

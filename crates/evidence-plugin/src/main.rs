@@ -375,6 +375,7 @@ async fn observe_exchange_event(
             checkpoints_for_seal.as_ref(),
             &envelope,
         );
+        note_push_owed(&capsules_for_seal, &envelope, sealed.as_ref());
         (envelope, sealed)
     })
     .await
@@ -1391,19 +1392,6 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
-    // Owed before it is queued: a restart before the peer's `received`
-    // leaves it for the next start's replay (#646).
-    let capsule_id = capsule_json
-        .get("capsule_id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    if let Some(capsule_id) = &capsule_id {
-        if let Err(error) =
-            record_push_bridge::add_pending(capsules.ledger_dir(), capsule_id, peer_id)
-        {
-            tracing::warn!(%error, %peer_id, "could not record the completion push as owed; a restart before it settles would lose it");
-        }
-    }
     queue_completion_push(
         context.owned(),
         capsules.clone(),
@@ -1413,6 +1401,31 @@ async fn push_at_completion_if_configured(
         capsule_json,
         split_stage_records.to_vec(),
     );
+}
+
+/// Write down, at the seal itself, that this node's just-sealed `capsule` is
+/// owed to the exchange's counterparty, when a completion push would go: a
+/// stop between the seal and the peer's `received` then leaves the push to the
+/// next start's replay, not lost (#646). Runs where the seal ran, before
+/// anything else can intervene.
+fn note_push_owed(
+    capsules: &CapsuleState,
+    envelope: &OpenAiExchangeEnvelope,
+    capsule: Option<&Value>,
+) {
+    if share_policy::record_at_completion_is_off() {
+        return;
+    }
+    let (Some(capsule), Some(peer_id)) = (capsule, push_counterparty(envelope)) else {
+        return;
+    };
+    let Some(capsule_id) = capsule.get("capsule_id").and_then(Value::as_str) else {
+        return;
+    };
+    if let Err(error) = record_push_bridge::add_pending(capsules.ledger_dir(), capsule_id, peer_id)
+    {
+        tracing::warn!(%error, %peer_id, "could not record the completion push as owed; a restart before it settles would lose it");
+    }
 }
 
 /// Queue the push of `capsule_json` to `peer_id`; once it settles
@@ -1426,6 +1439,16 @@ fn queue_completion_push(
     capsule_json: Value,
     split_stage_records: Vec<Value>,
 ) {
+    let capsule_id = capsule_json
+        .get("capsule_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // One push of a record to a peer at a time: a replay never doubles one the
+    // handler already queued.
+    if !record_push_bridge::begin_push(&capsule_id, &peer_id) {
+        return;
+    }
     record_push_bridge::queue_push(&peer_id.clone(), async move {
         let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
         // Decided after the coverage wait, just before the bytes go out. A
@@ -1455,14 +1478,13 @@ fn queue_completion_push(
             record_push_bridge::push_settled(&pushed)
         };
         if settled {
-            if let Some(capsule_id) = capsule_json.get("capsule_id").and_then(Value::as_str) {
-                if let Err(error) =
-                    record_push_bridge::clear_pending(capsules.ledger_dir(), capsule_id, &peer_id)
-                {
-                    tracing::warn!(%error, %peer_id, "could not clear a settled completion push");
-                }
+            if let Err(error) =
+                record_push_bridge::clear_pending(capsules.ledger_dir(), &capsule_id, &peer_id)
+            {
+                tracing::warn!(%error, %peer_id, "could not clear a settled completion push");
             }
         }
+        record_push_bridge::end_push(&capsule_id, &peer_id);
     });
 }
 
@@ -1482,11 +1504,20 @@ fn start_pending_push_replay(
         return;
     };
     if share_policy::record_at_completion_is_off()
-        || CLAIMED.swap(true, std::sync::atomic::Ordering::SeqCst)
+        || CLAIMED.load(std::sync::atomic::Ordering::SeqCst)
     {
         return;
     }
-    let owed = record_push_bridge::pending_pushes(capsules.ledger_dir());
+    let owed = match record_push_bridge::pending_pushes(capsules.ledger_dir()) {
+        Ok(owed) => owed,
+        Err(error) => {
+            // Not claimed: the next event reads it again, and nothing writes
+            // over a file that could not be read.
+            tracing::warn!(%error, "the owed completion pushes could not be read; trying again at the next event");
+            return;
+        }
+    };
+    CLAIMED.store(true, std::sync::atomic::Ordering::SeqCst);
     if !owed.is_empty() {
         tracing::info!(
             count = owed.len(),
@@ -1583,6 +1614,7 @@ fn seal_released_splits(
                 )
             }
         };
+        note_push_owed(capsules, &ready.envelope, sealed.as_ref());
         if let Some(main) = sealed {
             splits
                 .pushes
