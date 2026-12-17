@@ -609,17 +609,17 @@ fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
     // The record's other members hold only what `seal_settlement_record`
     // writes: fixed values, and a chain link of the two members it has.
     let fixed = |pointer: &str, want: Value| record.pointer(pointer) == Some(&want);
-    let nonce = record
-        .pointer("/model_attestation/compute_attestation/store_nonce")
-        .and_then(Value::as_str);
+    let nonce = record.pointer("/model_attestation/compute_attestation/store_nonce");
     only_block
         && fixed(
             "/model_attestation/model_id",
             json!("n/a-settlement-observation"),
         )
         && fixed("/model_attestation/provider", json!("mesh-llm"))
-        && nonce.is_none_or(|n| {
-            n.len() == 64 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && nonce.is_some_and(|n| {
+            n.as_str().is_some_and(|n| {
+                n.len() == 64 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
         })
         && fixed("/assurance/attestation_mode", json!("self_attested"))
         && fixed("/assurance/effect_mode", json!("not_applicable"))
@@ -1935,9 +1935,11 @@ pub(crate) mod tests {
         assert!(!mutate(
             &|r| r["model_attestation"]["provider"] = json!("someone")
         ));
-        assert!(!mutate(&|r| {
-            r.pointer_mut(attestation).unwrap()["store_nonce"] = json!("free text");
-        }));
+        for nonce in [json!("free text"), json!({"x": 1}), json!(["x"]), json!(7)] {
+            assert!(!mutate(&|r| {
+                r.pointer_mut(attestation).unwrap()["store_nonce"] = nonce.clone();
+            }));
+        }
         assert!(!mutate(&|r| {
             r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["terms_digest"] =
                 json!("not a digest");
