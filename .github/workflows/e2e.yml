@@ -105,7 +105,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             crates/evidence-plugin/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-e2e-${{ hashFiles('crates/evidence-plugin/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-e2e-${{ hashFiles('crates/evidence-plugin/Cargo.lock', 'scripts/e2e.sh', 'scripts/e2e-two-node.sh') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-e2e-
 
       # The pinned inputs (scripts/e2e-inputs.env), each cached under its own

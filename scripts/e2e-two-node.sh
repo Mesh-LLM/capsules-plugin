@@ -97,12 +97,34 @@ trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# cargo with the dependencies optimised. A debug build runs every dependency
+# unoptimised, and `capsules chain-lines` verifies each record's Ed25519
+# signature in curve25519-dalek field arithmetic: on CI's runner a read cost
+# about 12 ms per record, CPU-bound (chain-reads.tsv, PR #644), and a run read
+# its chains about 120 times while they grew to 1100 records. With every
+# dependency at opt-level 3 the same read is about five times faster on
+# macOS arm64; the workspace crate stays unoptimised (debug assertions and
+# line info kept), and no read or check is changed. Cargo has no environment
+# variable for a per-package profile, so each call passes --config. The same
+# function is in scripts/e2e.sh; this script also runs on its own.
+e2e_cargo() {
+  local sub=$1
+  shift
+  cargo "$sub" --config 'profile.dev.package."*".opt-level=3' "$@"
+}
+
 # One node: its own HOME (mesh-llm keeps its key, config and sockets under
 # it), and the plugin's data under the same HOME. The plugin reads its console
 # settings from the same config file (MESH_LLM_CONFIG), per use; they are
 # added with `setting` once the node runs, since mesh-llm refuses to start
 # with settings it cannot check against an installed plugin's schema.
 # NODE_ENV holds the node's extra environment.
+# Every node binds its mesh QUIC socket to 127.0.0.1 (--bind-ip), so a node
+# advertises only its loopback address and the nodes, which all run on this
+# machine, dial each other there. Without it a node advertises its LAN, VPN and
+# IPv6 addresses (relays are off), and on the maintainer's macOS arm64 machine
+# the requester could not dial them from the same host: its join timed out at
+# "the requester can route" (Mesh-LLM/capsules-plugin#643).
 NODE_ENV=()
 start_node() {
   local name=$1 api=$2 console=$3
@@ -128,7 +150,7 @@ EOF
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
-    --disable-iroh-relays --log-format json "$@" \
+    --disable-iroh-relays --bind-ip 127.0.0.1 --log-format json "$@" \
     > "$logs/$name.log" 2>&1 &
   pids+=("$!")
 }
@@ -339,7 +361,7 @@ ask_type() {
   # What this case's chain reads cost (#639): how many, their seconds, and the
   # longest chain read, so a run's log shows what grows.
   reads=$(tail -n +"$((reads0 + 1))" "$out/chain-reads.tsv" \
-    | awk -F'\t' '{c++; t += $3; if ($2 > m) m = $2} END {printf "%d reads, %ds, longest chain %d records", c, t, m}')
+    | awk -F'\t' '{c++; t += $3; u += $5; if ($2 > m) m = $2} END {printf "%d reads, %ds (%.1fs CPU), longest chain %d records", c, t, u, m}')
   echo "request type $id ($path, streamed=$streamed): HTTP $code, expected $expect, requested +$((r1 - r0)), served +$((s1 - s0)); chain: $reads"
 }
 # run_cases CASE...: each "ID PATH STREAMED EXPECT", in order.
@@ -507,7 +529,7 @@ url = \"$url\""
   cd "$repo/crates/evidence-plugin"
   E2E_REQUESTER_DIR=$out/data/requester E2E_OLLAMA_DIR=$out/data/ollama E2E_OLLAMA_MODEL=$model \
     E2E_REQUEST_TYPES=$REQUEST_TYPES \
-    cargo test --locked --bin capsules -- --ignored --test-threads=1 \
+    e2e_cargo test --locked --bin capsules -- --ignored --test-threads=1 \
     two_node_e2e::an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side \
     two_node_e2e::every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared
 }
@@ -521,7 +543,7 @@ fi
 # setup TEST: run one of the referee step's setup tests.
 setup() {
   (cd "$repo/crates/evidence-plugin" &&
-    cargo test --locked --bin capsules -- --ignored --exact "referee_e2e_setup::$1" > "$logs/setup-$1.log" 2>&1) \
+    e2e_cargo test --locked --bin capsules -- --ignored --exact "referee_e2e_setup::$1" > "$logs/setup-$1.log" 2>&1) \
     || { cat "$logs/setup-$1.log" >&2; return 1; }
 }
 E2E_TWIN_KEYS=$out/twin-keys.json setup write_twin_keys
@@ -872,7 +894,7 @@ wait_for 120 "join on the requester says it has joined" joined
 # digest alone.
 binding_setup() {
   (cd "$repo/crates/evidence-plugin" &&
-    E2E_BINDINGS=$out cargo test --locked --bin capsules -- --ignored --exact \
+    E2E_BINDINGS=$out e2e_cargo test --locked --bin capsules -- --ignored --exact \
       "controller_binding_e2e_setup::$1" > "$logs/setup-$1.log" 2>&1) \
     || { cat "$logs/setup-$1.log" >&2; return 1; }
 }
@@ -912,7 +934,7 @@ cp -a "$(plugin_data corroborator)" "$out/data/corroborator"
 cd "$repo/crates/evidence-plugin"
 E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
   E2E_REQUEST_TYPES=$REQUEST_TYPES E2E_JOIN_DIR=$out E2E_UNANSWERED_PEER=$unanswered_peer E2E_CORROBORATOR_DIR=$out/data/corroborator \
-  cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 two_node_e2e::
+  e2e_cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 two_node_e2e::
 
 # --- the History pages the live nodes served, built and opened offline ------
 cd "$repo/web-ui"

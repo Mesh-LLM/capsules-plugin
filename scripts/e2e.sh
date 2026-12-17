@@ -65,14 +65,30 @@ tar -xzf "$inputs/$asset" -C "$out/mesh-llm"
 mesh_llm=$out/mesh-llm/mesh-bundle/mesh-llm
 test -x "$mesh_llm"
 
+# cargo with the dependencies optimised. A debug build runs every dependency
+# unoptimised, and `capsules chain-lines` verifies each record's Ed25519
+# signature in curve25519-dalek field arithmetic: on CI's runner a read cost
+# about 12 ms per record, CPU-bound (chain-reads.tsv, PR #644), and a run read
+# its chains about 120 times while they grew to 1100 records. With every
+# dependency at opt-level 3 the same read is about five times faster on
+# macOS arm64; the workspace crate stays unoptimised (debug assertions and
+# line info kept), and no read or check is changed. Cargo has no environment
+# variable for a per-package profile, so each call passes --config. The same
+# function is in scripts/e2e-two-node.sh, which also runs on its own.
+e2e_cargo() {
+  local sub=$1
+  shift
+  cargo "$sub" --config 'profile.dev.package."*".opt-level=3' "$@"
+}
+
 # Build the plugin and the scenario checks. test-period-policy: the Service
 # History step runs two-minute periods instead of weekly ones. No release
 # build enables it.
 (
   cd crates/evidence-plugin
-  cargo build --locked --features test-period-policy --bin capsules
-  cargo test --locked --bin capsules --no-run
-  cargo test --locked --bin capsules --features test-period-policy --no-run
+  e2e_cargo build --locked --features test-period-policy --bin capsules
+  e2e_cargo test --locked --bin capsules --no-run
+  e2e_cargo test --locked --bin capsules --features test-period-policy --no-run
 )
 
 # The Ollama leg, when a mesh-llm that names the serving plugin is given
@@ -115,11 +131,11 @@ cd crates/evidence-plugin
 # claim checks: attacks B and D must then FAIL, which shows they test the
 # receiver and not only the data. The mutant must build first, so a compile
 # error can never pass as "the mutant was caught".
-cargo test --locked --bin capsules --features mutant-record-push-skips-claims --no-run
+e2e_cargo test --locked --bin capsules --features mutant-record-push-skips-claims --no-run
 # The mutant runs' stderr, kept apart from stdout (scripts/failed-tests.sh).
 errors=$(mktemp "$out/mutant-stderr.XXXXXX")
 if out_text=$(E2E_REQUESTER_DIR="$out/data/requester" E2E_PROVIDER_DIR="$out/data/provider" E2E_EXCHANGES=3 \
-    cargo test --locked --bin capsules --features mutant-record-push-skips-claims \
+    e2e_cargo test --locked --bin capsules --features mutant-record-push-skips-claims \
     -- --ignored --test-threads=1 two_node_e2e::attack_ 2>"$errors"); then
   echo "$out_text"
   cat "$errors"
@@ -134,9 +150,9 @@ missing=$(each_failed "$(failed_tests <<<"$out_text")" 'two_node_e2e::attack_b_[
 # the real host's routing must not hide: the blocked-model case must FAIL.
 # Last, because the mutant build replaces the executable the steps above ran.
 export MESH_LLM_HOST_BIN="$mesh_llm"
-cargo test --locked --test host_runtime_e2e -- --ignored --test-threads=1
-cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served --no-run
-if out_text=$(cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served \
+e2e_cargo test --locked --test host_runtime_e2e -- --ignored --test-threads=1
+e2e_cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served --no-run
+if out_text=$(e2e_cargo test --locked --test host_runtime_e2e --features mutant-blocked-model-served \
     -- --ignored --test-threads=1 denies_blocked_model_end_to_end_through_real_host 2>"$errors"); then
   echo "$out_text"
   cat "$errors"
