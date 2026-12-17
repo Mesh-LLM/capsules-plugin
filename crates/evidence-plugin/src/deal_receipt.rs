@@ -29,7 +29,9 @@
 //! record's `event_ref` and `terms_digest`, and the host's `exchange_id` (in
 //! the block and inside `action_id`), which the deal records do not carry. With
 //! no checkpoint covering the record yet the bundle is the one it was, with no
-//! count, so a bundle changes once, when the bill is covered. Where the host
+//! count, and gains the record when a checkpoint covers it. The count is the
+//! latest bill's, as `capsules show` reads it, or none when that bill may not be
+//! carried. Where the host
 //! id names more than one exchange record of this node, no bill is carried.
 //!
 //! The route is the owner's own local API, like `history-page`; the share gate
@@ -295,8 +297,8 @@ pub(crate) struct Selection<'a> {
 /// The bundle of `selection` and nothing else of the log, proven against the
 /// earliest checkpoint of this node's log that reaches every record: the
 /// same bundle for the same selection every time, and no count of what was
-/// sealed after. (A deal receipt's selection grows once, by its billed-usage
-/// record, when a checkpoint covers it.)
+/// sealed after. (A deal receipt's selection gains its billed-usage record when a
+/// checkpoint covers it.)
 pub(crate) fn selected_bundle(
     index: &LedgerIndex,
     node_key_id: &str,
@@ -599,7 +601,47 @@ fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
     };
     let text = |key: &str| block.get(key).and_then(Value::as_str);
     let count = |key: &str| block.get(key).is_some_and(Value::is_u64);
+    let digest = |key: &str| {
+        text(key).is_some_and(|d| {
+            d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    };
+    // The record's other members hold only what `seal_settlement_record`
+    // writes: fixed values, and a chain link of the two members it has.
+    let fixed = |pointer: &str, want: Value| record.pointer(pointer) == Some(&want);
+    let nonce = record
+        .pointer("/model_attestation/compute_attestation/store_nonce")
+        .and_then(Value::as_str);
     only_block
+        && fixed(
+            "/model_attestation/model_id",
+            json!("n/a-settlement-observation"),
+        )
+        && fixed("/model_attestation/provider", json!("mesh-llm"))
+        && nonce.is_none_or(|n| {
+            n.len() == 64 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        && fixed("/assurance/attestation_mode", json!("self_attested"))
+        && fixed("/assurance/effect_mode", json!("not_applicable"))
+        && record["assurance"].as_object().is_some_and(|a| {
+            a.len() == 3
+                && a.get("ledger_mode")
+                    .is_some_and(|m| m == "chained" || m == "standalone")
+        })
+        && record["disposition"]
+            == json!({"decision": "accept", "approver": "policy", "human_disposed": false, "verdict_class": "executed"})
+        && record.get("chain").is_none_or(|c| {
+            c.as_object().is_some_and(|c| {
+                c.len() == 2
+                    && c.get("relation") == Some(&json!("follows"))
+                    && c.get("parent_capsule_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| {
+                            p.len() == 64
+                                && p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        })
+            })
+        })
         && block
             .keys()
             .all(|k| BILLED_BLOCK_KEYS.contains(&k.as_str()))
@@ -614,8 +656,8 @@ fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
         && count("prompt_tokens")
         && count("completion_tokens")
         && (!block.contains_key("cached_tokens") || count("cached_tokens"))
-        && text("event_ref").is_some()
-        && text("terms_digest").is_some()
+        && digest("event_ref")
+        && digest("terms_digest")
 }
 
 /// The latest billed-usage settlement record this node sealed for the
@@ -633,18 +675,26 @@ fn billed_usage_record(index: &LedgerIndex, exchange_capsule_id: &str) -> Option
     };
     let exchange = read(index.leaf_index_of(exchange_capsule_id)?)?;
     let host_id = crate::evidence_panes::record_exchange_id(&exchange)?.to_string();
-    let mut latest = None;
+    // The latest payer-observed billed-usage record states the count (the rule
+    // of `payer_book`); when that one may not be carried, no earlier one
+    // stands in for it, or the receipt would show a number `capsules show`
+    // does not.
+    let mut latest: Option<(String, bool)> = None;
     for &leaf in index.correlated(&host_id) {
         let Some(record) = read(leaf) else { continue };
         let Some(id) = record.get("capsule_id").and_then(Value::as_str) else {
             continue;
         };
-        if record
-            .pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER)
-            .is_some()
-        {
-            if billed_usage_eligible(&record, &host_id) {
-                latest = Some((leaf, id.to_string()));
+        if let Some(block) = record.pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER) {
+            let states_usage = block.get("exchange_id").and_then(Value::as_str)
+                == Some(host_id.as_str())
+                && block.get("observed_by").and_then(Value::as_str) != Some("provider")
+                && block.get("phase").and_then(Value::as_str) == Some("billed_usage")
+                && block.get("prompt_tokens").is_some_and(Value::is_u64)
+                && block.get("completion_tokens").is_some_and(Value::is_u64)
+                && block.get("usage_source").is_some_and(Value::is_string);
+            if states_usage {
+                latest = Some((id.to_string(), billed_usage_eligible(&record, &host_id)));
             }
         } else if id != exchange_capsule_id
             && crate::evidence_panes::record_exchange_id(&record) == Some(host_id.as_str())
@@ -652,7 +702,7 @@ fn billed_usage_record(index: &LedgerIndex, exchange_capsule_id: &str) -> Option
             return None;
         }
     }
-    latest.map(|(_, id)| id)
+    latest.and_then(|(id, eligible)| eligible.then_some(id))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1880,6 +1930,26 @@ pub(crate) mod tests {
             r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["source"] =
                 json!("payer_asserted");
         }));
+        assert!(!mutate(&|r| r["assurance"]["extra"] = json!(1)));
+        assert!(!mutate(&|r| r["disposition"]["note"] = json!("x")));
+        assert!(!mutate(
+            &|r| r["model_attestation"]["provider"] = json!("someone")
+        ));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["store_nonce"] = json!("free text");
+        }));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["terms_digest"] =
+                json!("not a digest");
+        }));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["event_ref"] =
+                json!("not a digest");
+        }));
+        assert!(!mutate(
+            &|r| r["chain"] = json!({"relation": "follows", "note": "x",
+            "parent_capsule_id": "a".repeat(64)})
+        ));
     }
 
     /// The settlement report's receipts are this same bundle: with the
@@ -1899,5 +1969,38 @@ pub(crate) mod tests {
         assert_eq!(held[0]["held"], true);
         assert!(held[0].get("receipt").is_none());
         assert!(why.contains("held"));
+    }
+
+    /// When the latest bill may not be carried, an earlier plain one does not
+    /// stand in for it: the receipt would show a number `capsules show` does not.
+    #[test]
+    fn an_earlier_bill_does_not_stand_in_for_a_latest_one_that_cannot_be_carried() {
+        let (_dir, state, exchange) = real_node();
+        seal_bill(&state, "e-1", 1, 1, 1);
+        let mut modelled = billed_obs("e-1", 3, 4);
+        modelled.model = Some("model-x");
+        modelled.event_ref = "02".repeat(32).leak();
+        state.emit_settlement_record(&modelled).unwrap();
+        cut(&state);
+        assert_eq!(billed_pointer(&built_for(&state, &exchange).unwrap()), None);
+    }
+
+    /// The index also correlates nonces: another exchange whose client nonce
+    /// is this host id neither hides nor borrows this exchange's bill.
+    #[test]
+    fn a_nonce_equal_to_the_host_id_changes_nothing() {
+        let (_dir, state, exchange) = real_node();
+        let mut other = crate::capsule_evidence::tests::sample_exchange("node-b");
+        other.exchange_id = Some("e-2");
+        other.client_nonce = Some("e-1");
+        state.emit_for_exchange(&other).unwrap();
+        let bill = seal_bill(&state, "e-1", 1, 5, 6)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        seal_bill(&state, "e-2", 2, 9, 9);
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&bundle), Some(bill.as_str()));
     }
 }
