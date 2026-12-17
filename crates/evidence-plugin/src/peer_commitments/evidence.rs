@@ -164,10 +164,10 @@ fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<
                 record: crate::record_push_receive::record_id(&held)?.to_string(),
                 signed_by: "responder".to_string(),
                 counterparty: "asker".to_string(),
-                // Set only from what this node's own copy shows (the store's
-                // rule); a held record signed by the responder and naming this
-                // node is a promise it can serve, so a `no_such_subject` for it
-                // stays a broken promise.
+                // `false` keeps the verdict this proof gave before the field
+                // existed. The store reads it as "may never be served" only
+                // from what the asker's own copy shows, and this adapter does
+                // not look for that, so it never relaxes a broken promise.
                 may_be_unservable: false,
             })
         })
