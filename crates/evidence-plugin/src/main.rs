@@ -2428,6 +2428,13 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .init();
+    // A panic on any thread is logged with its place before the default
+    // report, so a process that dies leaves its reason in the node log (#646).
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, pid = std::process::id(), "the plugin panicked");
+        default_hook(info);
+    }));
 
     for name in settings::ignored_old_names() {
         tracing::warn!(
@@ -3017,6 +3024,19 @@ async fn main() -> anyhow::Result<()> {
     .build();
 
     let ran = PluginRuntime::run(plugin).await;
+    // The host runtime marks the plugin "restarting" with no word from this
+    // side; this is the plugin's own account of why its connection ended (#646).
+    match &ran {
+        Ok(()) => tracing::info!(
+            pid = std::process::id(),
+            "the plugin runtime returned: the host connection ended or the host asked it to shut down"
+        ),
+        Err(error) => tracing::error!(
+            %error,
+            pid = std::process::id(),
+            "the plugin runtime ended with an error"
+        ),
+    }
     // Before the data-directory lock drops: a write of the ask path that is
     // still on the blocking pool (its caller may have given up on it) must end
     // first, or a restarted node could write beside it (#535).
