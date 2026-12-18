@@ -651,3 +651,40 @@ fn a_settlement_without_a_preimage_keeps_the_wallets_word() {
     assert_eq!(chk(&b, 0, "preimage"), "NOT_PRESENT");
     assert_eq!(method(&b, 0, "finality"), FINALITY_METHOD);
 }
+
+/// A digest-valid event from the payment lifecycle branch, which carries
+/// `target_peer_id` and `attempt` that its `event_ref` covers, reads Pass
+/// after parse, seal and recompute (#572). The first case is
+/// ln-payments-plugin#49's own fixture, whose digest was computed outside this
+/// crate; the second is a payer event built here.
+#[test]
+fn an_event_with_a_target_peer_and_an_attempt_recomputes_after_sealing() {
+    let fixture = include_bytes!("../../tests/fixtures/billed_usage.json");
+    let checked = parse_and_check(fixture).unwrap();
+    let key = crate::producer::keys::KeyPair::generate();
+    let record = seal_settlement_record(&checked.observation(), None, &key.signing_key).unwrap();
+    let block = record.pointer(SETTLEMENT_BLOCK_POINTER).unwrap();
+    assert_eq!(
+        (block["target_peer_id"].as_str(), block["attempt"].as_u64()),
+        (Some("seller"), Some(1))
+    );
+    assert_eq!(
+        Observation::from_lifecycle_record(&record)
+            .unwrap()
+            .held
+            .status,
+        Status::Pass
+    );
+
+    let mut event = host_event("payer", "terms_accepted", None, None, 1000);
+    event["target_peer_id"] = json!("peer-b");
+    event["attempt"] = json!(2);
+    let record = seal(event);
+    assert_eq!(
+        Observation::from_lifecycle_record(&record)
+            .unwrap()
+            .held
+            .status,
+        Status::Pass
+    );
+}

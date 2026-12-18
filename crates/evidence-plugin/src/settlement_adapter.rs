@@ -218,6 +218,8 @@ fn lifecycle_event_ref(block: &Map<String, Value>) -> Check {
         "prompt_tokens",
         "completion_tokens",
         "cached_tokens",
+        "target_peer_id",
+        "attempt",
     ] {
         if let Some(v) = block.get(key) {
             base.insert(key.into(), v.clone());
