@@ -9,11 +9,30 @@
 //! viewer's pointer `extensions["x-deal-v0"].sealed_report` naming the latest
 //! report. Their payloads are disclosed, except an earlier report's, withheld
 //! as PROFILE §1 has it for later bundles; nothing else of the ledger is
-//! carried (not the exchange record, not any other record), and the baseline's
+//! carried (not the exchange record, not any other record) but one: the
+//! payer's own billed-usage settlement record for the exchange, when one is
+//! sealed and a checkpoint covers it (below). The baseline's
 //! intent stays closed: the nonce that opens it is never in the bundle, so
 //! the receipt shows the commitment, not the words (Sherlock2, #96 design
 //! thread). The selection is the producer's, so the strict verifier reads the
 //! bundle INCOMPLETE by design: the log is not shown whole.
+//!
+//! **The billed-usage record** (Mesh-LLM/capsules-plugin#571; Sherlock's door
+//! check on that issue). The seller's billed token counts are sealed in the
+//! payer's own `billed_usage` settlement record (#569), and the receipt page
+//! needs them, so that one record joins the bundle, named by
+//! `extensions["x-mesh-settlement-v1"].billed_usage`. A carried Capsule shows
+//! its whole `model_attestation`, so the record is carried only when it holds
+//! exactly the usage and nothing else ([`billed_usage_eligible`]). The
+//! bundle's holder newly learns, for that one exchange, the billed prompt,
+//! completion and cached counts with their `provider_billed` label, the
+//! record's `event_ref` and `terms_digest`, and the host's `exchange_id` (in
+//! the block and inside `action_id`), which the deal records do not carry. With
+//! no checkpoint covering the record yet the bundle is the one it was, with no
+//! count, and gains the record when a checkpoint covers it. The count is the
+//! latest bill's, as `capsules show` reads it, or none when that bill may not be
+//! carried. Where the host
+//! id names more than one exchange record of this node, no bill is carried.
 //!
 //! The route is the owner's own local API, like `history-page`; the share gate
 //! does not apply. The owner may forward the file, but it carries the owner's
@@ -277,7 +296,9 @@ pub(crate) struct Selection<'a> {
 
 /// The bundle of `selection` and nothing else of the log, proven against the
 /// earliest checkpoint of this node's log that reaches every record: the
-/// same bundle every time, and no count of what was sealed after.
+/// same bundle for the same selection every time, and no count of what was
+/// sealed after. (A deal receipt's selection gains its billed-usage record when a
+/// checkpoint covers it.)
 pub(crate) fn selected_bundle(
     index: &LedgerIndex,
     node_key_id: &str,
@@ -444,7 +465,7 @@ pub fn bundle(
         }
         // The payloads are disclosed; nothing else (the intent's opening is
         // not in them, and its nonce is kept only in the node's journal).
-        let disclosures = deal
+        let disclosures: BTreeMap<String, Map<String, Value>> = deal
             .payloads
             .iter()
             .map(|(id, payload)| {
@@ -453,23 +474,235 @@ pub fn bundle(
                 (id.clone(), members)
             })
             .collect();
-        let mut extensions = Map::new();
-        extensions.insert(
-            deal::PROFILE.into(),
-            json!({ deal::REPORT_POINTER: deal.report }),
-        );
-        selected_bundle(
-            index,
-            node_key_id,
-            Selection {
-                root: &deal.report,
-                ids: &deal.ids,
-                disclosures,
-                extensions,
-            },
-        )
+        let build = |billed: Option<&str>| {
+            let mut ids = deal.ids.clone();
+            let mut extensions = Map::new();
+            extensions.insert(
+                deal::PROFILE.into(),
+                json!({ deal::REPORT_POINTER: deal.report }),
+            );
+            if let Some(billed) = billed {
+                ids.push(billed.to_string());
+                extensions.insert(
+                    BILLED_USAGE_EXTENSION.into(),
+                    json!({ BILLED_USAGE_POINTER: billed }),
+                );
+            }
+            selected_bundle(
+                index,
+                node_key_id,
+                Selection {
+                    root: &deal.report,
+                    ids: &ids,
+                    disclosures: disclosures.clone(),
+                    extensions,
+                },
+            )
+        };
+        let billed = billed_usage_record(index, exchange_capsule_id);
+        match build(billed.as_deref()) {
+            // The bill is sealed but no checkpoint covers it yet: the receipt
+            // that was readable stays so, without the count, until one does.
+            Err(Error::Refused(Refusal::NotCheckpointed)) if billed.is_some() => build(None),
+            built => built,
+        }
     })
     .map_err(unreadable)?
+}
+
+/// Where a receipt bundle names the payer's billed-usage record, so a reader
+/// takes the one record and scans nothing.
+pub const BILLED_USAGE_EXTENSION: &str = "x-mesh-settlement-v1";
+pub const BILLED_USAGE_POINTER: &str = "billed_usage";
+
+/// The members a carried billed-usage settlement block may hold (the keys
+/// `seal_settlement_record` writes for a `billed_usage` observation; the
+/// optional `cached_tokens` is the only one that may be absent).
+const BILLED_BLOCK_KEYS: [&str; 13] = [
+    "v",
+    "observed_by",
+    "channel",
+    "exchange_id",
+    "event_ref",
+    "terms_digest",
+    "phase",
+    "source",
+    "amount_msat",
+    "prompt_tokens",
+    "completion_tokens",
+    "cached_tokens",
+    "usage_source",
+];
+
+/// The top-level members a carried billed-usage Capsule may hold: what
+/// `seal_local_record` writes for a record with no references.
+const BILLED_CAPSULE_KEYS: [&str; 17] = [
+    "capsule_id",
+    "spec_version",
+    "format_version",
+    "canonicalization_id",
+    "action_id",
+    "action_type",
+    "operator",
+    "developer",
+    "timestamp",
+    "domain",
+    "provenance",
+    "model_attestation",
+    "assurance",
+    "disposition",
+    "signature",
+    "key_id",
+    "chain",
+];
+
+/// Whether `record` is a billed-usage settlement record that may be carried
+/// in a receipt bundle for the exchange the host calls `host_id`: a carried
+/// Capsule shows its whole `model_attestation`, so the record is carried only
+/// when it holds exactly the usage a receipt needs (the seller's billed
+/// counts and their label, a zero amount) and nothing else: no payment hash,
+/// preimage, fee, rate, model or discount, no other attestation block and no
+/// reference. Anything else is not carried, and the receipt shows no count.
+fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
+    let Some(object) = record.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|k| !BILLED_CAPSULE_KEYS.contains(&k.as_str()))
+        || object
+            .get("references")
+            .is_some_and(|r| !r.is_null() && r != &json!([]))
+    {
+        return false;
+    }
+    // The attestation holds the settlement block and the record's store nonce,
+    // and no other block.
+    let only_block = record
+        .pointer("/model_attestation/compute_attestation")
+        .and_then(Value::as_object)
+        .is_some_and(|c| {
+            c.keys().all(|k| {
+                k == crate::producer::capsule::SETTLEMENT_EXTENSION_KEY || k == "store_nonce"
+            })
+        })
+        && record
+            .get("model_attestation")
+            .and_then(Value::as_object)
+            .is_some_and(|m| {
+                m.keys()
+                    .all(|k| ["model_id", "provider", "compute_attestation"].contains(&k.as_str()))
+            });
+    let Some(block) = record
+        .pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER)
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let text = |key: &str| block.get(key).and_then(Value::as_str);
+    let count = |key: &str| block.get(key).is_some_and(Value::is_u64);
+    let digest = |key: &str| {
+        text(key).is_some_and(|d| {
+            d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    };
+    // The record's other members hold only what `seal_settlement_record`
+    // writes: fixed values, and a chain link of the two members it has.
+    let fixed = |pointer: &str, want: Value| record.pointer(pointer) == Some(&want);
+    let nonce = record.pointer("/model_attestation/compute_attestation/store_nonce");
+    only_block
+        && fixed(
+            "/model_attestation/model_id",
+            json!("n/a-settlement-observation"),
+        )
+        && fixed("/model_attestation/provider", json!("mesh-llm"))
+        && nonce.is_some_and(|n| {
+            n.as_str().is_some_and(|n| {
+                n.len() == 64 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        })
+        && fixed("/assurance/attestation_mode", json!("self_attested"))
+        && fixed("/assurance/effect_mode", json!("not_applicable"))
+        && record["assurance"].as_object().is_some_and(|a| {
+            a.len() == 3
+                && a.get("ledger_mode")
+                    .is_some_and(|m| m == "chained" || m == "standalone")
+        })
+        && record["disposition"]
+            == json!({"decision": "accept", "approver": "policy", "human_disposed": false, "verdict_class": "executed"})
+        && record.get("chain").is_none_or(|c| {
+            c.as_object().is_some_and(|c| {
+                c.len() == 2
+                    && c.get("relation") == Some(&json!("follows"))
+                    && c.get("parent_capsule_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| {
+                            p.len() == 64
+                                && p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        })
+            })
+        })
+        && block
+            .keys()
+            .all(|k| BILLED_BLOCK_KEYS.contains(&k.as_str()))
+        && block.get("v") == Some(&json!(1))
+        && text("observed_by") == Some("payer")
+        && text("channel") == Some(crate::producer::capsule::SETTLEMENT_CHANNEL)
+        && text("exchange_id") == Some(host_id)
+        && text("phase") == Some("billed_usage")
+        && text("source") == Some("provider_asserted")
+        && text("usage_source") == Some(crate::producer::capsule::USAGE_SOURCE_PROVIDER_BILLED)
+        && block.get("amount_msat") == Some(&json!(0))
+        && count("prompt_tokens")
+        && count("completion_tokens")
+        && (!block.contains_key("cached_tokens") || count("cached_tokens"))
+        && digest("event_ref")
+        && digest("terms_digest")
+}
+
+/// The latest billed-usage settlement record this node sealed for the
+/// exchange record `exchange_capsule_id`, matched by the host exchange id the
+/// exchange record names (the id a settlement record states, never the
+/// capsule id). `None` when the exchange names none, when another record of
+/// this node binds the same id (the bill could belong to either), or when no
+/// eligible record exists. The index also correlates nonces, so each
+/// candidate's own `exchange_id` is read back.
+fn billed_usage_record(index: &LedgerIndex, exchange_capsule_id: &str) -> Option<String> {
+    let view = index.view().ok()?;
+    let read = |leaf: u64| {
+        view.record_at(leaf)
+            .and_then(|r| crate::producer::jcs::decode_record(&r.body).ok())
+    };
+    let exchange = read(index.leaf_index_of(exchange_capsule_id)?)?;
+    let host_id = crate::evidence_panes::record_exchange_id(&exchange)?.to_string();
+    // The latest payer-observed billed-usage record states the count (the rule
+    // of `payer_book`); when that one may not be carried, no earlier one
+    // stands in for it, or the receipt would show a number `capsules show`
+    // does not.
+    let mut latest: Option<(String, bool)> = None;
+    for &leaf in index.correlated(&host_id) {
+        let Some(record) = read(leaf) else { continue };
+        let Some(id) = record.get("capsule_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(block) = record.pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER) {
+            let states_usage = block.get("exchange_id").and_then(Value::as_str)
+                == Some(host_id.as_str())
+                && block.get("observed_by").and_then(Value::as_str) != Some("provider")
+                && block.get("phase").and_then(Value::as_str) == Some("billed_usage")
+                && block.get("prompt_tokens").is_some_and(Value::is_u64)
+                && block.get("completion_tokens").is_some_and(Value::is_u64)
+                && block.get("usage_source").is_some_and(Value::is_string);
+            if states_usage {
+                latest = Some((id.to_string(), billed_usage_eligible(&record, &host_id)));
+            }
+        } else if id != exchange_capsule_id
+            && crate::evidence_panes::record_exchange_id(&record) == Some(host_id.as_str())
+        {
+            return None;
+        }
+    }
+    latest.and_then(|(id, eligible)| eligible.then_some(id))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -705,6 +938,7 @@ off); otherwise every deal with a report is held and each says why on stderr. Th
 flag to override that. A deal on or before --through (a day, YYYY-MM-DD) whose \
 receipt is not ready yet (no signed checkpoint covers it) fails the command \
 and is named; run again later. It reads without the node's lock.\n\n\
+A receipt also carries the token counts the seller billed for the exchange, with its host id. \
 Your own copy of a receipt is not affected by the setting: the node's local \
 deal-receipt-bundle route has no share gate.";
 
@@ -1474,5 +1708,301 @@ pub(crate) mod tests {
             .unwrap();
         cut(&state);
         assert_eq!(built(&state).unwrap_or_else(|e| panic!("{e:?}")), first);
+    }
+
+    fn billed_obs(
+        exchange_id: &'static str,
+        prompt: u64,
+        completion: u64,
+    ) -> crate::producer::capsule::SettlementObservation<'static> {
+        crate::producer::capsule::SettlementObservation {
+            exchange_id,
+            event_ref: "0f".repeat(32).leak(),
+            terms_digest: "1e".repeat(32).leak(),
+            phase: "billed_usage",
+            source: "provider_asserted",
+            settlement: None,
+            segment: None,
+            payment_hash: None,
+            amount_msat: 0,
+            observed_by: "payer",
+            tokens: None,
+            prompt_tokens: Some(prompt),
+            completion_tokens: Some(completion),
+            cached_tokens: None,
+            credited_msat: None,
+            fee_msat: None,
+            preimage: None,
+            model: None,
+            input_msat_per_million: None,
+            output_msat_per_million: None,
+            cache_discount_percent: None,
+        }
+    }
+
+    /// The sealed record of a payer's billed token counts for the exchange the
+    /// host calls `host_id`.
+    fn seal_bill(
+        state: &CapsuleState,
+        host_id: &'static str,
+        event: u8,
+        prompt: u64,
+        completion: u64,
+    ) -> Value {
+        let mut ev = billed_obs(host_id, prompt, completion);
+        ev.event_ref = format!("{event:02x}").repeat(32).leak();
+        state.emit_settlement_record(&ev).unwrap().unwrap().capsule
+    }
+
+    /// A node whose paid exchange is a real sealed exchange record (host id
+    /// `e-1`), with its deal sealed.
+    fn real_node() -> (tempfile::TempDir, CapsuleState, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "deal-receipt-test").unwrap();
+        let exchange = state
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
+            .unwrap()
+            .capsule_id;
+        seal_deal(&state, &exchange, true);
+        (dir, state, exchange)
+    }
+
+    fn built_for(state: &CapsuleState, exchange: &str) -> Result<Value, Error> {
+        bundle(
+            state.ledger_dir(),
+            &crate::commitment::key_id(state.signing_key()),
+            exchange,
+        )
+    }
+
+    fn billed_pointer(bundle: &Value) -> Option<&str> {
+        bundle["extensions"][BILLED_USAGE_EXTENSION][BILLED_USAGE_POINTER].as_str()
+    }
+
+    fn carried<'a>(bundle: &'a Value, id: &str) -> Option<&'a Value> {
+        bundle["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["capsule_id"] == id)
+    }
+
+    /// A receipt readable before the bill stays readable: with no bill, and
+    /// with a bill no checkpoint covers yet, the bundle is the one it was; once
+    /// a checkpoint covers the bill, the bundle carries the record and names
+    /// it, and a later checkpoint changes nothing.
+    #[test]
+    fn the_bill_joins_the_receipt_only_once_a_checkpoint_covers_it() {
+        let (_dir, state, exchange) = real_node();
+        cut(&state);
+        let before = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(billed_pointer(&before), None);
+        assert_eq!(before["records"].as_array().unwrap().len(), 4);
+
+        let sealed = seal_bill(&state, "e-1", 1, 12, 0);
+        let bill = sealed["capsule_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}")),
+            before,
+            "sealed but uncovered: the receipt it was"
+        );
+
+        cut(&state);
+        let after = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_selection_only(&after);
+        assert_eq!(billed_pointer(&after), Some(bill.as_str()));
+        let record = carried(&after, &bill).expect("the bill is carried");
+        let block = &record["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"];
+        assert_eq!(block["prompt_tokens"], 12);
+        assert_eq!(block["completion_tokens"], 0, "a stated zero is carried");
+        assert_eq!(block["usage_source"], "provider_billed");
+        assert_eq!(after["records"].as_array().unwrap().len(), 5);
+        let checked = agent_action_capsule::bundle::verify_bundle_strict(
+            &after,
+            &agent_action_capsule::bundle::StrictOptions {
+                require_signature: true,
+                witness_directory: None,
+                ..Default::default()
+            },
+        );
+        let failed: Vec<_> = checked
+            .claims
+            .iter()
+            .filter(|(name, c)| *name != "interval_coverage" && c.status.as_str() != "pass")
+            .map(|(name, c)| (*name, c.status.as_str()))
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+
+        let mut later = crate::capsule_evidence::tests::sample_exchange("node-b");
+        later.exchange_id = Some("e-2");
+        later.client_nonce = Some("nonce-2");
+        state.emit_for_exchange(&later).unwrap();
+        cut(&state);
+        assert_eq!(built_for(&state, &exchange).unwrap(), after, "stable after");
+        // For the viewer's fixture (see the PR).
+        if let Some(out) = std::env::var_os("DEAL_RECEIPT_BILLED_BUNDLE_OUT") {
+            std::fs::write(out, serde_json::to_vec_pretty(&after).unwrap()).unwrap();
+        }
+    }
+
+    /// The latest bill is the one carried, as `capsules show` reads it.
+    #[test]
+    fn the_latest_bill_is_the_one_carried() {
+        let (_dir, state, exchange) = real_node();
+        seal_bill(&state, "e-1", 1, 1, 1);
+        let latest = seal_bill(&state, "e-1", 2, 3, 4)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&bundle), Some(latest.as_str()));
+        assert_eq!(bundle["records"].as_array().unwrap().len(), 5);
+    }
+
+    /// A bill of another exchange, one this node saw as the provider, and one
+    /// stating an amount or another member, are never carried.
+    #[test]
+    fn a_bill_that_is_not_this_exchanges_or_not_plain_is_not_carried() {
+        let (_dir, state, exchange) = real_node();
+        seal_bill(&state, "another-exchange", 1, 5, 5);
+        let mut provider = billed_obs("e-1", 5, 5);
+        provider.observed_by = "provider";
+        provider.event_ref = "02".repeat(32).leak();
+        state.emit_settlement_record(&provider).unwrap();
+        let mut priced = billed_obs("e-1", 5, 5);
+        priced.amount_msat = 7;
+        priced.event_ref = "03".repeat(32).leak();
+        state.emit_settlement_record(&priced).unwrap();
+        let mut modelled = billed_obs("e-1", 5, 5);
+        modelled.model = Some("model-x");
+        modelled.event_ref = "04".repeat(32).leak();
+        state.emit_settlement_record(&modelled).unwrap();
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&bundle), None);
+        assert_eq!(bundle["records"].as_array().unwrap().len(), 4);
+    }
+
+    /// A host id that a second exchange record of this node binds names no
+    /// one exchange: no bill is carried for it.
+    #[test]
+    fn a_host_id_two_exchange_records_bind_carries_no_bill() {
+        let (_dir, state, exchange) = real_node();
+        let mut twin = crate::capsule_evidence::tests::sample_exchange("node-b");
+        twin.client_nonce = Some("nonce-2");
+        state.emit_for_exchange(&twin).unwrap();
+        seal_bill(&state, "e-1", 1, 5, 5);
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&bundle), None);
+    }
+
+    /// The allowlist covers the whole Capsule: any other attestation block,
+    /// any reference, any other top-level member or any other member of the
+    /// block ends the record's eligibility.
+    #[test]
+    fn the_allowlist_covers_the_whole_capsule() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "probe").unwrap();
+        let plain = seal_bill(&state, "e-1", 1, 12, 0);
+        assert!(billed_usage_eligible(&plain, "e-1"));
+        assert!(!billed_usage_eligible(&plain, "e-2"));
+        let mutate = |f: &dyn Fn(&mut Value)| {
+            let mut record = plain.clone();
+            f(&mut record);
+            billed_usage_eligible(&record, "e-1")
+        };
+        let attestation = "/model_attestation/compute_attestation";
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-poc-v1"] = json!({});
+        }));
+        assert!(!mutate(&|r| {
+            r["references"] = json!([{"capsule_id": "a".repeat(64), "relation": "cites"}]);
+        }));
+        assert!(!mutate(&|r| r["agent_input"] = json!({"x": 1})));
+        assert!(!mutate(&|r| r["model_attestation"]["extra"] = json!(1)));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["payment_hash"] =
+                json!("ab".repeat(32));
+        }));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["source"] =
+                json!("payer_asserted");
+        }));
+        assert!(!mutate(&|r| r["assurance"]["extra"] = json!(1)));
+        assert!(!mutate(&|r| r["disposition"]["note"] = json!("x")));
+        assert!(!mutate(
+            &|r| r["model_attestation"]["provider"] = json!("someone")
+        ));
+        for nonce in [json!("free text"), json!({"x": 1}), json!(["x"]), json!(7)] {
+            assert!(!mutate(&|r| {
+                r.pointer_mut(attestation).unwrap()["store_nonce"] = nonce.clone();
+            }));
+        }
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["terms_digest"] =
+                json!("not a digest");
+        }));
+        assert!(!mutate(&|r| {
+            r.pointer_mut(attestation).unwrap()["x-mesh-settlement-v1"]["event_ref"] =
+                json!("not a digest");
+        }));
+        assert!(!mutate(
+            &|r| r["chain"] = json!({"relation": "follows", "note": "x",
+            "parent_capsule_id": "a".repeat(64)})
+        ));
+    }
+
+    /// The settlement report's receipts are this same bundle: with the
+    /// setting on they carry the bill, with it off no bundle is built.
+    #[test]
+    fn the_report_path_carries_the_bill_only_when_receipts_may_be_shared() {
+        let (_dir, state, exchange) = real_node();
+        let bill = seal_bill(&state, "e-1", 1, 12, 3)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cut(&state);
+        let (shared, _) = lines_for(&state, std::slice::from_ref(&exchange), None);
+        let receipt: Value = serde_json::from_str(shared[0]["receipt"].as_str().unwrap()).unwrap();
+        assert_eq!(billed_pointer(&receipt), Some(bill.as_str()));
+        let (held, why) = lines_for(&state, std::slice::from_ref(&exchange), HELD);
+        assert_eq!(held[0]["held"], true);
+        assert!(held[0].get("receipt").is_none());
+        assert!(why.contains("held"));
+    }
+
+    /// When the latest bill may not be carried, an earlier plain one does not
+    /// stand in for it: the receipt would show a number `capsules show` does not.
+    #[test]
+    fn an_earlier_bill_does_not_stand_in_for_a_latest_one_that_cannot_be_carried() {
+        let (_dir, state, exchange) = real_node();
+        seal_bill(&state, "e-1", 1, 1, 1);
+        let mut modelled = billed_obs("e-1", 3, 4);
+        modelled.model = Some("model-x");
+        modelled.event_ref = "02".repeat(32).leak();
+        state.emit_settlement_record(&modelled).unwrap();
+        cut(&state);
+        assert_eq!(billed_pointer(&built_for(&state, &exchange).unwrap()), None);
+    }
+
+    /// The index also correlates nonces: another exchange whose client nonce
+    /// is this host id neither hides nor borrows this exchange's bill.
+    #[test]
+    fn a_nonce_equal_to_the_host_id_changes_nothing() {
+        let (_dir, state, exchange) = real_node();
+        let mut other = crate::capsule_evidence::tests::sample_exchange("node-b");
+        other.exchange_id = Some("e-2");
+        other.client_nonce = Some("e-1");
+        state.emit_for_exchange(&other).unwrap();
+        let bill = seal_bill(&state, "e-1", 1, 5, 6)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        seal_bill(&state, "e-2", 2, 9, 9);
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&bundle), Some(bill.as_str()));
     }
 }

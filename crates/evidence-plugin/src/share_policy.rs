@@ -456,8 +456,9 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     "Let the settlement report you build carry each deal's receipt, so a reader \
                      can open it from the deal's line. On means every deal's receipt on the page, \
                      for every counterparty on it, goes to whoever gets the page, and each \
-                     receipt shows what your deal records say; the words of the deal's intent \
-                     stay closed, only its commitment shows. Off \
+                     receipt shows what your deal records say and the token counts the seller \
+                     billed for that exchange, with the exchange's host id; the words of the \
+                     deal's intent stay closed, only its commitment shows. Off \
                      (the default) marks each deal held back. Your own copy of a receipt is \
                      still on this node's local receipt route, whatever this is set to. Never \
                      on while \"Send your record to the other side\" is off.",
