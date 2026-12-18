@@ -921,4 +921,15 @@ fn a_standard_history_card_with_a_malformed_value_is_refused() {
             "{name}"
         );
     }
+    // The receiver's staple member is a `/1` card: the same check refuses a
+    // signed `/1` card that carries more than the standard card. The value
+    // cases of `/1` are evidencebook-deal's own (testdata/staple/card-check.json).
+    let one: Value = serde_json::from_str(SHARED_STAPLE_1).unwrap();
+    let case = shared_staple_case(&one, "a card with more than the standard card");
+    assert!(stapled_card(
+        &staple_of(case),
+        case["holder"].as_str().unwrap(),
+        "standard_history/1",
+    )
+    .is_err());
 }
