@@ -198,9 +198,9 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # policy only with the pinned checkpoint the asker held (evidencebook#1529,
 # #1559). The store's own crate is where its changes are made.
 # The x-deal profiles are their own crate there (`evidencebook-deal`), still
-# taken at acc9f640 (it is not published, #464).
+# taken at 3590761f (it is not published, #464).
 evidencebook = { version = "=0.0.27", features = ["shelf"] }
-evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "acc9f640d457a71b199b6b38471e59cdb5cd5753", features = ["shelf"] }
+evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "3590761f5814477c7f5b0427bff7c4351715a4fc", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
 # with, so the plugin runs no second one. Its admission evaluator
@@ -296,7 +296,7 @@ opt-level = 3
 # moves to that release.
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
-# `evidencebook-deal` (git, acc9f640) takes its store, and with it its artifact
+# `evidencebook-deal` (git, 3590761f) takes its store, and with it its artifact
 # store, from capsule-evidence at this revision; the published store behind
 # `evidencebook` takes the registry artifact. These rows make capsule-evidence
 # and capsule-evidence-artifact come from this revision for both, so records

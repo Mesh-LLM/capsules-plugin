@@ -51,14 +51,12 @@
 //!    it commits exactly these steps (the MMR over their ids, in order), else
 //!    `checkpoint_unverified`.
 //!    Then the half carries `history_card`, else `request_malformed`; each
-//!    stapled card it carries verifies with evidencebook's `check_staple`
-//!    under the steps' key, and the book card is as of this checkpoint under
-//!    the half's checkpoint key, else `record_unverified`. One departure from
-//!    the Goose node: for the `standard_history/1` card the Rust
-//!    `check_staple` checks only its members, not their values
-//!    (`StapleCheck::card_form_checked` is false), where the Goose node's
-//!    Python check refuses a malformed value. The standard card is checked
-//!    and not kept.
+//!    stapled card it carries verifies with `evidencebook-deal`'s
+//!    `standard_history_check::check_staple` under the steps' key (a
+//!    `standard_history/1` or `/3` card is refused for a malformed value, as
+//!    the Goose node's check does), and the book card is as of this
+//!    checkpoint under the half's checkpoint key, else `record_unverified`.
+//!    The standard card is checked and not kept.
 //! 6. No step makes a serving claim the record-push store refuses
 //!    (`record_push_receive::claims_verdict`, judged against this node's own
 //!    records), else `record_unverified`: checked before anything is stored,
@@ -191,7 +189,7 @@ struct StapledCard {
 }
 
 /// Check a stapled card member under `holder`, the key the half's steps are
-/// signed by: evidencebook's `check_staple` (the envelope verifies under the
+/// signed by: `evidencebook_deal::standard_history_check::check_staple` (the envelope verifies under the
 /// holder's key and answers its own request; a `history_card/1` card has its
 /// form), then the derivation is `derivation` and the card is as of the
 /// envelope's anchor. As the Goose node's `verify_history_staple`.
@@ -202,8 +200,12 @@ fn stapled_card(doc: &Value, holder: &str, derivation: &str) -> Result<StapledCa
     if !exact_members(doc, &["request", "reply"]) {
         return Err("a staple is a request and a reply, both JSON text".into());
     }
-    let checked = evidencebook::staple::check_staple(request.as_bytes(), reply.as_bytes(), holder)
-        .map_err(|e| e.to_string())?;
+    let checked = evidencebook_deal::standard_history_check::check_staple(
+        request.as_bytes(),
+        reply.as_bytes(),
+        holder,
+    )
+    .map_err(|e| e.to_string())?;
     if checked.derivation != derivation {
         return Err(format!(
             "the staple carries another derivation than {derivation}"

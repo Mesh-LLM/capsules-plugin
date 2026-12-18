@@ -854,3 +854,71 @@ fn a_broken_history_staple_is_refused() {
     assert_eq!(r.reason, REASON_RECORD_UNVERIFIED, "{}", r.detail);
     assert!(r.detail.starts_with("the history staple:"), "{}", r.detail);
 }
+
+/// evidencebook's shared staple cases (`testdata/staple`), a `/1` card and the
+/// `/3` cases, copied from its main at 3590761f. Each carries its holder key,
+/// the signed request and reply, and whether the check passes (#575).
+const SHARED_STAPLE_1: &str = include_str!("../../tests/fixtures/staple/staple-1.json");
+const SHARED_STAPLE_3: &str = include_str!("../../tests/fixtures/staple/staple-3.json");
+
+fn shared_staple_case<'a>(cases: &'a Value, name: &str) -> &'a Value {
+    cases
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no shared case {name}"))
+}
+
+fn staple_of(case: &Value) -> Value {
+    json!({"request": case["request"], "reply": case["reply"]})
+}
+
+/// The receiver checks a stapled card through `evidencebook-deal`'s entry
+/// point: a valid `/1` and a valid `/3` card are accepted (#575).
+#[test]
+fn a_valid_standard_history_staple_is_accepted() {
+    let one: Value = serde_json::from_str(SHARED_STAPLE_1).unwrap();
+    let case = shared_staple_case(&one, "standard_history/1");
+    let got = stapled_card(
+        &staple_of(case),
+        case["holder"].as_str().unwrap(),
+        "standard_history/1",
+    )
+    .expect("a valid /1 card is accepted");
+    assert_eq!(got.anchor, case["anchor"].as_str().unwrap());
+
+    let three: Value = serde_json::from_str(SHARED_STAPLE_3).unwrap();
+    let case = shared_staple_case(&three, "standard_history/3");
+    let got = stapled_card(
+        &staple_of(case),
+        case["holder"].as_str().unwrap(),
+        "standard_history/3",
+    )
+    .expect("a valid /3 card is accepted");
+    assert_eq!(got.anchor, case["anchor"].as_str().unwrap());
+}
+
+/// A card with a malformed value is refused, as the Goose node's check does:
+/// the `/3` case with the card's members and a malformed value (the Rust
+/// store alone checked members only before #575).
+#[test]
+fn a_standard_history_card_with_a_malformed_value_is_refused() {
+    let three: Value = serde_json::from_str(SHARED_STAPLE_3).unwrap();
+    for name in [
+        "a /3 card with the card's members and a malformed value",
+        "a card without its coverage start",
+        "a card with more than the /3 card",
+    ] {
+        let case = shared_staple_case(&three, name);
+        assert!(
+            stapled_card(
+                &staple_of(case),
+                case["holder"].as_str().unwrap(),
+                "standard_history/3",
+            )
+            .is_err(),
+            "{name}"
+        );
+    }
+}
