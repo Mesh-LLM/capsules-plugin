@@ -1,7 +1,8 @@
 // Toggle ① content (v3 §3) -- the two-sided
 // row's content cells. Content is asymmetric by architecture (L-F): the
-// requester holds the payload, the provider streams and retains nothing. So
-// exactly one side is ever "populated" and which side flips with `Your role`
+// requester may hold the payload, the provider streams and retains nothing.
+// At most one side is "populated" (neither when the requester deleted its
+// copy or streamed without keeping it), and which side flips with `Your role`
 // (`role_tag`).
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { rightCellText } from '@/features/capsules/lib/exchange-row-state'
