@@ -974,18 +974,25 @@ async fn tampered_bytes_in_flight_pass_through_unvalidated_and_unrepaired() {
 /// its process id, so a restart is no longer silent on the plugin side (#646).
 #[tokio::test]
 async fn the_plugin_logs_why_its_runtime_returned() {
-    let harness = Harness::spawn_announced(&[("RUST_LOG", "info")]).await;
+    // The production default filter: no RUST_LOG.
+    let harness = Harness::spawn_announced(&[]).await;
     let pid = harness.child.id().expect("the plugin's process id");
     let log = harness.log.clone();
     harness.shutdown_process().await;
-    let lines = log.lock().unwrap().clone();
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("the plugin runtime returned")
-                && line.ends_with(&pid.to_string())),
-        "{lines:?}"
-    );
+    // The stderr reader is detached, so the last lines may land just after
+    // the process exits: poll for the line rather than snapshot once.
+    let logged = || {
+        log.lock().unwrap().iter().any(|line| {
+            line.contains("the plugin runtime returned") && line.ends_with(&pid.to_string())
+        })
+    };
+    timeout(TEST_TIMEOUT, async {
+        while !logged() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no runtime-returned line: {:?}", log.lock().unwrap()));
 }
 
 impl Harness {
