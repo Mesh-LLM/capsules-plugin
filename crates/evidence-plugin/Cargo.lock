@@ -16,7 +16,6 @@ checksum = "86ea9e4ecd5cfb7e957efbc707e579685ef6f4c4b5748d4e3cf1eb35b5ba08fc"
 dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log 0.8.0",
- "curve25519-dalek",
  "ed25519-dalek",
  "evidence-request 0.8.1",
  "hex",
@@ -34,6 +33,7 @@ source = "git+https://github.com/action-state-group/agent-action-capsule?rev=d05
 dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log 0.10.0",
+ "curve25519-dalek",
  "ed25519-dalek",
  "evidence-request 0.10.0",
  "hex",
@@ -366,28 +366,6 @@ dependencies = [
  "agent-action-capsule 0.17.0",
  "base64 0.22.1",
  "hex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "capsule-evidence-store"
-version = "0.0.1"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=6475700bb18cb16e80e1fab7335d4b3ad6184c2a#6475700bb18cb16e80e1fab7335d4b3ad6184c2a"
-dependencies = [
- "agent-action-capsule 0.17.0",
- "base64 0.22.1",
- "capsule-evidence-artifact",
- "checkpointed-local-log 0.8.0",
- "ciborium",
- "ed25519-dalek",
- "evidence-request 0.8.1",
- "hex",
- "libc",
- "rand_core 0.6.4",
  "rusqlite",
  "serde",
  "serde_json",
@@ -946,7 +924,7 @@ dependencies = [
  "coset",
  "ed25519-dalek",
  "evidence-request 0.8.1",
- "evidencebook 0.0.27",
+ "evidencebook 0.0.27 (registry+https://github.com/rust-lang/crates.io-index)",
  "evidencebook-deal",
  "getrandom 0.2.17",
  "hex",
@@ -1017,10 +995,11 @@ dependencies = [
 
 [[package]]
 name = "evidencebook"
-version = "0.0.26"
-source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753#acc9f640d457a71b199b6b38471e59cdb5cd5753"
+version = "0.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be13c149019c243fef9dd793c2b53c80054a60c5679ade140f58a392a4765dde"
 dependencies = [
- "capsule-evidence-store 0.0.1",
+ "capsule-evidence-store",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -1029,23 +1008,19 @@ dependencies = [
 [[package]]
 name = "evidencebook"
 version = "0.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be13c149019c243fef9dd793c2b53c80054a60c5679ade140f58a392a4765dde"
+source = "git+https://github.com/action-state-group/evidencebook?rev=3590761f5814477c7f5b0427bff7c4351715a4fc#3590761f5814477c7f5b0427bff7c4351715a4fc"
 dependencies = [
- "capsule-evidence-store 0.0.2",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
+ "capsule-evidence-store",
 ]
 
 [[package]]
 name = "evidencebook-deal"
 version = "0.0.1"
-source = "git+https://github.com/action-state-group/evidencebook?rev=acc9f640d457a71b199b6b38471e59cdb5cd5753#acc9f640d457a71b199b6b38471e59cdb5cd5753"
+source = "git+https://github.com/action-state-group/evidencebook?rev=3590761f5814477c7f5b0427bff7c4351715a4fc#3590761f5814477c7f5b0427bff7c4351715a4fc"
 dependencies = [
- "agent-action-capsule 0.17.0",
+ "agent-action-capsule 0.20.0",
  "boon",
- "evidencebook 0.0.26",
+ "evidencebook 0.0.27 (git+https://github.com/action-state-group/evidencebook?rev=3590761f5814477c7f5b0427bff7c4351715a4fc)",
  "hex",
  "hmac",
  "icu_casemap",

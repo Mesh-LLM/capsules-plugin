@@ -1737,6 +1737,8 @@ pub(crate) mod tests {
             input_msat_per_million: None,
             output_msat_per_million: None,
             cache_discount_percent: None,
+            target_peer_id: None,
+            attempt: None,
         }
     }
 

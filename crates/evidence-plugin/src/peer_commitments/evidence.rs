@@ -77,6 +77,44 @@ fn checkpoints(statement: &Value, responder_key: &str) -> Vec<PolicyCheckpointPr
         .collect()
 }
 
+/// The record types a responder never serves (disclosure pack profile v0 §6):
+/// its bookkeeping of a request answered, a disclosure, and a policy version.
+const NEVER_SERVED_TYPES: [&str; 3] = [
+    "evidence_request_answered",
+    "disclosure",
+    crate::policy_seal::RECORD_TYPE,
+];
+
+/// Whether the asker's own copy of `record` cannot rule out that the
+/// responder never serves it (the profile's §6): it is a request-answered,
+/// disclosure or policy record, or it cites a target this node does not hold
+/// as a record, which may be a pack its owner keeps as a conduct pack. A
+/// record that shows neither keeps the verdict it had before the field
+/// existed.
+fn may_be_unservable(record: &Value, held_ids: &[String]) -> bool {
+    let typed = |v: &Value| {
+        v.get("record_type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| NEVER_SERVED_TYPES.contains(&t))
+    };
+    let blocks = record
+        .pointer("/model_attestation/compute_attestation")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|ca| ca.values());
+    if typed(record) || blocks.into_iter().any(typed) {
+        return true;
+    }
+    record
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|l| l.get("type").and_then(Value::as_str) == Some("cites"))
+        .filter_map(|l| l.get("target").and_then(Value::as_str))
+        .any(|target| !held_ids.iter().any(|id| id == target))
+}
+
 /// The key that signed `reply` as a refusal of `request`: the one it names.
 /// The caller reached here with a reply already verified under the
 /// responder's announced key, which is not looked up again: it may have
@@ -151,25 +189,82 @@ fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<
         tracing::warn!(%error, "the held records could not be read: none proves a counterparty");
         Vec::new()
     });
-    held.into_iter()
+    // The records this node holds, by id: a `cites` link to one of them is a
+    // citation of a record, not of a pack.
+    let held_ids: Vec<String> = held
+        .iter()
+        .filter_map(|h| h["capsule_id"].as_str().map(str::to_string))
+        .collect();
+    held.iter()
         .filter_map(|held| {
             if held["key_id"].as_str() != Some(responder_key)
-                || crate::evidence_panes::full_counterparty_node_id(&held).as_deref()
+                || crate::evidence_panes::full_counterparty_node_id(held).as_deref()
                     != Some(this_node)
-                || !crate::record_push_receive::signed_by(&held, responder_key)
+                || !crate::record_push_receive::signed_by(held, responder_key)
             {
                 return None;
             }
             Some(PolicyRecordProof {
-                record: crate::record_push_receive::record_id(&held)?.to_string(),
+                record: crate::record_push_receive::record_id(held)?.to_string(),
                 signed_by: "responder".to_string(),
                 counterparty: "asker".to_string(),
-                // `false` keeps the verdict this proof gave before the field
-                // existed. The store reads it as "may never be served" only
-                // from what the asker's own copy shows, and this adapter does
-                // not look for that, so it never relaxes a broken promise.
-                may_be_unservable: false,
+                may_be_unservable: may_be_unservable(held, &held_ids),
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::may_be_unservable;
+
+    fn held() -> Vec<String> {
+        vec!["a".repeat(64)]
+    }
+
+    /// An ordinary record that cites only a record this node holds shows
+    /// nothing the responder might never serve: its proof keeps MISMATCH.
+    #[test]
+    fn an_ordinary_record_is_not_marked() {
+        let record = json!({"links": [{"type": "cites", "target": "a".repeat(64)}]});
+        assert!(!may_be_unservable(&record, &held()));
+        assert!(!may_be_unservable(&json!({"capsule_id": "b"}), &held()));
+    }
+
+    /// A request-answered, disclosure or policy record is one the responder
+    /// never serves, wherever the record names its type (#607).
+    #[test]
+    fn a_never_served_record_type_is_marked() {
+        for kind in [
+            "evidence_request_answered",
+            "disclosure",
+            "disclosure_policy",
+        ] {
+            let top = json!({ "record_type": kind });
+            let nested = json!({"model_attestation": {"compute_attestation":
+                {"some_block": {"record_type": kind}}}});
+            assert!(may_be_unservable(&top, &held()), "{kind}");
+            assert!(may_be_unservable(&nested, &held()), "{kind}");
+        }
+        assert!(!may_be_unservable(
+            &json!({"record_type": "baseline"}),
+            &held()
+        ));
+    }
+
+    /// A record citing a target this node does not hold as a record may cite
+    /// a conduct pack: it is marked (#607).
+    #[test]
+    fn a_record_citing_an_unheld_target_is_marked() {
+        let record = json!({"links": [
+            {"type": "cites", "target": "a".repeat(64)},
+            {"type": "cites", "target": "c".repeat(64)},
+        ]});
+        assert!(may_be_unservable(&record, &held()));
+        // Another link type names no pack.
+        let other = json!({"links": [{"type": "derived_from", "target": "c".repeat(64)}]});
+        assert!(!may_be_unservable(&other, &held()));
+    }
 }

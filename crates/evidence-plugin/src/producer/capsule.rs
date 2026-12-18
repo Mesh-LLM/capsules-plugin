@@ -1076,6 +1076,11 @@ pub struct SettlementObservation<'a> {
     pub input_msat_per_million: Option<u64>,
     pub output_msat_per_million: Option<u64>,
     pub cache_discount_percent: Option<u8>,
+    /// The selected seller's endpoint id and the routing attempt, when the
+    /// payer event carries them. Copied verbatim and omitted otherwise;
+    /// `event_ref` covers them.
+    pub target_peer_id: Option<&'a str>,
+    pub attempt: Option<u64>,
 }
 
 /// Seal a SETTLEMENT record: this payer node's own signed, chained record that
@@ -1159,6 +1164,12 @@ pub fn seal_settlement_record(
     }
     if let Some(percent) = ev.cache_discount_percent {
         observation.insert("cache_discount_percent".into(), json!(percent));
+    }
+    if let Some(peer) = ev.target_peer_id {
+        observation.insert("target_peer_id".into(), json!(peer));
+    }
+    if let Some(attempt) = ev.attempt {
+        observation.insert("attempt".into(), json!(attempt));
     }
 
     // The same local-record path as every other record with no served
@@ -3953,6 +3964,8 @@ mod tests {
             input_msat_per_million: None,
             output_msat_per_million: None,
             cache_discount_percent: None,
+            target_peer_id: None,
+            attempt: None,
         }
     }
 

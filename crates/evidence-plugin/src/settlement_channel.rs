@@ -216,6 +216,24 @@ pub struct PaymentLifecycleEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub cache_discount_percent: Option<u8>,
+    /// The selected seller's endpoint id and the routing attempt number, on a
+    /// payer event of a host with the payment lifecycle branch
+    /// (Mesh-LLM/ln-payments-plugin#24, #45): they tell a same-model
+    /// failover's legs apart. `event_ref` covers them, so they are sealed to
+    /// let it recompute. Absent from older hosts. A `null` is refused (see
+    /// [`present`]).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub target_peer_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub attempt: Option<u64>,
 }
 
 /// A member that may be absent but, when present, holds a value. The record
@@ -254,6 +272,8 @@ impl PaymentLifecycleEvent {
             input_msat_per_million: self.input_msat_per_million,
             output_msat_per_million: self.output_msat_per_million,
             cache_discount_percent: self.cache_discount_percent,
+            target_peer_id: self.target_peer_id.as_deref(),
+            attempt: self.attempt,
         }
     }
 }
@@ -1159,8 +1179,8 @@ mod tests {
 
     /// The seller's billed counts (ln-payments-plugin#49's own fixture: zero
     /// completion, cached omitted) pass the whole intake and reach the sealed
-    /// observation as stated; its `event_ref` covers fields this plugin does
-    /// not model (`target_peer_id`, `attempt`).
+    /// observation as stated; its `event_ref` covers `target_peer_id` and
+    /// `attempt`, which are sealed with it.
     #[test]
     fn a_billed_usage_event_from_the_payment_plugin_is_accepted() {
         let fixture = include_bytes!("../tests/fixtures/billed_usage.json");
