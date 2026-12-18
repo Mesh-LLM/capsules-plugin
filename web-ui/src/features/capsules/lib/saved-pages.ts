@@ -53,6 +53,12 @@ button{font:inherit;padding:.25rem .75rem}code{font-family:ui-monospace,monospac
 .receipt{margin:1rem 0}
 `
 
+// Styles only the History page uses (the receipt templates stay as they are).
+const HISTORY_SHELL_STYLE = `
+/* The History page's own sections sit at the card's text inset, not its outer edge (capsule-viewer#1539), and the file name stays whole on its own line under the button when the window is narrow. */
+.below{padding:0 16px}.below details>summary{padding:0;margin:0}.save{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem}.save code{white-space:nowrap}
+`
+
 // The reader's own witnesses: this page trusts no witness the saved bytes name,
 // so a reader who wants the node's witness receipts checked says which witnesses
 // they accept ({"witnesses": [{"name": ..., "keys": [hex DER SubjectPublicKeyInfo]}]}).
@@ -146,16 +152,16 @@ function shellWith(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}${kind === 'history' ? historyViewStyles : ''}</style>
+<style>${STYLE}${kind === 'history' ? historyViewStyles + HISTORY_SHELL_STYLE : ''}</style>
 </head>
 <body data-kind="${kind}" data-json-name="${jsonName}">
 <main>
 ${kind === 'history' ? '' : `<h1>${escapeHtml(title)}</h1>\n<p class="muted">${intro}</p>`}
-<div id="result"></div>
+<div id="result"></div>${kind === 'history' ? '\n<div class="below">' : ''}
 ${kind === 'history' ? WITNESS_FORM : ''}
 <h2>${evidence ? 'The file inside' : 'The note inside'}</h2>
-<p class="muted">${escapeHtml(inside)}</p>
-<p><button id="save-json" type="button">${kind === 'receipt' ? 'Save bundle' : evidence ? 'Save the JSON' : 'Save the note'}</button> <code>${jsonName}</code></p>
+<p class="muted">${escapeHtml(inside)}</p>${kind === 'history' && context ? `\n<p class="muted">Saved from the node with signing key <code>${escapeHtml(context.nodeKeyId)}</code>.</p>` : ''}
+<p${kind === 'history' ? ' class="save"' : ''}><button id="save-json" type="button">${kind === 'receipt' ? 'Save bundle' : evidence ? 'Save the JSON' : 'Save the note'}</button> <code>${jsonName}</code></p>${kind === 'history' ? '\n</div>' : ''}
 </main>
 <script type="application/octet-stream" id="${BUNDLE_ELEMENT_ID}" data-encoding="base64">${bundleBase64}</script>
 ${kind === 'history' ? `<script type="application/json" id="${CONTEXT_ELEMENT_ID}">${JSON.stringify(context).replace(/</g, '\\u003c')}</script>` : ''}
