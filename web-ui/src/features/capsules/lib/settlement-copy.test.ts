@@ -141,7 +141,14 @@ describe('settlement wording gate', () => {
 
   it('each amount is shown as recorded, on its own entry: never added up', () => {
     const amounts = settlementEntryViews(ENTRIES).map((entry) => entry.amount)
-    expect(amounts).toEqual(ENTRIES.map((entry) => `recorded ${entry.amount_msat} msat`))
+    // A terms_accepted amount is the node's spending limit, said as such (#503).
+    expect(amounts).toEqual(
+      ENTRIES.map((entry) =>
+        entry.phase === 'terms_accepted'
+          ? `your node's overall spending limit then: ${entry.amount_msat?.toLocaleString('en-US')} msat (not what this request cost)`
+          : `recorded ${entry.amount_msat} msat`
+      )
+    )
     const sum = ENTRIES.reduce((acc, entry) => acc + (entry.amount_msat ?? 0), 0)
     const everything = JSON.stringify(settlementEntryViews(ENTRIES))
     expect(everything).not.toContain(String(sum))

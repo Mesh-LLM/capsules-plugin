@@ -9,7 +9,7 @@ import { rightCellText } from '@/features/capsules/lib/exchange-row-state'
 export type YourContentStateKind = 'populated' | 'populated_deleted' | 'streamed_not_retained'
 
 export type TheirContentStateKind =
-  | 'not_visible_holds' // Case B -- the requester holds it, architecturally guaranteed
+  | 'not_visible_holds' // Case B -- not visible to us; the record does not show whether the requester kept it
   | 'recorded_absence' // signed statement of absence held
   | 'not_asked' // never asked
   | 'unanswered' // asked, no reply
@@ -93,7 +93,7 @@ export function yourContentFixedText(state: YourContentState): string | null {
 export function theirContentText(state: TheirContentState): string {
   switch (state.kind) {
     case 'not_visible_holds':
-      return 'Their content — not visible to you. The requester holds it.'
+      return 'Their content — not visible to you. This record does not show whether the requester kept it.'
     case 'recorded_absence':
       return `They state they hold no payload for this request — signed ${dateOrFallback(state.date)}.`
     case 'not_asked':

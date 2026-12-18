@@ -328,6 +328,23 @@ export function providerSettlementView(
   }
 }
 
+/** The amount line of one entry. A `terms_accepted` amount is the payer node's
+ *  daily spending limit when it accepted (or a lower cap), not this request's
+ *  price (Sherlock, #503), and a provider's own `terms_accepted` states no
+ *  limit, so it shows no amount. A usage phase's amount is a placeholder. */
+function entryAmountText(
+  entry: { phase: string; amount_msat?: number | null },
+  perspective: 'payer' | 'provider'
+): string | null {
+  if (typeof entry.amount_msat !== 'number') return null
+  if (entry.phase === 'terms_accepted') {
+    return perspective === 'payer'
+      ? `your node's overall spending limit then: ${msatText(entry.amount_msat)} (not what this request cost)`
+      : null
+  }
+  return USAGE_PHASES.has(entry.phase) ? null : `recorded ${entry.amount_msat} msat`
+}
+
 /** Phases whose `amount_msat` is a placeholder next to token counts. */
 const USAGE_PHASES: ReadonlySet<string> = new Set(['delivered', 'billed_usage'])
 
@@ -407,10 +424,7 @@ export function settlementEntryViews(
       // the seller's billed counts: the host requires an `amount_msat` on
       // every phase, and theirs is a placeholder, not an amount anyone
       // recorded (`settlement_channel.rs` ties it to `tokens` / the counts).
-      amount:
-        !USAGE_PHASES.has(entry.phase) && typeof entry.amount_msat === 'number'
-          ? `recorded ${entry.amount_msat} msat`
-          : null,
+      amount: entryAmountText(entry, perspective),
       paymentHash: entry.payment_hash,
       referenceNote:
         entry.payment_hash === null && entry.phase.endsWith('_settlement_observed')
