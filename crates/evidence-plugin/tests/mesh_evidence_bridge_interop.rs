@@ -970,6 +970,24 @@ async fn tampered_bytes_in_flight_pass_through_unvalidated_and_unrepaired() {
     harness.shutdown_process().await;
 }
 
+/// A plugin the host asks to shut down says why its runtime returned, with
+/// its process id, so a restart is no longer silent on the plugin side (#646).
+#[tokio::test]
+async fn the_plugin_logs_why_its_runtime_returned() {
+    let harness = Harness::spawn_announced(&[("RUST_LOG", "info")]).await;
+    let pid = harness.child.id().expect("the plugin's process id");
+    let log = harness.log.clone();
+    harness.shutdown_process().await;
+    let lines = log.lock().unwrap().clone();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("the plugin runtime returned")
+                && line.ends_with(&pid.to_string())),
+        "{lines:?}"
+    );
+}
+
 impl Harness {
     async fn shutdown_process(mut self) {
         let request_id = self
