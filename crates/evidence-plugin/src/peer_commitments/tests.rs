@@ -836,3 +836,42 @@ fn the_interop_commitment_fixture_still_checks() {
     let pinned = super::pinned_fetched(&frame, NODE, None).expect("the fixture checks");
     assert!(pinned["log_id"].is_string(), "{pinned}");
 }
+
+/// A refusal `no_such_subject` of a record the responder signed and this node
+/// is the counterparty of reads MISMATCH, unless this node's own copy shows the
+/// record may be one the responder never serves: then it is not checked
+/// (disclosure pack profile v0 §6, #607).
+#[test]
+fn a_no_such_subject_for_a_record_that_may_be_unservable_is_not_checked() {
+    let (_dir, pinned) = held();
+    let id = "a".repeat(64);
+    let request = json!({"subject": {"record": id}, "coverage": {"min_freshness": 1}});
+    let status_as = |authenticated: bool, unservable: bool| {
+        let evidence = PolicyEvidence {
+            authenticated,
+            subject_records: Vec::new(),
+            records: vec![evidencebook::policy_check::PolicyRecordProof {
+                record: id.clone(),
+                signed_by: "responder".to_string(),
+                counterparty: "asker".to_string(),
+                may_be_unservable: unservable,
+            }],
+            checkpoints: Vec::new(),
+        };
+        super::policy_check(
+            Some(&pinned),
+            &request,
+            "no_such_subject",
+            evidence,
+            Vec::new(),
+            &"e".repeat(64),
+        )["status"]
+            .clone()
+    };
+    let status = |unservable: bool| status_as(true, unservable);
+    assert_eq!(status(false), "MISMATCH");
+    assert_eq!(status(true), "NOT_CHECKED");
+    // capsule-evidence#836: a carriage that did not authenticate the asker
+    // never yields MISMATCH, whatever the records show.
+    assert_eq!(status_as(false, false), "NOT_CHECKED");
+}
