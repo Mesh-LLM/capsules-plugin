@@ -877,11 +877,11 @@ pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
             return Some(Finding::new(
                 EXCHANGE_GRANT,
                 STATE_NOT_CHECKED,
-                "the plugin cannot tell which exchange grant it runs under: it could not read \
-                 the node's config file, and on macOS and Windows it cannot read the host's \
-                 command line. Set MESH_LLM_CONFIG to the node's config file (the file \
-                 mesh-llm serve --config names, else ~/.mesh-llm/config.toml); without it, \
-                 some records can miss the nonce (INSTALL.md).",
+                "the plugin cannot tell which exchange grant it runs under: it cannot read the node's \
+                 config file, or it cannot tell which file the host reads (on macOS and Windows \
+                 it cannot read the host's command line). Set MESH_LLM_CONFIG to the node's \
+                 config file (the file mesh-llm serve --config names, else \
+                 ~/.mesh-llm/config.toml); without it, some records can miss the nonce (INSTALL.md).",
             ));
         }
         crate::settings::GrantView::Package => return None,

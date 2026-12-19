@@ -72,9 +72,12 @@ fn state<'a>(found: &'a [Finding], check: &str) -> &'a Finding {
 #[test]
 fn the_findings_are_evidencebooks_checks_in_its_order() {
     let dir = corpus();
+    // `exchange_grant` depends on the environment's MESH_LLM_CONFIG, so the
+    // order is checked without it (its finding has its own test).
     let names: Vec<_> = doctor(dir.path(), Some(NODE), true)
         .iter()
         .map(|f| f.check)
+        .filter(|c| *c != EXCHANGE_GRANT)
         .collect();
     assert_eq!(
         names,
@@ -87,8 +90,6 @@ fn the_findings_are_evidencebooks_checks_in_its_order() {
             UNSUPPORTED,
             SHARING,
             NOSTR_ANNOUNCE,
-            // Unit tests never read a host config, so the grant is unknown (#657).
-            EXCHANGE_GRANT,
             POLICY_IN_COMMITMENT,
             STRANGER_VIEW,
             IDENTIFIED_VIEW,
@@ -97,8 +98,11 @@ fn the_findings_are_evidencebooks_checks_in_its_order() {
         ]
     );
     // Without probe, the two probe findings are absent and nothing else changes.
-    let without: Vec<_> = doctor(dir.path(), Some(NODE), false);
-    assert_eq!(without.len(), 12);
+    let without: Vec<_> = doctor(dir.path(), Some(NODE), false)
+        .into_iter()
+        .filter(|f| f.check != EXCHANGE_GRANT)
+        .collect();
+    assert_eq!(without.len(), 11);
 }
 
 #[test]
