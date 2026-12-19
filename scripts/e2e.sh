@@ -20,6 +20,9 @@
 # The nodes bind fixed ports (9401-9413): one run per machine at a time.
 #
 # Linux x86_64 (CI's runner) and macOS arm64 have a pinned release.
+# E2E_MESH_LLM (an absolute path to a mesh-llm binary, with whatever native
+# runtime it needs in the environment) is run instead of the pinned release,
+# which is then fetched only for the Ollama leg's baseline.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -54,15 +57,21 @@ fetch() {
   matches "$file.part" "$3" || { rm -f "$file.part"; echo "e2e: $2 does not match SHA-256 $3" >&2; exit 1; }
   mv "$file.part" "$file"
 }
-fetch "$asset" "https://github.com/Mesh-LLM/mesh-llm/releases/download/v$MESH_LLM_VERSION/$asset" "$sha"
 fetch "$MODEL_FILE" "$MODEL_URL" "$MODEL_SHA256"
 
-# Unpack mesh-llm. The archive holds one directory, mesh-bundle/: the binary
-# and the native runtime it finds beside itself. Keep them together.
-rm -rf "$out/mesh-llm"
-mkdir -p "$out/mesh-llm"
-tar -xzf "$inputs/$asset" -C "$out/mesh-llm"
-mesh_llm=$out/mesh-llm/mesh-bundle/mesh-llm
+# Fetch and unpack the release. The archive holds one directory,
+# mesh-bundle/: the binary and the native runtime it finds beside itself. Keep
+# them together.
+stock=
+if [ -z "${E2E_MESH_LLM:-}" ] || [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
+  fetch "$asset" "https://github.com/Mesh-LLM/mesh-llm/releases/download/v$MESH_LLM_VERSION/$asset" "$sha"
+  rm -rf "$out/mesh-llm"
+  mkdir -p "$out/mesh-llm"
+  tar -xzf "$inputs/$asset" -C "$out/mesh-llm"
+  stock=$out/mesh-llm/mesh-bundle/mesh-llm
+  test -x "$stock"
+fi
+mesh_llm=${E2E_MESH_LLM:-$stock}
 test -x "$mesh_llm"
 
 # cargo with the dependencies optimised. A debug build runs every dependency
@@ -110,7 +119,7 @@ if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
   env "${ollama_env[@]}" ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
     scripts/e2e-two-node.sh "$E2E_OLLAMA_MESH_LLM" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-branch"
   echo "e2e: Ollama leg, stock mesh-llm $MESH_LLM_VERSION (must fail on the provider's missing record)"
-  if stock_text=$(env "${ollama_env[@]}" scripts/e2e-two-node.sh "$mesh_llm" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
+  if stock_text=$(env "${ollama_env[@]}" scripts/e2e-two-node.sh "$stock" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
     echo "$stock_text"
     echo "::error::the Ollama leg passed on stock mesh-llm $MESH_LLM_VERSION, which does not name the serving plugin"
     exit 1

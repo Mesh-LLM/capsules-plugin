@@ -49,7 +49,7 @@ Gap [#617](https://github.com/Mesh-LLM/capsules-plugin/issues/617) is the one um
 
 ## 3. A plugin endpoint: openai-endpoint (Ollama)
 
-Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/3406) (open), which names the serving plugin and the asker on the terminal event. The run builds mesh-llm from the commit pinned in `scripts/e2e-inputs.env` (`MESH_LLM_OLLAMA_SHA`, line 41); the stock release must fail it, and does by design. On a stock host the buyer still seals its `requested` halves (the leg waits for both, `scripts/e2e-two-node.sh:269-274`) and the provider seals none, which the CI run requires of the stock release (`scripts/e2e.sh:96-103`, "the provider sealed 0 served halves"): buyer yes, provider no, upstream (`lifecycle_channel.rs:936-955`).
+Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/3406) (merged, not in a release: v0.81.0 lacks it), which names the serving plugin and the asker on the terminal event. CI's job "two nodes, mesh-llm main" builds mesh-llm from `main`, resolved at run time and recorded in the job summary; the pinned release must fail it, and does by design. On a stock host the buyer still seals its `requested` halves (the leg waits for both, `scripts/e2e-two-node.sh:269-274`) and the provider seals none, which the CI run requires of the stock release (`scripts/e2e.sh:122-128`, "the provider sealed 0 served halves"): buyer yes, provider no, upstream (`lifecycle_channel.rs:936-955`).
 
 | Request type | Mode | Buyer | Provider | Proof or gap |
 |---|---|---|---|---|
