@@ -857,42 +857,67 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
 }
 
 /// A finding when the operator's own grant, which replaces the one the
-/// install carries, lacks what the join of the two sides' records needs: the
-/// phases `request_received` and `backend_selected` and the two request
-/// headers. mesh-llm 0.81.0 no longer puts the client nonce on the envelope,
-/// so a node without them seals every half with no nonce and corroboration
-/// answers `not_joinable` (#655). Nothing is reported for the install's own
-/// grant or when the grant cannot be read.
+/// install carries, lacks part of what the join of the two sides' records
+/// needs, each part with what it costs. mesh-llm 0.81.0 no longer puts the
+/// client nonce on the envelope: the nonce comes from the request header at
+/// `request_received`, the twin bracket from its own header, and an automatic
+/// re-pick (a new exchange id) takes both over at `backend_selected`. Without
+/// the nonce every half is sealed with none and corroboration answers
+/// `not_joinable` (#655). Nothing is reported for the install's own grant or
+/// when the grant cannot be read.
 pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
     let crate::settings::GrantView::Explicit(grant) = view else {
         return None;
     };
-    let mut missing = Vec::new();
-    for phase in ["request_received", "backend_selected"] {
-        if !grant.phases.iter().any(|p| p == phase) {
-            missing.push(format!("the phase {phase}"));
+    let mut lacks: Vec<String> = Vec::new();
+    for endpoint in ["chat_completions", "completions", "responses"] {
+        if !grant.endpoints.iter().any(|e| e == endpoint) {
+            lacks.push(format!(
+                "the endpoint {endpoint} (its requests carry no client nonce and no twin bracket)"
+            ));
         }
     }
-    for header in [
-        crate::exchange_ctx::NONCE_HEADER,
-        crate::exchange_ctx::TWIN_HEADER,
-    ] {
-        if !grant.headers.iter().any(|h| h == header) {
-            missing.push(format!("the header {header}"));
-        }
+    if !grant.phases.iter().any(|p| p == "request_received") {
+        lacks.push(
+            "the phase request_received (no request carries a client nonce or a twin bracket)"
+                .to_string(),
+        );
     }
-    if missing.is_empty() {
+    if !grant.phases.iter().any(|p| p == "backend_selected") {
+        lacks.push(format!(
+            "the phase backend_selected (a request the host picks a new model for loses its \
+             nonce{})",
+            if grant.admission {
+                "; admission is never asked, so no peer is refused"
+            } else {
+                ""
+            }
+        ));
+    }
+    if !grant.lists_header(crate::exchange_ctx::NONCE_HEADER) {
+        lacks.push(format!(
+            "the header {} (no record carries a client nonce)",
+            crate::exchange_ctx::NONCE_HEADER
+        ));
+    }
+    if !grant.lists_header(crate::exchange_ctx::TWIN_HEADER) {
+        lacks.push(format!(
+            "the header {} (no twin bracket id)",
+            crate::exchange_ctx::TWIN_HEADER
+        ));
+    }
+    if lacks.is_empty() {
         return None;
     }
     Some(Finding::new(
         EXCHANGE_GRANT,
         STATE_MISMATCH,
         format!(
-            "your [plugin.openai_exchange_grant] replaces the install's grant and lacks {}: \
-             records are sealed with no client nonce and corroboration cannot join them \
-             (not_joinable); add them, or remove your grant to use the install's (which does \
-             not enforce admission). {}",
-            missing.join(", "),
+            "your [plugin.openai_exchange_grant] replaces the install's grant and lacks {}; \
+             records are sealed without them and corroboration can answer not_joinable. Add \
+             them (INSTALL.md), or remove your grant to use the install's, which does not \
+             enforce admission. {}",
+            lacks.join("; "),
             if grant.admission {
                 "Admission stays on under your grant."
             } else {

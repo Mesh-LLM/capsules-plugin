@@ -754,10 +754,16 @@ fn a_grant_that_replaces_the_installs_must_carry_the_join() {
     let full = ExplicitGrant {
         admission: true,
         metadata: true,
+        endpoints: vec![
+            "chat_completions".into(),
+            "completions".into(),
+            "responses".into(),
+        ],
         phases: vec!["request_received".into(), "backend_selected".into()],
         headers: vec![
             crate::exchange_ctx::NONCE_HEADER.into(),
-            crate::exchange_ctx::TWIN_HEADER.into(),
+            // The host compares header names without regard to case.
+            crate::exchange_ctx::TWIN_HEADER.to_uppercase(),
         ],
     };
     // Nothing to say for the install's own grant, an unreadable config, or a
@@ -769,7 +775,7 @@ fn a_grant_that_replaces_the_installs_must_carry_the_join() {
     let old = ExplicitGrant {
         phases: vec!["backend_selected".into()],
         headers: vec![],
-        ..full
+        ..full.clone()
     };
     let found = exchange_grant(&GrantView::Explicit(old)).expect("a finding");
     assert_eq!(found.check, EXCHANGE_GRANT);
@@ -782,4 +788,47 @@ fn a_grant_that_replaces_the_installs_must_carry_the_join() {
         assert!(found.detail.contains(part), "{}", found.detail);
     }
     assert!(!found.detail.contains("the phase backend_selected"));
+    // Each part reports its own cost: a grant without the twin header still
+    // carries the nonce, one without an endpoint loses that endpoint only,
+    // and admission needs backend_selected.
+    let twin = ExplicitGrant {
+        headers: vec![crate::exchange_ctx::NONCE_HEADER.into()],
+        ..full.clone()
+    };
+    let found = exchange_grant(&GrantView::Explicit(twin)).expect("a finding");
+    assert!(
+        found.detail.contains("no twin bracket id"),
+        "{}",
+        found.detail
+    );
+    assert!(
+        !found.detail.contains("no client nonce"),
+        "{}",
+        found.detail
+    );
+    let narrow = ExplicitGrant {
+        endpoints: vec!["chat_completions".into()],
+        ..full.clone()
+    };
+    let found = exchange_grant(&GrantView::Explicit(narrow)).expect("a finding");
+    assert!(
+        found.detail.contains("the endpoint responses"),
+        "{}",
+        found.detail
+    );
+    assert!(
+        found.detail.contains("the endpoint completions"),
+        "{}",
+        found.detail
+    );
+    let no_pick = ExplicitGrant {
+        phases: vec!["request_received".into()],
+        ..full
+    };
+    let found = exchange_grant(&GrantView::Explicit(no_pick)).expect("a finding");
+    assert!(
+        found.detail.contains("admission is never asked"),
+        "{}",
+        found.detail
+    );
 }

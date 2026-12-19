@@ -549,8 +549,17 @@ pub enum GrantView {
 pub struct ExplicitGrant {
     pub admission: bool,
     pub metadata: bool,
+    pub endpoints: Vec<String>,
     pub phases: Vec<String>,
     pub headers: Vec<String>,
+}
+
+impl ExplicitGrant {
+    /// Whether the grant lists `header`: names compare without regard to
+    /// case, as mesh-llm compares them.
+    pub fn lists_header(&self, header: &str) -> bool {
+        self.headers.iter().any(|h| h.eq_ignore_ascii_case(header))
+    }
 }
 
 impl GrantView {
@@ -568,9 +577,7 @@ impl GrantView {
     /// (listed, with `metadata`).
     pub fn allows_response_header(&self, header: &str) -> bool {
         match self {
-            GrantView::Explicit(grant) => {
-                grant.metadata && grant.headers.iter().any(|h| h == header)
-            }
+            GrantView::Explicit(grant) => grant.metadata && grant.lists_header(header),
             GrantView::Package | GrantView::Unknown => false,
         }
     }
@@ -611,6 +618,7 @@ fn grant_from_config(raw: &str) -> Result<Option<ExplicitGrant>, String> {
         return Ok(Some(ExplicitGrant {
             admission: flag("admission"),
             metadata: flag("metadata"),
+            endpoints: strings(grant.get("endpoints")),
             phases: strings(grant.get("phases")),
             headers: strings(grant.get("headers")),
         }));
@@ -626,11 +634,13 @@ fn grant_view_at(path: Option<&std::path::Path>, certain: bool) -> GrantView {
     let Some(path) = path.filter(|_| certain) else {
         return GrantView::Unknown;
     };
-    let too_big = std::fs::metadata(path)
-        .ok()
-        .is_some_and(|m| m.len() > MAX_CONFIG_BYTES);
+    // An oversized file is not read at all.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_CONFIG_BYTES) {
+        return GrantView::Unknown;
+    }
     match std::fs::read_to_string(path) {
-        Ok(_) if too_big => GrantView::Unknown,
+        // An empty file is a write in progress, not "no grant".
+        Ok(raw) if raw.trim().is_empty() => GrantView::Unknown,
         Ok(raw) => match grant_from_config(&raw) {
             Ok(Some(grant)) => GrantView::Explicit(grant),
             Ok(None) => GrantView::Package,
@@ -686,7 +696,17 @@ pub fn grant_view() -> GrantView {
             return view.clone();
         }
     }
-    let view = grant_view_at(Some(&path), certain);
+    static SEEN_EXPLICIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut view = grant_view_at(Some(&path), certain);
+    // The host keeps the grant it loaded until its config is committed, so a
+    // file that loses an explicit grant (removed, or briefly missing) does not
+    // turn admission off here before a restart: only Unknown is safe.
+    if matches!(view, GrantView::Explicit(_)) {
+        SEEN_EXPLICIT.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if view == GrantView::Package && SEEN_EXPLICIT.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        view = GrantView::Unknown;
+    }
     *cache = Some((path, stamp.0, stamp.1, view.clone()));
     view
 }
@@ -1177,6 +1197,9 @@ phases = ["backend_selected"]
         assert_eq!(grant_view_of(None, false), GrantView::Unknown);
         assert_eq!(grant_view_of(Some(EXPLICIT), false), GrantView::Unknown);
         assert_eq!(grant_view_of(Some("not = [toml"), true), GrantView::Unknown);
+        // A file being rewritten reads empty: not "no grant".
+        assert_eq!(grant_view_of(Some(""), true), GrantView::Unknown);
+        assert_eq!(grant_view_of(Some("\n  \n"), true), GrantView::Unknown);
         assert_eq!(grant_view_at(None, true), GrantView::Unknown);
     }
 
@@ -1186,6 +1209,7 @@ phases = ["backend_selected"]
             GrantView::Explicit(ExplicitGrant {
                 admission,
                 metadata,
+                endpoints: vec![],
                 phases: vec![],
                 headers: headers.iter().map(|h| h.to_string()).collect(),
             })

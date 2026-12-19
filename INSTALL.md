@@ -728,10 +728,11 @@ max_in_flight = 32
 failure_policy = "required"
 ```
 
-and set `CAPSULES_EXCHANGE_ID_HEADER=on` in the node's environment. The plugin cannot see the grant: a
-header the grant does not allow makes mesh-llm refuse the plugin's whole answer, which with
-`failure_policy = "required"` refuses the request (503). So leave the variable unset until the grant
-above is in place. Each response from the node the client talked to then carries `x-plugin-63617073756c6573-exchange-id`, the id of the
+and set `CAPSULES_EXCHANGE_ID_HEADER=on` in the node's environment. A header the grant does not allow
+makes mesh-llm drop the plugin's whole answer (with `failure_policy = "required"` it refuses the
+request, 503), so the plugin sends the header only when it reads, in mesh-llm's config file, that
+your grant lists it and grants `metadata`; with the install's grant, or where it cannot tell (see
+above), the switch has no effect. Each response from the node the client talked to then carries `x-plugin-63617073756c6573-exchange-id`, the id of the
 dispatch that served it. A grant that lists only `backend_selected` loses the header and the request
 headers (and with them the client nonce on 0.81.0), and admission works as before. Receipt audit verdicts also need `exchange_finished` in the
 grant: without it, each pending audit is recorded `unverified` after 12 minutes. The two request headers are the only source of the client nonce and the twin bracket from mesh-llm 0.81.0, which

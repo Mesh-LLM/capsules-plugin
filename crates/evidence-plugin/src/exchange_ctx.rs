@@ -835,11 +835,17 @@ mod tests {
             GrantView::Explicit(ExplicitGrant {
                 admission: false,
                 metadata,
+                endpoints: vec![],
                 phases: vec![],
                 headers,
             })
         };
         assert!(header_goes_out(true, &grant(true, vec![name.clone()])));
+        // The host compares header names without regard to case.
+        assert!(header_goes_out(
+            true,
+            &grant(true, vec![name.to_uppercase()])
+        ));
         assert!(!header_goes_out(false, &grant(true, vec![name.clone()])));
         // Listed without metadata, or not listed: the host would drop the
         // whole answer, and three such answers pause the plugin's callbacks.
