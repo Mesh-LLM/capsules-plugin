@@ -365,7 +365,7 @@ fn receive_checked(
             tracing::warn!(
                 reason,
                 detail,
-                sender = ?sender,
+                sender = ?sender.map(|s| s.chars().take(80).collect::<String>()),
                 claimed_key = ?claimed_key,
                 "a pushed record was refused"
             );

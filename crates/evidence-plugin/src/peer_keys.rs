@@ -188,11 +188,50 @@ pub mod announced {
     /// is not on [`DEFAULT_CONSOLE_URL`] and the host does not say where it is.
     pub(super) fn unreachable_message(url: &str, why: &str) -> String {
         format!(
-            "the host's announced plugin keys cannot be read from {url} ({why}); until they can, \
-             a peer's records are refused signature_unverified. If mesh-llm's console is on \
-             another address (its --console port), set {ENV_CONSOLE_URL} to it, or name the \
-             peers' keys in CAPSULES_PEER_KEYS"
+            "the host's announced plugin keys are not usable from {url} ({why}); a peer's records \
+             are refused signature_unverified unless CAPSULES_PEER_KEYS names its key. If \
+             mesh-llm's console is on another address (its --console port), set \
+             {ENV_CONSOLE_URL} to it"
         )
+    }
+
+    /// `url` without any user name or password, for the log.
+    pub(super) fn redacted(url: &str) -> String {
+        match reqwest::Url::parse(url) {
+            Ok(mut parsed) => {
+                let _ = parsed.set_username("");
+                let _ = parsed.set_password(None);
+                parsed.to_string()
+            }
+            Err(_) => "<unparsable console url>".to_string(),
+        }
+    }
+
+    /// The run of bad polls in a row ([`start`]) and whether it has been
+    /// warned about: the first bad poll is expected (the host's console starts
+    /// after the plugin), two in a row are warned once, and a good poll starts
+    /// over.
+    #[derive(Default)]
+    pub(super) struct BadPolls {
+        bad: u32,
+        warned: bool,
+    }
+
+    impl BadPolls {
+        /// `why` is `None` for a good poll. Returns `Some(why)` when this poll
+        /// is the one to warn about.
+        pub(super) fn record(&mut self, why: Option<String>) -> Option<String> {
+            match why {
+                None => {
+                    *self = Self::default();
+                    None
+                }
+                Some(why) => {
+                    self.bad += 1;
+                    (self.bad >= 2 && !std::mem::replace(&mut self.warned, true)).then_some(why)
+                }
+            }
+        }
     }
 
     /// Whether the host's answer lists `own_key_id` as this plugin's key for
@@ -206,12 +245,6 @@ pub mod announced {
             .pointer(&format!("/plugin_keys/{plugin}"))
             .and_then(|v| v.as_str())
             == Some(own_key_id)
-    }
-
-    fn warn_unreachable(warned: &mut bool, url: &str, why: &str) {
-        if !std::mem::replace(warned, true) {
-            tracing::warn!("{}", unreachable_message(url, why));
-        }
     }
 
     /// Start reading the host's announced keys, when `host_supports` says it
@@ -241,8 +274,7 @@ pub mod announced {
             // shared by every node on a machine and answers fine with a
             // different mesh's keys). Warned once per run of bad polls, so it
             // is a line in the log (#650), not a refusal nobody can explain.
-            let mut bad = 0u32;
-            let mut warned = false;
+            let mut polls = BadPolls::default();
             loop {
                 let why = match client.get(&url).send().await {
                     Ok(response) if response.status().is_success() => {
@@ -254,7 +286,7 @@ pub mod announced {
                                     fold(&mut known, &answer, plugin, Instant::now());
                                 }
                                 (!names_own_key(&answer, plugin, &own_key_id)).then(|| {
-                                    "it answers, but does not list this node's own key, so it is another node's console".to_string()
+                                    "it answers, but does not list this node's own key: another node's console, or this node's key was not announced".to_string()
                                 })
                             }
                             Err(error) => {
@@ -272,17 +304,8 @@ pub mod announced {
                         Some(error.to_string())
                     }
                 };
-                match why {
-                    None => {
-                        bad = 0;
-                        warned = false;
-                    }
-                    Some(why) => {
-                        bad += 1;
-                        if bad >= 2 {
-                            warn_unreachable(&mut warned, &url, &why);
-                        }
-                    }
+                if let Some(why) = polls.record(why) {
+                    tracing::warn!("{}", unreachable_message(&redacted(&url), &why));
                 }
                 tokio::time::sleep(EVERY).await;
             }
@@ -577,6 +600,25 @@ mod tests {
             "capsules",
             "aa"
         ));
+    }
+
+    #[test]
+    fn two_bad_polls_in_a_row_warn_once_and_a_good_poll_starts_over() {
+        let mut polls = announced::BadPolls::default();
+        let bad = || Some("down".to_string());
+        assert_eq!(polls.record(bad()), None, "the first bad poll is expected");
+        assert_eq!(polls.record(bad()).as_deref(), Some("down"));
+        assert_eq!(polls.record(bad()), None, "once per run");
+        assert_eq!(polls.record(None), None);
+        assert_eq!(polls.record(bad()), None, "a good poll started over");
+        assert_eq!(polls.record(bad()).as_deref(), Some("down"));
+    }
+
+    #[test]
+    fn the_logged_console_url_carries_no_credentials() {
+        let url = announced::redacted("http://user:secret@127.0.0.1:3131/api/plugin-keys");
+        assert!(!url.contains("secret") && !url.contains("user"), "{url}");
+        assert!(url.contains("127.0.0.1:3131"), "{url}");
     }
 
     #[test]

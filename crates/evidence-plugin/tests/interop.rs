@@ -336,6 +336,11 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         "{}",
         error.message
     );
+    assert_eq!(
+        error.code,
+        mesh_llm_plugin::STARTUP_DISABLED_ERROR_CODE,
+        "the host marks the plugin disabled only on this code"
+    );
     assert!(error.data_json.contains("disabled"), "{}", error.data_json);
     let status = timeout(TEST_TIMEOUT, second.child.wait())
         .await
