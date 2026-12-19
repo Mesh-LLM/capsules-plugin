@@ -671,6 +671,14 @@ capsules`), then restart. That turns the whole plugin off, not only the grant:
 no records, no Evidence page. An empty grant is rejected by the host, so there
 is no way to keep the plugin without the grant.
 
+The plugin reads which grant it runs under from mesh-llm's config file, found as
+described under [What it sends, and where it listens](#what-it-sends-and-where-it-listens)
+(on Linux, the file the node was started with; elsewhere set `MESH_LLM_CONFIG` to
+it, also when the node uses the default path). Where it cannot tell, it answers
+admission as it did before the install carried a grant, so a refusal under the
+install's grant, which allows none, is dropped by the host, and it sends no
+exchange-id header.
+
 Your own `[plugin.openai_exchange_grant]` replaces the install's grant, field for
 field, so it must carry the join itself. To enforce admission (the price caps
 and the lists above), grant it, with the two phases and the two headers the

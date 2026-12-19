@@ -79,8 +79,11 @@ pub fn declared_headers() -> Vec<String> {
 /// the grant does not allow invalidates the whole answer, so the switch alone
 /// is not enough.
 pub fn header_enabled() -> bool {
-    header_switch_on()
-        && crate::settings::grant_view().allows_response_header(&response_header_name())
+    header_goes_out(header_switch_on(), &crate::settings::grant_view())
+}
+
+fn header_goes_out(switch_on: bool, grant: &crate::settings::GrantView) -> bool {
+    switch_on && grant.allows_response_header(&response_header_name())
 }
 
 /// Whether the operator set [`HEADER_SETTING`].
@@ -823,6 +826,32 @@ impl Book {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_response_header_needs_the_switch_and_a_grant_that_allows_it() {
+        use crate::settings::{ExplicitGrant, GrantView};
+        let name = response_header_name();
+        let grant = |metadata: bool, headers: Vec<String>| {
+            GrantView::Explicit(ExplicitGrant {
+                admission: false,
+                metadata,
+                phases: vec![],
+                headers,
+            })
+        };
+        assert!(header_goes_out(true, &grant(true, vec![name.clone()])));
+        assert!(!header_goes_out(false, &grant(true, vec![name.clone()])));
+        // Listed without metadata, or not listed: the host would drop the
+        // whole answer, and three such answers pause the plugin's callbacks.
+        assert!(!header_goes_out(true, &grant(false, vec![name.clone()])));
+        assert!(!header_goes_out(
+            true,
+            &grant(true, declared_headers()[1..].to_vec())
+        ));
+        // The install's grant and a grant the plugin cannot read allow none.
+        assert!(!header_goes_out(true, &GrantView::Package));
+        assert!(!header_goes_out(true, &GrantView::Unknown));
+    }
 
     const NONCE: &str = "0b1d6f1e-5a2c-4a43-9a7e-1f2e3d4c5b6a";
     const PEER_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

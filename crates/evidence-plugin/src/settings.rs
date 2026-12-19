@@ -654,7 +654,7 @@ pub fn grant_view() -> GrantView {
     // Tests never read the developer's own mesh config, nor the runner's
     // command line.
     let (flag, flag_certain) = if cfg!(test) {
-        (None, true)
+        (None, false)
     } else {
         let inspected = host_flag_inspection();
         (inspected.0.as_deref(), inspected.1)
@@ -664,7 +664,12 @@ pub fn grant_view() -> GrantView {
     } else {
         std::env::var_os("HOME")
     };
-    let Some(path) = config_path_in(flag, std::env::var_os("MESH_LLM_CONFIG"), home) else {
+    let env = std::env::var_os("MESH_LLM_CONFIG");
+    // Where the host's command line cannot be read (no `/proc`), a non-empty
+    // `MESH_LLM_CONFIG` is the operator's statement of the host's file (the
+    // contract INSTALL.md gives for a node started with `--config`).
+    let certain = flag_certain || (flag.is_none() && env.as_ref().is_some_and(|p| !p.is_empty()));
+    let Some(path) = config_path_in(flag, env, home) else {
         return GrantView::Unknown;
     };
     let meta = std::fs::metadata(&path).ok();
@@ -681,7 +686,7 @@ pub fn grant_view() -> GrantView {
             return view.clone();
         }
     }
-    let view = grant_view_at(Some(&path), flag_certain);
+    let view = grant_view_at(Some(&path), certain);
     *cache = Some((path, stamp.0, stamp.1, view.clone()));
     view
 }
