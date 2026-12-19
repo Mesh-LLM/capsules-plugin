@@ -914,11 +914,11 @@ pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
         STATE_MISMATCH,
         format!(
             "your [plugin.openai_exchange_grant] replaces the install's grant and lacks {}; \
-             records are sealed without them and corroboration can answer not_joinable. Add \
-             them (INSTALL.md), or remove your grant to use the install's, which does not \
+             what is lost is named in each part; a node that loses its client nonce \
+             answers corroboration not_joinable. Add them (INSTALL.md), or remove your grant to use the install's, which does not \
              enforce admission. {}",
             lacks.join("; "),
-            if grant.admission {
+            if grant.admission && grant.phases.iter().any(|p| p == "backend_selected") {
                 "Admission stays on under your grant."
             } else {
                 "Admission is off under your grant, so no peer is refused."

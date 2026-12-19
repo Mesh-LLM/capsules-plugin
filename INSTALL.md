@@ -649,9 +649,10 @@ mesh-llm asks the plugin only on a build with the OpenAI exchange lifecycle
 From mesh-llm 0.81.0 the host no longer puts the client nonce or the twin
 bracket on the `openai.exchange.v1` envelope (Mesh-LLM/mesh-llm#3252), so the
 plugin reads them from the request headers, which needs a grant that allows
-`request_received`, `backend_selected` and those two headers. Without one every
-record is sealed with no client nonce, and corroboration answers `not_joinable`
-("host-served with no client nonce", Mesh-LLM/capsules-plugin#655).
+`request_received`, `backend_selected` and those two headers. Without the nonce
+every record is sealed with none, and corroboration answers `not_joinable`
+("host-served with no client nonce", Mesh-LLM/capsules-plugin#655); without the
+twin header only the twin bracket id is lost, and the join still works.
 
 The installed package carries that grant, so a plain install on 0.81.0 has it
 and needs no config entry: `request_received` and `backend_selected` for the three
