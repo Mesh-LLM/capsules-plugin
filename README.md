@@ -63,11 +63,12 @@ gets an **Evidence** page. [`INSTALL.md`](INSTALL.md) has the same steps with
 the attestation check (`gh attestation verify`), Windows, configuration and
 upgrading.
 
-On mesh-llm 0.81.0 or later the install carries a request-header grant, so the
-two sides' records of an exchange can be matched; while it is active the node
-can't serve live transcription (`/v1/realtime`). See
-[the grant](INSTALL.md#the-grant-the-install-carries) for what it allows and
-how to turn it off.
+Capsules asks mesh-llm for two request headers (from 0.81.0, so records can be
+matched across nodes). The cost, on mesh-llm 0.79.0 or later: this node can't
+serve live transcription (`/v1/realtime`) while capsules is on; on 0.79.0 and
+0.80.0 that cost buys nothing. `mesh-llm plugins disable capsules` gets it back
+and turns off all of capsules. It refuses no peer unless you grant admission. See
+[the grant](INSTALL.md#the-grant-the-install-carries).
 
 ## What works today
 

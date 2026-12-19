@@ -383,10 +383,10 @@ package into the node's plugin directory (`~/.mesh-llm/plugins`, or
 capsules` shows what was installed.
 
 **4. Restart the node.** An installed, enabled plugin starts with the node; no
-config entry is needed. On mesh-llm 0.81.0 or later the install also carries
+config entry is needed. On mesh-llm 0.79.0 or later the install also carries
 a request-header grant, so that the two sides' records of an exchange can be
-matched; the cost is that this node can't serve live transcription
-(`/v1/realtime`) while the grant is active. [The grant](#the-grant-the-install-carries)
+matched (from 0.81.0); the cost, from 0.79.0, is that this node can't serve live
+transcription (`/v1/realtime`) while capsules is on. [The grant](#the-grant-the-install-carries)
 says what it allows and how to turn it off.
 
 **5. Open the console.** The plugin adds a page labelled **Evidence**. After
@@ -539,6 +539,9 @@ promises `PT1M`.
 
 ## Admit or refuse peers
 
+None of this applies until you grant admission: the grant the install carries
+asks for none ([The grant the install carries](#the-grant-the-install-carries)).
+
 When this node routes a request to a mesh peer, it can first decide GO or NO for that peer from
 your lists, and seal the decision in its book:
 
@@ -644,13 +647,27 @@ never admits a peer you meant to refuse.
 
 ### The grant the install carries
 
+Capsules asks mesh-llm for two request headers, so your record of a request can
+be matched with the other node's.
+
+- **The cost:** on mesh-llm 0.79.0 or later, this node can't serve live
+  transcription (`/v1/realtime`) while capsules is on. On 0.79.0 and 0.80.0 the
+  cost buys nothing, because the host's envelope still carries the nonce there;
+  the match needs 0.81.0.
+- **To get it back:** run `mesh-llm plugins disable capsules`. This turns off all
+  of capsules, including its records.
+- **Peers:** it does not refuse any peer unless you grant admission. On macOS and
+  Windows that holds once `MESH_LLM_CONFIG` names the node's config file (below).
+
+The detail:
+
 mesh-llm asks the plugin only on a build with the OpenAI exchange lifecycle
 (Mesh-LLM/mesh-llm#2226, in mesh-llm 0.79.0 or later), and only under a grant.
 From mesh-llm 0.81.0 the host no longer puts the client nonce or the twin
 bracket on the `openai.exchange.v1` envelope (Mesh-LLM/mesh-llm#3252), so the
 plugin reads them from the request headers, which needs a grant that allows
 `request_received`, `backend_selected` and those two headers. Without the nonce
-every record is sealed with none, and corroboration answers `not_joinable`
+every requester half is sealed with none, and corroboration answers `not_joinable`
 ("host-served with no client nonce", Mesh-LLM/capsules-plugin#655); without the
 twin header only the twin bracket id is lost, and the join still works.
 
@@ -665,12 +682,13 @@ lists then do nothing until you grant admission (below).
 **While the grant is active, this node can't serve live transcription
 (`/v1/realtime`).** mesh-llm refuses a live session on any node where a plugin
 holds an exchange grant (`ingress/realtime_relay.rs`, `admit()`), even one that
-cannot admit or refuse (Mesh-LLM/mesh-llm#3467 asks for a host-side fix). On
-mesh-llm 0.81.0 the only way to switch the grant off is to switch capsules off:
+cannot admit or refuse (Mesh-LLM/mesh-llm#3467 asks for a host-side fix). This
+holds from mesh-llm 0.79.0, the first host that applies an installed package's
+grant. There the only supported way to switch the grant off is to switch capsules off:
 set `enabled = false` on its `[[plugin]]` entry (or `mesh-llm plugins disable
 capsules`), then restart. That turns the whole plugin off, not only the grant:
 no records, no Evidence page. An empty grant is rejected by the host, so there
-is no way to keep the plugin without the grant.
+is no supported way to keep the plugin without the grant.
 
 The plugin reads which grant it runs under from mesh-llm's config file, found as
 described under [What it sends, and where it listens](#what-it-sends-and-where-it-listens)
@@ -678,7 +696,11 @@ described under [What it sends, and where it listens](#what-it-sends-and-where-i
 it, also when the node uses the default path). Where it cannot tell, it answers
 admission as it did before the install carried a grant, so a refusal under the
 install's grant, which allows none, is dropped by the host, and it sends no
-exchange-id header.
+exchange-id header. Three such refusals in a row make the host pause the plugin's
+callbacks for 30 seconds, and records made in that window can miss the nonce: on
+macOS and Windows, set `MESH_LLM_CONFIG`. (The plugin keeps answering admission
+there rather than guess, so an operator who granted admission is never silently
+unprotected.)
 
 Your own `[plugin.openai_exchange_grant]` replaces the install's grant, field for
 field, so it must carry the join itself. To enforce admission (the price caps
