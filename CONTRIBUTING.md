@@ -202,10 +202,10 @@ A second job, `two nodes, mesh-llm main`, resolves `Mesh-LLM/mesh-llm`'s
 source. It first runs the Ollama leg (`E2E_OLLAMA_ONLY=1`,
 `scripts/e2e-two-node.sh`): the provider serves `qwen2.5:0.5b` from a pinned
 Ollama through the pinned openai-endpoint adapter, and the requester asks it
-once not streamed and once streamed. The check
+every request type (`OLLAMA_CASES`, some streamed). The check
 (`an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side`)
-wants exactly one `served` record per request on the provider, paired with the
-requester's, naming the requester, carrying the token counts Ollama reported
+wants exactly one `served` record per sealed request on the provider, paired
+with the requester's, naming the requester, carrying the token counts Ollama reported
 and marked as the provider's own statement of the model. `main` must pass it,
 and the pinned release, which lacks the host change that names the serving
 plugin, must fail it for the provider's missing record. It then runs the whole

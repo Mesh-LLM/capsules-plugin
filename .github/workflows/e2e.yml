@@ -198,10 +198,10 @@ jobs:
   # The same run on mesh-llm main, resolved when the job starts and built from
   # source (internal runs follow main; the job above pins the latest release).
   # First the Ollama leg (Mesh-LLM/capsules-plugin#609): the provider serves an
-  # Ollama model through the openai-endpoint adapter, one request not streamed
-  # and one streamed, each sealed once by each side with the token counts
-  # Ollama reported; the pinned release must fail the same check. Then the
-  # whole two-node run on the same build.
+  # Ollama model through the openai-endpoint adapter and is asked every request
+  # type (OLLAMA_CASES in scripts/e2e-two-node.sh); the served ones are sealed
+  # once by each side with the token counts Ollama reported; the pinned release
+  # must fail the same check. Then the whole two-node run on the same build.
   main:
     name: two nodes, mesh-llm main
     needs: scope
