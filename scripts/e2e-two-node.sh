@@ -132,6 +132,9 @@ start_node() {
   local home
   home=$(node_home "$name")
   mkdir -p "$home"
+  # The grant lets the plugin read the client's nonce from the request: from
+  # mesh-llm v0.81.0 the channel envelope no longer carries it (mesh-llm#3252),
+  # and without it no half can be joined (Mesh-LLM/capsules-plugin#655).
   cat > "$home/config.toml" <<EOF
 version = 1
 
@@ -140,6 +143,18 @@ name = "capsules"
 enabled = true
 command = "$plugin"
 args = []
+
+[plugin.openai_exchange_grant]
+endpoints = ["chat_completions", "completions", "responses"]
+phases = ["request_received", "backend_selected", "exchange_finished"]
+admission = true
+metadata = true
+headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
+deadline_ms = 30000
+max_body_bytes = 1048576
+max_queue_bytes = 4194304
+max_in_flight = 32
+failure_policy = "required"
 
 [plugin.settings]
 EOF
@@ -380,16 +395,16 @@ run_cases() {
 # records are checked against.
 exchange_cases() { local n=0 c; for c in "$@"; do case "$c" in *" none:"* | *" failed:"*) ;; *) n=$((n + 1)) ;; esac; done; echo "$n"; }
 
-# The cases the own-engine run asks (mesh-llm v0.79.0, serving a chat model),
-# as the first run of them answered. Chat, completions, responses, messages,
-# its token count, System One and decisions are served by a chat model and
-# sealed, streamed and not where they stream. Anthropic messages are sealed on
-# both sides under different request digests (Mesh-LLM/capsules-plugin#625); a streamed
-# completion and a streamed message lack a response digest on a side
-# (Mesh-LLM/capsules-plugin#626).
-# /v1/responses/compact is no route in v0.79.0: the provider's router answers
-# 404 and each side seals a failed-exchange half. The task paths below need a
-# served model advertising their workload (embedding, rerank, speech,
+# The cases the own-engine run asks (serving a chat model), as the first run of
+# them on mesh-llm v0.79.0 answered, and responses-compact as on v0.81.0. Chat,
+# completions, responses, messages, its token count, System One and decisions
+# are served by a chat model and sealed, streamed and not where they stream.
+# Anthropic messages are sealed on both sides under different request digests
+# (Mesh-LLM/capsules-plugin#625); a streamed completion and a streamed message
+# lack a response digest on a side (Mesh-LLM/capsules-plugin#626).
+# v0.81.0 serves /v1/responses/compact, so it is sealed like the others (v0.79.0
+# had no such route and answered 404). The task paths below need a served
+# model advertising their workload (embedding, rerank, speech,
 # audio-to-text, document OCR, image similarity, depth), which a chat model
 # does not, so the host's admission answers 422 before any exchange exists
 # (network/openai/workload_routing.rs:60-70, 299). /v1/realtime is a GET
@@ -405,7 +420,7 @@ OWN_ENGINE_CASES=(
   "messages /v1/messages false sealed:request-digest-differs"
   "messages-stream /v1/messages true sealed:request-digest-differs,requested-response-digest-missing"
   "messages-count-tokens /v1/messages/count_tokens false sealed"
-  "responses-compact /v1/responses/compact false failed:404"
+  "responses-compact /v1/responses/compact false sealed"
   "systemone /v1/systemone false sealed"
   "systemone-bare /systemone false sealed"
   "decisions /v1/decisions false sealed"
@@ -419,7 +434,7 @@ OWN_ENGINE_CASES=(
   "images-depth /mesh/v1/images/depth false none:422"
 )
 
-# The cases the Ollama leg asks (mesh-llm built from MESH_LLM_OLLAMA_SHA, an
+# The cases the Ollama leg asks (mesh-llm built from its main in CI, an
 # openai-endpoint node serving Ollama's qwen2.5:0.5b). The endpoint advertises
 # the chat workload, so the host's admission (not the plugin) answers 422 for
 # every path that needs another workload (embeddings, rerank, speech, audio

@@ -3,7 +3,8 @@
 # corroborates one of their exchanges), each running this plugin,
 # nightly, on pull requests labelled `run-e2e` and on pull requests that
 # change what a node serves or what the History page reads (the `scope` job
-# below). See CONTRIBUTING.md.
+# below). The same run is also made on mesh-llm main, resolved and built at run
+# time (the `main` job). See CONTRIBUTING.md.
 #
 # The run itself is scripts/e2e.sh, which scripts/check.sh also runs locally.
 # The mesh-llm release and the model are pinned by SHA-256 in
@@ -194,18 +195,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The same two nodes, with the provider serving an Ollama model through the
-  # openai-endpoint adapter (Mesh-LLM/capsules-plugin#609): one request not
-  # streamed and one streamed, each sealed once by each side with the token
-  # counts Ollama reported. mesh-llm is built from the commit pinned in
-  # scripts/e2e-inputs.env (MESH_LLM_OLLAMA_SHA) until a release names the
-  # serving plugin; the stock release must fail the same check.
-  ollama:
-    name: two nodes, an Ollama-served model
+  # The same run on mesh-llm main, resolved when the job starts and built from
+  # source (internal runs follow main; the job above pins the latest release).
+  # First the Ollama leg (Mesh-LLM/capsules-plugin#609): the provider serves an
+  # Ollama model through the openai-endpoint adapter and is asked every request
+  # type (OLLAMA_CASES in scripts/e2e-two-node.sh); the served ones are sealed
+  # once by each side with the token counts Ollama reported; the pinned release
+  # must fail the same check. Then the whole two-node run on the same build.
+  main:
+    name: two nodes, mesh-llm main
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -219,7 +221,6 @@ jobs:
         run: |
           . scripts/e2e-inputs.env
           {
-            echo "mesh-sha=$MESH_LLM_OLLAMA_SHA"
             echo "ollama-asset=$OLLAMA_ASSET_LINUX_X86_64"
             echo "ollama-sha=$OLLAMA_SHA256_LINUX_X86_64"
             echo "ollama-version=$OLLAMA_VERSION"
@@ -227,11 +228,20 @@ jobs:
             echo "ollama-manifest-sha=$OLLAMA_MODEL_MANIFEST_SHA256"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check out the mesh-llm commit that names the serving plugin
+      - id: main
+        name: Resolve mesh-llm main
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/Mesh-LLM/mesh-llm refs/heads/main | cut -f1)
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve Mesh-LLM/mesh-llm main"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "mesh-llm under test: Mesh-LLM/mesh-llm@$sha (main, resolved at run time), built from source" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out mesh-llm main
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Mesh-LLM/mesh-llm
-          ref: ${{ steps.pins.outputs.mesh-sha }}
+          ref: ${{ steps.main.outputs.sha }}
           path: .deps/mesh-llm
           persist-credentials: false
 
@@ -243,9 +253,10 @@ jobs:
 
       # The native runtime is downloaded when the pinned Skippy commit is a
       # published release and built from source otherwise (mesh-llm tracks
-      # Skippy main, so the pin of a merged commit normally has no release);
+      # Skippy main, so a main commit normally has no release);
       # the host is built from source. It lands in target/debug/native-runtimes.
-      - name: Build mesh-llm at the pinned commit
+      - id: build
+        name: Build mesh-llm main
         working-directory: .deps/mesh-llm
         env:
           MESH_LLM_SKIP_UI: "1"
@@ -260,6 +271,23 @@ jobs:
           scripts/build-skippy-runtime.sh --backend cpu
           just mesh
           test -x target/debug/mesh-llm
+
+      # For the whole two-node run below, which opens the History pages the
+      # nodes served with web-ui's own test runner.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: web-ui/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - id: webui
+        name: Install web-ui's dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
 
       - name: Install the pinned Ollama and pull the model
         env:
@@ -298,16 +326,22 @@ jobs:
           E2E_ONLY_OLLAMA: "1"
         run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e"
 
+      # Runs even when the Ollama steps failed: it needs only the build and
+      # web-ui.
+      - name: The two-node run on mesh-llm main (scripts/e2e.sh)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.webui.outcome == 'success' }}
+        env:
+          E2E_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
+          MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR: ${{ github.workspace }}/.deps/mesh-llm/target/debug/native-runtimes
+        run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e-main"
+
       - name: Record what was tested
         if: always()
-        env:
-          MESH_SHA: ${{ steps.pins.outputs.mesh-sha }}
         run: |
           . scripts/e2e-inputs.env
           {
             echo "capsules-plugin: $GITHUB_SHA"
-            echo "mesh-llm (host that names the serving plugin): Mesh-LLM/mesh-llm@$MESH_SHA, built from source"
-            echo "mesh-llm (red baseline): stock v$MESH_LLM_VERSION release, sha256 $MESH_LLM_SHA256_LINUX_X86_64"
+            echo "mesh-llm (Ollama leg's red baseline): stock v$MESH_LLM_VERSION release, sha256 $MESH_LLM_SHA256_LINUX_X86_64"
             echo "Ollama: v$OLLAMA_VERSION (sha256 $OLLAMA_SHA256_LINUX_X86_64), model $OLLAMA_MODEL"
             echo "openai-endpoint adapter: v$ADAPTER_VERSION (sha256 $ADAPTER_SHA256_LINUX_X86_64)"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -316,8 +350,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-ollama-node-logs
+          name: e2e-main-node-logs
           path: |
+            ${{ runner.temp }}/e2e-main/logs/
             ${{ runner.temp }}/e2e/ollama-branch/logs/
             ${{ runner.temp }}/e2e/ollama-stock/logs/
           if-no-files-found: ignore
