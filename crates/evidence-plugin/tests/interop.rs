@@ -283,6 +283,99 @@ async fn with_no_blocked_models_the_plugin_registers_no_provider_and_no_admissio
     }
 }
 
+/// #651: a second process on a held data directory, started by a host, tells
+/// the host why: its `initialize` is answered `startup_disabled` with the
+/// lock's one-line reason, then the process exits non-zero. It changes nothing
+/// in the directory (the holder's lock file keeps the holder's pid).
+#[tokio::test]
+async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_reason() {
+    let dir = std::env::temp_dir().join(format!("capsules-lock-host-{}", nonce()));
+    let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
+    let mut first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    let holder = first.child.id().expect("first plugin pid");
+    assert!(first.initialize().await.manifest.is_some());
+    // The holder's own startup thread keeps creating files for a moment: take
+    // the snapshot once the listing has stopped changing, so the comparison
+    // below differs only by what the refused process did.
+    let list = |dir: &std::path::Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .expect("read data dir")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    // Settled: `log_id` is there and the listing is unchanged for 1.5 s.
+    let mut files_before = list(&dir);
+    let mut steady = 0;
+    let mut settled = false;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let now = list(&dir);
+        if now == files_before && dir.join("log_id").exists() {
+            steady += 1;
+            if steady >= 5 {
+                settled = true;
+                break;
+            }
+        } else {
+            steady = 0;
+            files_before = now;
+        }
+    }
+
+    assert!(
+        settled,
+        "the holder data dir never settled: {files_before:?}"
+    );
+
+    let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    let request_id = second
+        .send(Payload::InitializeRequest(proto::InitializeRequest {
+            host_protocol_version: PROTOCOL_VERSION,
+            host_capabilities: Vec::new(),
+            host_version: "interop-test".to_string(),
+            host_info_json: "{}".to_string(),
+            mesh_visibility: proto::MeshVisibility::Private as i32,
+            settings_json: String::new(),
+        }))
+        .await;
+    let envelope = second.recv().await;
+    assert_eq!(envelope.request_id, request_id);
+    let Some(Payload::ErrorResponse(error)) = envelope.payload else {
+        panic!("expected an ErrorResponse, got {:?}", envelope.payload);
+    };
+    assert!(
+        error
+            .message
+            .contains("is in use by another capsules plugin process")
+            && error.message.contains(&format!("pid {holder}")),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        error.code,
+        mesh_llm_plugin::STARTUP_DISABLED_ERROR_CODE,
+        "the host marks the plugin disabled only on this code"
+    );
+    assert!(error.data_json.contains("disabled"), "{}", error.data_json);
+    let status = timeout(TEST_TIMEOUT, second.child.wait())
+        .await
+        .expect("the refused process exits")
+        .expect("wait on the second process");
+    assert!(!status.success(), "the refused process must exit non-zero");
+
+    let files_after = list(&dir);
+    assert_eq!(
+        files_before, files_after,
+        "the refused process wrote nothing"
+    );
+    let lock = std::fs::read_to_string(dir.join("capsules.lock")).expect("lock file");
+    assert_eq!(lock.trim(), holder.to_string());
+    first.shutdown().await;
+}
+
 /// One plugin process per data directory: a second process on the same
 /// directory refuses to start with one line naming the directory and the
 /// holder's pid, before it touches the ledger. Once the holder exits, cleanly
