@@ -188,10 +188,10 @@ pub mod announced {
     /// is not on [`DEFAULT_CONSOLE_URL`] and the host does not say where it is.
     pub(super) fn unreachable_message(url: &str, why: &str) -> String {
         format!(
-            "the host's announced plugin keys are not usable from {url} ({why}); a peer's records \
-             are refused signature_unverified unless CAPSULES_PEER_KEYS names its key. If \
-             mesh-llm's console is on another address (its --console port), set \
-             {ENV_CONSOLE_URL} to it"
+            "the host's announced plugin keys are not usable from {url} ({why}); records \
+             between this node and a peer can be refused signature_unverified for a key one side \
+             does not know, unless CAPSULES_PEER_KEYS names it. If mesh-llm's console is on \
+             another address (its --console port), set {ENV_CONSOLE_URL} to it"
         )
     }
 
@@ -201,6 +201,8 @@ pub mod announced {
             Ok(mut parsed) => {
                 let _ = parsed.set_username("");
                 let _ = parsed.set_password(None);
+                parsed.set_query(None);
+                parsed.set_fragment(None);
                 parsed.to_string()
             }
             Err(_) => "<unparsable console url>".to_string(),
@@ -301,7 +303,7 @@ pub mod announced {
                     }
                     Err(error) => {
                         tracing::debug!(%error, "announced plugin keys not reachable");
-                        Some(error.to_string())
+                        Some(error.without_url().to_string())
                     }
                 };
                 if let Some(why) = polls.record(why) {
@@ -619,6 +621,8 @@ mod tests {
         let url = announced::redacted("http://user:secret@127.0.0.1:3131/api/plugin-keys");
         assert!(!url.contains("secret") && !url.contains("user"), "{url}");
         assert!(url.contains("127.0.0.1:3131"), "{url}");
+        let url = announced::redacted("http://127.0.0.1:3131/api/plugin-keys?token=abc#frag");
+        assert!(!url.contains("abc") && !url.contains("frag"), "{url}");
     }
 
     #[test]

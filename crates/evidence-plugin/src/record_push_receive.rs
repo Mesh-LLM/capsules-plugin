@@ -358,10 +358,18 @@ fn receive_checked(
         if let Some(digest) = exchange {
             entry["request_digest"] = json!(digest);
         }
-        // Which of the `signature_unverified` branches refused (#650): the
-        // wire reason and the jsonl line (which the Python reference's corpus
-        // pins) are the same for all of them, the node's log is not.
-        if let Some(detail) = detail {
+        let limit = if authenticated {
+            node.rejected_log_limit
+        } else {
+            node.rejected_log_limit / UNAUTHENTICATED_LOG_SHARE
+        };
+        let recorded = append_capped(node.ledger_dir, REJECTED_PUSHES_FILENAME, &entry, limit)?;
+        // Which of the `signature_unverified` branches refused (#650): the wire
+        // reason and the jsonl line (which the Python reference's corpus pins)
+        // are the same for all of them, the node's log is not. Logged only
+        // while the jsonl takes the line, so a flood of refusals is bounded by
+        // the same cap and cannot drown the node log.
+        if let (Some(detail), true) = (detail, recorded) {
             tracing::warn!(
                 reason,
                 detail,
@@ -370,12 +378,6 @@ fn receive_checked(
                 "a pushed record was refused"
             );
         }
-        let limit = if authenticated {
-            node.rejected_log_limit
-        } else {
-            node.rejected_log_limit / UNAUTHENTICATED_LOG_SHARE
-        };
-        append_capped(node.ledger_dir, REJECTED_PUSHES_FILENAME, &entry, limit)?;
         let named = (reason == REASON_SIGNATURE_UNVERIFIED)
             .then_some(claimed_key)
             .flatten();
@@ -617,13 +619,13 @@ fn refusal(
 
 /// [`append`], unless the file would pass `limit` bytes: then the line is
 /// counted as dropped instead, and the count logged (on the first drop and
-/// every thousandth).
+/// every thousandth). `true` when the line was written.
 fn append_capped(
     ledger_dir: &Path,
     filename: &str,
     entry: &Value,
     limit: u64,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     let size = match std::fs::metadata(ledger_dir.join(filename)) {
         Ok(meta) => meta.len(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
@@ -639,9 +641,10 @@ fn append_capped(
                 "{filename} is at its cap; rejected pushes are counted, not logged"
             );
         }
-        return Ok(());
+        return Ok(false);
     }
-    append(ledger_dir, filename, entry)
+    append(ledger_dir, filename, entry)?;
+    Ok(true)
 }
 
 /// Each line of a held store that parses as JSON. A line that does not (a
@@ -1599,6 +1602,13 @@ mod tests {
         // The node's log says which check refused (#650): the key is not one
         // its registry gives, not a signature that failed to verify.
         assert!(log.contains(DETAIL_KEY_NOT_ACCEPTED), "{log}");
+        // A refusal the capped jsonl no longer takes is not logged either: a
+        // flood cannot grow the node log past the cap's worth of lines.
+        let full = receiver(dir.path(), &key, &stranger, 1);
+        let log = crate::commitment::tests::logged(|| {
+            receive(&full, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        });
+        assert!(!log.contains(DETAIL_KEY_NOT_ACCEPTED), "{log}");
     }
 
     /// A refusal's time is whole seconds, and its signature is over the

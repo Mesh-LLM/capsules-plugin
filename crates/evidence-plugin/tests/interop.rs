@@ -306,14 +306,21 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         names.sort();
         names
     };
+    // Settled: `log_id` is there and the listing is unchanged for 1.5 s.
     let mut files_before = list(&dir);
+    let mut steady = 0;
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let now = list(&dir);
-        if now == files_before {
-            break;
+        if now == files_before && dir.join("log_id").exists() {
+            steady += 1;
+            if steady >= 5 {
+                break;
+            }
+        } else {
+            steady = 0;
+            files_before = now;
         }
-        files_before = now;
     }
 
     let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
