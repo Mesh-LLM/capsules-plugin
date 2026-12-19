@@ -309,12 +309,14 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
     // Settled: `log_id` is there and the listing is unchanged for 1.5 s.
     let mut files_before = list(&dir);
     let mut steady = 0;
+    let mut settled = false;
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let now = list(&dir);
         if now == files_before && dir.join("log_id").exists() {
             steady += 1;
             if steady >= 5 {
+                settled = true;
                 break;
             }
         } else {
@@ -322,6 +324,11 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
             files_before = now;
         }
     }
+
+    assert!(
+        settled,
+        "the holder data dir never settled: {files_before:?}"
+    );
 
     let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
     let request_id = second

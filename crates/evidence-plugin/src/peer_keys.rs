@@ -302,8 +302,9 @@ pub mod announced {
                         Some(response.status().to_string())
                     }
                     Err(error) => {
+                        let error = error.without_url();
                         tracing::debug!(%error, "announced plugin keys not reachable");
-                        Some(error.without_url().to_string())
+                        Some(error.to_string())
                     }
                 };
                 if let Some(why) = polls.record(why) {
