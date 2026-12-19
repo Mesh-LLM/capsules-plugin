@@ -134,6 +134,10 @@ args = []
                 "json",
             ])
             .env("HOME", &home_dir)
+            // Names the host's config file for the plugin where it cannot read
+            // the host's command line (macOS, Windows); else doctor would add
+            // an `exchange_grant` finding (#657).
+            .env("MESH_LLM_CONFIG", &config_path)
             .env(
                 "CAPSULES_BLOCKED_MODELS",
                 "blocked-test-model,allowed-test-model",
