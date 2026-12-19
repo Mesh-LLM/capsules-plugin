@@ -419,7 +419,7 @@ OWN_ENGINE_CASES=(
   "images-depth /mesh/v1/images/depth false none:422"
 )
 
-# The cases the Ollama leg asks (mesh-llm built from MESH_LLM_OLLAMA_SHA, an
+# The cases the Ollama leg asks (mesh-llm built from its main in CI, an
 # openai-endpoint node serving Ollama's qwen2.5:0.5b). The endpoint advertises
 # the chat workload, so the host's admission (not the plugin) answers 422 for
 # every path that needs another workload (embeddings, rerank, speech, audio
