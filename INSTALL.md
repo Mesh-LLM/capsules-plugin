@@ -656,8 +656,9 @@ be matched with the other node's.
   the match needs 0.81.0.
 - **To get it back:** run `mesh-llm plugins disable capsules`. This turns off all
   of capsules, including its records.
-- **Peers:** it does not refuse any peer unless you grant admission. On macOS and
-  Windows that holds once `MESH_LLM_CONFIG` names the node's config file (below).
+- **Peers:** It does not refuse any peer unless you grant admission. On macOS and
+  Windows, also set `MESH_LLM_CONFIG` to the node's config file; without it, some
+  records can miss the nonce.
 
 The detail:
 

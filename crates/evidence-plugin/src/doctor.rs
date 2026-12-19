@@ -863,11 +863,28 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
 /// `request_received`, the twin bracket from its own header, and an automatic
 /// re-pick (a new exchange id) takes both over at `backend_selected`. Without
 /// the nonce every half is sealed with none and corroboration answers
-/// `not_joinable` (#655). Nothing is reported for the install's own grant or
-/// when the grant cannot be read.
+/// `not_joinable` (#655). Nothing is reported for the install's own grant. When
+/// the grant cannot be told (`GrantView::Unknown`: on macOS and Windows the
+/// plugin cannot read the host's command line, so without `MESH_LLM_CONFIG`
+/// every default install starts there) the finding says so and names the
+/// variable (#657): the plugin then answers admission as it did before the
+/// install carried a grant, the host drops a refusal the install's grant does
+/// not allow, and three in a row pause the plugin's callbacks for 30 seconds.
 pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
-    let crate::settings::GrantView::Explicit(grant) = view else {
-        return None;
+    let grant = match view {
+        crate::settings::GrantView::Explicit(grant) => grant,
+        crate::settings::GrantView::Unknown => {
+            return Some(Finding::new(
+                EXCHANGE_GRANT,
+                STATE_NOT_CHECKED,
+                "the plugin cannot tell which exchange grant it runs under: it could not read \
+                 the node's config file, and on macOS and Windows it cannot read the host's \
+                 command line. Set MESH_LLM_CONFIG to the node's config file (the file \
+                 mesh-llm serve --config names, else ~/.mesh-llm/config.toml); without it, \
+                 some records can miss the nonce (INSTALL.md).",
+            ));
+        }
+        crate::settings::GrantView::Package => return None,
     };
     let mut lacks: Vec<String> = Vec::new();
     for endpoint in ["chat_completions", "completions", "responses"] {

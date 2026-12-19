@@ -87,6 +87,8 @@ fn the_findings_are_evidencebooks_checks_in_its_order() {
             UNSUPPORTED,
             SHARING,
             NOSTR_ANNOUNCE,
+            // Unit tests never read a host config, so the grant is unknown (#657).
+            EXCHANGE_GRANT,
             POLICY_IN_COMMITMENT,
             STRANGER_VIEW,
             IDENTIFIED_VIEW,
@@ -96,7 +98,7 @@ fn the_findings_are_evidencebooks_checks_in_its_order() {
     );
     // Without probe, the two probe findings are absent and nothing else changes.
     let without: Vec<_> = doctor(dir.path(), Some(NODE), false);
-    assert_eq!(without.len(), 11);
+    assert_eq!(without.len(), 12);
 }
 
 #[test]
@@ -766,10 +768,18 @@ fn a_grant_that_replaces_the_installs_must_carry_the_join() {
             crate::exchange_ctx::TWIN_HEADER.to_uppercase(),
         ],
     };
-    // Nothing to say for the install's own grant, an unreadable config, or a
-    // grant that carries the join.
+    // Nothing to say for the install's own grant or a grant that carries the
+    // join; an unknown grant (#657) gets a finding that names the variable.
     assert!(exchange_grant(&GrantView::Package).is_none());
-    assert!(exchange_grant(&GrantView::Unknown).is_none());
+    let unknown = exchange_grant(&GrantView::Unknown).expect("a finding for an unknown grant");
+    assert_eq!(unknown.check, EXCHANGE_GRANT);
+    assert_eq!(unknown.state, STATE_NOT_CHECKED);
+    assert!(
+        unknown.detail.contains("MESH_LLM_CONFIG"),
+        "{}",
+        unknown.detail
+    );
+    assert!(unknown.detail.contains("config.toml"), "{}", unknown.detail);
     assert!(exchange_grant(&GrantView::Explicit(full.clone())).is_none());
     // The old minimal grant (the one INSTALL.md gave before #655) loses the nonce.
     let old = ExplicitGrant {

@@ -1,0 +1,3 @@
+### Added
+
+- **`doctor` says when the plugin cannot tell which grant it runs under (Mesh-LLM/capsules-plugin#657).** On macOS and Windows the plugin cannot read the host's command line, so without `MESH_LLM_CONFIG` every default install starts there. The `exchange_grant` check now reports it (state `NOT_CHECKED`) and names the variable and the file to point it at. Without it, the plugin answers admission as it did before the install carried a grant, the host drops a refusal the install's grant does not allow, and three in a row pause the plugin's callbacks for 30 seconds, so records in that window can miss the nonce.
