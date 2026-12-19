@@ -492,6 +492,40 @@ async fn an_admitted_request_starts_an_agreement_set_up_and_a_denied_one_does_no
     std::fs::remove_dir_all(&data_dir).expect("remove the plugin's data directory");
 }
 
+/// Under the install's own grant (the host config names none for this
+/// plugin) admission is not granted: the plugin answers no decision, so no
+/// peer is refused and the host never gets a denial its grant does not allow
+/// (#655). Under an explicit grant with `admission = true` it refuses as ever.
+#[tokio::test]
+async fn admission_is_answered_only_where_the_grant_allows_it() {
+    let config = std::env::temp_dir().join(format!("capsules-nogrant-{}.toml", rand_tag()));
+    std::fs::write(
+        &config,
+        "version = 1\n\n[[plugin]]\nname = \"capsules\"\nenabled = true\n",
+    )
+    .expect("write the host config");
+    let mut host = Host::spawn(&[
+        ("CAPSULES_ADMISSION_DENY", DENIED),
+        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
+    ])
+    .await;
+    let init = host.initialize().await;
+    let handler = init
+        .manifest
+        .as_ref()
+        .and_then(|m| m.openai_exchange_hook.as_deref())
+        .expect("the plugin declares the lifecycle hook")
+        .handler
+        .clone();
+    let selected = json!({"exchange_id": "ex-p", "request_id": "ex-p", "observation_id": "ob-ex-p",
+        "phase": "backend_selected", "endpoint": "chat_completions",
+        "provider": "mesh", "target": remote(DENIED), "attempt": 1, "model": "e2e-model"});
+    let answer = host.call(&handler, selected).await;
+    assert_eq!(answer["decision"], "abstain", "{answer}");
+    host.shutdown().await;
+    let _ = std::fs::remove_file(&config);
+}
+
 /// The exchange id goes back to the client as a header under the plugin's own
 /// prefix: at `request_received` and `backend_selected`, only when the
 /// operator turned it on, abstaining on admission, and never on a refusal.
@@ -525,9 +559,53 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
     );
     host.shutdown().await;
 
+    // On, but the plugin cannot tell which grant the host holds: no header, so
+    // an answer the grant does not allow can never be sent (#655).
     let mut host = Host::spawn(&[
         ("CAPSULES_ADMISSION_DENY", DENIED),
         ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
+    ])
+    .await;
+    let init = host.initialize().await;
+    let unknown_handler = init
+        .manifest
+        .as_ref()
+        .and_then(|m| m.openai_exchange_hook.as_deref())
+        .expect("the plugin declares the lifecycle hook")
+        .handler
+        .clone();
+    let unknown = host.call(&unknown_handler, request("ex-u")).await;
+    assert!(
+        unknown
+            .get("response_headers")
+            .is_none_or(|h| h.as_array().is_some_and(Vec::is_empty)),
+        "{unknown}"
+    );
+    host.shutdown().await;
+
+    // On, and the operator's own grant (named by MESH_LLM_CONFIG) lists the
+    // header and grants metadata: the id goes back.
+    let config = std::env::temp_dir().join(format!("capsules-grant-{}.toml", rand_tag()));
+    std::fs::write(
+        &config,
+        r#"
+[[plugin]]
+name = "capsules"
+enabled = true
+
+[plugin.openai_exchange_grant]
+endpoints = ["chat_completions"]
+phases = ["request_received", "backend_selected"]
+admission = true
+metadata = true
+headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
+"#,
+    )
+    .expect("write the host config");
+    let mut host = Host::spawn(&[
+        ("CAPSULES_ADMISSION_DENY", DENIED),
+        ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
+        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
     ])
     .await;
     let init = host.initialize().await;
@@ -585,4 +663,5 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
         "{finished}"
     );
     host.shutdown().await;
+    let _ = std::fs::remove_file(&config);
 }

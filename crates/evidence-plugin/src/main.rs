@@ -3121,6 +3121,9 @@ fn with_admission_hook(
     let mut manifest = mesh_llm_plugin::Plugin::manifest(&plugin).unwrap_or_default();
     manifest.openai_exchange_hook = Some(Box::new(admission::hook_manifest()));
     sweep_verdicts(capsules.clone());
+    // Read the grant once now, so a config file that is gone by the first
+    // request cannot read as "no grant" over one the host already loaded.
+    let _ = settings::grant_view();
     plugin
         .with_manifest(manifest)
         .with_openai_exchange_handler(move |_handler, event, context| {
@@ -3137,7 +3140,15 @@ fn with_admission_hook(
                 let mut decision = tokio::task::spawn_blocking(move || {
                     exchange_ctx::audits()
                         .on_event(&event, &|record| seal_verdict(&audit_capsules, record));
-                    admission.answer(&event)
+                    // The installed package's grant does not allow admission:
+                    // a denial would be an answer the host drops, and a
+                    // peer is not refused under a grant that never asked
+                    // for the decision.
+                    if settings::grant_view().admission_answered() {
+                        admission.answer(&event)
+                    } else {
+                        Default::default()
+                    }
                 })
                 .await
                 .unwrap_or_else(|_| admission::seal_failed());

@@ -62,6 +62,9 @@ pub const NOT_CHECKED: &str = "not_checked";
 pub const UNSUPPORTED: &str = "unsupported";
 pub const SHARING: &str = "sharing";
 pub const NOSTR_ANNOUNCE: &str = "nostr_announce";
+/// The operator's own `[plugin.openai_exchange_grant]` lacks what the join of
+/// the two sides' records needs (#655). Reported only then.
+pub const EXCHANGE_GRANT: &str = "exchange_grant";
 /// The Nostr mailbox read (`nostr_mailbox`): one finding per relay, `on` when
 /// its last read worked.
 pub const NOSTR_MAILBOX: &str = "nostr_mailbox";
@@ -419,6 +422,7 @@ pub fn findings(
         switches,
     ));
     out.extend(nostr_announce(policy));
+    out.extend(exchange_grant(&crate::settings::grant_view()));
     out.push(policy_in_commitment(responder, served, &book));
     out.push(Finding::new(
         STRANGER_VIEW,
@@ -850,6 +854,77 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
         ));
     }
     out
+}
+
+/// A finding when the operator's own grant, which replaces the one the
+/// install carries, lacks part of what the join of the two sides' records
+/// needs, each part with what it costs. mesh-llm 0.81.0 no longer puts the
+/// client nonce on the envelope: the nonce comes from the request header at
+/// `request_received`, the twin bracket from its own header, and an automatic
+/// re-pick (a new exchange id) takes both over at `backend_selected`. Without
+/// the nonce every half is sealed with none and corroboration answers
+/// `not_joinable` (#655). Nothing is reported for the install's own grant or
+/// when the grant cannot be read.
+pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
+    let crate::settings::GrantView::Explicit(grant) = view else {
+        return None;
+    };
+    let mut lacks: Vec<String> = Vec::new();
+    for endpoint in ["chat_completions", "completions", "responses"] {
+        if !grant.endpoints.iter().any(|e| e == endpoint) {
+            lacks.push(format!(
+                "the endpoint {endpoint} (its requests carry no client nonce and no twin bracket)"
+            ));
+        }
+    }
+    if !grant.phases.iter().any(|p| p == "request_received") {
+        lacks.push(
+            "the phase request_received (no request carries a client nonce or a twin bracket)"
+                .to_string(),
+        );
+    }
+    if !grant.phases.iter().any(|p| p == "backend_selected") {
+        lacks.push(format!(
+            "the phase backend_selected (a request the host picks a new model for loses its \
+             nonce{})",
+            if grant.admission {
+                "; admission is never asked, so no peer is refused"
+            } else {
+                ""
+            }
+        ));
+    }
+    if !grant.lists_header(crate::exchange_ctx::NONCE_HEADER) {
+        lacks.push(format!(
+            "the header {} (no record carries a client nonce)",
+            crate::exchange_ctx::NONCE_HEADER
+        ));
+    }
+    if !grant.lists_header(crate::exchange_ctx::TWIN_HEADER) {
+        lacks.push(format!(
+            "the header {} (no twin bracket id)",
+            crate::exchange_ctx::TWIN_HEADER
+        ));
+    }
+    if lacks.is_empty() {
+        return None;
+    }
+    Some(Finding::new(
+        EXCHANGE_GRANT,
+        STATE_MISMATCH,
+        format!(
+            "your [plugin.openai_exchange_grant] replaces the install's grant and lacks {}; \
+             what is lost is named in each part; a node that loses its client nonce \
+             answers corroboration not_joinable. Add them (INSTALL.md), or remove your grant to use the install's, which does not \
+             enforce admission. {}",
+            lacks.join("; "),
+            if grant.admission && grant.phases.iter().any(|p| p == "backend_selected") {
+                "Admission stays on under your grant."
+            } else {
+                "Admission is off under your grant, so no peer is refused."
+            }
+        ),
+    ))
 }
 
 /// `doctor`: `{"findings": [...]}`.

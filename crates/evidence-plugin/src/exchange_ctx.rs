@@ -73,8 +73,21 @@ pub fn declared_headers() -> Vec<String> {
     ]
 }
 
-/// Whether the operator turned the response header on.
+/// Whether the response header goes out: the operator turned it on AND the
+/// operator's own grant is known to allow it (the header listed, `metadata`
+/// granted). The installed package's grant does not allow it, and a header
+/// the grant does not allow invalidates the whole answer, so the switch alone
+/// is not enough.
 pub fn header_enabled() -> bool {
+    header_goes_out(header_switch_on(), &crate::settings::grant_view())
+}
+
+fn header_goes_out(switch_on: bool, grant: &crate::settings::GrantView) -> bool {
+    switch_on && grant.allows_response_header(&response_header_name())
+}
+
+/// Whether the operator set [`HEADER_SETTING`].
+fn header_switch_on() -> bool {
     crate::settings::var(HEADER_SETTING)
         .map(|value| {
             matches!(
@@ -813,6 +826,38 @@ impl Book {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_response_header_needs_the_switch_and_a_grant_that_allows_it() {
+        use crate::settings::{ExplicitGrant, GrantView};
+        let name = response_header_name();
+        let grant = |metadata: bool, headers: Vec<String>| {
+            GrantView::Explicit(ExplicitGrant {
+                admission: false,
+                metadata,
+                endpoints: vec![],
+                phases: vec![],
+                headers,
+            })
+        };
+        assert!(header_goes_out(true, &grant(true, vec![name.clone()])));
+        // The host compares header names without regard to case.
+        assert!(header_goes_out(
+            true,
+            &grant(true, vec![name.to_uppercase()])
+        ));
+        assert!(!header_goes_out(false, &grant(true, vec![name.clone()])));
+        // Listed without metadata, or not listed: the host would drop the
+        // whole answer, and three such answers pause the plugin's callbacks.
+        assert!(!header_goes_out(true, &grant(false, vec![name.clone()])));
+        assert!(!header_goes_out(
+            true,
+            &grant(true, declared_headers()[1..].to_vec())
+        ));
+        // The install's grant and a grant the plugin cannot read allow none.
+        assert!(!header_goes_out(true, &GrantView::Package));
+        assert!(!header_goes_out(true, &GrantView::Unknown));
+    }
 
     const NONCE: &str = "0b1d6f1e-5a2c-4a43-9a7e-1f2e3d4c5b6a";
     const PEER_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
