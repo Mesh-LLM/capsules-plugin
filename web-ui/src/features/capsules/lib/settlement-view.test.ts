@@ -459,6 +459,14 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
       }
     ])
     expect(zero.amount).toBe('recorded 0 msat')
+    // #503: a terms_accepted amount is the payer node's overall spending limit
+    // then, not this request's price; a provider's own terms_accepted states no
+    // limit, so it shows none (Sherlock, 2026-12-18).
+    const terms = { ...settled_entry(), phase: 'terms_accepted', source: 'payer_asserted', amount_msat: 500000 }
+    expect(settlementEntryViews([terms])[0].amount).toBe(
+      "your node's overall spending limit then: 500,000 msat (not what this request cost)"
+    )
+    expect(settlementEntryViews([terms], 'provider')[0].amount).toBeNull()
     // On the provider's own book, the provider is "you".
     expect(plain.sourceLabel).toBe('you stated')
     expect(settled.sourceLabel).toBe('your wallet reported')

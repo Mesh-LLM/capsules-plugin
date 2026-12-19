@@ -241,8 +241,10 @@ jobs:
           sudo apt-get install -y build-essential cmake ninja-build pkg-config libssl-dev libdbus-1-dev mold lld jq lsof zstd
           cargo install just --locked --version 1.58.0
 
-      # The pinned Skippy release publishes the native runtime (the same step
-      # mesh-llm's own smoke job runs); the host is built from source.
+      # The native runtime is downloaded when the pinned Skippy commit is a
+      # published release and built from source otherwise (mesh-llm tracks
+      # Skippy main, so the pin of a merged commit normally has no release);
+      # the host is built from source. It lands in target/debug/native-runtimes.
       - name: Build mesh-llm at the pinned commit
         working-directory: .deps/mesh-llm
         env:
@@ -255,7 +257,7 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           scripts/prepare-ort-build-dirs.sh
-          scripts/fetch-skippy-runtime.sh skippy-runtime cpu
+          scripts/build-skippy-runtime.sh --backend cpu
           just mesh
           test -x target/debug/mesh-llm
 
@@ -292,7 +294,7 @@ jobs:
       - name: The Ollama leg (scripts/e2e.sh)
         env:
           E2E_OLLAMA_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
-          E2E_OLLAMA_RUNTIME: ${{ github.workspace }}/.deps/mesh-llm/skippy-runtime
+          E2E_OLLAMA_RUNTIME: ${{ github.workspace }}/.deps/mesh-llm/target/debug/native-runtimes
           E2E_ONLY_OLLAMA: "1"
         run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e"
 

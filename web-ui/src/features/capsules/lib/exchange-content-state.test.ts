@@ -144,7 +144,7 @@ describe('yourContentFixedText', () => {
 describe("theirContentText — v3 §3's exact three sub-states + not-visible-holds", () => {
   it('renders the exact copy from v3 §3', () => {
     expect(theirContentText(theirState('not_visible_holds'))).toBe(
-      'Their content — not visible to you. The requester holds it.'
+      'Their content — not visible to you. This record does not show whether the requester kept it.'
     )
     expect(theirContentText(theirState('recorded_absence', '4 Sep'))).toBe(
       'They state they hold no payload for this request — signed 4 Sep.'

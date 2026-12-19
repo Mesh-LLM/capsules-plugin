@@ -82,7 +82,8 @@ export function peersHeaderSentence(count: number): string {
 }
 
 /** The line under the Peers table. */
-export const PEERS_FOOTER = 'Nothing here changes routing. Records stay on this node and are never sent to anyone.'
+export const PEERS_FOOTER =
+  'Nothing here changes routing. By default, this node sends its sealed record of a completed request to the other party, and a referee’s verdict to the nodes it judges. It also answers some requests from peers. Change this under Configuration › Plugins › Capsules.'
 
 /** The peer drawer's three rows and its footer. */
 export const PEER_DRAWER = {

@@ -1120,7 +1120,7 @@ describe('ExchangeStreamRow — toggle ① content', () => {
     })
     render(<ExchangeStreamRow detailsExpanded  {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByText('No content. You streamed this response and did not retain it.')).toBeInTheDocument()
-    expect(screen.getByText('Their content — not visible to you. The requester holds it.')).toBeInTheDocument()
+    expect(screen.getByText('Their content — not visible to you. This record does not show whether the requester kept it.')).toBeInTheDocument()
   })
 
   it('deletion renders as a distinct state, not a blank', () => {

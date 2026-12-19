@@ -47,6 +47,8 @@ describe('the History page, opened offline', () => {
   it('verifies the embedded answer itself, draws it through the shared view, and hands back the JSON byte for byte', async () => {
     const { html } = historyPage(served, SAVED, NODE)
     expect(Buffer.from(embedded(html)).equals(Buffer.from(served, 'utf8'))).toBe(true)
+    // capsule-viewer#1539: the page names the node it was saved from, in full, so two nodes' pages tell apart.
+    expect(html).toContain(`Saved from the node with signing key <code>${NODE.nodeKeyId}</code>.`)
 
     const { dom, requested, text } = await open(html)
     expect(dom.window.document.querySelector('.cv-history')).not.toBeNull()
