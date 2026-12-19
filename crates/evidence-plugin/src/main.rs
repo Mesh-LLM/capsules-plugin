@@ -3137,7 +3137,15 @@ fn with_admission_hook(
                 let mut decision = tokio::task::spawn_blocking(move || {
                     exchange_ctx::audits()
                         .on_event(&event, &|record| seal_verdict(&audit_capsules, record));
-                    admission.answer(&event)
+                    // The installed package's grant does not allow admission:
+                    // a denial would be an answer the host drops, and a
+                    // peer is not refused under a grant that never asked
+                    // for the decision.
+                    if settings::grant_view().admission_answered() {
+                        admission.answer(&event)
+                    } else {
+                        Default::default()
+                    }
                 })
                 .await
                 .unwrap_or_else(|_| admission::seal_failed());

@@ -492,6 +492,37 @@
       }
     ]
   },
+  "openai_exchange_hook": {
+    "contract_version": 1,
+    "handler": "admission",
+    "required": false,
+    "endpoints": [
+      "chat_completions",
+      "completions",
+      "responses"
+    ],
+    "phases": [
+      "request_received",
+      "backend_selected"
+    ],
+    "request_body": false,
+    "effective_request_body": false,
+    "response_body": false,
+    "headers": [
+      "x-capsule-client-nonce",
+      "x-mesh-twin-bracket"
+    ],
+    "admission": false,
+    "metadata": true,
+    "deadline_ms": 30000,
+    "max_body_bytes": 1048576,
+    "max_queue_bytes": 4194304,
+    "max_in_flight": 32,
+    "read_identity_bundle": false,
+    "delegate_signing_key": false,
+    "signing_scopes": [],
+    "max_delegation_ttl_secs": 0
+  },
   "web_ui": {
     "pages": [
       {

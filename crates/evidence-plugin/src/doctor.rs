@@ -62,6 +62,9 @@ pub const NOT_CHECKED: &str = "not_checked";
 pub const UNSUPPORTED: &str = "unsupported";
 pub const SHARING: &str = "sharing";
 pub const NOSTR_ANNOUNCE: &str = "nostr_announce";
+/// The operator's own `[plugin.openai_exchange_grant]` lacks what the join of
+/// the two sides' records needs (#655). Reported only then.
+pub const EXCHANGE_GRANT: &str = "exchange_grant";
 /// The Nostr mailbox read (`nostr_mailbox`): one finding per relay, `on` when
 /// its last read worked.
 pub const NOSTR_MAILBOX: &str = "nostr_mailbox";
@@ -419,6 +422,7 @@ pub fn findings(
         switches,
     ));
     out.extend(nostr_announce(policy));
+    out.extend(exchange_grant(&crate::settings::grant_view()));
     out.push(policy_in_commitment(responder, served, &book));
     out.push(Finding::new(
         STRANGER_VIEW,
@@ -850,6 +854,52 @@ fn nostr_announce(policy: &Policy) -> Vec<Finding> {
         ));
     }
     out
+}
+
+/// A finding when the operator's own grant, which replaces the one the
+/// install carries, lacks what the join of the two sides' records needs: the
+/// phases `request_received` and `backend_selected` and the two request
+/// headers. mesh-llm 0.81.0 no longer puts the client nonce on the envelope,
+/// so a node without them seals every half with no nonce and corroboration
+/// answers `not_joinable` (#655). Nothing is reported for the install's own
+/// grant or when the grant cannot be read.
+pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
+    let crate::settings::GrantView::Explicit(grant) = view else {
+        return None;
+    };
+    let mut missing = Vec::new();
+    for phase in ["request_received", "backend_selected"] {
+        if !grant.phases.iter().any(|p| p == phase) {
+            missing.push(format!("the phase {phase}"));
+        }
+    }
+    for header in [
+        crate::exchange_ctx::NONCE_HEADER,
+        crate::exchange_ctx::TWIN_HEADER,
+    ] {
+        if !grant.headers.iter().any(|h| h == header) {
+            missing.push(format!("the header {header}"));
+        }
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    Some(Finding::new(
+        EXCHANGE_GRANT,
+        STATE_MISMATCH,
+        format!(
+            "your [plugin.openai_exchange_grant] replaces the install's grant and lacks {}: \
+             records are sealed with no client nonce and corroboration cannot join them \
+             (not_joinable); add them, or remove your grant to use the install's (which does \
+             not enforce admission). {}",
+            missing.join(", "),
+            if grant.admission {
+                "Admission stays on under your grant."
+            } else {
+                "Admission is off under your grant, so no peer is refused."
+            }
+        ),
+    ))
 }
 
 /// `doctor`: `{"findings": [...]}`.

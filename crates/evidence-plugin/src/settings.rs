@@ -108,10 +108,20 @@ enum HostConfig {
 /// where it started. Linux only (`/proc`); elsewhere `None`. The path is
 /// logged once; a `--config` it cannot use is warned about once.
 fn host_flag_config() -> Option<&'static std::path::PathBuf> {
-    static RESOLVED: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    RESOLVED
-        .get_or_init(|| {
-            // `/proc/self/stat` is "pid (comm) state ppid ...".
+    host_flag_inspection().0.as_ref()
+}
+
+/// The host's `--config` and whether that answer is certain: true when the
+/// host's command line was read and either named a file or named none (the
+/// host then reads `MESH_LLM_CONFIG` or the default, as this plugin does);
+/// false when it could not be read (no `/proc`, a parent that is not
+/// mesh-llm, a `--config` this plugin cannot use), in which case the host may
+/// be reading a different file than the one this plugin finds.
+fn host_flag_inspection() -> &'static (Option<std::path::PathBuf>, bool) {
+    static RESOLVED: OnceLock<(Option<std::path::PathBuf>, bool)> = OnceLock::new();
+    RESOLVED.get_or_init(|| {
+        // `/proc/self/stat` is "pid (comm) state ppid ...".
+        let inspected = (|| {
             let ppid = std::fs::read_to_string("/proc/self/stat")
                 .ok()
                 .and_then(|stat| {
@@ -125,26 +135,28 @@ fn host_flag_config() -> Option<&'static std::path::PathBuf> {
                 })?;
             let cmdline = std::fs::read(format!("/proc/{ppid}/cmdline")).ok()?;
             let cwd = std::fs::read_link(format!("/proc/{ppid}/cwd")).ok();
-            match host_config_from_args(&cmdline, cwd.as_deref()) {
-                HostConfig::Path(path) => {
-                    tracing::info!(
-                        "console plugin settings are read from {} (mesh-llm's --config)",
-                        path.display()
-                    );
-                    Some(path)
-                }
-                HostConfig::Unusable => {
-                    tracing::warn!(
-                        "mesh-llm was started with a --config this plugin cannot read a path from: \
-                         the console's plugin settings are read from MESH_LLM_CONFIG or \
-                         ~/.mesh-llm/config.toml. Set MESH_LLM_CONFIG to the file mesh-llm uses"
-                    );
-                    None
-                }
-                HostConfig::NotMesh | HostConfig::NoFlag => None,
+            Some(host_config_from_args(&cmdline, cwd.as_deref()))
+        })();
+        match inspected {
+            Some(HostConfig::Path(path)) => {
+                tracing::info!(
+                    "console plugin settings are read from {} (mesh-llm's --config)",
+                    path.display()
+                );
+                (Some(path), true)
             }
-        })
-        .as_ref()
+            Some(HostConfig::NoFlag) => (None, true),
+            Some(HostConfig::Unusable) => {
+                tracing::warn!(
+                    "mesh-llm was started with a --config this plugin cannot read a path \
+                     from: the console's plugin settings are read from MESH_LLM_CONFIG or \
+                     ~/.mesh-llm/config.toml. Set MESH_LLM_CONFIG to the file mesh-llm uses"
+                );
+                (None, false)
+            }
+            Some(HostConfig::NotMesh) | None => (None, false),
+        }
+    })
 }
 
 /// Reads the host's NUL-separated command line: whether it is mesh-llm (its
@@ -510,6 +522,168 @@ fn var_os_in(name: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<OsStr
     env(name)
         .filter(|v| !v.to_string_lossy().trim().is_empty())
         .or_else(|| console_value(name).map(OsString::from))
+}
+
+/// What the operator's own `[plugin.openai_exchange_grant]` allows this
+/// plugin, as far as the plugin can read it from mesh's config file. mesh-llm
+/// does not tell the plugin its grant, and an answer the grant does not allow
+/// (a denial without `admission`, a response header without the header and
+/// `metadata`) is invalid; the host drops it and, after three in a row,
+/// pauses the plugin's callbacks for 30 seconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GrantView {
+    /// A config file mesh-llm certainly reads names no grant for this plugin:
+    /// the installed package's grant stands (no admission, no response header).
+    Package,
+    /// The operator's own grant, which replaces the package's.
+    Explicit(ExplicitGrant),
+    /// The config file could not be read, or may not be the one the host
+    /// reads. The plugin then answers as it did before the package carried a
+    /// grant: admission as asked, and no response header (it needs a
+    /// permission that is not confirmed).
+    Unknown,
+}
+
+/// The parts of an explicit grant the plugin's answers depend on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExplicitGrant {
+    pub admission: bool,
+    pub metadata: bool,
+    pub phases: Vec<String>,
+    pub headers: Vec<String>,
+}
+
+impl GrantView {
+    /// Whether the plugin should answer admission on `backend_selected`:
+    /// off only when the grant is known not to allow it.
+    pub fn admission_answered(&self) -> bool {
+        match self {
+            GrantView::Package => false,
+            GrantView::Explicit(grant) => grant.admission,
+            GrantView::Unknown => true,
+        }
+    }
+
+    /// Whether the grant is known to allow `header` as a response header
+    /// (listed, with `metadata`).
+    pub fn allows_response_header(&self, header: &str) -> bool {
+        match self {
+            GrantView::Explicit(grant) => {
+                grant.metadata && grant.headers.iter().any(|h| h == header)
+            }
+            GrantView::Package | GrantView::Unknown => false,
+        }
+    }
+}
+
+/// The plugin's grant from `raw`, mesh's config file: the explicit
+/// `openai_exchange_grant` of the first `[[plugin]]` entry named for this
+/// plugin, else none.
+fn grant_from_config(raw: &str) -> Result<Option<ExplicitGrant>, String> {
+    let doc = raw
+        .parse::<toml::Table>()
+        .map_err(|e| format!("mesh's config file did not parse: {}", e.message()))?;
+    let Some(plugins) = doc.get("plugin").and_then(|p| p.as_array()) else {
+        return Ok(None);
+    };
+    let strings = |value: Option<&toml::Value>| -> Vec<String> {
+        value
+            .and_then(|v| v.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for entry in plugins {
+        if entry.get("name").and_then(|n| n.as_str()) != Some(PLUGIN_NAME) {
+            continue;
+        }
+        let Some(grant) = entry
+            .get("openai_exchange_grant")
+            .and_then(|g| g.as_table())
+        else {
+            continue;
+        };
+        let flag = |key: &str| grant.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        return Ok(Some(ExplicitGrant {
+            admission: flag("admission"),
+            metadata: flag("metadata"),
+            phases: strings(grant.get("phases")),
+            headers: strings(grant.get("headers")),
+        }));
+    }
+    Ok(None)
+}
+
+/// [`GrantView`] for the config file at `path`. `certain` is whether `path`
+/// is the file the host reads. A missing file on a certain path names no
+/// grant; an unreadable, oversized or unparsable one, or an uncertain path,
+/// is unknown.
+fn grant_view_at(path: Option<&std::path::Path>, certain: bool) -> GrantView {
+    let Some(path) = path.filter(|_| certain) else {
+        return GrantView::Unknown;
+    };
+    let too_big = std::fs::metadata(path)
+        .ok()
+        .is_some_and(|m| m.len() > MAX_CONFIG_BYTES);
+    match std::fs::read_to_string(path) {
+        Ok(_) if too_big => GrantView::Unknown,
+        Ok(raw) => match grant_from_config(&raw) {
+            Ok(Some(grant)) => GrantView::Explicit(grant),
+            Ok(None) => GrantView::Package,
+            Err(_) => GrantView::Unknown,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => GrantView::Package,
+        Err(_) => GrantView::Unknown,
+    }
+}
+
+/// The grant the plugin runs under, read again whenever mesh's config file
+/// changes (the host re-reads it too).
+pub fn grant_view() -> GrantView {
+    type Cached = (
+        std::path::PathBuf,
+        Option<std::time::SystemTime>,
+        u64,
+        GrantView,
+    );
+    static CACHE: OnceLock<Mutex<Option<Cached>>> = OnceLock::new();
+    // Tests never read the developer's own mesh config, nor the runner's
+    // command line.
+    let (flag, flag_certain) = if cfg!(test) {
+        (None, true)
+    } else {
+        let inspected = host_flag_inspection();
+        (inspected.0.as_deref(), inspected.1)
+    };
+    let home = if cfg!(test) {
+        None
+    } else {
+        std::env::var_os("HOME")
+    };
+    let Some(path) = config_path_in(flag, std::env::var_os("MESH_LLM_CONFIG"), home) else {
+        return GrantView::Unknown;
+    };
+    let meta = std::fs::metadata(&path).ok();
+    let stamp = (
+        meta.as_ref().and_then(|m| m.modified().ok()),
+        meta.as_ref().map_or(0, |m| m.len()),
+    );
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((p, modified, len, view)) = cache.as_ref() {
+        if *p == path && (*modified, *len) == stamp {
+            return view.clone();
+        }
+    }
+    let view = grant_view_at(Some(&path), flag_certain);
+    *cache = Some((path, stamp.0, stamp.1, view.clone()));
+    view
 }
 
 #[cfg(test)]
@@ -926,5 +1100,105 @@ witness = [
         )
         .unwrap();
         assert_eq!(read.get("admission_allow").map(String::as_str), Some("a,b"));
+    }
+
+    fn grant_view_of(contents: Option<&str>, certain: bool) -> GrantView {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents).expect("write config");
+        }
+        grant_view_at(Some(&path), certain)
+    }
+
+    const EXPLICIT: &str = r#"
+[[plugin]]
+name = "capsules"
+enabled = true
+
+[plugin.openai_exchange_grant]
+endpoints = ["chat_completions"]
+phases = ["request_received", "backend_selected"]
+admission = true
+metadata = true
+headers = ["x-capsule-client-nonce", "x-plugin-63617073756c6573-exchange-id"]
+"#;
+
+    #[test]
+    fn a_certain_config_without_a_grant_leaves_the_package_grant() {
+        // The fresh install: no file at all, or a file naming none.
+        assert_eq!(grant_view_of(None, true), GrantView::Package);
+        assert_eq!(
+            grant_view_of(Some("version = 1\n"), true),
+            GrantView::Package
+        );
+        let other = r#"[[plugin]]
+name = "other"
+[plugin.openai_exchange_grant]
+admission = true
+"#;
+        assert_eq!(grant_view_of(Some(other), true), GrantView::Package);
+        let bare = r#"[[plugin]]
+name = "capsules"
+enabled = true
+"#;
+        assert_eq!(grant_view_of(Some(bare), true), GrantView::Package);
+    }
+
+    #[test]
+    fn an_explicit_grant_is_read_as_its_own() {
+        let GrantView::Explicit(grant) = grant_view_of(Some(EXPLICIT), true) else {
+            panic!("an explicit grant");
+        };
+        assert!(grant.admission && grant.metadata);
+        assert_eq!(grant.phases, ["request_received", "backend_selected"]);
+        assert_eq!(grant.headers.len(), 2);
+        // A grant that names no admission or metadata has neither (the host's
+        // defaults).
+        let minimal = r#"[[plugin]]
+name = "capsules"
+[plugin.openai_exchange_grant]
+phases = ["backend_selected"]
+"#;
+        let GrantView::Explicit(grant) = grant_view_of(Some(minimal), true) else {
+            panic!("an explicit grant");
+        };
+        assert!(!grant.admission && !grant.metadata && grant.headers.is_empty());
+    }
+
+    #[test]
+    fn an_uncertain_path_or_an_unreadable_file_is_unknown() {
+        // The host may read another file: never read this one as "no grant".
+        assert_eq!(grant_view_of(None, false), GrantView::Unknown);
+        assert_eq!(grant_view_of(Some(EXPLICIT), false), GrantView::Unknown);
+        assert_eq!(grant_view_of(Some("not = [toml"), true), GrantView::Unknown);
+        assert_eq!(grant_view_at(None, true), GrantView::Unknown);
+    }
+
+    #[test]
+    fn the_answers_follow_the_grant() {
+        let explicit = |admission, metadata, headers: &[&str]| {
+            GrantView::Explicit(ExplicitGrant {
+                admission,
+                metadata,
+                phases: vec![],
+                headers: headers.iter().map(|h| h.to_string()).collect(),
+            })
+        };
+        // Admission: asked only where the grant does not rule it out.
+        assert!(!GrantView::Package.admission_answered());
+        assert!(!explicit(false, true, &[]).admission_answered());
+        assert!(explicit(true, false, &[]).admission_answered());
+        assert!(
+            GrantView::Unknown.admission_answered(),
+            "never silently drop enforcement"
+        );
+        // The response header: listed AND metadata, else the host rejects the answer.
+        let id = "x-plugin-63617073756c6573-exchange-id";
+        assert!(explicit(false, true, &[id]).allows_response_header(id));
+        assert!(!explicit(false, false, &[id]).allows_response_header(id));
+        assert!(!explicit(false, true, &["x-capsule-client-nonce"]).allows_response_header(id));
+        assert!(!GrantView::Package.allows_response_header(id));
+        assert!(!GrantView::Unknown.allows_response_header(id));
     }
 }

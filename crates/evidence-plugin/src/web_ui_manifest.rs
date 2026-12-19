@@ -88,9 +88,11 @@ pub fn package_manifest_json_for(
     .config_item(config)
     .web_ui_item(evidence_web_ui())
     .build();
-    let manifest = plugin
+    let mut manifest = plugin
         .manifest()
         .ok_or_else(|| anyhow::anyhow!("plugin declared no manifest"))?;
+    // What an install grants by default: see `package_hook_manifest`.
+    manifest.openai_exchange_hook = Some(Box::new(crate::admission::package_hook_manifest()));
     package_manifest_json(&manifest)
 }
 

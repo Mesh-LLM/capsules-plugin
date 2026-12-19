@@ -73,8 +73,18 @@ pub fn declared_headers() -> Vec<String> {
     ]
 }
 
-/// Whether the operator turned the response header on.
+/// Whether the response header goes out: the operator turned it on AND the
+/// operator's own grant is known to allow it (the header listed, `metadata`
+/// granted). The installed package's grant does not allow it, and a header
+/// the grant does not allow invalidates the whole answer, so the switch alone
+/// is not enough.
 pub fn header_enabled() -> bool {
+    header_switch_on()
+        && crate::settings::grant_view().allows_response_header(&response_header_name())
+}
+
+/// Whether the operator set [`HEADER_SETTING`].
+fn header_switch_on() -> bool {
     crate::settings::var(HEADER_SETTING)
         .map(|value| {
             matches!(

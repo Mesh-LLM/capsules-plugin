@@ -380,6 +380,27 @@ pub fn hook_manifest() -> OpenAiExchangeHookManifest {
     hook
 }
 
+/// The grant the installed package carries (`plugin-manifest.json`'s
+/// `openai_exchange_hook`), which mesh-llm applies when the operator's own
+/// `[plugin.openai_exchange_grant]` names none. Only what the join of the two
+/// sides' records needs: `request_received` reads the client nonce and the
+/// twin bracket from the request headers (mesh-llm 0.81.0 no longer puts them
+/// on the envelope, #655), and `backend_selected` carries them to the
+/// exchange an automatic re-pick starts. No admission, no response header
+/// (the id header stays behind `CAPSULES_EXCHANGE_ID_HEADER` and an explicit
+/// grant) and no `exchange_finished`. The plugin answers no admission under
+/// this grant (`settings::GrantView`).
+pub fn package_hook_manifest() -> OpenAiExchangeHookManifest {
+    let mut hook = hook_manifest();
+    hook.phases = vec!["request_received".into(), "backend_selected".into()];
+    hook.headers = vec![
+        crate::exchange_ctx::NONCE_HEADER.to_string(),
+        crate::exchange_ctx::TWIN_HEADER.to_string(),
+    ];
+    hook.admission = false;
+    hook
+}
+
 /// The mesh peer a `backend_selected` event selected, by its lowercase
 /// 64-hex node id; `None` for any other event or target.
 pub fn selected_peer(event: &Value) -> Option<String> {
@@ -1272,6 +1293,38 @@ mod tests {
         assert_eq!(hook.headers, crate::exchange_ctx::declared_headers());
         mesh_llm_plugin::openai_exchange::validate_openai_exchange_manifest(&hook)
             .expect("the host accepts the declaration");
+    }
+
+    /// What an install grants by default (#655): the join's two phases and the
+    /// two request headers, nothing else.
+    #[test]
+    fn the_package_grant_carries_only_what_the_join_needs() {
+        let hook = package_hook_manifest();
+        assert_eq!(
+            hook.phases,
+            vec![
+                "request_received".to_string(),
+                "backend_selected".to_string()
+            ]
+        );
+        assert_eq!(
+            hook.headers,
+            vec![
+                crate::exchange_ctx::NONCE_HEADER.to_string(),
+                crate::exchange_ctx::TWIN_HEADER.to_string()
+            ]
+        );
+        assert!(!hook.admission, "admission stays opt-in");
+        assert!(
+            !hook
+                .headers
+                .contains(&crate::exchange_ctx::response_header_name()),
+            "the id header needs an explicit grant"
+        );
+        assert!(!hook.required && !hook.request_body && !hook.response_body);
+        assert_eq!(hook.deadline_ms, HOOK_DEADLINE_MS);
+        mesh_llm_plugin::openai_exchange::validate_openai_exchange_manifest(&hook)
+            .expect("the host accepts the package grant");
     }
 
     // The price rule (#105). The profile caps match capsule-engine's

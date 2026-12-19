@@ -63,6 +63,12 @@ gets an **Evidence** page. [`INSTALL.md`](INSTALL.md) has the same steps with
 the attestation check (`gh attestation verify`), Windows, configuration and
 upgrading.
 
+On mesh-llm 0.81.0 or later the install carries a request-header grant, so the
+two sides' records of an exchange can be matched; while it is active the node
+can't serve live transcription (`/v1/realtime`). See
+[the grant](INSTALL.md#the-grant-the-install-carries) for what it allows and
+how to turn it off.
+
 ## What works today
 
 - The plugin installs on an unmodified mesh-llm, starts with the node, and adds

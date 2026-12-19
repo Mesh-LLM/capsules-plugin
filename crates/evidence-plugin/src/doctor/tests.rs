@@ -747,3 +747,39 @@ fn nostr_announce_on_says_the_mailbox_is_read() {
     assert_eq!(f.state, STATE_ON);
     assert!(f.detail.contains("answers evidence requests") && f.detail.contains("not encrypted"));
 }
+
+#[test]
+fn a_grant_that_replaces_the_installs_must_carry_the_join() {
+    use crate::settings::{ExplicitGrant, GrantView};
+    let full = ExplicitGrant {
+        admission: true,
+        metadata: true,
+        phases: vec!["request_received".into(), "backend_selected".into()],
+        headers: vec![
+            crate::exchange_ctx::NONCE_HEADER.into(),
+            crate::exchange_ctx::TWIN_HEADER.into(),
+        ],
+    };
+    // Nothing to say for the install's own grant, an unreadable config, or a
+    // grant that carries the join.
+    assert!(exchange_grant(&GrantView::Package).is_none());
+    assert!(exchange_grant(&GrantView::Unknown).is_none());
+    assert!(exchange_grant(&GrantView::Explicit(full.clone())).is_none());
+    // The old minimal grant (the one INSTALL.md gave before #655) loses the nonce.
+    let old = ExplicitGrant {
+        phases: vec!["backend_selected".into()],
+        headers: vec![],
+        ..full
+    };
+    let found = exchange_grant(&GrantView::Explicit(old)).expect("a finding");
+    assert_eq!(found.check, EXCHANGE_GRANT);
+    assert_eq!(found.state, STATE_MISMATCH);
+    for part in [
+        "request_received",
+        "x-capsule-client-nonce",
+        "x-mesh-twin-bracket",
+    ] {
+        assert!(found.detail.contains(part), "{}", found.detail);
+    }
+    assert!(!found.detail.contains("the phase backend_selected"));
+}
