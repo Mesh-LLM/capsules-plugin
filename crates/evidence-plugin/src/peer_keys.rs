@@ -182,9 +182,41 @@ pub mod announced {
         known.retain(|_, (_, at)| now.saturating_duration_since(*at) < UNLISTED_TTL);
     }
 
+    /// The one warning for a run of failed reads of the host's keys. Without
+    /// them every pushed record from a peer is refused `signature_unverified`
+    /// (a key this node does not know), most often because the host's console
+    /// is not on [`DEFAULT_CONSOLE_URL`] and the host does not say where it is.
+    pub(super) fn unreachable_message(url: &str, why: &str) -> String {
+        format!(
+            "the host's announced plugin keys cannot be read from {url} ({why}); until they can, \
+             a peer's records are refused signature_unverified. If mesh-llm's console is on \
+             another address (its --console port), set {ENV_CONSOLE_URL} to it, or name the \
+             peers' keys in CAPSULES_PEER_KEYS"
+        )
+    }
+
+    /// Whether the host's answer lists `own_key_id` as this plugin's key for
+    /// the node it speaks for.
+    pub(super) fn names_own_key(
+        answer: &serde_json::Value,
+        plugin: &str,
+        own_key_id: &str,
+    ) -> bool {
+        answer
+            .pointer(&format!("/plugin_keys/{plugin}"))
+            .and_then(|v| v.as_str())
+            == Some(own_key_id)
+    }
+
+    fn warn_unreachable(warned: &mut bool, url: &str, why: &str) {
+        if !std::mem::replace(warned, true) {
+            tracing::warn!("{}", unreachable_message(url, why));
+        }
+    }
+
     /// Start reading the host's announced keys, when `host_supports` says it
     /// has them; otherwise do nothing, and the operator's map alone applies.
-    pub fn start(host_supports: bool, plugin: &'static str) {
+    pub fn start(host_supports: bool, plugin: &'static str, own_key_id: String) {
         static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
@@ -202,24 +234,55 @@ pub mod announced {
                     return;
                 }
             };
+            // A poll is bad when the console cannot be read or lists no key
+            // of this node's. The host's console starts after the plugin, so
+            // the first bad poll is expected; two in a row are a console on
+            // another port, or another node's on this one (the default port is
+            // shared by every node on a machine and answers fine with a
+            // different mesh's keys). Warned once per run of bad polls, so it
+            // is a line in the log (#650), not a refusal nobody can explain.
+            let mut bad = 0u32;
+            let mut warned = false;
             loop {
-                match client.get(&url).send().await {
+                let why = match client.get(&url).send().await {
                     Ok(response) if response.status().is_success() => {
                         match response.json::<serde_json::Value>().await {
                             Ok(answer) => {
-                                let mut known =
-                                    known().lock().unwrap_or_else(PoisonError::into_inner);
-                                fold(&mut known, &answer, plugin, Instant::now());
+                                {
+                                    let mut known =
+                                        known().lock().unwrap_or_else(PoisonError::into_inner);
+                                    fold(&mut known, &answer, plugin, Instant::now());
+                                }
+                                (!names_own_key(&answer, plugin, &own_key_id)).then(|| {
+                                    "it answers, but does not list this node's own key, so it is another node's console".to_string()
+                                })
                             }
                             Err(error) => {
-                                tracing::debug!(%error, "unreadable announced plugin keys")
+                                tracing::debug!(%error, "unreadable announced plugin keys");
+                                Some(format!("unreadable answer: {error}"))
                             }
                         }
                     }
                     Ok(response) => {
-                        tracing::debug!(status = %response.status(), "announced plugin keys not listed")
+                        tracing::debug!(status = %response.status(), "announced plugin keys not listed");
+                        Some(response.status().to_string())
                     }
-                    Err(error) => tracing::debug!(%error, "announced plugin keys not reachable"),
+                    Err(error) => {
+                        tracing::debug!(%error, "announced plugin keys not reachable");
+                        Some(error.to_string())
+                    }
+                };
+                match why {
+                    None => {
+                        bad = 0;
+                        warned = false;
+                    }
+                    Some(why) => {
+                        bad += 1;
+                        if bad >= 2 {
+                            warn_unreachable(&mut warned, &url, &why);
+                        }
+                    }
                 }
                 tokio::time::sleep(EVERY).await;
             }
@@ -501,6 +564,32 @@ pub fn peer_id_for_key_in(registry: Option<&str>, key_id: &str) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A console on another port is a named, actionable line in the log, and
+    /// it is said once per run of failures (#650).
+    #[test]
+    fn a_console_that_lacks_this_nodes_key_is_not_this_nodes_host() {
+        let answer = serde_json::json!({"node_id": "n", "plugin_keys": {"capsules": "aa"}});
+        assert!(announced::names_own_key(&answer, "capsules", "aa"));
+        assert!(!announced::names_own_key(&answer, "capsules", "bb"));
+        assert!(!announced::names_own_key(
+            &serde_json::json!({}),
+            "capsules",
+            "aa"
+        ));
+    }
+
+    #[test]
+    fn an_unreachable_console_is_named_with_its_remedy() {
+        let message =
+            announced::unreachable_message("http://127.0.0.1:3131/api/plugin-keys", "refused");
+        assert!(
+            message.contains("http://127.0.0.1:3131/api/plugin-keys"),
+            "{message}"
+        );
+        assert!(message.contains(announced::ENV_CONSOLE_URL), "{message}");
+        assert!(message.contains("signature_unverified"), "{message}");
+    }
 
     #[test]
     fn only_a_configured_non_empty_string_is_an_announced_key() {

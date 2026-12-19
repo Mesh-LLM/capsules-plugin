@@ -2459,7 +2459,15 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = data_dir::data_dir()?;
     // One process per data directory, held until exit: before the key, the
     // ledger or the checkpoint cadence opens anything in it.
-    let _data_dir_lock = data_dir::lock(&data_dir)?;
+    let _data_dir_lock = match data_dir::lock(&data_dir) {
+        Ok(lock) => lock,
+        Err(error) => {
+            if let Some(held) = error.downcast_ref::<data_dir::LockHeld>() {
+                refuse_start_to_host(&held.0).await;
+            }
+            return Err(error);
+        }
+    };
     tracing::info!(data_dir = %data_dir.display(), "plugin data directory");
     sharing_effective::keep_current(data_dir.clone());
     // Before any signed request is checked: a nonce held before a restart
@@ -3008,7 +3016,7 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             Box::pin(async move {
-                peer_keys::announced::start(announces, PLUGIN_ID);
+                peer_keys::announced::start(announces, PLUGIN_ID, hex::encode(own_public_key));
                 announce_own_key(
                     announces,
                     own_public_key,
@@ -3044,6 +3052,29 @@ async fn main() -> anyhow::Result<()> {
     receipt_evidence::drain(exchange_ctx::audits(), std::time::Duration::from_secs(15)).await;
     let _ = tokio::task::spawn_blocking(|| blocking_writes::global().close_and_drain()).await;
     ran
+}
+
+/// Tell the host why this process is not starting, when another process holds
+/// the data directory (#651). The host otherwise only sees the connection
+/// time out and keeps serving without the plugin, one-sided and silent. This
+/// touches no shared state: it answers `initialize` with `startup_disabled`
+/// carrying the one-line reason, which the host shows as the plugin's status.
+/// With no host to connect to it returns at once; the caller exits non-zero
+/// either way.
+async fn refuse_start_to_host(reason: &str) {
+    let reason = reason.to_string();
+    let plugin = plugin_builder(None)
+        .customize(move |plugin| {
+            let reason = reason.clone();
+            plugin.on_initialize(move |_request, _context| {
+                let reason = reason.clone();
+                Box::pin(async move { Err(mesh_llm_plugin::PluginError::startup_disabled(reason)) })
+            })
+        })
+        .build();
+    if let Err(error) = PluginRuntime::run(plugin).await {
+        tracing::debug!(%error, "the host was not told why the plugin is not starting");
+    }
 }
 
 /// A test seam of debug builds: while the file named by

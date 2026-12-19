@@ -420,7 +420,11 @@ a key from any of three places:
   plugin, bound to that peer by its node key, read from the host's
   `GET /api/plugin-keys` (`CAPSULES_HOST_CONSOLE_URL`, default
   `http://127.0.0.1:3131`). This plugin announces its own key there at start,
-  on a host that lists `plugin_keys.v1`.
+  on a host that lists `plugin_keys.v1`. If mesh-llm's console is on another
+  port (`--console`), set `CAPSULES_HOST_CONSOLE_URL` to it: the host does not
+  say where its console is, and without it every record a peer pushes is
+  refused `signature_unverified` (the plugin logs a warning naming the URL it
+  could not read, or that answered without this node's key).
 - **You:** set `CAPSULES_PEER_KEYS` in the node's environment to a JSON object
   mapping a name to a raw Ed25519 public key in hex. The name is a peer's id,
   or any label for a node with no stable id. A node writes its own id to
@@ -787,7 +791,10 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
 
 Under the plugin's data directory: `CAPSULES_DATA_DIR` if set in the
 node's environment (an absolute path), else `$XDG_DATA_HOME/capsules`,
-else `~/.local/share/capsules`. The sealed log is kept in one SQLite file,
+else `~/.local/share/capsules`. One node uses a data directory at a time: a second mesh-llm
+on the same HOME (Buzz next to a standalone `mesh-llm serve`, say) gets its capsules plugin
+refused with the holder's pid, and the second host shows that as the plugin's status; give
+each node its own `CAPSULES_DATA_DIR`. The sealed log is kept in one SQLite file,
 `<data dir>/ledger/shelf.db`: the node's EvidenceBook shelf, which holds each
 record's `capsule_id` in order, the log's checkpoints, and each record with its
 signed statement. The node's signing key is under `<data dir>/keys/`; it never

@@ -414,10 +414,24 @@ pub fn lock_waiting(dir: &Path, wait: std::time::Duration) -> anyhow::Result<Dat
                 tracing::debug!(%held, "waiting for the data directory's lock");
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            Err(held) => bail!(held),
+            Err(held) => return Err(anyhow::Error::new(LockHeld(held))),
         }
     }
 }
+
+/// Another process holds the data directory: the error [`lock`] returns for
+/// it, so a caller can tell this from a failure to lock at all and tell the
+/// host why the plugin is not starting.
+#[derive(Debug)]
+pub struct LockHeld(pub String);
+
+impl std::fmt::Display for LockHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LockHeld {}
 
 /// One attempt at [`lock`]: `Ok(Err(why))` when another holder has it.
 fn try_lock(dir: &Path) -> anyhow::Result<Result<DataDirLock, String>> {

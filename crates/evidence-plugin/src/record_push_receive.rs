@@ -94,6 +94,12 @@ pub const REASON_BUNDLE_MALFORMED: &str = "bundle_malformed";
 pub const REASON_POLICY_DECLINE: &str = "policy_decline";
 pub const REASON_SIGNATURE_UNVERIFIED: &str = "signature_unverified";
 pub const REASON_SERVED_BY_MISMATCH: &str = "served_by_mismatch";
+/// The node-side log's `detail` for a `signature_unverified` refusal: which
+/// check refused. Never on the wire.
+pub const DETAIL_NO_SENDER: &str = "no_sender_id";
+pub const DETAIL_KEY_ID_INVALID: &str = "key_id_missing_or_malformed";
+pub const DETAIL_KEY_NOT_ACCEPTED: &str = "key_not_accepted_by_registry";
+pub const DETAIL_SIGNATURE_INVALID: &str = "signature_does_not_verify";
 pub const REASON_MODEL_MISMATCH: &str = "model_mismatch";
 pub const REASON_INCLUSION_UNVERIFIED: &str = "inclusion_unverified";
 pub const REASON_CHECKPOINT_STALE: &str = "checkpoint_stale";
@@ -340,7 +346,8 @@ fn receive_checked(
     let reject = |logged_id: Option<&str>,
                   reason: &str,
                   exchange: Option<&str>,
-                  authenticated: bool|
+                  authenticated: bool,
+                  detail: Option<&str>|
      -> std::io::Result<Value> {
         let mut entry = json!({
             "capsule_id": logged_id,
@@ -350,6 +357,18 @@ fn receive_checked(
         });
         if let Some(digest) = exchange {
             entry["request_digest"] = json!(digest);
+        }
+        // Which of the `signature_unverified` branches refused (#650): the
+        // wire reason and the jsonl line (which the Python reference's corpus
+        // pins) are the same for all of them, the node's log is not.
+        if let Some(detail) = detail {
+            tracing::warn!(
+                reason,
+                detail,
+                sender = ?sender,
+                claimed_key = ?claimed_key,
+                "a pushed record was refused"
+            );
         }
         let limit = if authenticated {
             node.rejected_log_limit
@@ -370,7 +389,13 @@ fn receive_checked(
     };
 
     let Some(sender) = sender.filter(|s| !s.is_empty()) else {
-        return reject(logged_id, REASON_SIGNATURE_UNVERIFIED, None, false);
+        return reject(
+            logged_id,
+            REASON_SIGNATURE_UNVERIFIED,
+            None,
+            false,
+            Some(DETAIL_NO_SENDER),
+        );
     };
     // A body that is no record at all (not an object, or one with no id)
     // and names no key is malformed, as it was when the sender id alone
@@ -390,7 +415,18 @@ fn receive_checked(
             evidence_request::time::parse_utc(now),
         )
     }) else {
-        return reject(logged_id, REASON_SIGNATURE_UNVERIFIED, None, false);
+        let detail = if claimed_key.is_none() {
+            DETAIL_KEY_ID_INVALID
+        } else {
+            DETAIL_KEY_NOT_ACCEPTED
+        };
+        return reject(
+            logged_id,
+            REASON_SIGNATURE_UNVERIFIED,
+            None,
+            false,
+            Some(detail),
+        );
     };
     let key = claimed_key.unwrap_or_default().to_string();
 
@@ -399,10 +435,17 @@ fn receive_checked(
     };
     logged_id = Some(capsule_id);
     if !signed_by(half, &key) {
-        return reject(logged_id, REASON_SIGNATURE_UNVERIFIED, None, false);
+        return reject(
+            logged_id,
+            REASON_SIGNATURE_UNVERIFIED,
+            None,
+            false,
+            Some(DETAIL_SIGNATURE_INVALID),
+        );
     }
     // From here on the record is signed by a key this node accepts.
-    let reject = |reason: &str, exchange: Option<&str>| reject(logged_id, reason, exchange, true);
+    let reject =
+        |reason: &str, exchange: Option<&str>| reject(logged_id, reason, exchange, true, None);
 
     // The server a half names must be a peer its key is bound to: the
     // sender id is the pusher's own word, so it vouches for nothing.
@@ -1548,8 +1591,14 @@ mod tests {
         stranger["node"]["peer_keys_env"] =
             case(&corpus, "bare_key_mismatch")["node"]["peer_keys_env"].clone();
         let node = receiver(dir.path(), &key, &stranger, MAX_REJECTED_LOG_BYTES);
-        let unknown = receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        let mut unknown = Value::Null;
+        let log = crate::commitment::tests::logged(|| {
+            unknown = receive(&node, &body_bytes(push), push["sender"].as_str(), NOW).unwrap();
+        });
         assert_eq!(unknown["reason"], REASON_SIGNATURE_UNVERIFIED);
+        // The node's log says which check refused (#650): the key is not one
+        // its registry gives, not a signature that failed to verify.
+        assert!(log.contains(DETAIL_KEY_NOT_ACCEPTED), "{log}");
     }
 
     /// A refusal's time is whole seconds, and its signature is over the
