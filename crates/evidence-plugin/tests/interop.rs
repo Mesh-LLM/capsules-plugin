@@ -294,16 +294,11 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
     let mut first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
     let holder = first.child.id().expect("first plugin pid");
     assert!(first.initialize().await.manifest.is_some());
-    // The holder's own startup thread settles its files; wait for that so the
-    // snapshot below differs from the end state only by the refused process.
-    for _ in 0..100 {
-        if dir.join("log_id").exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let files_before = {
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
+    // The holder's own startup thread keeps creating files for a moment: take
+    // the snapshot once the listing has stopped changing, so the comparison
+    // below differs only by what the refused process did.
+    let list = |dir: &std::path::Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
             .expect("read data dir")
             .flatten()
             .map(|e| e.file_name())
@@ -311,6 +306,15 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         names.sort();
         names
     };
+    let mut files_before = list(&dir);
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let now = list(&dir);
+        if now == files_before {
+            break;
+        }
+        files_before = now;
+    }
 
     let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
     let request_id = second
@@ -348,12 +352,7 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         .expect("wait on the second process");
     assert!(!status.success(), "the refused process must exit non-zero");
 
-    let mut files_after: Vec<_> = std::fs::read_dir(&dir)
-        .expect("read data dir")
-        .flatten()
-        .map(|e| e.file_name())
-        .collect();
-    files_after.sort();
+    let files_after = list(&dir);
     assert_eq!(
         files_before, files_after,
         "the refused process wrote nothing"
