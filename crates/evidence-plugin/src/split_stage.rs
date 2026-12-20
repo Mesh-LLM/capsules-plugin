@@ -329,7 +329,22 @@ impl<E> SplitCollector<E> {
                 ));
             }
         }
-        if exchange_id.is_none() && !inner.pending.get(&key).is_some_and(|p| !p.own.is_empty()) {
+        // Every attempt of one split names the same exchange_id. One that
+        // names another, or none after one was named, would leave the held
+        // terminal joined to an exchange the answering attempt does not
+        // claim: it is refused.
+        let known = inner
+            .by_exchange
+            .iter()
+            .find(|(_, k)| **k == key)
+            .map(|(id, _)| id.clone());
+        if known.is_some() && known != exchange_id {
+            inner.dropped += 1;
+            return Err(StageError::Block(
+                "this attempt names another exchange_id than the split's earlier attempt".into(),
+            ));
+        }
+        if exchange_id.is_none() {
             // Nothing to join and nothing to hold: the exchange's terminal
             // seals as an ordinary one, and no exchange is invented. Records
             // that arrived first have no split to wait for.
@@ -441,12 +456,39 @@ impl<E> SplitCollector<E> {
                 return Arrival::Refused;
             }
         }
-        let held_by_sender: usize = pending
+        let mut held_by_sender: usize = pending
             .arrived
             .values()
             .flat_map(BTreeMap::values)
             .filter(|h| h.sender == sender)
             .count();
+        // At the per-split cap, this sender's records of the lowest attempt
+        // below the incoming one go first, unless stage 0 reported that
+        // attempt as the answering one: earlier attempts must never crowd out
+        // the attempt that answered.
+        if held_by_sender >= MAX_RECORDS_PER_SPLIT_SENDER {
+            let answering = pending.answering().map(|e| e.block.attempt);
+            let lowest = pending
+                .arrived
+                .iter()
+                .filter(|(_, held)| held.values().any(|h| h.sender == sender))
+                .map(|((attempt, _), _)| *attempt)
+                .min();
+            if let Some(victim) = lowest.filter(|a| *a < block.attempt && Some(*a) != answering) {
+                for ((attempt, _), held) in pending.arrived.iter_mut() {
+                    if *attempt == victim {
+                        held.retain(|_, h| h.sender != sender);
+                    }
+                }
+                pending.arrived.retain(|_, held| !held.is_empty());
+                held_by_sender = pending
+                    .arrived
+                    .values()
+                    .flat_map(BTreeMap::values)
+                    .filter(|h| h.sender == sender)
+                    .count();
+            }
+        }
         let held = pending
             .arrived
             .entry((block.attempt, block.stage_index))
@@ -1269,6 +1311,67 @@ pub(crate) mod tests {
         other.block.request_id = "99".into();
         assert!(collector.on_stage_zero(other, 3).is_err());
         assert_eq!(collector.dropped(), 2);
+    }
+
+    #[test]
+    fn every_attempt_of_a_split_names_the_same_exchange_or_is_refused() {
+        let c = case("relayed_all_agree");
+        for second in [None, Some("exch-B")] {
+            let collector = SplitCollector::<&str>::default();
+            collector
+                .on_stage_zero(attempt_event(&c, Some("exch-A"), 1, None), 0)
+                .unwrap();
+            assert!(collector
+                .on_stage_zero(attempt_event(&c, second, 2, None), 1)
+                .is_err());
+            // The terminal still joins the exchange stage 0 named first, and
+            // the refused attempt is not the one that answers.
+            assert_eq!(collector.hold(Some("exch-A"), "env"), None);
+            assert_eq!(collector.hold(second.or(Some("none")), "env"), Some("env"));
+            let ready = collector.take_due(5_000, 2_000);
+            assert_eq!(ready[0].own.block.attempt, 1);
+        }
+        // No id first, an id on a later attempt: the later one opens the split.
+        let collector = SplitCollector::<&str>::default();
+        collector
+            .on_stage_zero(attempt_event(&c, None, 1, None), 0)
+            .unwrap();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-A"), 2, None), 1)
+            .unwrap();
+        assert_eq!(collector.hold(Some("exch-A"), "env"), None);
+    }
+
+    #[test]
+    fn many_earlier_attempts_never_crowd_out_the_attempt_that_answered() {
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 1, None), 0)
+            .unwrap();
+        collector.hold(Some("exch-1"), "env");
+        // Nine attempts of records arrive before stage 0 reports attempt 10.
+        for attempt in 1..=9 {
+            for r in attempt_records(&c, attempt, None).iter().take(1) {
+                collector.on_stage_record(r, &sender(&c, r), 1);
+            }
+        }
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 10, None), 2)
+            .unwrap();
+        let answering = attempt_records(&c, 10, None);
+        for r in &answering {
+            assert_eq!(
+                collector.on_stage_record(r, &sender(&c, r), 3),
+                Arrival::Held,
+                "the answering attempt's record is held"
+            );
+        }
+        let ready = collector.take_due(4, 2_000);
+        let plan = plan_split(&ready[0], 2_000).unwrap();
+        assert!(plan.receipt.stages[1..]
+            .iter()
+            .all(|s| s.bundle == "present"));
     }
 
     #[test]

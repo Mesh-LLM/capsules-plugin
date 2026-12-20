@@ -141,13 +141,16 @@ All citations are to upstream `main` @ `6e75272ff7e1bcd29b9271a3067eb5ce9f3c4f3b
 
 ## 3. Keys and roles
 
-**Stage exchange key:** `(coordinator_node_id, run_id, request_id, stage_index)`.
+**Stage exchange key:** `(coordinator_node_id, run_id, request_id, stage_index, attempt)`.
 - `coordinator_node_id` is included because `run_id` is minted by the coordinator and
   checked by nobody (§2.2). A stage that serves splits for two coordinators must never let
   one coordinator's `run_id` alias the other's.
 - `run_id` scopes the generation, so a re-plan never aliases an older run.
 - `request_id` scopes the request.
 - `stage_index` scopes the slice.
+- `attempt` scopes the attempt of the request (`0` when the host names none, §4.1). Records of
+  different attempts are different keys: only the attempt stage 0 reports as answering can
+  produce a `conflict`.
 - **Two distinct records under one key** (for example a faulty stage 0 reusing a
   `request_id` within a run) are a `conflict`. Both are shown. Neither counts as `present`,
   and no hop involving that stage reads as agreeing.
@@ -157,7 +160,9 @@ request carries it, and the UI nests rows on it (§7).
 
 **Join to the requester's exchange.** Only the coordinator's host knows both the
 `openai.exchange.v1` `exchange_id` and the split key of the same request. The host seam (§8)
-must emit both in one stage-0 event. A join on timing is never accepted as a key.
+emits both in one stage-0 event; when it cannot name the exchange it omits `exchange_id`, and no
+join is made (§12.1). Every attempt of one split names the same `exchange_id`, or the later
+attempt is refused. A join on timing is never accepted as a key.
 
 **Role words** (one per row, relative to the viewer):
 
@@ -625,7 +630,8 @@ The decisions in §10 are built as recommended.
 - **Deadline.** `CAPSULES_SPLIT_STAGE_DEADLINE_MS`, 2000 ms by default, counted from
   stage 0's event and recorded in the receipt. A background tick seals released splits. The push
   to the requester waits for the next handler that has a host context, because pushing needs one.
-- **A received stage record is cited twice.** Its ordinary `counterparty_half` citing record is
+- **A received stage record is cited twice.** (An earlier attempt's record is cited once: its
+  ordinary citing record only, since the receipt names only the answering attempt.) Its ordinary `counterparty_half` citing record is
   sealed before the door's ack, as for every pushed record, and the coordinator's stage-exchange
   record cites it again. For a record that arrives after the seal, the ordinary citing record is
   the follow-up.
