@@ -31,6 +31,7 @@ import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { fixtureMineCell, fixtureTheirsCell } from '@/features/capsules/lib/pushed-half-fixtures'
 import { CHAIN_BAR_INFO, INTEGRITY_TILE_INFO } from '@/features/capsules/lib/integrity-view'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
+import { GRADING_WORDS, STANDING_WORD } from '@/features/capsules/lib/banned-terms'
 import { HERO_BY_ROLE, HERO_DESCRIPTION } from '@/features/capsules/lib/tooltip-copy'
 import { HISTORY_MEMORY_KEY } from '@/features/capsules/lib/history-memory'
 
@@ -261,6 +262,7 @@ describe('LedgerPageContent', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(HERO_DESCRIPTION.split(/\s+/)).toHaveLength(20)
     expect(HERO_BEFORE_ROLE.split(/\s+/)).toHaveLength(20)
+    expect(HERO_BEFORE_ROLE).not.toMatch(new RegExp(`\\b(${[STANDING_WORD, ...GRADING_WORDS].join('|')})\\b`, 'i'))
     expect(screen.queryByRole('link', { name: 'docs' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Everything here is checked on this machine/)).not.toBeInTheDocument()
 
