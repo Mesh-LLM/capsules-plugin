@@ -139,6 +139,7 @@ fn stage_cell<'a>(
     let belongs = block.side == Side::Stage
         && block.stage_index == k
         && block.split_key() == receipt.split_key()
+        && block.attempt == own.attempt
         && block.stage_count == receipt.stage_count();
     if !belongs {
         return (CellState::Rejected, None);
@@ -154,7 +155,9 @@ fn stage_cell<'a>(
         assigned.layer_start,
         assigned.layer_end,
         assigned.package_id.as_str(),
-    ) && block.return_mode == own.return_mode;
+    ) && (block.return_mode.is_none()
+        || own.return_mode.is_none()
+        || block.return_mode == own.return_mode);
     let state = if matches {
         CellState::Ok
     } else {
@@ -191,7 +194,13 @@ pub fn verify_split(
     for record in carried {
         match StageBlock::from_value(&record.block) {
             Ok(block) => {
-                if block.side == Side::Stage && block.split_key() == receipt.split_key() {
+                // Only the attempt stage 0 reports as answering can conflict:
+                // earlier attempts' records are other keys, not a second
+                // record for the same hop.
+                if block.side == Side::Stage
+                    && block.split_key() == receipt.split_key()
+                    && block.attempt == own.attempt
+                {
                     ids_by_stage
                         .entry(block.stage_index)
                         .or_default()
@@ -225,7 +234,7 @@ pub fn verify_split(
     }
 
     let completed = own.terminal_state == "completed";
-    let relayed = own.return_mode == ReturnMode::Relayed;
+    let relayed = own.return_mode == Some(ReturnMode::Relayed);
     let mut lanes = Vec::new();
     for h in 0..n - 1 {
         let up: Option<&DownstreamHop> = blocks[h as usize].and_then(|b| b.downstream.as_ref());
@@ -248,7 +257,8 @@ pub fn verify_split(
             ),
         });
     }
-    if !relayed {
+    // An unknown return mode has no direct lane to compare.
+    if own.return_mode == Some(ReturnMode::Direct) {
         let final_block = blocks[n as usize - 1];
         let sent = final_block
             .and_then(|b| b.direct_return.as_ref())

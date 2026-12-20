@@ -1,7 +1,7 @@
 //! Split-inference stage records on the live plugin
 //! (`docs/DESIGN-split-stage-records.md` §6).
 //!
-//! **Stage side.** One `skippy.stage.v1` event per request per stage: the
+//! **Stage side.** One `skippy.stage.v1` event per attempt per stage: the
 //! plugin seals the stage record and pushes it to the coordinator over
 //! `record-push/1`. The stage never learns the end requester.
 //!
@@ -15,6 +15,14 @@
 //! stage record that arrives after that is still received, and its ordinary
 //! `counterparty_half` citing record is the follow-up; the sealed main record
 //! is never rewritten.
+//!
+//! **Attempts.** A request can run several attempts under the same ids (a
+//! missed prefix restore makes stage 0 restart). Each stage-0 event and each
+//! stage record names its attempt; the attempt with the highest number that
+//! stage 0 reported is the one that answered, whatever order events arrive
+//! in. Only that attempt is planned into the receipt; an earlier attempt's
+//! stage record stays what it already is, a received record with its own
+//! `counterparty_half` citing record, and is never a `conflict`.
 //!
 //! **No host emits `skippy.stage.v1` yet** (design §8). The channel is not
 //! declared in the manifest, and the event shape here is the one the host
@@ -73,7 +81,8 @@ pub fn stage_deadline_ms() -> u64 {
 }
 
 /// One `skippy.stage.v1` event: the stage's block, and at stage 0 only, the
-/// facts only the coordinator's host holds.
+/// facts only the coordinator's host holds. Older hosts name no attempt, no
+/// `backend_exchange_id` and always an `exchange_id`.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StageEvent {
@@ -81,6 +90,11 @@ pub struct StageEvent {
     /// Stage 0 only: the same request's `openai.exchange.v1` exchange id.
     #[serde(default)]
     pub exchange_id: Option<String>,
+    /// Stage 0 only: the id the backend gave its own exchange when it differs
+    /// from the client-facing `exchange_id`. Parsed so the event is accepted;
+    /// the join to the held terminal envelope stays on `exchange_id`.
+    #[serde(default)]
+    pub backend_exchange_id: Option<String>,
     /// Stage 0 only: the term the coordinator assigned under.
     #[serde(default)]
     pub coordinator_term: Option<u64>,
@@ -100,11 +114,12 @@ impl StageEvent {
     pub fn validate(&self) -> Result<(), StageError> {
         self.block.validate()?;
         let coordinator_facts = self.exchange_id.is_some()
+            || self.backend_exchange_id.is_some()
             || self.coordinator_term.is_some()
             || self.topology.is_some();
         match (self.block.side, self.block.stage_index) {
             (Side::Stage, _) if coordinator_facts => Err(StageError::Block(
-                "a stage's event carries no exchange_id, coordinator_term or topology".into(),
+                "a stage's event carries no exchange_id, backend_exchange_id, coordinator_term or topology".into(),
             )),
             (Side::Stage, _) => Ok(()),
             (Side::Coordinator, 0) => self.validate_stage_zero(),
@@ -115,17 +130,22 @@ impl StageEvent {
     }
 
     fn validate_stage_zero(&self) -> Result<(), StageError> {
-        let (Some(exchange_id), Some(_), Some(topology)) =
-            (&self.exchange_id, self.coordinator_term, &self.topology)
-        else {
+        let (Some(_), Some(topology)) = (self.coordinator_term, &self.topology) else {
             return Err(StageError::Block(
-                "stage 0's event must carry exchange_id, coordinator_term and topology".into(),
+                "stage 0's event must carry coordinator_term and topology".into(),
             ));
         };
-        if exchange_id.is_empty() {
-            return Err(StageError::Block(
-                "stage 0's exchange_id must be non-empty".into(),
-            ));
+        // The host omits exchange_id when two live requests share one
+        // x-request-id rather than guess; present, it must name something.
+        for (name, id) in [
+            ("exchange_id", &self.exchange_id),
+            ("backend_exchange_id", &self.backend_exchange_id),
+        ] {
+            if id.as_deref() == Some("") {
+                return Err(StageError::Block(format!(
+                    "stage 0's {name} must be non-empty when present"
+                )));
+            }
         }
         let own = &self.block;
         if u32::try_from(topology.len()).ok() != Some(own.stage_count) {
@@ -162,11 +182,13 @@ struct Held {
 }
 
 struct Pending<E> {
-    own: Option<StageEvent>,
-    /// When the stage-0 event arrived: the deadline counts from here.
+    /// Stage-0 events by attempt. The last one is the attempt that answered.
+    own: BTreeMap<u32, StageEvent>,
+    /// When the latest stage-0 event arrived: the deadline counts from here.
     opened_ms: Option<u64>,
     first_seen_ms: u64,
-    arrived: BTreeMap<u32, BTreeMap<String, Held>>,
+    /// Held stage records by (attempt, stage index), then `capsule_id`.
+    arrived: BTreeMap<(u32, u32), BTreeMap<String, Held>>,
     envelope: Option<E>,
     /// The sender whose stage record opened this split before its stage-0
     /// event, for the per-sender cap.
@@ -174,9 +196,14 @@ struct Pending<E> {
 }
 
 impl<E> Pending<E> {
+    /// The stage-0 event of the attempt that answered.
+    fn answering(&self) -> Option<&StageEvent> {
+        self.own.values().next_back()
+    }
+
     fn new(now_ms: u64, opened_by: Option<String>) -> Self {
         Pending {
-            own: None,
+            own: BTreeMap::new(),
             opened_ms: None,
             first_seen_ms: now_ms,
             arrived: BTreeMap::new(),
@@ -193,6 +220,10 @@ fn assigned_node(own: &StageEvent, k: u32) -> Option<&str> {
         .get(k as usize)
         .map(|a| a.node_id.as_str())
 }
+
+/// Stage records one sender may hold in one split across every attempt, so
+/// attempt numbers cannot be used to get around the per-stage cap.
+const MAX_RECORDS_PER_SPLIT_SENDER: usize = 8;
 
 /// What happened to a stage record handed to the collector.
 #[derive(Debug, PartialEq, Eq)]
@@ -215,6 +246,7 @@ struct Inner<E> {
     sealed: VecDeque<SplitKey>,
     dropped: u64,
     refused: u64,
+    unjoined: u64,
 }
 
 /// The coordinator's in-memory waiting room for split requests. Generic over
@@ -232,6 +264,7 @@ impl<E> Default for SplitCollector<E> {
                 sealed: VecDeque::new(),
                 dropped: 0,
                 refused: 0,
+                unjoined: 0,
             }),
         }
     }
@@ -256,21 +289,53 @@ impl<E> SplitCollector<E> {
         self.lock().refused
     }
 
-    /// A stage-0 event: open (or complete) the pending split for its key.
-    /// Refused when the split was already sealed or already has one.
+    /// Stage-0 events accepted without an `exchange_id`: nothing is held for
+    /// them and the coordinator seals no split for them.
+    pub fn unjoined(&self) -> u64 {
+        self.lock().unjoined
+    }
+
+    /// A stage-0 event: open (or complete) the pending split for its key. A
+    /// later attempt of a split that already has one joins it and becomes the
+    /// answering attempt when it is the highest. Refused when the split was
+    /// already sealed, when this attempt was already reported, or when its
+    /// `exchange_id` belongs to another split. An event with no `exchange_id`
+    /// has nothing to join: it is accepted as unjoined unless the split is
+    /// already open.
     pub fn on_stage_zero(&self, event: StageEvent, now_ms: u64) -> Result<(), StageError> {
         event.validate()?;
         if event.block.side != Side::Coordinator || event.block.stage_index != 0 {
             return Err(StageError::Block("not a stage-0 event".into()));
         }
         let key = event.block.split_key();
-        let exchange_id = event.exchange_id.clone().expect("validated stage-0 event");
+        let attempt = event.block.attempt;
+        let exchange_id = event.exchange_id.clone();
         let mut inner = self.lock();
-        if inner.sealed.contains(&key) || inner.by_exchange.contains_key(&exchange_id) {
+        if inner.sealed.contains(&key) {
             inner.dropped += 1;
             return Err(StageError::Block(
                 "this split already has its stage-0 event".into(),
             ));
+        }
+        if let Some(exchange_id) = &exchange_id {
+            if inner
+                .by_exchange
+                .get(exchange_id)
+                .is_some_and(|k| *k != key)
+            {
+                inner.dropped += 1;
+                return Err(StageError::Block(
+                    "this exchange already belongs to another split".into(),
+                ));
+            }
+        }
+        if exchange_id.is_none() && !inner.pending.get(&key).is_some_and(|p| !p.own.is_empty()) {
+            // Nothing to join and nothing to hold: the exchange's terminal
+            // seals as an ordinary one, and no exchange is invented. Records
+            // that arrived first have no split to wait for.
+            forget(&mut inner, &key);
+            inner.unjoined += 1;
+            return Ok(());
         }
         if !make_room(&mut inner, &key) {
             inner.dropped += 1;
@@ -280,28 +345,32 @@ impl<E> SplitCollector<E> {
             .pending
             .entry(key.clone())
             .or_insert_with(|| Pending::new(now_ms, None));
-        if pending.own.is_some() {
+        if pending.own.contains_key(&attempt) {
             inner.dropped += 1;
             return Err(StageError::Block(
                 "this split already has its stage-0 event".into(),
             ));
         }
-        // Records that arrived first are kept only from the node stage 0 now
-        // names for their stage.
-        let before: usize = pending.arrived.values().map(BTreeMap::len).sum();
-        let mut arrived = std::mem::take(&mut pending.arrived);
-        for (k, held) in arrived.iter_mut() {
+        // Records of this attempt that arrived first are kept only from the
+        // node stage 0 now names for their stage.
+        let mut refused = 0usize;
+        for ((a, k), held) in pending.arrived.iter_mut() {
+            if *a != attempt {
+                continue;
+            }
             let assigned = (*k >= 1).then(|| assigned_node(&event, *k)).flatten();
+            let before = held.len();
             held.retain(|_, h| Some(h.sender.as_str()) == assigned);
+            refused += before - held.len();
         }
-        arrived.retain(|_, held| !held.is_empty());
-        let after: usize = arrived.values().map(BTreeMap::len).sum();
-        pending.arrived = arrived;
-        pending.own = Some(event);
+        pending.arrived.retain(|_, held| !held.is_empty());
+        pending.own.insert(attempt, event);
         pending.opened_ms = Some(now_ms);
         pending.opened_by = None;
-        inner.refused += (before - after) as u64;
-        inner.by_exchange.insert(exchange_id, key);
+        inner.refused += refused as u64;
+        if let Some(exchange_id) = exchange_id {
+            inner.by_exchange.insert(exchange_id, key);
+        }
         Ok(())
     }
 
@@ -346,7 +415,7 @@ impl<E> SplitCollector<E> {
             let opened_by_sender = inner
                 .pending
                 .values()
-                .filter(|p| p.own.is_none() && p.opened_by.as_deref() == Some(sender))
+                .filter(|p| p.own.is_empty() && p.opened_by.as_deref() == Some(sender))
                 .count();
             if opened_by_sender >= MAX_PENDING_PER_SENDER || !make_room(&mut inner, &key) {
                 inner.refused += 1;
@@ -357,7 +426,10 @@ impl<E> SplitCollector<E> {
                 .insert(key.clone(), Pending::new(now_ms, Some(sender.to_string())));
         }
         let pending = inner.pending.get_mut(&key).expect("pending split exists");
-        if let Some(own) = &pending.own {
+        // The assignment check uses the event of the record's own attempt;
+        // a record whose attempt stage 0 has not reported yet is held and
+        // checked when that event arrives.
+        if let Some(own) = pending.own.get(&block.attempt) {
             if block.stage_index >= own.block.stage_count {
                 return Arrival::NotStage;
             }
@@ -369,11 +441,25 @@ impl<E> SplitCollector<E> {
                 return Arrival::Refused;
             }
         }
-        let held = pending.arrived.entry(block.stage_index).or_default();
+        let held_by_sender: usize = pending
+            .arrived
+            .values()
+            .flat_map(BTreeMap::values)
+            .filter(|h| h.sender == sender)
+            .count();
+        let held = pending
+            .arrived
+            .entry((block.attempt, block.stage_index))
+            .or_default();
         if held.contains_key(capsule_id) {
             return Arrival::Held;
         }
-        if held.values().filter(|h| h.sender == sender).count() >= MAX_RECORDS_PER_STAGE_SENDER {
+        if held.values().filter(|h| h.sender == sender).count() >= MAX_RECORDS_PER_STAGE_SENDER
+            || held_by_sender >= MAX_RECORDS_PER_SPLIT_SENDER
+        {
+            if held.is_empty() {
+                pending.arrived.remove(&(block.attempt, block.stage_index));
+            }
             inner.refused += 1;
             return Arrival::Refused;
         }
@@ -396,10 +482,13 @@ impl<E> SplitCollector<E> {
         let mut due = Vec::new();
         let mut expired = Vec::new();
         for (key, pending) in &inner.pending {
-            match (&pending.own, pending.opened_ms, &pending.envelope) {
+            match (pending.answering(), pending.opened_ms, &pending.envelope) {
                 (Some(own), Some(opened), Some(_)) => {
-                    let all_arrived =
-                        (1..own.block.stage_count).all(|k| pending.arrived.contains_key(&k));
+                    // Complete means the answering attempt's stages, not any
+                    // attempt's.
+                    let attempt = own.block.attempt;
+                    let all_arrived = (1..own.block.stage_count)
+                        .all(|k| pending.arrived.contains_key(&(attempt, k)));
                     if all_arrived || now_ms.saturating_sub(opened) >= deadline_ms {
                         due.push(key.clone());
                     }
@@ -417,13 +506,21 @@ impl<E> SplitCollector<E> {
         let mut ready = Vec::new();
         for key in due {
             let pending = inner.pending.remove(&key).expect("due key is pending");
-            let own = pending.own.expect("due split has its stage-0 event");
+            let own = pending
+                .own
+                .into_values()
+                .next_back()
+                .expect("due split has its stage-0 event");
             inner.by_exchange.retain(|_, k| *k != key);
             remember_sealed(&mut inner, key);
+            // Only the answering attempt's records are planned; an earlier
+            // attempt's are already received and cited by their own record.
+            let answering = own.block.attempt;
             let arrived = pending
                 .arrived
                 .into_iter()
-                .map(|(k, held)| (k, held.into_iter().map(|(id, h)| (id, h.record)).collect()))
+                .filter(|((attempt, _), _)| *attempt == answering)
+                .map(|((_, k), held)| (k, held.into_iter().map(|(id, h)| (id, h.record)).collect()))
                 .collect();
             ready.push(ReadySplit {
                 own,
@@ -463,7 +560,7 @@ fn make_room<E>(inner: &mut Inner<E>, key: &SplitKey) -> bool {
             .min_by_key(|(_, p)| p.first_seen_ms)
             .map(|(k, _)| k.clone())
     };
-    let victim = oldest_where(inner, |p| p.own.is_none())
+    let victim = oldest_where(inner, |p| p.own.is_empty())
         .or_else(|| oldest_where(inner, |p| p.envelope.is_none()));
     match victim {
         Some(victim) => {
@@ -579,7 +676,7 @@ pub fn plan_split<E>(ready: &ReadySplit<E>, deadline_ms: u64) -> Result<SplitPla
 /// and only what it saw first-hand.
 fn exchange_block(own: &StageBlock, assignment: &StageAssignment, k: u32, term: u64) -> StageBlock {
     let first = k == 1;
-    let direct_final = own.return_mode == ReturnMode::Direct && k + 1 == own.stage_count;
+    let direct_final = own.return_mode == Some(ReturnMode::Direct) && k + 1 == own.stage_count;
     let observed = (first || direct_final).then(|| CoordinatorObserved {
         downstream: first.then(|| own.downstream.clone()).flatten(),
         direct_return: direct_final.then(|| DirectReturn {
@@ -602,6 +699,7 @@ fn exchange_block(own: &StageBlock, assignment: &StageAssignment, k: u32, term: 
         manifest_sha256: own.manifest_sha256.clone(),
         source_model_sha256: own.source_model_sha256.clone(),
         return_mode: own.return_mode,
+        attempt: own.attempt,
         upstream: None,
         downstream: None,
         direct_return: None,
@@ -638,6 +736,7 @@ pub(crate) mod tests {
         StageEvent {
             block: StageBlock::from_value(&case["own"]).unwrap(),
             exchange_id: Some(exchange_id.into()),
+            backend_exchange_id: None,
             coordinator_term: Some(7),
             topology: Some(
                 receipt
@@ -683,6 +782,7 @@ pub(crate) mod tests {
         let mut event = StageEvent {
             block: StageBlock::from_value(&c["carried"][0]["block"]).unwrap(),
             exchange_id: None,
+            backend_exchange_id: None,
             coordinator_term: None,
             topology: None,
         };
@@ -696,9 +796,14 @@ pub(crate) mod tests {
         let c = case("relayed_all_agree");
         let good = stage_zero(&c, "exch-1");
         assert!(good.validate().is_ok());
+        // A host omits exchange_id when it cannot name the exchange; that is
+        // accepted, an empty one is not.
         let mut missing = good.clone();
         missing.exchange_id = None;
-        assert!(missing.validate().is_err());
+        assert!(missing.validate().is_ok());
+        let mut empty = good.clone();
+        empty.exchange_id = Some(String::new());
+        assert!(empty.validate().is_err());
         let mut short = good.clone();
         short.topology.as_mut().unwrap().pop();
         assert!(short.validate().is_err());
@@ -991,6 +1096,245 @@ pub(crate) mod tests {
         assert_eq!(
             collector.on_stage_record(&json!({"capsule_id": "a"}), "peer", 0),
             Arrival::NotStage
+        );
+    }
+
+    // ---- attempts (issue #659) -------------------------------------------
+
+    /// The case's own block and stage records re-stamped as `attempt`, with
+    /// the return mode replaced when `mode` is `Some`.
+    fn attempt_event(
+        c: &Value,
+        exchange_id: Option<&str>,
+        attempt: u32,
+        mode: Option<Option<ReturnMode>>,
+    ) -> StageEvent {
+        let mut event = stage_zero(c, exchange_id.unwrap_or("unused"));
+        event.exchange_id = exchange_id.map(Into::into);
+        event.block.attempt = attempt;
+        if let Some(mode) = mode {
+            event.block.return_mode = mode;
+        }
+        event
+    }
+
+    fn attempt_records(c: &Value, attempt: u32, mode: Option<Option<ReturnMode>>) -> Vec<Value> {
+        c["carried"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|carried| {
+                let mut block = StageBlock::from_value(&carried["block"]).unwrap();
+                block.attempt = attempt;
+                if let Some(mode) = mode {
+                    block.return_mode = mode;
+                }
+                seal_stage_record(&block, None, None, &KeyPair::generate().signing_key).unwrap()
+            })
+            .collect()
+    }
+
+    fn push_all(collector: &SplitCollector<&str>, c: &Value, records: &[Value], now: u64) {
+        for r in records {
+            assert_eq!(
+                collector.on_stage_record(r, &sender(c, r), now),
+                Arrival::Held
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_fields_parse_and_an_old_event_is_unchanged() {
+        let c = case("relayed_all_agree");
+        let topology: Vec<Value> = c["receipt"]["topology"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["assignment"].clone())
+            .collect();
+        let mut block = c["own"].clone();
+        block["attempt"] = json!(2);
+        block["return_mode"] = Value::Null;
+        let bytes = serde_json::to_vec(&json!({"block": block, "backend_exchange_id": "be-1",
+            "coordinator_term": 7, "topology": topology}))
+        .unwrap();
+        let event = StageEvent::parse(&bytes).expect("attempt, backend id, null mode, no exchange");
+        assert_eq!(event.block.attempt, 2);
+        assert_eq!(event.block.return_mode, None);
+        assert_eq!(event.backend_exchange_id.as_deref(), Some("be-1"));
+        assert!(event.exchange_id.is_none());
+        // A missing return_mode is the same as a null one.
+        block.as_object_mut().unwrap().remove("return_mode");
+        let bytes = serde_json::to_vec(&json!({"block": block, "coordinator_term": 7,
+            "topology": event.topology}))
+        .unwrap();
+        assert_eq!(StageEvent::parse(&bytes).unwrap().block.return_mode, None);
+        // An event with none of the new fields keeps its attempt 0 and
+        // serialises with neither new key, so sealed bytes do not change.
+        let old = StageBlock::from_value(&c["own"]).unwrap();
+        assert_eq!(old.attempt, 0);
+        assert!(old.return_mode.is_some());
+        let value = old.to_value();
+        assert!(value.get("attempt").is_none());
+        assert_eq!(value, c["own"]);
+    }
+
+    #[test]
+    fn the_last_attempt_answers_in_either_arrival_order() {
+        let c = case("relayed_all_agree");
+        for first_attempt_first in [true, false] {
+            let collector = SplitCollector::<&str>::default();
+            let (one, two) = (attempt_records(&c, 1, None), attempt_records(&c, 2, None));
+            let mut events = [
+                attempt_event(&c, Some("exch-1"), 1, None),
+                attempt_event(&c, Some("exch-1"), 2, None),
+            ];
+            if !first_attempt_first {
+                events.reverse();
+            }
+            for (i, event) in events.into_iter().enumerate() {
+                collector.on_stage_zero(event, i as u64).unwrap();
+            }
+            collector.hold(Some("exch-1"), "env");
+            // The same sender supplies one record per stage in each attempt:
+            // under one key that would be a conflict.
+            push_all(&collector, &c, &one, 5);
+            push_all(&collector, &c, &two, 6);
+            let ready = collector.take_due(7, 2_000);
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].own.block.attempt, 2);
+            let plan = plan_split(&ready[0], 2_000).unwrap();
+            assert!(plan.receipt.stages[1..]
+                .iter()
+                .all(|s| s.bundle == "present"));
+            let carried: Vec<&str> = plan
+                .carried
+                .iter()
+                .map(|r| r["capsule_id"].as_str().unwrap())
+                .collect();
+            let want: Vec<&str> = two
+                .iter()
+                .map(|r| r["capsule_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(carried.len(), 2);
+            assert!(carried.iter().all(|id| want.contains(id)));
+            assert!(plan.exchanges.iter().all(|(b, _)| b.attempt == 2));
+        }
+    }
+
+    #[test]
+    fn an_earlier_attempt_complete_does_not_release_a_split_whose_last_attempt_is_missing_records()
+    {
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 1, None), 0)
+            .unwrap();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 2, None), 10)
+            .unwrap();
+        collector.hold(Some("exch-1"), "env");
+        push_all(&collector, &c, &attempt_records(&c, 1, None), 11);
+        assert!(
+            collector.take_due(12, 2_000).is_empty(),
+            "attempt 2 answered and has no records yet"
+        );
+        // The deadline counts from the latest stage-0 event.
+        assert!(collector.take_due(2_009, 2_000).is_empty());
+        let ready = collector.take_due(2_010, 2_000);
+        let plan = plan_split(&ready[0], 2_000).unwrap();
+        assert!(plan.receipt.stages[1..]
+            .iter()
+            .all(|s| s.bundle == "absent"));
+        assert!(plan.carried.is_empty());
+    }
+
+    #[test]
+    fn a_retry_may_share_its_exchange_id_but_a_stranger_may_not() {
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 1, None), 0)
+            .unwrap();
+        assert!(collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 2, None), 1)
+            .is_ok());
+        assert!(
+            collector
+                .on_stage_zero(attempt_event(&c, Some("exch-1"), 2, None), 2)
+                .is_err(),
+            "the same attempt twice"
+        );
+        let mut other = attempt_event(&c, Some("exch-1"), 1, None);
+        other.block.request_id = "99".into();
+        assert!(collector.on_stage_zero(other, 3).is_err());
+        assert_eq!(collector.dropped(), 2);
+    }
+
+    #[test]
+    fn a_stage_zero_event_without_an_exchange_is_accepted_and_holds_nothing() {
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        let records = stage_records(&c);
+        // A record that got here first is dropped with its split.
+        collector.on_stage_record(&records[0], &sender(&c, &records[0]), 0);
+        collector
+            .on_stage_zero(attempt_event(&c, None, 1, None), 1)
+            .unwrap();
+        assert_eq!(collector.unjoined(), 1);
+        assert_eq!(collector.hold(Some("exch-1"), "env"), Some("env"));
+        assert!(collector.take_due(1_000_000, 2_000).is_empty());
+        assert_eq!(collector.dropped(), 0);
+    }
+
+    #[test]
+    fn an_unknown_return_mode_seals_a_plan_and_verifies_without_a_direct_lane() {
+        use crate::producer::stage_verify::{verify_split, CarriedStageRecord, CellState};
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        let unknown = Some(None);
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 2, unknown), 0)
+            .unwrap();
+        collector.hold(Some("exch-1"), "env");
+        // Attempt 1 is a known-mode retry: it must not show up as a conflict.
+        let earlier = attempt_records(&c, 1, None);
+        let answering = attempt_records(&c, 2, unknown);
+        push_all(&collector, &c, &earlier, 1);
+        push_all(&collector, &c, &answering, 2);
+        let ready = collector.take_due(3, 2_000);
+        let plan = plan_split(&ready[0], 2_000).unwrap();
+        assert!(plan.exchanges.iter().all(|(b, _)| b.return_mode.is_none()));
+        let mut carried: Vec<CarriedStageRecord> = plan
+            .carried
+            .iter()
+            .chain(earlier.iter())
+            .map(|r| CarriedStageRecord {
+                capsule_id: r["capsule_id"].as_str().unwrap().to_string(),
+                block: stage_block_of(r).unwrap().unwrap().to_value(),
+            })
+            .collect();
+        carried.dedup_by(|a, b| a.capsule_id == b.capsule_id);
+        let verdict = verify_split(&plan.own_slice, &plan.receipt, &carried).unwrap();
+        assert!(verdict.cells[1..]
+            .iter()
+            .all(|cell| cell.state == CellState::Ok));
+        assert!(verdict.lanes.iter().all(|l| l.lane != "direct_return"));
+    }
+
+    #[test]
+    fn an_unknown_mode_still_bounds_where_a_direct_lane_may_sit() {
+        let c = case("relayed_all_agree");
+        let mut middle = StageBlock::from_value(&c["carried"][0]["block"]).unwrap();
+        middle.return_mode = None;
+        assert!(middle.validate().is_ok());
+        middle.direct_return = Some(DirectReturn {
+            sent: middle.upstream.as_ref().map(|u| u.received.clone()),
+            received: None,
+        });
+        assert!(
+            middle.validate().is_err(),
+            "a middle stage never owns the direct lane"
         );
     }
 }

@@ -33,7 +33,10 @@ export type StageBlock = {
   package_id: string
   manifest_sha256: string
   source_model_sha256: string
-  return_mode: 'direct' | 'relayed'
+  /** Absent or null: not known to the host that reported the block. */
+  return_mode?: 'direct' | 'relayed' | null
+  /** The attempt of the request this block belongs to; absent means 0. */
+  attempt?: number
   upstream?: UpstreamHop
   downstream?: DownstreamHop
   direct_return?: DirectReturn | null
@@ -91,13 +94,13 @@ export const TERMINAL_STATES = new Set([
 
 const BLOCK_FIELDS = new Set([
   'v', 'side', 'coordinator_node_id', 'run_id', 'request_id', 'topology_hash', 'stage_index', 'stage_count',
-  'layer_start', 'layer_end', 'package_id', 'manifest_sha256', 'source_model_sha256', 'return_mode', 'upstream',
+  'layer_start', 'layer_end', 'package_id', 'manifest_sha256', 'source_model_sha256', 'return_mode', 'attempt', 'upstream',
   'downstream', 'direct_return', 'tokens', 'terminal_state', 'coordinator_term', 'data_path_observed',
   'coordinator_observed'
 ])
 const REQUIRED_FIELDS = [
   'v', 'side', 'coordinator_node_id', 'run_id', 'request_id', 'topology_hash', 'stage_index', 'stage_count',
-  'layer_start', 'layer_end', 'package_id', 'manifest_sha256', 'source_model_sha256', 'return_mode', 'terminal_state'
+  'layer_start', 'layer_end', 'package_id', 'manifest_sha256', 'source_model_sha256', 'terminal_state'
 ]
 const EXCHANGE_ONLY = ['coordinator_term', 'data_path_observed', 'coordinator_observed']
 const U64_MAX = 18446744073709551615n
@@ -142,6 +145,14 @@ function checkPair(value: unknown, keys: readonly [string, string]): string | nu
   return checkFold(value[keys[0]]) ?? checkFold(value[keys[1]])
 }
 
+/** `checkDirect`, except that where the return mode is unknown and this
+ *  position owns the lane's end, a present end is checked and an absent one is
+ *  accepted. */
+function checkDirectKnown(value: unknown, want: 'sent' | 'received' | null, mayHold: boolean, end: 'sent' | 'received'): string | null {
+  if (mayHold && (value === undefined || value === null)) return null
+  return checkDirect(value, mayHold ? end : want)
+}
+
 function checkDirect(value: unknown, want: 'sent' | 'received' | null): string | null {
   if (want === null) return value === undefined || value === null ? null : 'direct_return must be null here'
   if (!exactKeys(value, [want])) return `direct_return must carry ${want} only`
@@ -175,10 +186,16 @@ export function stageBlockError(block: unknown): string | null {
   if (typeof block.terminal_state !== 'string' || !TERMINAL_STATES.has(block.terminal_state)) {
     return 'terminal_state is not in the closed set'
   }
-  if (block.return_mode !== 'direct' && block.return_mode !== 'relayed') return 'return_mode must be direct or relayed'
+  if (present(block, 'return_mode') && block.return_mode !== 'direct' && block.return_mode !== 'relayed') {
+    return 'return_mode must be direct, relayed or null'
+  }
+  if ('attempt' in block && !(Number.isInteger(block.attempt) && (block.attempt as number) >= 0 && (block.attempt as number) <= 4294967295)) {
+    return 'attempt must be a non-negative integer'
+  }
   // Relayed return has no direct lane anywhere, so the position rules below
   // reject a non-null direct_return on every relayed block.
   const direct = block.return_mode === 'direct'
+  const unknown = !present(block, 'return_mode')
   const final = k + 1 === n
   const noExchangeFields = () => (EXCHANGE_ONLY.some((f) => present(block, f)) ? 'stage-exchange fields here' : null)
   if (block.side === 'stage') {
@@ -193,7 +210,7 @@ export function stageBlockError(block: unknown): string | null {
         : present(block, 'downstream')
           ? checkPair(block.downstream, ['sent', 'replies_received'])
           : 'downstream is required') ??
-      checkDirect(block.direct_return, direct && final ? 'sent' : null) ??
+      checkDirectKnown(block.direct_return, direct && final ? 'sent' : null, unknown && final, 'sent') ??
       checkTokens(block.tokens)
     )
   }
@@ -202,7 +219,7 @@ export function stageBlockError(block: unknown): string | null {
       noExchangeFields() ??
       (present(block, 'upstream') ? 'stage 0 has no upstream' : null) ??
       (present(block, 'downstream') ? checkPair(block.downstream, ['sent', 'replies_received']) : 'downstream is required') ??
-      checkDirect(block.direct_return, direct ? 'received' : null) ??
+      checkDirectKnown(block.direct_return, direct ? 'received' : null, unknown, 'received') ??
       checkTokens(block.tokens)
     )
   }
@@ -317,6 +334,8 @@ function compare(a: LaneFold | undefined, b: LaneFold | undefined, required: boo
   return 'break'
 }
 
+const attemptOf = (b: { attempt?: number }) => b.attempt ?? 0
+
 const splitKeyOf = (b: { coordinator_node_id: string; run_id: string; request_id: string }) =>
   `${b.coordinator_node_id}\u0000${b.run_id}\u0000${b.request_id}`
 
@@ -340,7 +359,9 @@ export function verifySplit(own: StageBlock, receipt: SplitReceipt, carried: rea
     }
     const block = record.block as StageBlock
     valid.set(record.capsule_id, block)
-    if (block.side === 'stage' && splitKeyOf(block) === key) {
+    // Only the attempt stage 0 reports as answering can conflict: an earlier
+    // attempt's record is another key, not a second record for the same hop.
+    if (block.side === 'stage' && splitKeyOf(block) === key && attemptOf(block) === attemptOf(own)) {
       const ids = idsByStage.get(block.stage_index) ?? new Set<string>()
       ids.add(record.capsule_id)
       idsByStage.set(block.stage_index, ids)
@@ -358,6 +379,7 @@ export function verifySplit(own: StageBlock, receipt: SplitReceipt, carried: rea
 
   const completed = own.terminal_state === 'completed'
   const relayed = own.return_mode === 'relayed'
+  const direct = own.return_mode === 'direct'
   const lanes: SplitVerdict['lanes'] = []
   for (let h = 0; h < n - 1; h++) {
     const up = blocks[h]?.downstream
@@ -371,7 +393,8 @@ export function verifySplit(own: StageBlock, receipt: SplitReceipt, carried: rea
       state: compare(down?.replies_sent, up?.replies_received, replyRequired)
     })
   }
-  if (!relayed) {
+  // An unknown return mode has no direct lane to compare.
+  if (direct) {
     lanes.push({
       hop_index: n - 1,
       lane: 'direct_return',
@@ -402,7 +425,7 @@ function cellFor(
   if (rejected.has(digest)) return ['rejected', null]
   const block = valid.get(digest)
   if (!block) return ['not_received', null]
-  if (block.side !== 'stage' || block.stage_index !== k || splitKeyOf(block) !== key || block.stage_count !== receipt.topology.length) {
+  if (block.side !== 'stage' || block.stage_index !== k || splitKeyOf(block) !== key || block.stage_count !== receipt.topology.length || attemptOf(block) !== attemptOf(own)) {
     return ['rejected', null]
   }
   const assigned = receipt.topology[k].assignment
@@ -410,7 +433,7 @@ function cellFor(
     block.layer_start === assigned.layer_start &&
     block.layer_end === assigned.layer_end &&
     block.package_id === assigned.package_id &&
-    block.return_mode === own.return_mode
+    (!present(block as unknown as Obj, 'return_mode') || !present(own as unknown as Obj, 'return_mode') || block.return_mode === own.return_mode)
   return [matches ? 'ok' : 'disagrees', block]
 }
 

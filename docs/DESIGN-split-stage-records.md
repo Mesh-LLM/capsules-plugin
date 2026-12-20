@@ -224,7 +224,17 @@ The stage node's own block:
   - `direct_return` is `{sent}` on the final stage and `{received}` on stage 0 when
     `return_mode` is `direct`, and `null` otherwise.
 - **`return_mode`** is `direct` or `relayed` (the reverse fallback). The mode decides which
-  fields must be non-empty for a completed request (§7.2).
+  fields must be non-empty for a completed request (§7.2). A host that cannot say sends `null`
+  or omits it: the mode is then unknown. An unknown mode still limits where a direct lane may sit
+  (only the final stage's `sent` and stage 0's `received`, either may be absent), requires no
+  direct lane, and the check compares none; the coordinator claims no direct-return
+  observation under it.
+- **`attempt`** is the attempt number of the request (`0` or omitted when the host names none, which
+  seals a record byte-identical to one before the field). A missed prefix restore makes stage 0
+  restart under the same ids, so one request can have several attempts. The attempt with the highest
+  number that stage 0 reports is the one that answered: only its stage records enter the receipt,
+  and only they can be a `conflict`. An earlier attempt's stage record is still received, with its
+  own `counterparty_half` citing record, and is never a conflict. Events may arrive in any order.
 - **`terminal_state`** reuses the existing closed set (`mesh_record_verifier.py`
   `TERMINAL_STATES`). A stage whose request failed still seals what it saw up to the
   failure.
@@ -479,7 +489,10 @@ carries:
 - the per-lane folds;
 - `return_mode`;
 - `terminal_state`;
-- at stage 0 only, the request's `openai.exchange.v1` `exchange_id`.
+- at stage 0 only, the request's `openai.exchange.v1` `exchange_id` (omitted when the host cannot
+  name the exchange, for example two live requests sharing one `x-request-id`) and, optionally, the
+  backend's own `backend_exchange_id`, which is never a join key;
+- `attempt` (see §4.1).
 
 **Part B**, optional, is the per-request salt (§4.4).
 
@@ -597,8 +610,12 @@ The decisions in §10 are built as recommended.
 
 ### 12.1 Delivery on the plugin
 
-- **Event shape.** A `skippy.stage.v1` event is `{block, exchange_id?, coordinator_term?,
-  topology?}`. The last three are stage 0's only. The channel is not declared in the manifest,
+- **Event shape.** A `skippy.stage.v1` event is `{block, exchange_id?, backend_exchange_id?,
+  coordinator_term?, topology?}`. The last four are stage 0's only. A stage-0 event without
+  `exchange_id` is accepted and counted as unjoined: no terminal envelope is held and the
+  coordinator seals no receipt or stage-exchange records for it (they hang off the exchange's main
+  record, and none is invented); the exchange seals as an ordinary one. A later attempt of a split
+  may share its `exchange_id`; the same attempt twice is refused. The channel is not declared in the manifest,
   since no host serves it yet.
 - **Ordering the build relies on.** Stage 0's event arrives before the `openai.exchange.v1`
   terminal event of the same request, because the host holds both. The coordinator then holds

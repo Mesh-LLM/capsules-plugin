@@ -1,0 +1,3 @@
+### Added
+
+- **Split-stage events accept per-attempt reports (Mesh-LLM/capsules-plugin#659, part of).** A `skippy.stage.v1` block may now carry `attempt`, a null or missing `return_mode`, and stage 0 may omit `exchange_id` or add `backend_exchange_id`. One request can report several events: the highest stage-0 attempt answers and is the only one planned into the receipt, earlier attempts' stage records are received and cited as before and are never a `conflict`, and the requester-side check (Rust and the web UI) reads the same rules. A stage-0 event with no `exchange_id` seals no split and leaves the exchange to seal as an ordinary one. An event with none of the new fields seals the same bytes as before.

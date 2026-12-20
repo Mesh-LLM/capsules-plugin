@@ -161,3 +161,51 @@ describe('Nodes that served you through a split', () => {
     ])
   })
 })
+
+describe('attempts and an unknown return mode (capsules-plugin#659)', () => {
+  const withAttempt = (b: unknown, attempt: number, extra: Record<string, unknown> = {}) => ({
+    ...(b as Record<string, unknown>),
+    attempt,
+    ...extra
+  })
+
+  it('accepts an attempt and a null or missing return_mode, and still refuses unknown members', () => {
+    const c = hop('relayed_all_agree')
+    expect(stageBlockError(withAttempt(c.own, 2))).toBeNull()
+    expect(stageBlockError(withAttempt(c.own, 2, { return_mode: null }))).toBeNull()
+    const { return_mode: _omitted, ...missing } = c.own as unknown as Record<string, unknown>
+    expect(stageBlockError(missing)).toBeNull()
+    expect(stageBlockError(withAttempt(c.own, -1))).not.toBeNull()
+    expect(stageBlockError(withAttempt(c.own, 1.5))).not.toBeNull()
+    expect(stageBlockError({ ...(c.own as object), session_id: '1' })).not.toBeNull()
+  })
+
+  it('an unknown mode still keeps a direct lane off a middle stage', () => {
+    const c = hop('relayed_all_agree')
+    const middle = withAttempt(c.carried[0].block, 0, { return_mode: null })
+    expect(stageBlockError(middle)).toBeNull()
+    const fold = { frames: 1, digest: `sha256:${'a'.repeat(64)}` }
+    expect(stageBlockError({ ...middle, direct_return: { sent: fold } })).not.toBeNull()
+  })
+
+  it('records of an earlier attempt are not a conflict with the attempt that answered', () => {
+    const c = hop('relayed_all_agree')
+    const own = withAttempt(c.own, 2) as unknown as StageBlock
+    const answering = c.carried.map((r) => ({ capsule_id: r.capsule_id, block: withAttempt(r.block, 2) }))
+    const earlier = c.carried.map((r) => ({ capsule_id: `${r.capsule_id.slice(0, 60)}eeee`, block: withAttempt(r.block, 1) }))
+    const verdict = verifySplit(own, c.receipt, [...answering, ...earlier])
+    expect(verdict.cells.slice(1).map((cell) => cell.state)).toEqual(['ok', 'ok'])
+    // A receipt that cites an earlier attempt's record is refused, not read as the answer.
+    const wrong = verifySplit(own, c.receipt, earlier.map((r, i) => ({ ...r, capsule_id: c.carried[i].capsule_id })))
+    expect(wrong.cells.slice(1).map((cell) => cell.state)).toEqual(['rejected', 'rejected'])
+  })
+
+  it('an unknown mode compares no direct lane and agrees where both ends are known', () => {
+    const c = hop('relayed_all_agree')
+    const own = withAttempt(c.own, 1, { return_mode: null }) as unknown as StageBlock
+    const carried = c.carried.map((r) => ({ capsule_id: r.capsule_id, block: withAttempt(r.block, 1, { return_mode: null }) }))
+    const verdict = verifySplit(own, c.receipt, carried)
+    expect(verdict.lanes.some((l) => l.lane === 'direct_return')).toBe(false)
+    expect(verdict.cells.slice(1).every((cell) => cell.state === 'ok')).toBe(true)
+  })
+})

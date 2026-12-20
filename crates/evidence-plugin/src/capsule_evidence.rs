@@ -5031,6 +5031,7 @@ pub(crate) mod tests {
                 StageEvent {
                     block: StageBlock::from_value(&case["own"]).unwrap(),
                     exchange_id: Some("e".into()),
+                    backend_exchange_id: None,
                     coordinator_term: Some(7),
                     topology: Some(
                         receipt
