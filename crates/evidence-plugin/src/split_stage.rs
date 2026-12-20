@@ -473,8 +473,9 @@ impl<E> SplitCollector<E> {
                 .iter()
                 .filter(|(_, held)| held.values().any(|h| h.sender == sender))
                 .map(|((attempt, _), _)| *attempt)
+                .filter(|a| *a < block.attempt && Some(*a) != answering)
                 .min();
-            if let Some(victim) = lowest.filter(|a| *a < block.attempt && Some(*a) != answering) {
+            if let Some(victim) = lowest {
                 for ((attempt, _), held) in pending.arrived.iter_mut() {
                     if *attempt == victim {
                         held.retain(|_, h| h.sender != sender);
@@ -1372,6 +1373,38 @@ pub(crate) mod tests {
         assert!(plan.receipt.stages[1..]
             .iter()
             .all(|s| s.bundle == "present"));
+    }
+
+    #[test]
+    fn a_confirmed_early_attempt_is_kept_and_a_later_record_still_gets_room() {
+        let c = case("relayed_all_agree");
+        let collector = SplitCollector::<&str>::default();
+        collector
+            .on_stage_zero(attempt_event(&c, Some("exch-1"), 1, None), 0)
+            .unwrap();
+        // The sender fills its per-split room with attempts 1 to 8; stage 0
+        // has only reported attempt 1, so attempt 1 is protected.
+        for attempt in 1..=8 {
+            let r = &attempt_records(&c, attempt, None)[0];
+            assert_eq!(
+                collector.on_stage_record(r, &sender(&c, r), 1),
+                Arrival::Held
+            );
+        }
+        // A record of attempt 9 arrives before its stage-0 event: it takes
+        // the room of attempt 2, not of the confirmed attempt 1.
+        let r9 = &attempt_records(&c, 9, None)[0];
+        assert_eq!(
+            collector.on_stage_record(r9, &sender(&c, r9), 2),
+            Arrival::Held
+        );
+        collector.hold(Some("exch-1"), "env");
+        let ready = collector.take_due(5_000, 2_000);
+        let plan = plan_split(&ready[0], 2_000).unwrap();
+        assert_eq!(
+            plan.receipt.stages[1].bundle, "present",
+            "attempt 1's record survived"
+        );
     }
 
     #[test]
