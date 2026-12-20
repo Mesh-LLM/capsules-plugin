@@ -141,13 +141,16 @@ All citations are to upstream `main` @ `6e75272ff7e1bcd29b9271a3067eb5ce9f3c4f3b
 
 ## 3. Keys and roles
 
-**Stage exchange key:** `(coordinator_node_id, run_id, request_id, stage_index)`.
+**Stage exchange key:** `(coordinator_node_id, run_id, request_id, stage_index, attempt)`.
 - `coordinator_node_id` is included because `run_id` is minted by the coordinator and
   checked by nobody (§2.2). A stage that serves splits for two coordinators must never let
   one coordinator's `run_id` alias the other's.
 - `run_id` scopes the generation, so a re-plan never aliases an older run.
 - `request_id` scopes the request.
 - `stage_index` scopes the slice.
+- `attempt` scopes the attempt of the request (`0` when the host names none, §4.1). Records of
+  different attempts are different keys: only the attempt stage 0 reports as answering can
+  produce a `conflict`.
 - **Two distinct records under one key** (for example a faulty stage 0 reusing a
   `request_id` within a run) are a `conflict`. Both are shown. Neither counts as `present`,
   and no hop involving that stage reads as agreeing.
@@ -157,7 +160,9 @@ request carries it, and the UI nests rows on it (§7).
 
 **Join to the requester's exchange.** Only the coordinator's host knows both the
 `openai.exchange.v1` `exchange_id` and the split key of the same request. The host seam (§8)
-must emit both in one stage-0 event. A join on timing is never accepted as a key.
+emits both in one stage-0 event; when it cannot name the exchange it omits `exchange_id`, and no
+join is made (§12.1). Every attempt of one split names the same `exchange_id`, or the later
+attempt is refused. A join on timing is never accepted as a key.
 
 **Role words** (one per row, relative to the viewer):
 
@@ -224,7 +229,17 @@ The stage node's own block:
   - `direct_return` is `{sent}` on the final stage and `{received}` on stage 0 when
     `return_mode` is `direct`, and `null` otherwise.
 - **`return_mode`** is `direct` or `relayed` (the reverse fallback). The mode decides which
-  fields must be non-empty for a completed request (§7.2).
+  fields must be non-empty for a completed request (§7.2). A host that cannot say sends `null`
+  or omits it: the mode is then unknown. An unknown mode still limits where a direct lane may sit
+  (only the final stage's `sent` and stage 0's `received`, either may be absent), requires no
+  direct lane, and the check compares none; the coordinator claims no direct-return
+  observation under it.
+- **`attempt`** is the attempt number of the request (`0` or omitted when the host names none, which
+  seals a record byte-identical to one before the field). A missed prefix restore makes stage 0
+  restart under the same ids, so one request can have several attempts. The attempt with the highest
+  number that stage 0 reports is the one that answered: only its stage records enter the receipt,
+  and only they can be a `conflict`. An earlier attempt's stage record is still received, with its
+  own `counterparty_half` citing record, and is never a conflict. Events may arrive in any order.
 - **`terminal_state`** reuses the existing closed set (`mesh_record_verifier.py`
   `TERMINAL_STATES`). A stage whose request failed still seals what it saw up to the
   failure.
@@ -479,7 +494,10 @@ carries:
 - the per-lane folds;
 - `return_mode`;
 - `terminal_state`;
-- at stage 0 only, the request's `openai.exchange.v1` `exchange_id`.
+- at stage 0 only, the request's `openai.exchange.v1` `exchange_id` (omitted when the host cannot
+  name the exchange, for example two live requests sharing one `x-request-id`) and, optionally, the
+  backend's own `backend_exchange_id`, which is never a join key;
+- `attempt` (see §4.1).
 
 **Part B**, optional, is the per-request salt (§4.4).
 
@@ -597,8 +615,12 @@ The decisions in §10 are built as recommended.
 
 ### 12.1 Delivery on the plugin
 
-- **Event shape.** A `skippy.stage.v1` event is `{block, exchange_id?, coordinator_term?,
-  topology?}`. The last three are stage 0's only. The channel is not declared in the manifest,
+- **Event shape.** A `skippy.stage.v1` event is `{block, exchange_id?, backend_exchange_id?,
+  coordinator_term?, topology?}`. The last four are stage 0's only. A stage-0 event without
+  `exchange_id` is accepted and counted as unjoined: no terminal envelope is held and the
+  coordinator seals no receipt or stage-exchange records for it (they hang off the exchange's main
+  record, and none is invented); the exchange seals as an ordinary one. A later attempt of a split
+  may share its `exchange_id`; the same attempt twice is refused. The channel is not declared in the manifest,
   since no host serves it yet.
 - **Ordering the build relies on.** Stage 0's event arrives before the `openai.exchange.v1`
   terminal event of the same request, because the host holds both. The coordinator then holds
@@ -608,7 +630,8 @@ The decisions in §10 are built as recommended.
 - **Deadline.** `CAPSULES_SPLIT_STAGE_DEADLINE_MS`, 2000 ms by default, counted from
   stage 0's event and recorded in the receipt. A background tick seals released splits. The push
   to the requester waits for the next handler that has a host context, because pushing needs one.
-- **A received stage record is cited twice.** Its ordinary `counterparty_half` citing record is
+- **A received stage record is cited twice.** (An earlier attempt's record is cited once: its
+  ordinary citing record only, since the receipt names only the answering attempt.) Its ordinary `counterparty_half` citing record is
   sealed before the door's ack, as for every pushed record, and the coordinator's stage-exchange
   record cites it again. For a record that arrives after the seal, the ordinary citing record is
   the follow-up.

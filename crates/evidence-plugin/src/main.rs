@@ -1593,8 +1593,16 @@ async fn handle_stage_event(
         }
     };
     if event.block.side == crate::producer::stage::Side::Coordinator {
-        if let Err(error) = splits.collector.on_stage_zero(event, split_stage::now_ms()) {
-            tracing::warn!(%error, dropped = splits.collector.dropped(), "stage-0 event not taken");
+        let joined = event.exchange_id.is_some();
+        match splits.collector.on_stage_zero(event, split_stage::now_ms()) {
+            Err(error) => {
+                tracing::warn!(%error, dropped = splits.collector.dropped(), "stage-0 event not taken")
+            }
+            Ok(()) if !joined => tracing::info!(
+                unjoined = splits.collector.unjoined(),
+                "stage-0 event names no exchange_id -- no split is sealed for it"
+            ),
+            Ok(()) => {}
         }
         return;
     }

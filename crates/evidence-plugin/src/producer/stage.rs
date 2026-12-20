@@ -230,7 +230,17 @@ pub struct StageBlock {
     pub package_id: String,
     pub manifest_sha256: String,
     pub source_model_sha256: String,
-    pub return_mode: ReturnMode,
+    /// `None` is "not known to the host that reported this block" (a null or
+    /// missing wire value). The position rules then still bound where a
+    /// direct lane may sit, but neither require nor forbid it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_mode: Option<ReturnMode>,
+    /// The attempt number of the request this block belongs to: a missed
+    /// prefix restore makes stage 0 restart under the same ids. Omitted when
+    /// 0 (an event that names no attempt), so a single-attempt record is
+    /// byte-identical to what was sealed before the field existed.
+    #[serde(default, skip_serializing_if = "is_zero_attempt")]
+    pub attempt: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<UpstreamHop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,14 +264,21 @@ pub struct StageBlock {
     pub coordinator_observed: Option<CoordinatorObserved>,
 }
 
+fn is_zero_attempt(attempt: &u32) -> bool {
+    *attempt == 0
+}
+
 /// The key one stage exchange is recorded under (design §3). Two distinct
-/// records under one key are a `conflict`.
+/// records under one key are a `conflict`. Attempts of one request are
+/// different keys: earlier attempts are never a conflict with the one that
+/// answered.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StageKey {
     pub coordinator_node_id: String,
     pub run_id: String,
     pub request_id: String,
     pub stage_index: u32,
+    pub attempt: u32,
 }
 
 /// The key every record of one split request carries; rows nest on it.
@@ -345,6 +362,23 @@ fn check_direct_end(
     }
 }
 
+/// [`check_direct_end`], except that when the return mode is unknown and this
+/// position owns the lane's end (`may_hold`), a present end is read and
+/// checked and an absent one is accepted. Anywhere else the strict rule holds.
+fn check_direct_end_known(
+    name: &str,
+    direct: Option<&DirectReturn>,
+    want: Option<Lane>,
+    may_hold: bool,
+    want_sent: bool,
+) -> Result<(), StageError> {
+    match (may_hold, direct) {
+        (true, None) => Ok(()),
+        (true, Some(_)) => check_direct_end(name, direct, Some(Lane::DirectReturn), want_sent),
+        (false, _) => check_direct_end(name, direct, want, want_sent),
+    }
+}
+
 impl StageBlock {
     pub fn key(&self) -> StageKey {
         StageKey {
@@ -352,6 +386,7 @@ impl StageBlock {
             run_id: self.run_id.clone(),
             request_id: self.request_id.clone(),
             stage_index: self.stage_index,
+            attempt: self.attempt,
         }
     }
 
@@ -429,18 +464,19 @@ impl StageBlock {
         }
         // Relayed return has no direct lane anywhere, so the position rules
         // below reject a non-null direct_return on every relayed block.
-        let direct = self.return_mode == ReturnMode::Direct;
+        let direct = self.return_mode == Some(ReturnMode::Direct);
+        let unknown = self.return_mode.is_none();
         match (self.side, self.stage_index) {
             (Side::Stage, 0) => Err(block_err(
                 "stage 0 is the coordinator's own slice; a stage-side block starts at 1",
             )),
-            (Side::Stage, _) => self.validate_stage_side(direct),
-            (Side::Coordinator, 0) => self.validate_own_slice(direct),
+            (Side::Stage, _) => self.validate_stage_side(direct, unknown),
+            (Side::Coordinator, 0) => self.validate_own_slice(direct, unknown),
             (Side::Coordinator, _) => self.validate_stage_exchange(direct),
         }
     }
 
-    fn validate_stage_side(&self, direct: bool) -> Result<(), StageError> {
+    fn validate_stage_side(&self, direct: bool, unknown: bool) -> Result<(), StageError> {
         self.forbid_exchange_fields()?;
         let upstream = self
             .upstream
@@ -456,14 +492,20 @@ impl StageBlock {
             (None, true) => {}
         }
         let want = (direct && self.is_final()).then_some(Lane::DirectReturn);
-        check_direct_end("direct_return", self.direct_return.as_ref(), want, true)?;
+        check_direct_end_known(
+            "direct_return",
+            self.direct_return.as_ref(),
+            want,
+            unknown && self.is_final(),
+            true,
+        )?;
         if self.tokens.is_none() {
             return Err(block_err("a stage record must carry tokens"));
         }
         Ok(())
     }
 
-    fn validate_own_slice(&self, direct: bool) -> Result<(), StageError> {
+    fn validate_own_slice(&self, direct: bool, unknown: bool) -> Result<(), StageError> {
         self.forbid_exchange_fields()?;
         if self.upstream.is_some() {
             return Err(block_err("stage 0 has no upstream"));
@@ -474,7 +516,13 @@ impl StageBlock {
             .ok_or_else(|| block_err("stage 0 must carry downstream"))?;
         check_downstream("downstream", downstream)?;
         let want = direct.then_some(Lane::DirectReturn);
-        check_direct_end("direct_return", self.direct_return.as_ref(), want, false)?;
+        check_direct_end_known(
+            "direct_return",
+            self.direct_return.as_ref(),
+            want,
+            unknown,
+            false,
+        )?;
         if self.tokens.is_none() {
             return Err(block_err("the coordinator's own slice must carry tokens"));
         }
@@ -636,7 +684,11 @@ fn stage_action_id(block: &StageBlock) -> String {
         block.run_id,
         block.request_id,
         block.stage_index
-    )
+    ) + &if block.attempt == 0 {
+        String::new()
+    } else {
+        format!("/attempt/{}", block.attempt)
+    }
 }
 
 /// Seal a stage record (`side: stage`) or a coordinator's stage-exchange
