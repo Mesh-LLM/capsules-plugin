@@ -284,7 +284,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: .deps/evidencebook/capsulectl/go.mod
+          go-version-file: .deps/evidencebook/report/go/go.mod
           cache: false
 
       - name: Build capsulectl and the capsulectl-book plugin
@@ -295,7 +295,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
           chmod 755 "$RUNNER_TEMP/plugins"
           (cd .deps/capsule-cli && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
-          (cd .deps/evidencebook/capsulectl && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
+          (cd .deps/evidencebook/report/go && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
 
       - name: The report, end to end
         run: |
