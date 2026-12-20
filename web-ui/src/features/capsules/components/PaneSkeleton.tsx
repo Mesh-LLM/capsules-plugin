@@ -7,7 +7,7 @@ export function PaneSkeleton() {
       {['w-1/3', 'w-full', 'w-full', 'w-2/3'].map((width, index) => (
         <div
           aria-hidden="true"
-          className={`h-10 rounded-lg bg-panel-strong forced-colors:border ${width}`}
+          className={`h-10 rounded-lg bg-fg-faint/25 forced-colors:border ${width}`}
           key={index}
         />
       ))}

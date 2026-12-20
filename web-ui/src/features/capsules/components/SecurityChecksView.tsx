@@ -388,12 +388,12 @@ export function SecurityChecksView({
         {/* Which record these checks are about, so a record an ask brought is
            never mistaken for the one the pane named. */}
         <p className="type-caption flex flex-wrap gap-x-3 text-fg-faint" data-record-ids="true">
-          <span>
-            your record <span className="font-mono text-foreground">{identityRow.yours.value}</span>
+          <span className="min-w-0 max-w-full">
+            your record <span className="break-all font-mono text-foreground">{identityRow.yours.value}</span>
           </span>
           {identityRow.theirs ? (
-            <span>
-              their record <span className="font-mono text-foreground">{identityRow.theirs.value}</span>
+            <span className="min-w-0 max-w-full">
+              their record <span className="break-all font-mono text-foreground">{identityRow.theirs.value}</span>
             </span>
           ) : null}
         </p>

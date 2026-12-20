@@ -759,7 +759,7 @@ your grant lists it and grants `metadata`; with the install's grant, or where it
 above), the switch has no effect. Each response from the node the client talked to then carries `x-plugin-63617073756c6573-exchange-id`, the id of the
 dispatch that served it. A grant that lists only `backend_selected` loses the header and the request
 headers (and with them the client nonce on 0.81.0), and admission works as before. Receipt audit verdicts also need `exchange_finished` in the
-grant: without it, each pending audit is recorded `unverified` after 12 minutes. The two request headers are the only source of the client nonce and the twin bracket from mesh-llm 0.81.0, which
+grant: without it, each pending audit is recorded `unverified` after 12 minutes. Pending audits are held only in memory, so a restart drops each one without writing an `unverified` record. The two request headers are the only source of the client nonce and the twin bracket from mesh-llm 0.81.0, which
 no longer reports them on the `openai.exchange.v1` envelope (Mesh-LLM/mesh-llm#3252); earlier
 hosts still carry them there.
 

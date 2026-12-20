@@ -206,6 +206,16 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     expect(ids).toHaveTextContent('mine-capsule-1')
     expect(ids).toHaveTextContent('d'.repeat(64))
   })
+
+  // #551: at 393 px a 64-character id has no space to break at; it wraps inside the card.
+  it('lets each full record id wrap instead of running past the card', () => {
+    renderView({ theirs: { state: 'present', capsule_id: 'd'.repeat(64) } })
+    const ids = document.querySelector('[data-record-ids]') as HTMLElement
+    const spans = ids.querySelectorAll('span.font-mono')
+    expect(spans).toHaveLength(2)
+    spans.forEach((span) => expect(span).toHaveClass('break-all'))
+    expect(ids).toHaveTextContent('d'.repeat(64))
+  })
 })
 
 describe('SecurityChecksView — the record itself: one click further, readable or raw, with copy', () => {
