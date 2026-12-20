@@ -261,7 +261,10 @@ describe('LedgerPageContent', () => {
   it('shows the 20-word premise line, with no docs link and no icon', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(HERO_DESCRIPTION.split(/\s+/)).toHaveLength(20)
-    expect(HERO_BEFORE_ROLE.split(/\s+/)).toHaveLength(20)
+    // Steven's 20-word budget, and no longer than the buying line (108 characters) so
+    // it wraps to the same two lines at 393 px (#551: a 112-character line left "is." alone).
+    expect(HERO_BEFORE_ROLE.split(/\s+/).length).toBeLessThanOrEqual(20)
+    expect(HERO_BEFORE_ROLE.length).toBeLessThanOrEqual(HERO_DESCRIPTION.length)
     expect(HERO_BEFORE_ROLE).not.toMatch(new RegExp(`\\b(${[STANDING_WORD, ...GRADING_WORDS].join('|')})\\b`, 'i'))
     expect(screen.queryByRole('link', { name: 'docs' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Everything here is checked on this machine/)).not.toBeInTheDocument()

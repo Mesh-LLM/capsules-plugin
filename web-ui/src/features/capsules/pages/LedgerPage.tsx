@@ -1639,7 +1639,7 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
 
 /** The header's line before the rows load: true for a node on either side (#551). */
 export const HERO_BEFORE_ROLE =
-  'Every request involving a stranger is sealed and signed. Three ways a record could be wrong, and whether any is.'
+  'Every request with a stranger is sealed and signed. Three ways it could be wrong, and whether any is.'
 
 export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: string } = {}) {
   // `focusExchangeKey` (bridged from the
