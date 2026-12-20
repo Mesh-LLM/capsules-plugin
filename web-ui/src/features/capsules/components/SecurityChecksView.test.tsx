@@ -196,8 +196,33 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
   it('names the two columns once', async () => {
     renderView()
     await openAllGroups()
-    expect(screen.getAllByText('your record', { selector: 'p' })).toHaveLength(1)
-    expect(screen.getAllByText('their record', { selector: 'p' })).toHaveLength(1)
+    expect(screen.getAllByText('your record', { selector: 'span' })).toHaveLength(1)
+    expect(screen.getAllByText('their record', { selector: 'span' })).toHaveLength(1)
+  })
+
+  // #665: at 393 px the labels floated away from the ids. jsdom has no layout, so this pins the
+  // structure (label stacked over its own id, one cell); the alignment is measured in headless
+  // Chrome (PR record).
+  it('stacks each column label over its own record id', () => {
+    renderView({ theirs: { state: 'present', capsule_id: 'd'.repeat(64) } })
+    const header = document.querySelector('[data-record-ids]') as HTMLElement
+    const yoursLabel = within(header).getByText('your record')
+    const theirsLabel = within(header).getByText('their record')
+    const [yoursCell, theirsCell] = [yoursLabel.parentElement, theirsLabel.parentElement] as HTMLElement[]
+    expect(yoursCell).toHaveTextContent('mine-capsule-1')
+    expect(yoursCell).not.toHaveTextContent('d'.repeat(64))
+    expect(theirsCell).toHaveTextContent('d'.repeat(64))
+  })
+
+  it('shows the ids header with every group collapsed, and shares its grid with the check lines', async () => {
+    renderView()
+    const header = document.querySelector('[data-record-ids]') as HTMLElement
+    expect(header).toHaveTextContent('mine-capsule-1')
+    await openAllGroups()
+    const line = document.querySelector('[data-check-line]') as HTMLElement
+    const columns = (el: HTMLElement) => Array.from(el.classList).filter((c) => c.startsWith('grid-cols-'))
+    expect(columns(header)).toHaveLength(1)
+    expect(columns(header)).toEqual(columns(line))
   })
 
   it('names which record each side’s checks are about', () => {
@@ -211,7 +236,7 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
   it('lets each full record id wrap instead of running past the card', () => {
     renderView({ theirs: { state: 'present', capsule_id: 'd'.repeat(64) } })
     const ids = document.querySelector('[data-record-ids]') as HTMLElement
-    const spans = ids.querySelectorAll('span.font-mono')
+    const spans = ids.querySelectorAll('span.font-mono.break-all')
     expect(spans).toHaveLength(2)
     spans.forEach((span) => expect(span).toHaveClass('break-all'))
     expect(ids).toHaveTextContent('d'.repeat(64))

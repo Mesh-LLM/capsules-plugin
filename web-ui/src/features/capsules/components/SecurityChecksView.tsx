@@ -106,15 +106,45 @@ function ChecksCell({
   )
 }
 
-/** The CHECKS column header: blank · YOURS · THEIRS, with the repeated THEIRS
- *  sentence under it once. */
-function ChecksColumnHeader({ theirsNote }: { theirsNote: string | null }) {
+/** One grid for the column header and every check line, so the two record
+ *  columns line up (#665). */
+const CHECK_COLUMNS = 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]'
+
+/** The CHECKS column header: blank · YOURS · THEIRS. Each column's label sits
+ *  over its own record id (so the id and its column are one unit, #665): where a
+ *  column is too narrow for "their record" (about 393 px) the label breaks at its
+ *  space, still left-aligned over its id and its chips, instead of floating off
+ *  them. The repeated THEIRS sentence sits under the THEIRS one once. The header
+ *  is inset like a group's contents (border + px-2) so its columns sit over the
+ *  chips. */
+function ChecksColumnHeader({
+  yoursId,
+  theirsId,
+  theirsNote
+}: {
+  yoursId: string
+  theirsId: string | null
+  theirsNote: string | null
+}) {
   return (
-    <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3">
+    <div
+      className={cn('grid gap-x-3 px-[calc(0.5rem+1px)]', CHECK_COLUMNS)}
+      data-record-ids="true"
+    >
       <span />
-      <p className="type-caption font-mono uppercase tracking-wide text-fg-faint">your record</p>
-      <div>
-        <p className="type-caption font-mono uppercase tracking-wide text-fg-faint">their record</p>
+      <div className="min-w-0">
+        <span className="type-caption block font-mono uppercase tracking-wide text-fg-faint">your record</span>
+        <p className="type-caption text-fg-faint">
+          <span className="break-all font-mono text-foreground">{yoursId}</span>
+        </p>
+      </div>
+      <div className="min-w-0">
+        <span className="type-caption block font-mono uppercase tracking-wide text-fg-faint">their record</span>
+        {theirsId ? (
+          <p className="type-caption text-fg-faint">
+            <span className="break-all font-mono text-foreground">{theirsId}</span>
+          </p>
+        ) : null}
         {theirsNote ? (
           <p className="type-caption text-fg-faint" data-theirs-column-note="true">
             {theirsNote}
@@ -144,7 +174,7 @@ function ChecksLine({
   return (
     <div
       className={cn(
-        'grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-3 rounded',
+        'grid items-baseline gap-x-3 rounded', CHECK_COLUMNS,
         highlighted && 'ring-1 ring-accent/60 bg-accent/10'
       )}
       data-check-line={name}
@@ -385,18 +415,6 @@ export function SecurityChecksView({
         <p className="type-caption text-fg-faint" data-check-source-legend="true">
           {CHECK_SOURCE_LEGEND}
         </p>
-        {/* Which record these checks are about, so a record an ask brought is
-           never mistaken for the one the pane named. */}
-        <p className="type-caption flex flex-wrap gap-x-3 text-fg-faint" data-record-ids="true">
-          <span className="min-w-0 max-w-full">
-            your record <span className="break-all font-mono text-foreground">{identityRow.yours.value}</span>
-          </span>
-          {identityRow.theirs ? (
-            <span className="min-w-0 max-w-full">
-              their record <span className="break-all font-mono text-foreground">{identityRow.theirs.value}</span>
-            </span>
-          ) : null}
-        </p>
         {canFetchTheirs && theirsRecompute.status !== 'fetching' ? (
           // A real peer-asserted join key exists but this browser has not
           // fetched it yet -- an explicit action, never an automatic
@@ -414,7 +432,13 @@ export function SecurityChecksView({
             Get their record and check it here
           </Button>
         ) : null}
-        <ChecksColumnHeader theirsNote={theirsColumnNote} />
+        {/* Which record these checks are about, so a record an ask brought is
+           never mistaken for the one the pane named. */}
+        <ChecksColumnHeader
+          theirsId={identityRow.theirs ? identityRow.theirs.value : null}
+          theirsNote={theirsColumnNote}
+          yoursId={identityRow.yours.value}
+        />
       </div>
 
       <div className="flex flex-col gap-2">
