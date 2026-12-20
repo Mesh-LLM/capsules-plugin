@@ -1637,6 +1637,10 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
 // Main export
 // ---------------------------------------------------------------------------
 
+/** The header's line before the rows load: true for a node on either side (#551). */
+export const HERO_BEFORE_ROLE =
+  'Every request with a stranger is sealed and signed. Three ways it could be wrong, and whether any is.'
+
 export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: string } = {}) {
   // `focusExchangeKey` (bridged from the
   // page URL's `?focusExchangeKey=` by `EvidencePage.tsx`, kept out
@@ -1721,9 +1725,12 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
   const paneARows = paneAStatusQuery.data?.rows ?? []
   // The three attack cards read the same queries as the hero line and Integrity tiles.
   // #388: which side the rows show this node on; the header and the cards
-  // speak for that role. Before the rows load it reads as buying, as before.
+  // speak for that role. `null` until a row says (#551: the header then names no side).
   const role = paneCHeroQuery.isSuccess ? pageRole(paneCHeroQuery.data.rows.map((row) => row.role_tag)) : null
-  const hero = HERO_BY_ROLE[role ?? 'buying']
+  // #551: while no row says which side this node is on (before the rows load, or a
+  // node with no records), the line takes neither side; it used to read as buying
+  // and then flip to selling once loaded.
+  const hero = role ? HERO_BY_ROLE[role] : { label: '', description: HERO_BEFORE_ROLE }
   const attackCards =
     paneAStatusQuery.isSuccess && paneCHeroQuery.isSuccess
       ? buildAttackCards({

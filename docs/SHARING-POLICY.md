@@ -217,6 +217,21 @@ id, `referee-adjudicate/1/requester-auth` for a referee's `adjudicate` request
 answering node picks the tag from where the request came in, never from a tag
 the request names.
 
+An `adjudicate` request that carries non-integer numbers (`logprobs`,
+`timings`) has no such canonical form, so it is signed in
+`requester_auth_floats` instead, under a second tag of the same channel,
+`referee-adjudicate/1/requester-auth-floats`: one tag per channel and signing
+form. The signature is over that tag, a zero byte, and the canonical JSON of
+the rest of the request with every non-integer number written as the string
+`f` followed by its text, and every string value as `s` followed by the
+string. A number is non-integer when it has a decimal point or an exponent
+(`1.0` is one); its text keeps the digits sent, with an exponent written `e+N`
+or `e-N` (`2E0` is `2e+0`). A request carrying both members is refused, as is
+`requester_auth_floats` on a request that has no non-integer number. A referee
+that predates this member does not read it and answers the request as unsigned.
+A float request that this signature would take past the 1 MiB request cap is
+sent unsigned.
+
 Before it looks anything up, the answering node checks, in order:
 
 - the deadline is no more than 5 minutes ahead;

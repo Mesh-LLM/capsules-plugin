@@ -24,14 +24,15 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { LedgerPageContent } from '@/features/capsules/pages/LedgerPage'
+import { HERO_BEFORE_ROLE, LedgerPageContent } from '@/features/capsules/pages/LedgerPage'
 import { setPluginHost } from '@/plugin-host/host'
 import { createStandaloneHost } from '@/plugin-host/standalone-host'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { fixtureMineCell, fixtureTheirsCell } from '@/features/capsules/lib/pushed-half-fixtures'
 import { CHAIN_BAR_INFO, INTEGRITY_TILE_INFO } from '@/features/capsules/lib/integrity-view'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
-import { HERO_DESCRIPTION } from '@/features/capsules/lib/tooltip-copy'
+import { GRADING_WORDS, STANDING_WORD } from '@/features/capsules/lib/banned-terms'
+import { HERO_BY_ROLE, HERO_DESCRIPTION } from '@/features/capsules/lib/tooltip-copy'
 import { HISTORY_MEMORY_KEY } from '@/features/capsules/lib/history-memory'
 
 // ---------------------------------------------------------------------------
@@ -260,18 +261,53 @@ describe('LedgerPageContent', () => {
   it('shows the 20-word premise line, with no docs link and no icon', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(HERO_DESCRIPTION.split(/\s+/)).toHaveLength(20)
+    // Steven's 20-word budget, and no longer than the buying line (108 characters) so
+    // it wraps to the same two lines at 393 px (#551: a 112-character line left "is." alone).
+    expect(HERO_BEFORE_ROLE.split(/\s+/).length).toBeLessThanOrEqual(20)
+    expect(HERO_BEFORE_ROLE.length).toBeLessThanOrEqual(HERO_DESCRIPTION.length)
+    expect(HERO_BEFORE_ROLE).not.toMatch(new RegExp(`\\b(${[STANDING_WORD, ...GRADING_WORDS].join('|')})\\b`, 'i'))
     expect(screen.queryByRole('link', { name: 'docs' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Everything here is checked on this machine/)).not.toBeInTheDocument()
 
     expect(
-      screen.getByText((_, element) => element?.textContent === HERO_DESCRIPTION && element.tagName === 'DIV')
+      screen.getByText((_, element) => element?.textContent === HERO_BEFORE_ROLE && element.tagName === 'DIV')
     ).toBeInTheDocument()
+  })
+
+  // #551: the line did not read as buying before load and as selling after.
+  it('the header line names no side until the rows load, then speaks for the node’s role', async () => {
+    const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    vi.mocked(fetchPaneCList).mockResolvedValue({
+      rows: [
+        {
+          exchange_key: 'exch-served-00',
+          role_tag: 'SERVED',
+          header_state: 'ok',
+          properties: {},
+          has_issue: false,
+          mine: { state: 'present', capsule_id: 'mine-served' },
+          theirs: { state: 'absent', capsule_id: null },
+          unilateral: true,
+          timestamp: '2026-09-08T16:58:05Z'
+        }
+      ],
+      row_count: 1,
+      default_sort: '',
+      filters: [],
+      next_after_seq: null,
+      archived_segments: []
+    })
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    expect(screen.getByText(HERO_BEFORE_ROLE, { exact: false })).toBeInTheDocument()
+    expect(screen.queryByText(HERO_DESCRIPTION, { exact: false })).not.toBeInTheDocument()
+    expect(await screen.findByText(HERO_BY_ROLE.selling.description, { exact: false })).toBeInTheDocument()
+    expect(screen.queryByText(HERO_BEFORE_ROLE, { exact: false })).not.toBeInTheDocument()
   })
 
   it('the premise line stays on the face and the connectivity chip carries no info icon', () => {
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     expect(
-      screen.getByText((_, element) => element?.textContent === HERO_DESCRIPTION && element.tagName === 'DIV')
+      screen.getByText((_, element) => element?.textContent === HERO_BEFORE_ROLE && element.tagName === 'DIV')
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'About the Live chip' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'About the Local chip' })).not.toBeInTheDocument()
