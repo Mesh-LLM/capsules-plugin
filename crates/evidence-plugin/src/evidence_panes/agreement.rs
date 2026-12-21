@@ -767,6 +767,27 @@ mod tests {
         registry: &str,
         now: i64,
     ) -> Vec<Value> {
+        attached_as(
+            halves,
+            sessions,
+            invoices,
+            legs,
+            registry,
+            now,
+            &OwnKeys::default(),
+        )
+    }
+
+    /// [`attached_in`] for a node whose own keys are `own`.
+    fn attached_as(
+        halves: &[Value],
+        sessions: &[SessionView],
+        invoices: &[Value],
+        legs: &[Value],
+        registry: &str,
+        now: i64,
+        own: &OwnKeys,
+    ) -> Vec<Value> {
         let mut index = SettlementIndex::default();
         for record in invoices {
             index.push(record.clone());
@@ -777,7 +798,7 @@ mod tests {
             legs,
             settlements: &index,
             now,
-            own: &OwnKeys::default(),
+            own,
         };
         let mut p = pane(&halves.iter().collect::<Vec<_>>());
         attach_rows(&mut p, halves, &ctx);
@@ -1124,6 +1145,51 @@ mod tests {
             p["rows"][1]["agreement"]["finding_not_evaluated"],
             json!(SERVED_HALF_NOT_HELD)
         );
+    }
+
+    /// This node's own halves are matched to its session whichever key it
+    /// sealed them with (Mesh-LLM/capsules-plugin#465): on the requester
+    /// side, a half sealed with its ML-DSA key (its `key_id` that key's
+    /// thumbprint) and one sealed with Ed25519 after it went back both count
+    /// under the session that names it by its Ed25519 key. Without its
+    /// ML-DSA key known, the first is not evaluated.
+    #[test]
+    fn own_requester_halves_count_under_the_session_across_a_signer_switch() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[5; 32])
+            .unwrap();
+        let s = proposed_session("d1", T0, Some(2), 1_000);
+        let mut sealed_ml_dsa = requested("r1", T0 + 60, "e1", Some("d1"));
+        sealed_ml_dsa["key_id"] = json!(capsule_evidence_lib::cose::key_id(&key));
+        let halves = [sealed_ml_dsa, requested("r2", T0 + 120, "e2", Some("d1"))];
+        let invoices = [
+            invoice_by("payer", "e1", "p1"),
+            invoice_by("payer", "e2", "p2"),
+        ];
+        let legs = [payer_leg("p1", 400, 7), payer_leg("p2", 500, 9)];
+        let registry = json!({ PEER_NODE: PEER_KEY }).to_string();
+        let read = |own: &OwnKeys| {
+            attached_as(
+                &halves,
+                std::slice::from_ref(&s),
+                &invoices,
+                &legs,
+                &registry,
+                T0 + 7_200,
+                own,
+            )
+        };
+
+        let rows = read(&OwnKeys::new(
+            Some(ME.into()),
+            vec![key.public_key().to_vec()],
+        ));
+        assert_eq!(coverage_of(&rows), ["covered", "covered"]);
+        assert_eq!(rows[1]["count"]["position"], json!(2), "{:#}", rows[1]);
+        assert_eq!(rows[1]["spend"]["observed_msat"], json!(900));
+
+        let rows = read(&OwnKeys::default());
+        assert_eq!(coverage_of(&rows), ["not_evaluated", "covered"]);
     }
 
     /// A half citing a session this node does not keep is not evaluated
