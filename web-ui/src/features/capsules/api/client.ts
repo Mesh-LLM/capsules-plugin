@@ -23,7 +23,7 @@ export const PLUGIN_ROUTES = {
   settlementReportStatus: 'http/settlement-report/status'
 } as const
 
-type LedgerBody = { records?: unknown; node_pub_key_pem?: unknown }
+type LedgerBody = { records?: unknown; node_pub_key_pem?: unknown; ml_dsa_keys?: unknown }
 
 function isRecord(value: unknown): value is CapsuleRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -35,13 +35,17 @@ export async function fetchCapsuleLedger(): Promise<CapsuleLedger> {
     body = await getPluginJson<LedgerBody>(PLUGIN_ROUTES.ledger)
   } catch (error) {
     // No ledger yet (nothing sealed) reads as an empty ledger, as before.
-    if (error instanceof PluginRouteError && error.status === 404) return { records: [], nodePubKeyPem: null }
+    if (error instanceof PluginRouteError && error.status === 404) return { records: [], nodePubKeyPem: null, mlDsaKeys: [] }
     throw error
   }
   // Skip a malformed entry rather than failing the whole ledger view.
   const records = Array.isArray(body.records) ? body.records.filter(isRecord) : []
   const nodePubKeyPem = typeof body.node_pub_key_pem === 'string' ? body.node_pub_key_pem : null
-  return { records, nodePubKeyPem }
+  // This node's ML-DSA public keys (hex), `[]` from a node that serves none.
+  const mlDsaKeys = Array.isArray(body.ml_dsa_keys)
+    ? body.ml_dsa_keys.filter((k): k is string => typeof k === 'string' && k.length > 0)
+    : []
+  return { records, nodePubKeyPem, mlDsaKeys }
 }
 
 /** Fetches capsule_id's detached COSE_Sign1 signed statement, or null if none exists. */

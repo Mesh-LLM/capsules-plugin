@@ -77,20 +77,63 @@ export async function recomputeFromFetchedRecord(
   return { idMatch, signatureOk: outcomeOk(await check(keys)), servedSignature }
 }
 
-async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): Promise<RecomputedIdentity> {
-  const idMatch = await recomputeIdMatch(record, record.capsule_id ?? null)
+/** No ML-DSA keys served: one shared array, so a prop that defaults to it never changes identity. */
+export const NO_ML_DSA_KEYS: readonly string[] = []
 
-  if (!nodePubKeyPem || !record.capsule_id) return { idMatch, signatureOk: null }
+function bytesHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
 
+/** This node's own record's signature: `true` verified, `false` does not
+ *  verify, `null` could not be checked. The producer envelope the record
+ *  carries (`signature` + `key_id`) is checked under the keys the node itself
+ *  serves, its Ed25519 key from `nodePubKeyPem` and its ML-DSA keys
+ *  (`/ledger` `ml_dsa_keys`), never a key the record names. A record with
+ *  neither field (an older ledger) keeps the detached signed-statement check
+ *  under the Ed25519 key; one with only one of them is a partial envelope and
+ *  does not verify. */
+export async function checkOwnRecordSignature(
+  record: CapsuleRecord,
+  nodePubKeyPem: string | null,
+  mlDsaKeys: readonly string[]
+): Promise<boolean | null> {
+  // Presence is the key existing, not the value being usable: a malformed or empty
+  // envelope field is a bad envelope, never "no envelope" with the statement as a way round.
+  const hasSignature = Object.hasOwn(record, 'signature')
+  const hasKeyId = Object.hasOwn(record, 'key_id')
+  const wellFormed = (value: unknown) => typeof value === 'string' && value !== ''
+  if (hasSignature || hasKeyId) {
+    if (!hasSignature || !hasKeyId || !wellFormed(record.signature) || !wellFormed(record.key_id)) return false
+  }
+  let ed25519: string | null = null
+  if (nodePubKeyPem) {
+    try {
+      ed25519 = bytesHex(ed25519PublicKeyFromSpkiPem(nodePubKeyPem))
+    } catch {
+      ed25519 = null
+    }
+  }
+  if (hasSignature) {
+    if (ed25519 === null && mlDsaKeys.length === 0) return null
+    return outcomeOk(await checkProducerSignature(record, { ed25519, mlDsa: mlDsaKeys }))
+  }
+  if (!nodePubKeyPem || !record.capsule_id) return null
   try {
     const statementBytes = await fetchSignedStatement(record.capsule_id)
-    if (!statementBytes) return { idMatch, signatureOk: null }
-    const publicKey = ed25519PublicKeyFromSpkiPem(nodePubKeyPem)
-    const verified = verifyCoseSign1(statementBytes, publicKey)
-    return { idMatch, signatureOk: verified.verified }
+    if (!statementBytes) return null
+    return verifyCoseSign1(statementBytes, ed25519PublicKeyFromSpkiPem(nodePubKeyPem)).verified
   } catch {
-    return { idMatch, signatureOk: null }
+    return null
   }
+}
+
+async function recompute(
+  record: CapsuleRecord,
+  nodePubKeyPem: string | null,
+  mlDsaKeys: readonly string[]
+): Promise<RecomputedIdentity> {
+  const idMatch = await recomputeIdMatch(record, record.capsule_id ?? null)
+  return { idMatch, signatureOk: await checkOwnRecordSignature(record, nodePubKeyPem, mlDsaKeys) }
 }
 
 /**
@@ -104,31 +147,49 @@ async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): P
  * render time from the key mismatch below, never from a synchronous
  * `setState` inside the effect) rather than the previous record's result.
  */
-export function useRecomputedIdentity(record: CapsuleRecord | null, nodePubKeyPem: string | null): RecomputedIdentity {
+export function useRecomputedIdentity(
+  record: CapsuleRecord | null,
+  nodePubKeyPem: string | null,
+  mlDsaKeys: readonly string[] = NO_ML_DSA_KEYS
+): RecomputedIdentity {
+  const keysKey = mlDsaKeys.join(',')
+  // The envelope is outside `capsule_id`, so a refetched record under the same id can carry another one.
+  const envelope = { signature: record?.signature, keyId: record?.key_id }
   const recordKey = record?.capsule_id ?? null
   const [resolved, setResolved] = useState<{
     key: string | null
     nodePubKeyPem: string | null
+    keysKey: string
+    envelope: { signature: unknown; keyId: unknown }
     result: RecomputedIdentity
   }>({
     key: null,
     nodePubKeyPem: null,
+    keysKey: '',
+    envelope: { signature: undefined, keyId: undefined },
     result: PENDING
   })
 
   useEffect(() => {
     if (!record) return undefined
     let cancelled = false
-    void recompute(record, nodePubKeyPem).then((result) => {
-      if (!cancelled) setResolved({ key: recordKey, nodePubKeyPem, result })
+    void recompute(record, nodePubKeyPem, mlDsaKeys).then((result) => {
+      if (!cancelled) setResolved({ key: recordKey, nodePubKeyPem, keysKey, envelope, result })
     })
     return () => {
       cancelled = true
     }
-  }, [record, recordKey, nodePubKeyPem])
+    // `keysKey` stands for the ML-DSA key list by value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record, recordKey, nodePubKeyPem, keysKey])
 
   if (!record) return PENDING
-  if (resolved.key !== recordKey || resolved.nodePubKeyPem !== nodePubKeyPem) return PENDING
+  if (resolved.key !== recordKey || resolved.nodePubKeyPem !== nodePubKeyPem || resolved.keysKey !== keysKey ||
+    !Object.is(resolved.envelope.signature, envelope.signature) ||
+    !Object.is(resolved.envelope.keyId, envelope.keyId)
+  ) {
+    return PENDING
+  }
   return resolved.result
 }
 

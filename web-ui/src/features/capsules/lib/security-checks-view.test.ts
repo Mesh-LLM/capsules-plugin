@@ -1,4 +1,8 @@
+import { ed25519 } from '@noble/curves/ed25519'
 import { describe, expect, it } from 'vitest'
+import { signedBy } from '@/features/capsules/lib/cose-test-signing'
+import type { CapsuleRecord } from '@/features/capsules/api/types'
+import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
 import { SECOND_SIGNATURE_WORD } from '@/features/capsules/lib/banned-terms'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { checkpointCoverageByRecord, witnessCoverageLine, type WitnessCoverage } from '@/features/capsules/lib/integrity-view'
@@ -627,6 +631,43 @@ describe('buildIdentityRow', () => {
   })
 })
 
+const PEER_SECRET = ed25519.utils.randomSecretKey()
+
+describe('the signing algorithm each record declares (#689)', () => {
+  const vector = (name: string) =>
+    (recordVectors.cases as unknown as { name: string; record: Record<string, unknown> }[]).find((c) => c.name === name)!
+      .record as CapsuleRecord
+  const algorithmOf = (local: CapsuleRecord | null, theirs?: PeerRecomputeState) =>
+    buildHeaderRows(
+      paneCRow({ theirs: { state: 'NOT_CHECKED', capsule_id: 'a'.repeat(64), peer_id: 'peer-1' } }),
+      local,
+      theirs
+    ).find((r) => r.label === 'algorithm')
+  const fetchedRecord = (peerRecord: Record<string, unknown>): PeerRecomputeState => ({
+    status: 'found',
+    idMatch: true,
+    signatureOk: true,
+    peerRecord,
+    fetch: () => {}
+  })
+
+  it('names Ed25519, ML-DSA-65 and ML-DSA-87 off each record, one history mixing them', () => {
+    const ed = signedBy({ capsule_id: 'ab'.repeat(32) }, PEER_SECRET) as CapsuleRecord
+    expect(algorithmOf(ed)?.yours.value).toBe('EdDSA / Ed25519')
+    expect(algorithmOf(vector('mldsa65-kid-sha256-keyid-sha256-signer'))?.yours.value).toBe('ML-DSA-65')
+    expect(algorithmOf(vector('mldsa87-kid-sha256-keyid-sha256-signer'))?.yours.value).toBe('ML-DSA-87')
+    expect(algorithmOf(ed, fetchedRecord(vector('mldsa65-kid-sha256-keyid-sha256-signer')))?.theirs?.value).toBe(
+      'ML-DSA-65'
+    )
+  })
+
+  it('says unavailable, not a guessed algorithm, when the record carries no readable envelope', () => {
+    expect(algorithmOf(null)?.yours.value).toBe('unavailable')
+    expect(algorithmOf({ capsule_id: 'ab'.repeat(32), signature: 'zz' } as CapsuleRecord)?.yours.value).toBe('unavailable')
+    expect(algorithmOf(null, fetchedRecord({ key_id: 'peer-key-1' }))?.theirs).toEqual({ value: '—', note: 'not held' })
+  })
+})
+
 describe('buildHeaderRows / buildCommitsToRows — no fabricated fields', () => {
   it('degrades to an honest placeholder rather than inventing a value', () => {
     const headerRows = buildHeaderRows(paneCRow(), null)
@@ -665,7 +706,7 @@ describe('buildHeaderRows / buildCommitsToRows — no fabricated fields', () => 
         status: 'found',
         idMatch: true,
         signatureOk: true,
-        peerRecord: { timestamp: '2026-09-09T00:00:00Z', key_id: 'peer-key-1' },
+        peerRecord: { ...signedBy({ capsule_id: 'ab'.repeat(32) }, PEER_SECRET), timestamp: '2026-09-09T00:00:00Z' },
         fetch: () => {}
       }
       const headerRows = buildHeaderRows(row, null, theirsRecompute)

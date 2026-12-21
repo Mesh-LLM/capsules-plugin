@@ -20,6 +20,7 @@ import { pushedHalfRecompute, type RightCellStateKind } from '@/features/capsule
 import type { PeerRecomputeState, RecomputedIdentity } from '@/features/capsules/lib/recompute-identity'
 import { peerFetchJoinKey } from '@/features/capsules/lib/recompute-identity'
 import { NINE_PROPERTY_LABELS, PROPERTY_GROUP, RECOMPUTED_PROPERTIES } from '@/features/capsules/lib/nine-properties'
+import { recordAlgorithmLabel } from '@/features/capsules/lib/producer-signature'
 import { labelForState } from '@/features/capsules/lib/assurance-tone'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { OWNER_LINKED_PHRASE, OWNER_NOT_LINKED_PHRASE } from '@/features/capsules/lib/tooltip-copy'
@@ -125,9 +126,8 @@ export function buildIdentityRow(
 
 // ---------------------------------------------------------------------------
 // HEADER -- trimmed to fields this page actually has: a per-record wire
-// timestamp, this system's one fixed signing algorithm (EdDSA/Ed25519, the
-// only one `cose.ts` ever verifies against -- a true system-wide constant,
-// not a per-record invention), the local record's own `key_id` (a real top-
+// timestamp, the signing algorithm each record's own envelope declares
+// (`recordAlgorithmLabel`), the local record's own `key_id` (a real top-
 // level field -- see `canonical.ts`'s exclusion list), and the exchange id
 // itself. Fields the wire contract doesn't carry at all today (content type,
 // capture boundary/rule as distinct fields, a client nonce) are left out
@@ -173,11 +173,10 @@ export function buildHeaderRows(
     },
     {
       label: 'algorithm',
-      yours: { value: 'EdDSA / Ed25519' },
-      // A true system-wide constant, not a per-record claim -- safe to
-      // state once real peer bytes are held, without needing to re-read it
-      // off the fetched record.
-      theirs: heldCell(held, peerRecord ? 'EdDSA / Ed25519' : null)
+      // Read off each record's own signature envelope, never assumed: a node
+      // may sign with Ed25519 or ML-DSA, and a history can mix both.
+      yours: { value: recordAlgorithmLabel(localRecord) ?? 'unavailable' },
+      theirs: heldCell(held, peerRecord ? recordAlgorithmLabel(peerRecord) : null)
     },
     {
       label: 'key id',

@@ -13,7 +13,7 @@ plugin keeps on disk arrive wrapped in JSON.
 
 | Plugin route, under `http/` (GET unless noted) | Answers | Read from (under the plugin's data dir) |
 | --- | --- | --- |
-| `ledger` | `{ "records": [<capsule>...], "node_pub_key_pem": "<PEM>" \| null }`; padding records are never listed; an empty list while nothing is sealed | `ledger/capsules.jsonl` + `ledger/node-key.pub.pem` |
+| `ledger` | `{ "records": [<capsule>...], "node_pub_key_pem": "<PEM>" \| null, "ml_dsa_keys": ["<hex>"...] }` (`ml_dsa_keys`: this node's ML-DSA public keys, raw, lowercase hex; `[]` when it has none; an older node leaves it out); padding records are never listed; an empty list while nothing is sealed | `ledger/capsules.jsonl` + `ledger/node-key.pub.pem` |
 | `ledger/signed-statement?capsule_id=<id>` | `{ "signed_statement_b64": "<COSE_Sign1, base64>" \| null }` | `ledger/signed-statements/<id>.cose` |
 | `ledger/disclosure?capsule_id=<id>` | `{ "disclosure": {...} \| null }` | `ledger/disclosures/<id>.json` |
 | `panes/pane-a` | pane A JSON (`api/sidecarTypes.ts` `PaneAJson`) | the ledger |
