@@ -467,8 +467,25 @@ refused the same way (the log says `ml_dsa_key_not_configured`, or
 `key_not_accepted_by_registry` when the host announces that peer id, since a
 thumbprint is not that peer's Ed25519 key). Under a peer id the host
 announces, a thumbprint counts as a different key, so none of that peer's
-records verify until you replace it with the public key. This node
-itself still signs with Ed25519 (Mesh-LLM/capsules-plugin#465).
+records verify until you replace it with the public key.
+
+**Signing this node's records with ML-DSA-65** is off by default: records
+are signed with the node's Ed25519 key. Set `CAPSULES_RECORD_SIGNER=ml-dsa-65`
+(or `record_signer` in mesh's console) and restart mesh-llm to sign them
+with ML-DSA-65 instead (`ed25519` or unset keeps Ed25519; any other value
+is logged and Ed25519 kept). The first start with it makes the key
+`keys/node-key.ml-dsa-65.seed` in the data directory, readable by you only,
+and writes its public key beside it as `keys/node-key.ml-dsa-65.pub.hex`:
+that hex is what each peer's operator lists for this node in their
+`CAPSULES_PEER_KEYS`, beside its Ed25519 key, before they can verify its new
+records. Keep the seed as you keep `node-key.pem`; going back to `ed25519`
+keeps it, and the node needs it to reopen a ledger with ML-DSA records, so
+a seed file that is there but does not read stops the start. The node's
+identity stays its Ed25519 key: its checkpoints, the key it announces, its
+History responder id and its controller binding. While it signs with
+ML-DSA-65 it takes no TEE quote for its records (the TEE binding covers an
+Ed25519 key only), and each record's TEE slot says so
+(Mesh-LLM/capsules-plugin#465).
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it
 starts. Name its key in `CAPSULES_PEER_KEYS` under any label, and its pushed

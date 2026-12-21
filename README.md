@@ -8,7 +8,7 @@ node's log still verifies.
 
 Records follow the [Agent Action Capsule](https://github.com/action-state-group/agent-action-capsule)
 format (see also [agentactioncapsule.org](https://agentactioncapsule.org)):
-JCS-canonical JSON, Ed25519 COSE_Sign1 signatures, and a checkpointed Merkle log. The plugin is Rust; the
+JCS-canonical JSON, Ed25519 COSE_Sign1 signatures (ML-DSA-65 when the operator chooses it), and a checkpointed Merkle log. The plugin is Rust; the
 page is a TypeScript bundle the plugin serves through mesh-llm's plugin web UI.
 
 ## Who it is for
