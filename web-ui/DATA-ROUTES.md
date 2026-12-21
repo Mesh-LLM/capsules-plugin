@@ -53,6 +53,14 @@ the other side's record of a served exchange as from that node only when its sig
 the requester's bound Ed25519 key or one of its `requester_ml_dsa_keys`, a verdict this page reached under
 exactly the keys the row carries now (`exchange-row-state.ts` `servedBinding`, `fromServedRequester`).
 
+**The evidence file (#696).** "Save evidence file" and "Export evidence file" write `mesh-ledger-integrity-evidence/1`:
+`{ "schema", "sealed": [<pane-a row>...], "card", "ml_dsa_keys": ["<hex>"...], "record_keys": [{ "alg": "ML-DSA-65" | "ML-DSA-87", "public_key": "<hex>", "key_ids": ["<hex>"...] }] }`.
+`ml_dsa_keys` is the `ledger` route's list unchanged; `record_keys` names each key the way a record does: `key_ids` are its
+RFC 9679 COSE key thumbprints (SHA-256, and for ML-DSA-87 SHA-384 too), the values a record's `key_id` carries. An ML-DSA row
+in the file checks from the file alone (`signature` under a key of `ml_dsa_keys`, `key_id` one of that key's `key_ids`). No file
+is written while `ledger` is loading or failed, when no thumbprint can be computed here, or when an ML-DSA row's `key_id` names
+none of the keys (`lib/exchange-export.ts` `buildIntegrityEvidenceFile`); a file with no ML-DSA rows is written either way.
+
 **Payments.** This node's sealed payment-lifecycle records (`x-mesh-settlement-v1`, one per
 `payment.lifecycle.v1` event the plugin observed) are this node's own log entries: Pane A lists
 them as `kind: "settlement_observation"`, and they are never exchanges. Panes B and C read them

@@ -29,6 +29,7 @@ import { TabPanel } from '@/components/ui/TabPanel'
 import { AttackCards } from '@/features/capsules/components/AttackCards'
 import { buildAttackCards } from '@/features/capsules/lib/attack-cards'
 import { fetchCapsuleLedger } from '@/features/capsules/api/client'
+import { describeRecordKeys, type RecordKey } from '@/features/capsules/lib/producer-signature'
 import { ReportsPanel } from '@/features/capsules/components/ReportsPanel'
 import { fetchRefereeMargin } from '@/features/capsules/api/verdictClient'
 import { loweredMarginNotice } from '@/features/capsules/lib/adjudication-view'
@@ -112,8 +113,9 @@ import {
 } from '@/features/capsules/lib/exchange-row-state'
 import {
   exchangeRowsToCsv,
-  integrityEvidenceBundle,
-  saveTextFile
+  buildIntegrityEvidenceFile,
+  saveTextFile,
+  type EvidenceKeysState
 } from '@/features/capsules/lib/exchange-export'
 import {
   buildRegistrationCopy,
@@ -173,7 +175,7 @@ import {
   EXCHANGES_INTRO,
   SETTLEMENT_REFUSED_NOTE
 } from '@/features/capsules/lib/tooltip-copy'
-import type { PaneCRow, PaymentsPresence, RefereeVerdictCounts } from '@/features/capsules/api/sidecarTypes'
+import type { PaneAJson, PaneCRow, PaymentsPresence, RefereeVerdictCounts } from '@/features/capsules/api/sidecarTypes'
 import { NOT_ADJUDICATED_LINES } from '@/features/capsules/lib/referee-row'
 import {
   settlementCloseCounts,
@@ -1415,6 +1417,41 @@ function tileCount(count: number, total: number | null): string {
   return total > 0 ? `${count} of ${total}` : 'none yet'
 }
 
+const NO_RECORD_KEYS: readonly RecordKey[] = []
+
+/** This node's ML-DSA keys for the evidence file and "Your records": the
+ *  `/ledger` list (the page's own query, shared by key) and each key's
+ *  thumbprints. `state` says whether the list is loaded, still loading or not
+ *  served, so a file is never written from a list that was never read. */
+function useEvidenceKeys(): { state: EvidenceKeysState; recordKeys: readonly RecordKey[] } {
+  const ledger = useQuery({ queryKey: ['capsules', 'ledger'], queryFn: fetchCapsuleLedger, refetchInterval: 15_000 })
+  const mlDsaKeys = ledger.data?.mlDsaKeys
+  const described = useQuery({
+    queryKey: ['capsules', 'record-keys', mlDsaKeys?.join(',') ?? ''],
+    queryFn: () => describeRecordKeys(mlDsaKeys ?? []),
+    enabled: mlDsaKeys !== undefined,
+    retry: false
+  })
+  const state: EvidenceKeysState = mlDsaKeys
+    ? { status: 'ready', mlDsaKeys }
+    : { status: ledger.isError ? 'error' : 'pending' }
+  return { state, recordKeys: described.data ?? NO_RECORD_KEYS }
+}
+
+/** Writes the evidence file, or says why not (`setNotice`), never a file whose
+ *  ML-DSA rows cannot be checked from it. */
+async function saveEvidenceFile(
+  fileName: string,
+  rows: PaneAJson['rows'],
+  card: PaneAJson['card'],
+  keys: EvidenceKeysState,
+  setNotice: (message: string | null) => void
+) {
+  const file = await buildIntegrityEvidenceFile(rows, card, keys)
+  setNotice(file.ok ? null : file.message)
+  if (file.ok) saveTextFile(fileName, file.text, 'application/json')
+}
+
 function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } = {}) {
   const { mode } = useDataMode()
   const harnessMode = mode === 'harness'
@@ -1437,6 +1474,8 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
   // dashboard (`NodeSidebar.tsx`) -- not part of the still-unwired pane-a
   // `card`. Disabled in harness mode, same gating as `usePeerMeshStatusIndex`.
   const statusQuery = useStatusQuery({ enabled: !harnessMode })
+  const evidenceKeys = useEvidenceKeys()
+  const [exportNotice, setExportNotice] = useState<string | null>(null)
 
   if (query.isLoading) return <PaneSkeleton />
   if (query.isError) {
@@ -1527,11 +1566,7 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
           <Button
             className="ui-control h-8 shrink-0 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
             onClick={() =>
-              saveTextFile(
-                'mesh-integrity-evidence.json',
-                integrityEvidenceBundle(rows, card ?? null),
-                'application/json'
-              )
+              void saveEvidenceFile('mesh-integrity-evidence.json', rows, card ?? null, evidenceKeys.state, setExportNotice)
             }
             size="sm"
             type="button"
@@ -1542,6 +1577,11 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
         </HoverChip>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-0 text-sm text-fg-dim">
+        {exportNotice ? (
+          <p className="text-[var(--color-bad-text)]" data-testid="evidence-export-notice" role="status">
+            {exportNotice}
+          </p>
+        ) : null}
         <ChainStrip
           breakdown={recordsStripBreakdown(
             ownExchangeCount,
@@ -1726,6 +1766,8 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
   const exchangeText = exchangeTextNotice(recordsStatus)
   const [cleanUpOpen, setCleanUpOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(false)
+  const evidenceKeys = useEvidenceKeys()
+  const [exportNotice, setExportNotice] = useState<string | null>(null)
   const paneACard = paneAStatusQuery.data?.card ?? null
   const paneARows = paneAStatusQuery.data?.rows ?? []
   // The three attack cards read the same queries as the hero line and Integrity tiles.
@@ -1877,9 +1919,11 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
               : null
           }
           coveredRecords={coveredRecordCount(paneACard)}
+          exportNotice={exportNotice}
           onExport={() =>
-            saveTextFile('mesh-evidence.json', integrityEvidenceBundle(paneARows, paneACard), 'application/json')
+            void saveEvidenceFile('mesh-evidence.json', paneARows, paneACard, evidenceKeys.state, setExportNotice)
           }
+          recordKeys={evidenceKeys.recordKeys}
           onOpenChange={setRecordsOpen}
           open={recordsOpen}
           recordCount={paneARows.length}

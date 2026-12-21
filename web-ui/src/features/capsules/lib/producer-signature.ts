@@ -233,3 +233,44 @@ export function recordAlgorithmLabel(record: Record<string, unknown> | null | un
   const alg = envelope ? protectedAlg(envelope) : undefined
   return alg === undefined ? null : (ALGORITHM_LABEL[alg] ?? null)
 }
+
+/** One ML-DSA key this node holds, named the way a record names it: `key_ids`
+ *  are the RFC 9679 thumbprints (hex) a record's `key_id` can carry for it,
+ *  under SHA-256 and, for ML-DSA-87, SHA-384 too. Shown in "Your records" and
+ *  written into the evidence file so an ML-DSA row there checks offline. */
+export type RecordKey = { alg: 'ML-DSA-65' | 'ML-DSA-87'; public_key: string; key_ids: string[] }
+
+const toHex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+
+/** The node's ML-DSA keys as `RecordKey`s, labelled by their real size (an
+ *  entry that is not hex or not an ML-DSA key size is dropped, as the checks
+ *  above do). `undefined` when this runtime has no digest to compute a
+ *  thumbprint with: never a partial mapping. */
+export async function describeRecordKeys(keys: readonly string[]): Promise<RecordKey[] | undefined> {
+  const out: RecordKey[] = []
+  for (const key of mlDsaCoseKeys(keys)) {
+    const hashes: Array<'SHA-256' | 'SHA-384'> = key.alg === ALG_MLDSA87 ? ['SHA-256', 'SHA-384'] : ['SHA-256']
+    const ids: string[] = []
+    for (const hash of hashes) {
+      const print = await coseKeyThumbprint(key, hash)
+      if (print === undefined) return undefined
+      ids.push(toHex(print))
+    }
+    out.push({ alg: key.alg === ALG_MLDSA87 ? 'ML-DSA-87' : 'ML-DSA-65', public_key: toHex(key.pub), key_ids: ids })
+  }
+  return out
+}
+
+/** How many of these records are ML-DSA signed and name a `key_id` that none of
+ *  `keys` carries: those cannot be checked from a file holding only `keys`. */
+export function mlDsaRowsWithoutKey(
+  records: ReadonlyArray<Record<string, unknown>>,
+  keys: readonly RecordKey[]
+): number {
+  const known = new Set(keys.flatMap((k) => k.key_ids))
+  return records.filter((record) => {
+    if (!recordAlgorithmLabel(record)?.startsWith('ML-DSA')) return false
+    const keyId = str(record.key_id)?.toLowerCase()
+    return !keyId || !known.has(keyId)
+  }).length
+}

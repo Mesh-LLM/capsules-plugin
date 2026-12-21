@@ -18,11 +18,13 @@ import {
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import type { RecordsStatus } from '@/features/capsules/api/recordsClient'
+import type { RecordKey } from '@/features/capsules/lib/producer-signature'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
 import {
   NEW_LOG_PENDING,
   SHARING_GOVERNS,
   lastCheckpointFact,
+  recordKeyFacts,
   recordsLocationFact,
   signingKeyFact,
   sharingRows
@@ -37,6 +39,10 @@ export type YourRecordsDialogProps = {
   coveredRecords: number | null
   checkpointNoLaterThan: string | null
   onExport: () => void
+  /** The node's ML-DSA keys, as its records name them (`[]` when it has none). */
+  recordKeys?: readonly RecordKey[]
+  /** Why the last export did not write a file, when it did not. */
+  exportNotice?: string | null
 }
 
 function Fact({ term, children }: { term: string; children: ReactNode }) {
@@ -56,7 +62,9 @@ export function YourRecordsDialog({
   recordCount,
   coveredRecords,
   checkpointNoLaterThan,
-  onExport
+  onExport,
+  recordKeys = [],
+  exportNotice = null
 }: YourRecordsDialogProps) {
   return (
     <SharedModal open={open} onOpenChange={onOpenChange}>
@@ -87,15 +95,34 @@ export function YourRecordsDialog({
               {recordCount} record{recordCount === 1 ? '' : 's'}
             </Fact>
             {signingKeyFact(status) ? (
-              <Fact term="Signing key">
+              <Fact term={recordKeys.length > 0 ? 'Identity key' : 'Signing key'}>
                 <span className="font-mono text-xs" data-testid="your-records-signing-key">
                   {signingKeyFact(status)}
                 </span>{' '}
                 <span className="text-fg-dim">The History page’s title shows the first 12 characters of this key. This node’s node id, which the mesh uses, is a different id.</span>
               </Fact>
             ) : null}
+            {recordKeys.length > 0 ? (
+              <Fact term={recordKeys.length === 1 ? 'Record key' : 'Record keys'}>
+                <span className="flex flex-col gap-1" data-testid="your-records-record-keys">
+                  {recordKeyFacts(recordKeys).map((fact) => (
+                    <span className="font-mono text-xs" key={fact}>
+                      {fact}
+                    </span>
+                  ))}
+                </span>{' '}
+                <span className="text-fg-dim">
+                  The ML-DSA keys this node holds. A record signed with one carries this id as its key id; peers list its public key to check those records.
+                </span>
+              </Fact>
+            ) : null}
             <Fact term="Last checkpoint">{lastCheckpointFact(coveredRecords, checkpointNoLaterThan)}</Fact>
           </dl>
+          {exportNotice ? (
+            <p className="text-[var(--color-bad-text)]" data-testid="your-records-export-notice" role="status">
+              {exportNotice}
+            </p>
+          ) : null}
           {status?.new_history_pending ? (
             <p className="rounded border border-border-soft bg-panel-strong px-3 py-2 text-fg-dim" role="status">
               {NEW_LOG_PENDING}

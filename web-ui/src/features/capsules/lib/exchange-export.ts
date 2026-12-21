@@ -3,6 +3,7 @@
 // helper. A row's evidence for an outside party is its receipt page
 // (`SaveReceiptPage.tsx`, Mesh-LLM/capsules-plugin#96), not a dump of the row.
 import type { PaneAJson } from '@/features/capsules/api/sidecarTypes'
+import { describeRecordKeys, mlDsaRowsWithoutKey, recordAlgorithmLabel, type RecordKey } from '@/features/capsules/lib/producer-signature'
 import { roleText, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 
 const CSV_COLUMNS = ['Time', 'Exchange ID', 'Counterparty', 'Your role', 'Confirmed'] as const
@@ -49,12 +50,68 @@ export function exchangeRowsToCsv(
  *  node's sealed chain plus the pane-a card facts (checkpoint/witnesses/
  *  continuity/owner) that back the registration copy and once-per-node
  *  facts rendered on the Integrity section. */
-export function integrityEvidenceBundle(sealedRows: PaneAJson['rows'], card: PaneAJson['card']): string {
+export function integrityEvidenceBundle(
+  sealedRows: PaneAJson['rows'],
+  card: PaneAJson['card'],
+  keys: { mlDsaKeys: readonly string[]; recordKeys: readonly RecordKey[] } = { mlDsaKeys: [], recordKeys: [] }
+): string {
   return `${JSON.stringify(
-    { schema: 'mesh-ledger-integrity-evidence/1', sealed: sealedRows, card: card ?? null },
+    {
+      schema: 'mesh-ledger-integrity-evidence/1',
+      sealed: sealedRows,
+      card: card ?? null,
+      // This node's ML-DSA public keys (the `/ledger` `ml_dsa_keys` array, hex)
+      // and, per key, the thumbprints a record's `key_id` names it by, so an
+      // ML-DSA row in this file checks without this app.
+      ml_dsa_keys: keys.mlDsaKeys,
+      record_keys: keys.recordKeys
+    },
     null,
     2
   )}\n`
+}
+
+/** What the page knows of this node's ML-DSA keys when a file is asked for. */
+export type EvidenceKeysState = { status: 'pending' | 'error' } | { status: 'ready'; mlDsaKeys: readonly string[] }
+
+export type EvidenceFile = { ok: true; text: string } | { ok: false; message: string }
+
+/** The evidence file, or why it is not written: never a file whose ML-DSA rows
+ *  have no key to check them under (keys not loaded yet or not served, no
+ *  thumbprint computable here, or a row's `key_id` that none of the node's keys
+ *  carries). A file with no ML-DSA rows is unaffected by the keys. */
+export async function buildIntegrityEvidenceFile(
+  sealedRows: PaneAJson['rows'],
+  card: PaneAJson['card'],
+  keys: EvidenceKeysState
+): Promise<EvidenceFile> {
+  const hasMlDsaRows = sealedRows.some((row) => recordAlgorithmLabel(row.record)?.startsWith('ML-DSA'))
+  if (keys.status !== 'ready') {
+    if (!hasMlDsaRows) return { ok: true, text: integrityEvidenceBundle(sealedRows, card) }
+    return {
+      ok: false,
+      message:
+        keys.status === 'pending'
+          ? 'The evidence file was not saved: this node’s keys are still loading, and some records need them. Try again in a moment.'
+          : 'The evidence file was not saved: this node’s keys could not be read, and some records need them.'
+    }
+  }
+  const recordKeys = await describeRecordKeys(keys.mlDsaKeys)
+  if (recordKeys === undefined) {
+    if (!hasMlDsaRows) return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys: [] }) }
+    return { ok: false, message: 'The evidence file was not saved: this browser could not work out the key ids.' }
+  }
+  const missing = mlDsaRowsWithoutKey(
+    sealedRows.map((row) => row.record as Record<string, unknown>),
+    recordKeys
+  )
+  if (missing > 0) {
+    return {
+      ok: false,
+      message: `The evidence file was not saved: ${missing} ML-DSA signed record${missing === 1 ? '' : 's'} name${missing === 1 ? 's' : ''} a key this node does not hold, so the file could not check ${missing === 1 ? 'it' : 'them'}.`
+    }
+  }
+  return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys }) }
 }
 
 export function saveTextFile(fileName: string, content: string, mediaType: string): boolean {

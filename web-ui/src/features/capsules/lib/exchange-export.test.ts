@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { exchangeRowsToCsv } from '@/features/capsules/lib/exchange-export'
+import { ed25519 } from '@noble/curves/ed25519'
+import { parseCoseKey } from '@action-state-group/agent-action-capsule'
+import { buildIntegrityEvidenceFile, exchangeRowsToCsv } from '@/features/capsules/lib/exchange-export'
+import { hex, signedBy } from '@/features/capsules/lib/cose-test-signing'
+import { checkProducerSignature, hexBytes, type RecordKey } from '@/features/capsules/lib/producer-signature'
+import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
-import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
+import type { PaneARow, PaneCRow } from '@/features/capsules/api/sidecarTypes'
 
 function row(overrides: Partial<ExchangeLedgerRow>): ExchangeLedgerRow {
   return {
@@ -60,5 +65,75 @@ describe('exchangeRowsToCsv', () => {
   it('quotes a field containing a comma', () => {
     const csv = exchangeRowsToCsv([row({})], () => 'a, b')
     expect(csv).toContain('"a, b"')
+  })
+})
+
+type Vector = { name: string; record: Record<string, unknown>; keys: string[] }
+const vectors = recordVectors.cases as unknown as Vector[]
+const vector = (name: string): Vector => vectors.find((c) => c.name === name)!
+const rawKeys = (v: Vector): string[] => v.keys.map((k) => hex(parseCoseKey(hexBytes(k) as Uint8Array).pub))
+const sealed = (record: Record<string, unknown>): PaneARow =>
+  ({ capsule_id: String(record.capsule_id), record, timestamp: null, rungs: {} }) as unknown as PaneARow
+type ExportedFile = { schema: string; sealed: PaneARow[]; ml_dsa_keys: string[]; record_keys: RecordKey[] }
+
+describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file alone)', () => {
+  it.each([
+    ['ML-DSA-65', 'mldsa65-kid-sha256-keyid-sha256-signer', 1],
+    ['ML-DSA-87 under its SHA-256 id', 'mldsa87-kid-sha256-keyid-sha256-signer', 2],
+    ['ML-DSA-87 under its SHA-384 id', 'mldsa87-kid-sha256-keyid-sha384-signer', 2]
+  ])('%s: the file holds the key and the id the row names, and the row verifies from it', async (alg, name, ids) => {
+    const v = vector(name)
+    const file = await buildIntegrityEvidenceFile([sealed(v.record)], null, { status: 'ready', mlDsaKeys: rawKeys(v) })
+    expect(file.ok).toBe(true)
+    if (!file.ok) return
+    const body = JSON.parse(file.text) as ExportedFile
+    expect(body.schema).toBe('mesh-ledger-integrity-evidence/1')
+    expect(body.ml_dsa_keys).toEqual(rawKeys(v))
+    // The vector holds the signer and one other key: each is listed, labelled by its size.
+    expect(body.record_keys.map((k) => k.public_key)).toEqual(rawKeys(v))
+    const named = body.record_keys.filter((k) => k.key_ids.includes(v.record.key_id as string))
+    expect(named).toHaveLength(1)
+    expect(named[0].alg).toBe(alg.split(' ')[0])
+    expect(named[0].key_ids).toHaveLength(ids)
+    // Offline: the row and the keys read from the file, nothing from the app.
+    expect(await checkProducerSignature(body.sealed[0].record as Record<string, unknown>, { ed25519: null, mlDsa: body.ml_dsa_keys })).toBe('verified')
+  })
+
+  it('refuses a file whose ML-DSA row has no key: list empty, key not the signer, loading, or not served', async () => {
+    const v = vector('mldsa65-kid-sha256-keyid-sha256-signer')
+    const other = vector('mldsa87-kid-sha256-keyid-sha256-signer')
+    const rows = [sealed(v.record)]
+    for (const keys of [
+      { status: 'ready', mlDsaKeys: [] },
+      { status: 'ready', mlDsaKeys: rawKeys(other) },
+      { status: 'pending' },
+      { status: 'error' }
+    ] as const) {
+      const file = await buildIntegrityEvidenceFile(rows, null, keys)
+      expect(file.ok).toBe(false)
+      if (!file.ok) expect(file.message).toMatch(/not saved/)
+    }
+  })
+
+  it('leaves a file with only Ed25519 rows as before, with or without keys', async () => {
+    const secret = ed25519.utils.randomSecretKey()
+    const rows = [sealed(signedBy({ capsule_id: 'ab'.repeat(32) }, secret))]
+    for (const keys of [{ status: 'pending' }, { status: 'error' }, { status: 'ready', mlDsaKeys: [] }] as const) {
+      const file = await buildIntegrityEvidenceFile(rows, null, keys)
+      expect(file.ok).toBe(true)
+      if (!file.ok) continue
+      const body = JSON.parse(file.text) as ExportedFile
+      expect(body.sealed).toHaveLength(1)
+      expect(body.ml_dsa_keys).toEqual([])
+      expect(body.record_keys).toEqual([])
+    }
+  })
+
+  it('writes every key a node holds, even one no exported row names', async () => {
+    const a = vector('mldsa65-kid-sha256-keyid-sha256-signer')
+    const b = vector('mldsa87-kid-sha256-keyid-sha256-signer')
+    const file = await buildIntegrityEvidenceFile([sealed(a.record)], null, { status: 'ready', mlDsaKeys: [...rawKeys(a), ...rawKeys(b)] })
+    expect(file.ok).toBe(true)
+    if (file.ok) expect(new Set((JSON.parse(file.text) as ExportedFile).record_keys.map((k) => k.alg))).toEqual(new Set(['ML-DSA-65', 'ML-DSA-87']))
   })
 })
