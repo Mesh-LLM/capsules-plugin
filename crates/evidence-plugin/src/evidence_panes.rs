@@ -3241,12 +3241,14 @@ pub(crate) fn build_pane_json(
                     .filter(|r| agreement::is_settlement_leg(r))
                     .cloned()
                     .collect();
+                let own = agreement::OwnKeys::of(ledger_dir);
                 let ctx = agreement::Context {
                     sessions: &sessions,
                     registry: registry.as_deref(),
                     legs: &legs,
                     settlements: &settlements,
                     now: crate::agreement_bridge::now(),
+                    own: &own,
                 };
                 agreement::attach_rows(&mut pane, &pane_bc_records, &ctx);
             }
