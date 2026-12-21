@@ -159,7 +159,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.18" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-evidence.
-cll = { package = "checkpointed-local-log", version = "0.8.0", features = ["sqlite"] }
+checkpointed-local-log = { version = "0.8.0", features = ["sqlite"] }
 # The chain's records: capsule-evidence's artifact store (SQLite backend), the
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
 # shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
