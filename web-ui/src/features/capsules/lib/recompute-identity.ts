@@ -99,9 +99,8 @@ export async function checkOwnRecordSignature(
 ): Promise<boolean | null> {
   // Presence is the key existing, not the value being usable: a malformed or empty
   // envelope field is a bad envelope, never "no envelope" with the statement as a way round.
-  const present = (value: unknown) => value !== undefined && value !== null
-  const hasSignature = present(record.signature)
-  const hasKeyId = present(record.key_id)
+  const hasSignature = Object.hasOwn(record, 'signature')
+  const hasKeyId = Object.hasOwn(record, 'key_id')
   const wellFormed = (value: unknown) => typeof value === 'string' && value !== ''
   if (hasSignature || hasKeyId) {
     if (!hasSignature || !hasKeyId || !wellFormed(record.signature) || !wellFormed(record.key_id)) return false
@@ -155,19 +154,19 @@ export function useRecomputedIdentity(
 ): RecomputedIdentity {
   const keysKey = mlDsaKeys.join(',')
   // The envelope is outside `capsule_id`, so a refetched record under the same id can carry another one.
-  const envelopeKey = `${String(record?.signature ?? '')}|${String(record?.key_id ?? '')}`
+  const envelope = { signature: record?.signature, keyId: record?.key_id }
   const recordKey = record?.capsule_id ?? null
   const [resolved, setResolved] = useState<{
     key: string | null
     nodePubKeyPem: string | null
     keysKey: string
-    envelopeKey: string
+    envelope: { signature: unknown; keyId: unknown }
     result: RecomputedIdentity
   }>({
     key: null,
     nodePubKeyPem: null,
     keysKey: '',
-    envelopeKey: '',
+    envelope: { signature: undefined, keyId: undefined },
     result: PENDING
   })
 
@@ -175,18 +174,19 @@ export function useRecomputedIdentity(
     if (!record) return undefined
     let cancelled = false
     void recompute(record, nodePubKeyPem, mlDsaKeys).then((result) => {
-      if (!cancelled) setResolved({ key: recordKey, nodePubKeyPem, keysKey, envelopeKey, result })
+      if (!cancelled) setResolved({ key: recordKey, nodePubKeyPem, keysKey, envelope, result })
     })
     return () => {
       cancelled = true
     }
     // `keysKey` stands for the ML-DSA key list by value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [record, recordKey, nodePubKeyPem, keysKey, envelopeKey])
+  }, [record, recordKey, nodePubKeyPem, keysKey])
 
   if (!record) return PENDING
   if (resolved.key !== recordKey || resolved.nodePubKeyPem !== nodePubKeyPem || resolved.keysKey !== keysKey ||
-    resolved.envelopeKey !== envelopeKey
+    !Object.is(resolved.envelope.signature, envelope.signature) ||
+    !Object.is(resolved.envelope.keyId, envelope.keyId)
   ) {
     return PENDING
   }

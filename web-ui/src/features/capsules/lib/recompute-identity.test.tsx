@@ -200,7 +200,7 @@ describe('this node’s own record signature (#689)', () => {
   it('does not let a malformed or empty envelope field fall back to a valid statement', async () => {
     const statement = hexBytes(coseSign1(Uint8Array.from([1, 2, 3]), PEER))!
     vi.mocked(fetchSignedStatement).mockResolvedValue(statement)
-    for (const bad of [{ signature: '' }, { key_id: 7 }, { signature: '', key_id: '' }, { signature: 1, key_id: null }]) {
+    for (const bad of [{ signature: '' }, { key_id: 7 }, { signature: '', key_id: '' }, { signature: 1, key_id: null }, { signature: null }, { key_id: null }]) {
       const record = { capsule_id: ID, ...bad } as unknown as CapsuleRecord
       expect(await checkOwnRecordSignature(record, pemOf(PEER), [])).toBe(false)
     }
@@ -237,6 +237,21 @@ describe('this node’s own record signature (#689)', () => {
     // Same capsule_id (the envelope is outside it), another signature: never the old pass.
     hook.rerender({ r: { ...own(good), signature: altered.record.signature } as CapsuleRecord })
     expect(hook.result.current).toEqual({ idMatch: null, signatureOk: null })
+    await waitFor(() => expect(hook.result.current.signatureOk).toBe(false))
+  })
+
+  it('tells apart envelopes a string coercion would merge, and renders an envelope that cannot be coerced', async () => {
+    const good = named('mldsa65-kid-sha256-keyid-sha256-signer')
+    const keys = rawKeys(good)
+    const hook = renderHook(({ r }) => useRecomputedIdentity(r, null, keys), { initialProps: { r: own(good) } })
+    await waitFor(() => expect(hook.result.current.signatureOk).toBe(true))
+    // An array holding the same text coerces to the same string, but it is not the envelope.
+    hook.rerender({ r: { ...own(good), signature: [good.record.signature] } as unknown as CapsuleRecord })
+    expect(hook.result.current.signatureOk).toBeNull()
+    await waitFor(() => expect(hook.result.current.signatureOk).toBe(false))
+    // An object with no usable toString must not throw during render.
+    const opaque = Object.assign(Object.create(null), {}) as unknown as string
+    expect(() => hook.rerender({ r: { ...own(good), signature: opaque } as CapsuleRecord })).not.toThrow()
     await waitFor(() => expect(hook.result.current.signatureOk).toBe(false))
   })
 })
