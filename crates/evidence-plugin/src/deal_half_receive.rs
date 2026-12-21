@@ -580,7 +580,7 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
     // the operator lists under the same peer name (its own entry, or
     // `<peer>/checkpoint`). Ed25519 steps keep their own key as holder.
     let mut holders = vec![key_id.to_string()];
-    let ml_dsa_steps = crate::peer_keys::is_ml_dsa_key_id(registry.as_deref(), &key_id);
+    let ml_dsa_steps = crate::peer_keys::is_ml_dsa_key_id(registry.as_deref(), key_id);
     for name in [peer.clone(), format!("{peer}{CHECKPOINT_SUFFIX}")]
         .into_iter()
         .filter(|_| ml_dsa_steps)
