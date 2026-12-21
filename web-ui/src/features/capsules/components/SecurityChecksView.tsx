@@ -560,13 +560,20 @@ export function SecurityChecksView({
                       <TwoCol
                         theirs={
                           commitsRow.theirs ? (
-                            <p className="truncate font-mono text-xs text-foreground">
+                            <p
+                              className="truncate font-mono text-xs text-foreground"
+                              title={`${commitsRow.theirs.value} ${commitsRow.theirs.note}`}
+                            >
                               {commitsRow.theirs.value}
                               <span className="ml-1 text-fg-faint">{commitsRow.theirs.note}</span>
                             </p>
                           ) : null
                         }
-                        yours={<p className="truncate font-mono text-xs text-foreground">{commitsRow.yours}</p>}
+                        yours={
+                          <p className="truncate font-mono text-xs text-foreground" title={commitsRow.yours}>
+                            {commitsRow.yours}
+                          </p>
+                        }
                       />
                     </div>
                   ))}
