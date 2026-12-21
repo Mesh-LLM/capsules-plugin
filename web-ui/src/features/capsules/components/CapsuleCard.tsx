@@ -71,7 +71,7 @@ function buildVerdict(sp: ServingProvenance, inputs: VerdictInputs): VerdictLine
   } else {
     line2 = {
       mark: 'warn',
-      text: 'No signed statement / node public key found in this bundle, so the provider signature can’t be checked here.'
+      text: 'The provider signature can’t be checked here: no node key or signed statement for it is available, or this browser can’t verify its algorithm.'
     }
   }
 
@@ -124,11 +124,9 @@ export function CapsuleCard({ record, nodePubKeyPem, mlDsaKeys = NO_ML_DSA_KEYS 
         if (!cancelled) setIdMatch(null)
       }
 
-      if (nodePubKeyPem || mlDsaKeys.length > 0) {
-        const checked = await checkOwnRecordSignature(record, nodePubKeyPem, mlDsaKeys)
-        if (cancelled) return
-        setSignatureOk(checked)
-      }
+      const checked = await checkOwnRecordSignature(record, nodePubKeyPem, mlDsaKeys)
+      if (cancelled) return
+      setSignatureOk(checked)
 
       const disclosed = record.capsule_id ? await fetchDisclosurePreimage(record.capsule_id) : null
       if (cancelled) return

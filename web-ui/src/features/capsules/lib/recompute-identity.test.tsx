@@ -197,6 +197,15 @@ describe('this node’s own record signature (#689)', () => {
     expect(await checkOwnRecordSignature(noSignature as CapsuleRecord, pemOf(PEER), [])).toBe(false)
   })
 
+  it('does not let a malformed or empty envelope field fall back to a valid statement', async () => {
+    const statement = hexBytes(coseSign1(Uint8Array.from([1, 2, 3]), PEER))!
+    vi.mocked(fetchSignedStatement).mockResolvedValue(statement)
+    for (const bad of [{ signature: '' }, { key_id: 7 }, { signature: '', key_id: '' }, { signature: 1, key_id: null }]) {
+      const record = { capsule_id: ID, ...bad } as unknown as CapsuleRecord
+      expect(await checkOwnRecordSignature(record, pemOf(PEER), [])).toBe(false)
+    }
+  })
+
   it('keeps the signed-statement check for a record with no envelope (an older ledger)', async () => {
     const record = { capsule_id: ID } as CapsuleRecord
     const statement = (secret: Uint8Array) => hexBytes(coseSign1(Uint8Array.from([1, 2, 3]), secret))
@@ -217,5 +226,17 @@ describe('this node’s own record signature (#689)', () => {
     await waitFor(() => expect(hook.result.current.signatureOk).toBe(true))
     hook.rerender({ k: [] })
     await waitFor(() => expect(hook.result.current.signatureOk).toBeNull())
+  })
+
+  it('drops the earlier verdict at once when the same record id comes back with another envelope', async () => {
+    const good = named('mldsa65-kid-sha256-keyid-sha256-signer')
+    const altered = named('mldsa65-signature-altered')
+    const keys = rawKeys(good)
+    const hook = renderHook(({ r }) => useRecomputedIdentity(r, null, keys), { initialProps: { r: own(good) } })
+    await waitFor(() => expect(hook.result.current.signatureOk).toBe(true))
+    // Same capsule_id (the envelope is outside it), another signature: never the old pass.
+    hook.rerender({ r: { ...own(good), signature: altered.record.signature } as CapsuleRecord })
+    expect(hook.result.current).toEqual({ idMatch: null, signatureOk: null })
+    await waitFor(() => expect(hook.result.current.signatureOk).toBe(false))
   })
 })
