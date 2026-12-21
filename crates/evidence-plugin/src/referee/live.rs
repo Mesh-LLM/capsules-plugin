@@ -790,6 +790,7 @@ mod tests {
         let door = crate::referee::service::Referee {
             ledger_dir: referee.ledger_dir(),
             signing_key: &referee.key,
+            record_signer: &referee.key,
             peer_keys: referee.peer_keys.as_deref(),
         };
         let body = serde_json::to_vec(&request).unwrap();
@@ -833,6 +834,7 @@ mod tests {
         let door = crate::referee::service::Referee {
             ledger_dir: referee.ledger_dir(),
             signing_key: &referee.key,
+            record_signer: &referee.key,
             peer_keys: referee.peer_keys.as_deref(),
         };
         let own_node =
@@ -1022,6 +1024,7 @@ mod tests {
             door: crate::referee::service::Referee {
                 ledger_dir: referee.ledger_dir(),
                 signing_key: &referee.key,
+                record_signer: &referee.key,
                 peer_keys: referee.peer_keys.as_deref(),
             },
             sent: 0,

@@ -703,7 +703,7 @@ pub fn seal_stage_record(
     block: &StageBlock,
     stage_record_id: Option<&str>,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn crate::producer::capsule::ProducerSigner,
 ) -> Result<Value, StageError> {
     block.validate()?;
     if block.side == Side::Coordinator && block.stage_index == 0 {

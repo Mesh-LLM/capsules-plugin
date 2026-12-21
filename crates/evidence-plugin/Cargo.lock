@@ -993,6 +993,7 @@ dependencies = [
 name = "evidence-plugin"
 version = "0.1.28"
 dependencies = [
+ "agent-action-capsule 0.18.0",
  "agent-action-capsule 0.20.0",
  "anyhow",
  "axum",

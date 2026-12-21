@@ -213,6 +213,7 @@ pub(crate) fn run_service(case: &Value) -> Vec<Value> {
     let referee = crate::referee::service::Referee {
         ledger_dir: node.ledger_dir(),
         signing_key: &node.key,
+        record_signer: &node.key,
         peer_keys: node.peer_keys.as_deref(),
     };
     let mut names = VerdictNames::default();
@@ -685,6 +686,7 @@ fn a_verdict_is_issued_in_whole_seconds() {
             let referee = crate::referee::service::Referee {
                 ledger_dir: node.ledger_dir(),
                 signing_key: &node.key,
+                record_signer: &node.key,
                 peer_keys: node.peer_keys.as_deref(),
             };
             for request in case["requests"].as_array().expect("requests") {

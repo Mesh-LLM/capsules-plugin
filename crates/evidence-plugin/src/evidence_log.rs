@@ -348,6 +348,12 @@ impl ChainCheckpoint {
 }
 
 /// The index of one ledger directory.
+/// [`LedgerIndex::bundle_keys`].
+pub struct BundleKeys {
+    pub ml_dsa: Vec<agent_action_capsule::cosekey::Key>,
+    pub declares_producer_key: bool,
+}
+
 pub struct LedgerIndex {
     ledger_dir: PathBuf,
     /// The chain's lines as last read: record bodies are read from it.
@@ -387,6 +393,23 @@ pub struct LedgerIndex {
 }
 
 impl LedgerIndex {
+    /// What a Bundle over this node's records is built with: the public
+    /// keys of its ML-DSA record key (`build_evidence_bundle_with_keys`),
+    /// and whether it may declare its Ed25519 key as `producer-key/v1`: only
+    /// while it keeps no ML-DSA key, since an ML-DSA producer leaves that
+    /// extension unset (agent-action-capsule#1062) and its records may be in
+    /// the Bundle.
+    pub fn bundle_keys(&self) -> BundleKeys {
+        BundleKeys {
+            ml_dsa: crate::chain_store::ml_dsa_keys_beside(&self.ledger_dir)
+                .iter()
+                .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k.public_key()))
+                .collect(),
+            declares_producer_key: crate::chain_store::ml_dsa_key_on_disk(&self.ledger_dir)
+                .is_none(),
+        }
+    }
+
     fn new(ledger_dir: &Path, node_key_id: &str) -> Self {
         Self {
             ledger_dir: ledger_dir.to_path_buf(),

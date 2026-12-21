@@ -1116,6 +1116,7 @@ fn referee_answer(
     let referee = crate::referee::service::Referee {
         ledger_dir: capsules.ledger_dir(),
         signing_key: capsules.signing_key(),
+        record_signer: capsules.record_signer().signer(),
         peer_keys: peer_keys.as_deref(),
     };
     let announced = crate::peer_keys::announced::snapshot();

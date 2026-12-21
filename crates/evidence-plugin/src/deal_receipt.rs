@@ -55,8 +55,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use agent_action_capsule::bundle::{
-    build_evidence_bundle, BuildError, BuildOptions, InclusionProof, Interval, ProofSource,
-    RangeProof, StoredRecord,
+    build_evidence_bundle_with_keys, BuildError, BuildOptions, InclusionProof, Interval,
+    ProofSource, RangeProof, StoredRecord,
 };
 use cll::mmr::leaf_count;
 use evidencebook_deal as deal;
@@ -382,10 +382,13 @@ fn built(
     options.include = selection.ids.to_vec();
     options.disclosures = selection.disclosures;
     options.extensions = selection.extensions;
-    options.producer_key = hex::decode(node_key_id)
-        .ok()
+    let keys = index.bundle_keys();
+    options.producer_key = keys
+        .declares_producer_key
+        .then(|| hex::decode(node_key_id).ok())
+        .flatten()
         .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
-    build_evidence_bundle(&source, &options)
+    build_evidence_bundle_with_keys(&source, &options, &keys.ml_dsa)
         .map_err(|e| Error::Failed(format!("the bundle was not built: {e}")))
 }
 
@@ -1530,6 +1533,54 @@ pub(crate) mod tests {
         assert!(
             diagnostics.contains("not kept; no receipt"),
             "{diagnostics}"
+        );
+    }
+
+    /// A node that seals with ML-DSA-65 (Mesh-LLM/capsules-plugin#465): its
+    /// receipt bundle declares no producer key, and its deal records' signatures
+    /// pass only under its ML-DSA key; an Ed25519 node's bundle still declares
+    /// its key.
+    #[test]
+    fn an_ml_dsa_nodes_receipt_bundle_declares_no_producer_key_and_checks_under_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open_as(
+            dir.path(),
+            "deal-receipt-test",
+            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+        )
+        .unwrap();
+        seal_deal(&state, &exchange_capsule(), true);
+        cut(&state);
+        let bundle = built(&state).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(bundle.pointer("/extensions/producer-key~1v1").is_none());
+        let key = crate::chain_store::node_ml_dsa_key(&dir.path().join("keys"))
+            .unwrap()
+            .unwrap();
+        let signatures = |keys: &[agent_action_capsule::cosekey::Key]| {
+            agent_action_capsule::bundle::verify_bundle_strict_with_keys(
+                &bundle,
+                &agent_action_capsule::bundle::StrictOptions {
+                    require_signature: true,
+                    witness_directory: None,
+                    ..Default::default()
+                },
+                keys,
+            )
+            .claim("signatures")
+            .unwrap()
+            .status
+            .clone()
+        };
+        let listed = [crate::peer_keys::aac_ml_dsa_key(key.public_key()).unwrap()];
+        assert_eq!(signatures(&listed), "pass");
+        assert_eq!(signatures(&[]), "fail");
+
+        let (_dir, ed25519) = node(true);
+        cut(&ed25519);
+        let bundle = built(&ed25519).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            bundle["extensions"]["producer-key/v1"]["public_key"],
+            json!(crate::commitment::key_id(ed25519.signing_key()))
         );
     }
 

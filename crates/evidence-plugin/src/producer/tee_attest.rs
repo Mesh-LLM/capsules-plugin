@@ -67,6 +67,10 @@ pub mod names {
     pub const LEFT_TO_READER: &str = "Not checked by the producer or by capsules: revocation (PCK CRLs), TCB status and collateral recency (TCB info, QE identity), and MRTD and RTMRs against reference values. capsules checks the quote's signatures and its PCK chain to the pinned root when it shows this record.";
     /// The empty slot's context on a host that took no quote at all.
     pub const NO_TEE: &str = "no TEE quote measured (no TDX hardware on this host, or the producer leg has not run here); recorded absent, never fabricated";
+    /// The empty slot's context when this node seals with ML-DSA-65
+    /// (`CAPSULES_RECORD_SIGNER`): the binding's REPORT_DATA hashes a 32-byte
+    /// Ed25519 producer key, so no quote is taken (Mesh-LLM/capsules-plugin#465).
+    pub const ML_DSA_SIGNER: &str = "no TEE quote taken: this node signs its records with ML-DSA-65, and the x-mesh-poc-v1 binding covers an Ed25519 producer key only; recorded absent, never fabricated";
 }
 
 /// A record's client nonce and where it came from (`client_nonce`,

@@ -18,6 +18,20 @@ pub use capsule_evidence_lib::capsule::{
 };
 use serde_json::{json, Map, Value};
 
+/// The key a record is sealed with: the node's Ed25519 key or its ML-DSA-65
+/// record key (`capsule_evidence::RecordSigner`). Signing is capsule-evidence's.
+pub use capsule_evidence_lib::cose::ProducerSigner;
+
+/// Attaches the producer envelope to a record sealed here, which always
+/// carries a hex `capsule_id`; only the signer can fail.
+fn sign_sealed(capsule: &mut Value, signer: &dyn ProducerSigner) -> Result<(), SealError> {
+    match attach_producer_envelope(capsule, signer) {
+        Ok(()) => Ok(()),
+        Err(emit::EnvelopeError::Sign(e)) => Err(SealError::Sign(e)),
+        Err(e) => unreachable!("a record sealed here carries a hex capsule_id: {e}"),
+    }
+}
+
 /// Granularity of a committed `latency_ms`, in milliseconds.
 pub const LATENCY_BUCKET_MS: f64 = 100.0;
 
@@ -917,7 +931,7 @@ pub(crate) fn citation(cited: &str, purpose: &str, chain_head: Option<&str>) -> 
 pub fn seal_citing_record(
     prov: &ReceivedHalfProvenance,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1107,7 +1121,7 @@ pub struct SettlementObservation<'a> {
 pub fn seal_settlement_record(
     ev: &SettlementObservation,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1208,7 +1222,7 @@ fn seal_local_citation(
     block: Map<String, Value>,
     references: impl Into<Option<Value>>,
     chain: Option<ChainLink>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let mut blocks = Map::new();
     blocks.insert(block_name.into(), Value::Object(block));
@@ -1239,7 +1253,7 @@ pub(crate) fn seal_local_record(
     blocks: Map<String, Value>,
     references: Option<Value>,
     chain: Option<ChainLink>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let header = LocalRecordHeader {
         operator: LOCAL_RECORD_OPERATOR,
@@ -1266,7 +1280,7 @@ pub fn seal_settlement_leg(
     blocks: Map<String, Value>,
     references: Option<Value>,
     chain: Option<ChainLink>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, capsule_evidence_lib::settlement::SealLegError> {
     let header = LocalRecordHeader {
         operator: LOCAL_RECORD_OPERATOR,
@@ -1341,7 +1355,7 @@ pub fn seal_receipt_audit_record(
     exchange_capsule_id: &str,
     prior_capsule_id: Option<&str>,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1403,7 +1417,7 @@ pub struct ReceivedAudit<'a> {
 pub fn seal_receipt_audit_received_record(
     audit: &ReceivedAudit<'_>,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1477,7 +1491,7 @@ pub struct InclusionCitation<'a> {
 pub fn seal_inclusion_citing_record(
     citation: &InclusionCitation,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1553,7 +1567,7 @@ pub struct EquivocationCitation<'a> {
 pub fn seal_equivocation_citing_record(
     citation: &EquivocationCitation,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1673,7 +1687,7 @@ pub fn peer_commitment(peer_id: &str, salt: &[u8; 32]) -> String {
 pub fn seal_local_routing_choice(
     choice: &LocalRoutingChoice<'_>,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1761,8 +1775,7 @@ pub fn seal_local_routing_choice(
         sealed.entry(k).or_insert(v);
     }
     let mut capsule = Value::Object(sealed);
-    attach_producer_envelope(&mut capsule, signing_key)
-        .expect("routing-choice record always carries a hex capsule_id");
+    sign_sealed(&mut capsule, signing_key)?;
     Ok(capsule)
 }
 
@@ -1819,7 +1832,7 @@ pub enum Disposer {
 pub fn seal_owner_maintenance_record(
     action: &OwnerMaintenance,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1921,7 +1934,7 @@ pub fn seal_adjudication_issued_record(
     referee_capsule_id: Option<&str>,
     issued_at: &str,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -1967,7 +1980,7 @@ pub fn seal_adjudication_received_record(
     received_from: &str,
     received_at: &str,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     seal_adjudication_received_record_as(
         facts,
@@ -1995,7 +2008,7 @@ pub fn seal_adjudication_received_record_as(
     received_at: &str,
     judged: bool,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),
@@ -2072,7 +2085,7 @@ pub fn is_adjudication(record: &Value) -> bool {
 pub fn seal_verdict_record(
     block: Map<String, Value>,
     half_a_capsule_id: &str,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let mut blocks = Map::new();
     blocks.insert("epistemic_type".into(), json!(EPISTEMIC_TYPE_ADJUDICATION));
@@ -2124,7 +2137,7 @@ pub struct RefusedDelivery<'a> {
 pub fn seal_adjudication_ack_refused_record(
     refused: &RefusedDelivery,
     chain_head: Option<&str>,
-    signing_key: &ed25519_dalek::SigningKey,
+    signing_key: &dyn ProducerSigner,
 ) -> Result<Value, SealError> {
     let chain = chain_head.map(|parent| ChainLink {
         parent_capsule_id: parent.to_string(),

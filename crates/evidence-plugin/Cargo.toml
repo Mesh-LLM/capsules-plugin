@@ -251,6 +251,10 @@ webpki-roots = "0.26"
 ryu = "1"
 
 [dev-dependencies]
+# capsule-evidence's own agent-action-capsule (0.18), only to name the COSE key
+# type its `cose::ProducerSigner` returns: a test signer that fails to sign
+# (`capsule_evidence::record_signer_tests`).
+agent-action-capsule-ce = { package = "agent-action-capsule", version = "=0.18.0" }
 # The record-push parity run reads its own golden answers, which hold a record
 # nested at the strict parser's limit inside the answer's own nesting. Only
 # the test's fixture reader lifts the limit (`disable_recursion_limit`); a

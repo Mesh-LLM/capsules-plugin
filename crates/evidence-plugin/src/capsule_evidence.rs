@@ -14,7 +14,7 @@ use crate::producer::capsule::{
     seal_owner_maintenance_record, CapsuleInput, ChainLink, FailedExchange, HostBinding, MeshPocV1,
     OwnerMaintenance, ServingProvenance, TokenUsage,
 };
-use crate::producer::cose::{build_signed_statement, SignedStatementInput};
+use crate::producer::cose::{build_signed_statement_with, SignedStatementInput};
 use crate::producer::jcs;
 use crate::producer::keys::KeyPair;
 use crate::producer::ledger::{Ledger, LedgerEntry};
@@ -443,8 +443,81 @@ impl LearnedSelfNodeId {
 /// Beside the ledger: one line per cut of a torn last line.
 const REPAIRS_FILE: &str = "repairs.jsonl";
 
+/// This process's own setting naming the algorithm this node seals its
+/// records with: `ed25519` (the default) or `ml-dsa-65`. Peers learn this
+/// node's key only as mesh-llm announces it, which carries an Ed25519 key
+/// alone, so a peer verifies this node's ML-DSA-65 records only once its
+/// operator lists the node's ML-DSA public key in `CAPSULES_PEER_KEYS`
+/// (Mesh-LLM/capsules-plugin#465 keeps the default switch open). The node's
+/// identity (checkpoints, its History responder id, the controller binding,
+/// evidence-request refusals) stays its Ed25519 key either way.
+pub const ENV_RECORD_SIGNER: &str = "CAPSULES_RECORD_SIGNER";
+
+/// The algorithm [`ENV_RECORD_SIGNER`] chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordAlgorithm {
+    /// Ed25519 (COSE -8), the node's `node-key.pem`.
+    Ed25519,
+    /// ML-DSA-65 (COSE -49), the node's `node-key.ml-dsa-65.seed`.
+    MlDsa65,
+}
+
+/// The algorithm `raw` chooses: [`RecordAlgorithm::Ed25519`] when unset or
+/// empty, and an `Err` naming why any other value is not one.
+pub(crate) fn record_algorithm_for(raw: Option<&str>) -> Result<RecordAlgorithm, String> {
+    match raw.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(RecordAlgorithm::Ed25519),
+        Some(v) if v.eq_ignore_ascii_case("ed25519") => Ok(RecordAlgorithm::Ed25519),
+        Some(v) if v.eq_ignore_ascii_case("ml-dsa-65") => Ok(RecordAlgorithm::MlDsa65),
+        Some(v) => Err(format!(
+            "{ENV_RECORD_SIGNER} is {v:?}, which is neither ed25519 nor ml-dsa-65; \
+             records are signed with ed25519"
+        )),
+    }
+}
+
+/// The algorithm this node seals with ([`ENV_RECORD_SIGNER`]); a value it
+/// does not know is logged and the default kept.
+fn record_algorithm() -> RecordAlgorithm {
+    let raw = match crate::settings::var(ENV_RECORD_SIGNER) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => Some("(not UTF-8)".to_string()),
+    };
+    record_algorithm_for(raw.as_deref()).unwrap_or_else(|why| {
+        tracing::warn!("{why}");
+        RecordAlgorithm::Ed25519
+    })
+}
+
+/// The key this node seals its records with: its Ed25519 node key, or its
+/// ML-DSA-65 record key ([`ENV_RECORD_SIGNER`]). Signing is capsule-evidence's
+/// (`cose::ProducerSigner`); this only says which key.
+#[derive(Debug, Clone)]
+pub enum RecordSigner {
+    Ed25519(ed25519_dalek::SigningKey),
+    MlDsa65(capsule_evidence_lib::mldsa::MlDsaSigningKey),
+    /// A signer that refuses to sign (`record_signer_tests`).
+    #[cfg(test)]
+    Failing(record_signer_tests::FailingSigner),
+}
+
+impl RecordSigner {
+    /// The signer capsule-evidence's seal and statement functions take.
+    pub fn signer(&self) -> &dyn crate::producer::capsule::ProducerSigner {
+        match self {
+            Self::Ed25519(key) => key,
+            Self::MlDsa65(key) => key,
+            #[cfg(test)]
+            Self::Failing(signer) => signer,
+        }
+    }
+}
+
 pub struct CapsuleState {
     keys: KeyPair,
+    /// The key records are sealed with ([`ENV_RECORD_SIGNER`]).
+    record_signer: RecordSigner,
     /// Taken only through [`Self::ledger`], after `append_turn`. `None`
     /// until the ledger is loaded (`startup`).
     ledger: Mutex<Option<Ledger>>,
@@ -590,7 +663,17 @@ impl CapsuleState {
     /// mirroring the acceptance already proven in isolation by
     /// `mesh-rust-capsule-production-m2`'s `chain_ledger_conformance` test.
     pub fn open(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
-        let state = Self::open_deferred(data_dir, node_id)?;
+        Self::open_as(data_dir, node_id, record_algorithm())
+    }
+
+    /// [`Self::open`], sealing with `algorithm` rather than the one
+    /// [`ENV_RECORD_SIGNER`] names.
+    pub(crate) fn open_as(
+        data_dir: &Path,
+        node_id: impl Into<String>,
+        algorithm: RecordAlgorithm,
+    ) -> anyhow::Result<Self> {
+        let state = Self::open_deferred_as(data_dir, node_id, algorithm)?;
         // Nothing else holds the state yet: load on this thread, then open it.
         state.gate.set_worker();
         if let Err(error) = state.load() {
@@ -607,6 +690,14 @@ impl CapsuleState {
     /// thread of its own; until it is done every use of the ledger waits
     /// (`startup`).
     pub fn open_deferred(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
+        Self::open_deferred_as(data_dir, node_id, record_algorithm())
+    }
+
+    fn open_deferred_as(
+        data_dir: &Path,
+        node_id: impl Into<String>,
+        algorithm: RecordAlgorithm,
+    ) -> anyhow::Result<Self> {
         let ledger_dir = data_dir.join("ledger");
         let data_dir_lock = if crate::data_dir::holds_ledger(&ledger_dir) {
             None
@@ -617,12 +708,29 @@ impl CapsuleState {
             )?)
         };
         let keys = crate::service_history::load_or_create_key(&data_dir.join("keys"))?;
+        // A seed file that is there but does not read stops the start, under
+        // either setting: the ledger's ML-DSA records need it to reopen, and
+        // without it this node could take its own records for a peer's.
+        let ml_dsa_key = crate::chain_store::node_ml_dsa_key(&data_dir.join("keys"))?;
+        let record_signer = match algorithm {
+            RecordAlgorithm::Ed25519 => RecordSigner::Ed25519(keys.signing_key.clone()),
+            RecordAlgorithm::MlDsa65 => RecordSigner::MlDsa65(match ml_dsa_key {
+                Some(key) => key,
+                None => crate::chain_store::load_or_create_ml_dsa_key(&data_dir.join("keys"))?,
+            }),
+        };
+        if matches!(record_signer, RecordSigner::MlDsa65(_)) {
+            tracing::info!(
+                "records are signed with ML-DSA-65 ({ENV_RECORD_SIGNER}); no TEE quote is taken for them"
+            );
+        }
         let sequence_counters = SequenceCounterStore::open(data_dir.join("sequence_counters.json"));
         let learned_self_node_id =
             LearnedSelfNodeId::open(data_dir.join("learned_self_node_id.json"));
         let deals = crate::deal_flow::Deals::new(&ledger_dir, data_dir);
         Ok(Self {
             keys,
+            record_signer,
             ledger: Mutex::new(None),
             gate: startup::Gate::pending(),
             append_turn: parking_lot::ReentrantMutex::new(()),
@@ -810,6 +918,11 @@ impl CapsuleState {
         client_nonce: Option<&str>,
         client_nonce_source: &str,
     ) -> serde_json::Value {
+        if let RecordSigner::MlDsa65(_) = self.record_signer {
+            return crate::producer::tee_attest::empty(
+                crate::producer::tee_attest::names::ML_DSA_SIGNER,
+            );
+        }
         crate::producer::tee_attest::slot_for(
             self.quote_source.as_ref(),
             agent_input_digest,
@@ -905,8 +1018,14 @@ impl CapsuleState {
         &self.keys.signing_key
     }
 
-    /// The raw Ed25519 public key every record this node seals verifies
-    /// against (its `key_id`): the key it announces (`crate::peer_keys::own`).
+    /// The key this node seals its records with ([`ENV_RECORD_SIGNER`]).
+    pub fn record_signer(&self) -> &RecordSigner {
+        &self.record_signer
+    }
+
+    /// The node's raw Ed25519 public key: the key it announces
+    /// (`crate::peer_keys::own`) and its identity. Its records verify against
+    /// it unless it seals with ML-DSA-65 ([`Self::record_signer`]).
     pub fn public_key(&self) -> [u8; 32] {
         self.keys.signing_key.verifying_key().to_bytes()
     }
@@ -949,7 +1068,7 @@ impl CapsuleState {
     /// `crate::producer::padding`). Returns the padded line count.
     pub fn pad_ledger_to_bucket(&self, bucket: u64) -> anyhow::Result<u64> {
         let mut ledger = self.ledger();
-        Ok(ledger.pad_to_bucket(bucket, &self.keys.signing_key, &self.node_id)?)
+        Ok(ledger.pad_to_bucket(bucket, self.record_signer.signer(), &self.node_id)?)
     }
 
     /// Pad the ledger so that `records` more records end it on a multiple of
@@ -974,26 +1093,26 @@ impl CapsuleState {
             let mut record = crate::producer::padding::build_padding_record()?;
             crate::producer::capsule::attach_producer_envelope(
                 &mut record,
-                &self.keys.signing_key,
+                self.record_signer.signer(),
             )?;
             let capsule_id = record["capsule_id"]
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("a padding record has no capsule_id"))?
                 .to_string();
-            let statement = build_signed_statement(
+            let statement = build_signed_statement_with(
                 &SignedStatementInput {
                     payload: &crate::producer::capsule::payload_bytes(&record),
                     issuer: &self.node_id,
                     subject: &capsule_id,
                     content_type: crate::producer::padding::PADDING_CONTENT_TYPE,
                 },
-                &self.keys.signing_key,
-            );
+                self.record_signer.signer(),
+            )?;
             ledger.append_padding(&record, &statement)?;
         }
         // A bucket of the target count itself pads to exactly it, as
         // `pad_one` does.
-        Ok(ledger.pad_to_bucket(entries + short, &self.keys.signing_key, &self.node_id)?)
+        Ok(ledger.pad_to_bucket(entries + short, self.record_signer.signer(), &self.node_id)?)
     }
 
     /// Append exactly one padding record under the same writer lock, so the
@@ -1004,7 +1123,7 @@ impl CapsuleState {
         let mut ledger = self.ledger();
         // A bucket one past the count is short exactly one line.
         let bucket = ledger.entries() + 1;
-        Ok(ledger.pad_to_bucket(bucket, &self.keys.signing_key, &self.node_id)?)
+        Ok(ledger.pad_to_bucket(bucket, self.record_signer.signer(), &self.node_id)?)
     }
 
     /// Looks up one previously-sealed capsule by id -- the `ledger-fetch/1`
@@ -1243,18 +1362,20 @@ impl CapsuleState {
         // present) -- a peer that receives just the pushed half verifies it in
         // isolation, exactly as a `capsule_evidence.seal()` capsule does. Excluded
         // from the `capsule_id` preimage, so `capsule_id` is unchanged.
-        crate::producer::capsule::attach_producer_envelope(&mut capsule, &self.keys.signing_key)
-            .expect("seal() always sets a hex capsule_id");
+        crate::producer::capsule::attach_producer_envelope(
+            &mut capsule,
+            self.record_signer.signer(),
+        )?;
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         sequence_counters.commit(&self.node_id, &requesting_party_id, sequence)?;
 
@@ -1473,7 +1594,7 @@ impl CapsuleState {
             block,
             stage_record_id,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
@@ -1493,15 +1614,15 @@ impl CapsuleState {
         capsule_id: &str,
     ) -> anyhow::Result<()> {
         let payload = crate::producer::capsule::payload_bytes(capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(capsule, &statement)?;
         Ok(())
     }
@@ -1952,18 +2073,20 @@ impl CapsuleState {
         // present) -- a peer that receives just the pushed half verifies it in
         // isolation, exactly as a `capsule_evidence.seal()` capsule does. Excluded
         // from the `capsule_id` preimage, so `capsule_id` is unchanged.
-        crate::producer::capsule::attach_producer_envelope(&mut capsule, &self.keys.signing_key)
-            .expect("seal() always sets a hex capsule_id");
+        crate::producer::capsule::attach_producer_envelope(
+            &mut capsule,
+            self.record_signer.signer(),
+        )?;
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         sequence_counters.commit(&self.node_id, &requesting_party, sequence)?;
 
@@ -1988,22 +2111,25 @@ impl CapsuleState {
         action: &OwnerMaintenance,
     ) -> anyhow::Result<EmittedCapsule> {
         let mut ledger = self.ledger();
-        let capsule =
-            seal_owner_maintenance_record(action, ledger.chain_head(), &self.keys.signing_key)?;
+        let capsule = seal_owner_maintenance_record(
+            action,
+            ledger.chain_head(),
+            self.record_signer.signer(),
+        )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_owner_maintenance_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(EmittedCapsule {
             capsule_id,
@@ -2180,22 +2306,22 @@ impl CapsuleState {
         let capsule = crate::producer::capsule::seal_citing_record(
             prov,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_citing_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2219,22 +2345,22 @@ impl CapsuleState {
         let capsule = crate::producer::capsule::seal_inclusion_citing_record(
             citation,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_inclusion_citing_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2264,22 +2390,22 @@ impl CapsuleState {
         let capsule = crate::producer::capsule::seal_equivocation_citing_record(
             citation,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_equivocation_citing_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2398,7 +2524,7 @@ impl CapsuleState {
         facts: &VerdictFacts,
         seal: impl FnOnce(
             Option<&str>,
-            &ed25519_dalek::SigningKey,
+            &dyn crate::producer::capsule::ProducerSigner,
         ) -> Result<Value, crate::producer::capsule::SealError>,
     ) -> anyhow::Result<Option<EmittedCapsule>> {
         self.emit_keyed_record(block, facts.verdict_capsule_id, seal)
@@ -2410,28 +2536,28 @@ impl CapsuleState {
         key: &str,
         seal: impl FnOnce(
             Option<&str>,
-            &ed25519_dalek::SigningKey,
+            &dyn crate::producer::capsule::ProducerSigner,
         ) -> Result<Value, crate::producer::capsule::SealError>,
     ) -> anyhow::Result<Option<EmittedCapsule>> {
         let mut ledger = self.ledger();
         if ledger.has_index_key(&crate::producer::index::adjudication_key(block, key)) {
             return Ok(None);
         }
-        let capsule = seal(ledger.chain_head(), &self.keys.signing_key)?;
+        let capsule = seal(ledger.chain_head(), self.record_signer.signer())?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("an adjudication record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2462,22 +2588,22 @@ impl CapsuleState {
         let capsule = crate::producer::capsule::seal_local_routing_choice(
             &choice,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_local_routing_choice always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(EmittedRoutingChoice {
             capsule_id,
@@ -2499,22 +2625,22 @@ impl CapsuleState {
             exchange_capsule_id,
             prior_capsule_id,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_receipt_audit_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(EmittedCapsule {
             capsule_id,
@@ -2592,7 +2718,7 @@ impl CapsuleState {
             blocks,
             None,
             chain,
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
@@ -2719,22 +2845,22 @@ impl CapsuleState {
         let capsule = crate::producer::capsule::seal_settlement_record(
             ev,
             ledger.chain_head(),
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_settlement_record always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2775,22 +2901,22 @@ impl CapsuleState {
             blocks,
             references,
             chain,
-            &self.keys.signing_key,
+            self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_settlement_leg always sets capsule_id")
             .to_string();
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(Some(EmittedCapsule {
             capsule_id,
@@ -2816,18 +2942,21 @@ impl crate::deal_flow::Sealer for CapsuleState {
         let mut ledger = self.ledger();
         let built = build(ledger.chain_head())?;
         let mut capsule = Value::Object(built.value);
-        crate::producer::capsule::attach_producer_envelope(&mut capsule, &self.keys.signing_key)?;
+        crate::producer::capsule::attach_producer_envelope(
+            &mut capsule,
+            self.record_signer.signer(),
+        )?;
         before(&built.capsule_id)?;
         let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement(
+        let statement = build_signed_statement_with(
             &SignedStatementInput {
                 payload: &payload,
                 issuer: &self.node_id,
                 subject: &built.capsule_id,
                 content_type: &CAPSULE_CONTENT_TYPE,
             },
-            &self.keys.signing_key,
-        );
+            self.record_signer.signer(),
+        )?;
         ledger.append(&capsule, &statement)?;
         Ok(built.capsule_id)
     }
@@ -5124,7 +5253,7 @@ pub(crate) mod tests {
         assert!(!fetched(&other));
     }
 
-    fn observed_with(
+    pub(crate) fn observed_with(
         dispatch_path: DispatchPath,
         served_by_node_id: Option<&str>,
     ) -> ObservedHostExchange<'static> {
@@ -6486,5 +6615,245 @@ mod settlement_tests {
                 .expect("fresh event seals");
             println!("{}", serde_json::to_string(&sealed.capsule).unwrap());
         }
+    }
+}
+
+/// This node sealing its own records with ML-DSA-65
+/// ([`ENV_RECORD_SIGNER`], Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod record_signer_tests {
+    use super::*;
+    use crate::chain_store::{ML_DSA_KEY_FILE, ML_DSA_PUBKEY_FILE};
+    use tests::sample_exchange;
+
+    /// An ML-DSA-65 key whose signing always fails.
+    #[derive(Debug, Clone)]
+    pub(crate) struct FailingSigner(pub capsule_evidence_lib::mldsa::MlDsaSigningKey);
+
+    impl crate::producer::capsule::ProducerSigner for FailingSigner {
+        fn alg(&self) -> i64 {
+            self.0.alg()
+        }
+        fn kid(&self) -> Vec<u8> {
+            self.0.kid()
+        }
+        fn cose_key(&self) -> agent_action_capsule_ce::cosekey::Key {
+            self.0.cose_key()
+        }
+        fn sign(&self, _: &[u8]) -> Result<Vec<u8>, capsule_evidence_lib::cose::SignError> {
+            Err(capsule_evidence_lib::cose::SignError("injected".into()))
+        }
+    }
+
+    #[test]
+    fn a_seal_whose_signing_fails_is_refused_and_the_ledger_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+        state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        let kept = state.capsule_ids_in_order();
+        state.record_signer = RecordSigner::Failing(FailingSigner(on_disk(dir.path())));
+        let error = state
+            .emit_for_exchange(&sample_exchange("p"))
+            .err()
+            .expect("refused");
+        assert!(format!("{error:#}").contains("injected"), "{error:#}");
+        drop(state);
+        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+        assert_eq!(state.capsule_ids_in_order(), kept);
+        state.emit_for_exchange(&sample_exchange("p")).unwrap();
+    }
+
+    fn on_disk(data_dir: &Path) -> capsule_evidence_lib::mldsa::MlDsaSigningKey {
+        crate::chain_store::node_ml_dsa_key(&data_dir.join("keys"))
+            .unwrap()
+            .expect("the node keeps an ML-DSA key")
+    }
+
+    #[test]
+    fn the_setting_names_the_algorithm_and_defaults_to_ed25519() {
+        assert_eq!(record_algorithm_for(None), Ok(RecordAlgorithm::Ed25519));
+        assert_eq!(
+            record_algorithm_for(Some(" ")),
+            Ok(RecordAlgorithm::Ed25519)
+        );
+        assert_eq!(
+            record_algorithm_for(Some("Ed25519")),
+            Ok(RecordAlgorithm::Ed25519)
+        );
+        assert_eq!(
+            record_algorithm_for(Some("ML-DSA-65")),
+            Ok(RecordAlgorithm::MlDsa65)
+        );
+        let why = record_algorithm_for(Some("ml-dsa-87")).unwrap_err();
+        assert!(
+            why.contains(ENV_RECORD_SIGNER) && why.contains("ed25519"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn an_ed25519_node_makes_no_ml_dsa_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::Ed25519).unwrap();
+        state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        assert!(!dir.path().join("keys").join(ML_DSA_KEY_FILE).exists());
+    }
+
+    #[test]
+    fn an_ml_dsa_node_makes_its_key_once_and_seals_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+        let key = on_disk(dir.path());
+        let keys_dir = dir.path().join("keys");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(keys_dir.join(ML_DSA_KEY_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(
+            std::fs::read_to_string(keys_dir.join(ML_DSA_PUBKEY_FILE)).unwrap(),
+            format!("{}\n", hex::encode(key.public_key()))
+        );
+
+        let sealed = state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        let verified = capsule_evidence_lib::cose::verify_producer_envelope_with_keys(
+            &sealed.capsule,
+            &[capsule_evidence_lib::cose::ml_dsa_key(key.public_key()).unwrap()],
+        )
+        .expect("the record verifies under the node's ML-DSA key");
+        assert_eq!(verified.key_id, capsule_evidence_lib::cose::key_id(&key));
+        assert_eq!(sealed.capsule["key_id"], json!(verified.key_id));
+        assert!(
+            capsule_evidence_lib::cose::verify_producer_envelope(&sealed.capsule).is_err(),
+            "no Ed25519 envelope"
+        );
+        let statement = crate::chain_store::statement(state.ledger_dir(), &sealed.capsule_id)
+            .expect("the statement is kept");
+        capsule_evidence_lib::cose::verify_signed_statement_with_key(
+            &statement,
+            &capsule_evidence_lib::cose::ml_dsa_key(key.public_key()).unwrap(),
+        )
+        .expect("the statement verifies under the node's ML-DSA key");
+        assert_eq!(
+            sealed.capsule.pointer(
+                "/model_attestation/compute_attestation/x-mesh-poc-v1/evidence_refs/tee_attestation"
+            ),
+            Some(&crate::producer::tee_attest::empty(
+                crate::producer::tee_attest::names::ML_DSA_SIGNER
+            ))
+        );
+        drop(state);
+
+        // A restart keeps the same key.
+        let again = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+        assert_eq!(on_disk(dir.path()).public_key(), key.public_key());
+        again.emit_for_exchange(&sample_exchange("p")).unwrap();
+    }
+
+    #[test]
+    fn a_deal_step_this_node_seals_is_signed_with_its_ml_dsa_key() {
+        use crate::deal_flow::Sealer;
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+        let key = on_disk(dir.path());
+        let step = crate::deal_records::Encoded {
+            record_type: "deal_step_test",
+            payload: b"{}".to_vec(),
+            digest: hex::encode([7u8; 32]),
+            at: "2026-12-21T00:00:00Z".into(),
+        };
+        let id = state
+            .seal(
+                &|parent| {
+                    crate::deal_records::step_capsule(
+                        "d-1",
+                        1,
+                        &step,
+                        parent,
+                        "op",
+                        "dev",
+                        1_798_000_000,
+                    )
+                },
+                &|_| Ok(()),
+            )
+            .unwrap();
+        let record = state.lookup(&id).unwrap().expect("the step is held");
+        let verified = capsule_evidence_lib::cose::verify_producer_envelope_with_keys(
+            &record.capsule,
+            &[capsule_evidence_lib::cose::ml_dsa_key(key.public_key()).unwrap()],
+        )
+        .expect("the step verifies under the node's ML-DSA key");
+        assert_eq!(verified.key_id, capsule_evidence_lib::cose::key_id(&key));
+    }
+
+    #[test]
+    fn a_history_that_switches_signer_and_back_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids: Vec<String> = [
+            RecordAlgorithm::Ed25519,
+            RecordAlgorithm::MlDsa65,
+            RecordAlgorithm::Ed25519,
+        ]
+        .into_iter()
+        .map(|algorithm| {
+            let state = CapsuleState::open_as(dir.path(), "n", algorithm).unwrap();
+            state
+                .emit_for_exchange(&sample_exchange("p"))
+                .unwrap()
+                .capsule_id
+        })
+        .collect();
+        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::Ed25519).unwrap();
+        let held = state.capsule_ids_in_order();
+        for id in &ids {
+            assert!(held.contains(id), "{id} is held after the reopen");
+        }
+    }
+
+    #[test]
+    fn a_seed_file_that_does_not_read_stops_the_start_under_either_setting() {
+        for algorithm in [RecordAlgorithm::Ed25519, RecordAlgorithm::MlDsa65] {
+            let dir = tempfile::tempdir().unwrap();
+            drop(CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::Ed25519).unwrap());
+            std::fs::write(dir.path().join("keys").join(ML_DSA_KEY_FILE), b"short").unwrap();
+            let error = CapsuleState::open_as(dir.path(), "n", algorithm)
+                .err()
+                .expect("the start is refused");
+            assert!(format!("{error:#}").contains(ML_DSA_KEY_FILE), "{error:#}");
+        }
+    }
+
+    #[test]
+    fn two_starts_at_once_keep_one_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys_dir = dir.path().join("keys");
+        let made: Vec<Vec<u8>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        crate::chain_store::load_or_create_ml_dsa_key(&keys_dir)
+                            .unwrap()
+                            .public_key()
+                            .to_vec()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(
+            made.windows(2).all(|w| w[0] == w[1]),
+            "one key for every start"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&keys_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
     }
 }

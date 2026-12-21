@@ -186,12 +186,16 @@ fn trusted(keys: &[SigningKey], ledger_dir: &Path) -> Vec<Vec<u8>> {
 }
 
 /// The file under `<data dir>/keys` that holds this node's ML-DSA-65 record
-/// key: its 32-byte FIPS 204 seed (capsule-evidence `mldsa`). This build
-/// signs nothing with it and makes none (signing own records with ML-DSA-65
-/// waits on action-state-group/agent-action-capsule#1062,
-/// Mesh-LLM/capsules-plugin#465); when the file is there, the ledger trusts
-/// its key, so a chain a later build extended with ML-DSA records reopens.
+/// key: its 32-byte FIPS 204 seed (capsule-evidence `mldsa`), written 0600 as
+/// `node-key.pem` is. Made the first time the node seals with ML-DSA-65
+/// (`CAPSULES_RECORD_SIGNER`, Mesh-LLM/capsules-plugin#465) and never
+/// overwritten; while it is there the ledger trusts its key, so a chain with
+/// ML-DSA records reopens after the setting goes back to Ed25519.
 pub(crate) const ML_DSA_KEY_FILE: &str = "node-key.ml-dsa-65.seed";
+
+/// Beside [`ML_DSA_KEY_FILE`]: its raw public key (1952 bytes) in hex, the
+/// value a peer's operator puts in `CAPSULES_PEER_KEYS` for this node.
+pub(crate) const ML_DSA_PUBKEY_FILE: &str = "node-key.ml-dsa-65.pub.hex";
 
 /// The node's ML-DSA-65 record key under `keys_dir`, `None` when it has
 /// none. A file that is there but is no seed is an error: the ledger's
@@ -217,13 +221,12 @@ pub(crate) fn node_ml_dsa_key(keys_dir: &Path) -> anyhow::Result<Option<MlDsaSig
         .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
 }
 
-/// The ML-DSA record keys of the node whose ledger directory is
-/// `ledger_dir`, found as [`keys_beside`] finds its Ed25519 keys. A seed
-/// that does not read is left out here; the ledger's open then names the
-/// line it cannot resolve.
-pub(crate) fn ml_dsa_keys_beside(ledger_dir: &Path) -> Vec<MlDsaSigningKey> {
-    #[allow(unused_mut)]
-    let mut keys: Vec<MlDsaSigningKey> = ledger_dir
+/// The ML-DSA record key kept on disk for the node whose ledger directory
+/// is `ledger_dir` (beside its `node-key.pem`), `None` when it keeps none: a
+/// node that has it has sealed, or seals, records with ML-DSA-65. A seed
+/// that does not read is logged and left out; the node's start refuses it.
+pub(crate) fn ml_dsa_key_on_disk(ledger_dir: &Path) -> Option<MlDsaSigningKey> {
+    ledger_dir
         .ancestors()
         .skip(1)
         .take(2)
@@ -236,8 +239,71 @@ pub(crate) fn ml_dsa_keys_beside(ledger_dir: &Path) -> Vec<MlDsaSigningKey> {
                 None
             }
         })
-        .into_iter()
-        .collect();
+}
+
+/// [`node_ml_dsa_key`], made first when there is none: a new seed written to
+/// a temporary file (0600) and linked into place without replacing one, so
+/// two starts never hold two keys; then the public key beside it.
+pub(crate) fn load_or_create_ml_dsa_key(keys_dir: &Path) -> anyhow::Result<MlDsaSigningKey> {
+    if let Some(key) = node_ml_dsa_key(keys_dir)? {
+        write_ml_dsa_public(keys_dir, &key)?;
+        return Ok(key);
+    }
+    fs::create_dir_all(keys_dir)?;
+    let key = MlDsaSigningKey::generate().map_err(|e| anyhow::anyhow!("{e}"))?;
+    // A name of its own, so two starts (in one process or two) never share it.
+    let tmp = keys_dir.join(format!(
+        "{ML_DSA_KEY_FILE}.{}.tmp",
+        &crate::producer::capsule::fresh_store_nonce()[..16]
+    ));
+    write_private(&tmp, key.seed())?;
+    let linked = fs::hard_link(&tmp, keys_dir.join(ML_DSA_KEY_FILE));
+    let _ = fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => {}
+        // Another start made it first: use that one.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    let key =
+        node_ml_dsa_key(keys_dir)?.ok_or_else(|| anyhow::anyhow!("{ML_DSA_KEY_FILE} vanished"))?;
+    write_ml_dsa_public(keys_dir, &key)?;
+    Ok(key)
+}
+
+/// Writes the public key of `key` beside its seed when it is missing or
+/// differs ([`ML_DSA_PUBKEY_FILE`]).
+fn write_ml_dsa_public(keys_dir: &Path, key: &MlDsaSigningKey) -> io::Result<()> {
+    let path = keys_dir.join(ML_DSA_PUBKEY_FILE);
+    let text = format!("{}\n", hex::encode(key.public_key()));
+    if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    fs::write(path, text)
+}
+
+/// A new file holding `bytes`, readable by its owner only.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// The ML-DSA record keys of the node whose ledger directory is
+/// `ledger_dir`, found as [`keys_beside`] finds its Ed25519 keys. A seed
+/// that does not read is left out here; the ledger's open then names the
+/// line it cannot resolve.
+pub(crate) fn ml_dsa_keys_beside(ledger_dir: &Path) -> Vec<MlDsaSigningKey> {
+    #[allow(unused_mut)]
+    let mut keys: Vec<MlDsaSigningKey> = ml_dsa_key_on_disk(ledger_dir).into_iter().collect();
     // The fixed key tests seal ML-DSA records with when a test node keeps
     // no key on disk.
     #[cfg(test)]
