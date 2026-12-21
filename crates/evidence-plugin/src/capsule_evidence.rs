@@ -471,23 +471,21 @@ pub(crate) fn record_algorithm_for(raw: Option<&str>) -> Result<RecordAlgorithm,
         Some(v) if v.eq_ignore_ascii_case("ml-dsa-65") => Ok(RecordAlgorithm::MlDsa65),
         Some(v) => Err(format!(
             "{ENV_RECORD_SIGNER} is {v:?}, which is neither ed25519 nor ml-dsa-65; \
-             records are signed with ed25519"
+             set one of them, or unset it for ed25519"
         )),
     }
 }
 
-/// The algorithm this node seals with ([`ENV_RECORD_SIGNER`]); a value it
-/// does not know is logged and the default kept.
-fn record_algorithm() -> RecordAlgorithm {
+/// The algorithm this node seals with ([`ENV_RECORD_SIGNER`]). A value it
+/// does not know stops the start: an operator who asked for post-quantum
+/// signing never gets Ed25519 by a guess.
+fn record_algorithm() -> anyhow::Result<RecordAlgorithm> {
     let raw = match crate::settings::var(ENV_RECORD_SIGNER) {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => Some("(not UTF-8)".to_string()),
     };
-    record_algorithm_for(raw.as_deref()).unwrap_or_else(|why| {
-        tracing::warn!("{why}");
-        RecordAlgorithm::Ed25519
-    })
+    record_algorithm_for(raw.as_deref()).map_err(|why| anyhow::anyhow!(why))
 }
 
 /// The key this node seals its records with: its Ed25519 node key, or its
@@ -663,7 +661,7 @@ impl CapsuleState {
     /// mirroring the acceptance already proven in isolation by
     /// `mesh-rust-capsule-production-m2`'s `chain_ledger_conformance` test.
     pub fn open(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
-        Self::open_as(data_dir, node_id, record_algorithm())
+        Self::open_as(data_dir, node_id, record_algorithm()?)
     }
 
     /// [`Self::open`], sealing with `algorithm` rather than the one
@@ -690,7 +688,7 @@ impl CapsuleState {
     /// thread of its own; until it is done every use of the ledger waits
     /// (`startup`).
     pub fn open_deferred(data_dir: &Path, node_id: impl Into<String>) -> anyhow::Result<Self> {
-        Self::open_deferred_as(data_dir, node_id, record_algorithm())
+        Self::open_deferred_as(data_dir, node_id, record_algorithm()?)
     }
 
     fn open_deferred_as(
