@@ -44,7 +44,7 @@ pub const PROFILE: &str = "settlement";
 pub const PAGE_FILE: &str = "settlement.html";
 pub const NOTE_FILE: &str = "settlement.json";
 /// The refusal when `book report check` returned no verdict at all.
-const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. It does not mean the page or its seal is wrong. A report made on another machine records that machine's capsulectl and plugin folders, which are not here. Make the report again on this machine with scripts/settlement-report.sh.";
+const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. This does not mean the page or its seal is wrong. If the report was made on another machine, its record names that machine's capsulectl and plugin folders: make the report again on this machine with scripts/settlement-report.sh.";
 /// How long `book report check` may take before the page is refused.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 

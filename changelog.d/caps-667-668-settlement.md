@@ -1,6 +1,6 @@
 ### Fixed
 
-- **A settlement report check that could not run says so (Mesh-LLM/capsules-plugin#667).** When the check of a report folder returns no verdict (a report made on another machine records that machine's capsulectl and plugin folders), the Reports button now says the check could not run, that this does not mean the page or its seal is wrong, and to make the report again on this machine with `scripts/settlement-report.sh`. It no longer says "did not match its seal" for that case; a real mismatch keeps that wording.
+- **A settlement report check that could not run says so (Mesh-LLM/capsules-plugin#667).** When the check of a report folder returns no verdict (for example, a report made on another machine, which records that machine's capsulectl and plugin folders), the Reports button now says the check could not run, that this does not mean the page or its seal is wrong, and to make the report again on this machine with `scripts/settlement-report.sh`. It no longer says "did not match its seal" for that case; a real mismatch keeps that wording.
 
 ### Changed
 

@@ -820,6 +820,7 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
       --data-dir DATA_DIR
   ```
 
+  `--skills` takes the evidencebook checkout.
   The script reads the node's records with `capsules chain-lines`, publishes the new ones into
   a capsulectl book under the node's own key in `DIR`, and runs evidencebook's
   `judge/report.sh --seal` over the inference-deals pack. It keeps the page as `DIR/settlement.html`.
@@ -829,7 +830,7 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   refuses a checkout whose pack differs, before it touches the book. `--wording FILE
   --wording-digest SHA256` name another pack.
   It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later), an evidencebook
-  checkout (action-state-group/evidencebook; the archived evidencebook-skills no longer gets fixes), and Python with PyYAML and rfc8785, and `jq`. Only one run goes at a time (a lock in `DIR`), and a run cut
+  checkout (action-state-group/evidencebook; the archived evidencebook-skills no longer gets fixes), and Python with PyYAML and rfc8785, and jq. Only one run goes at a time (a lock in `DIR`), and a run cut
   short resumes where it stopped without publishing a record twice. The node checks the page
   with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. A run keeps a copy of the node's key in `DIR` only while it
   publishes and seals; `book report check` needs no signing secret from capsulectl-book
