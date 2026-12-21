@@ -74,7 +74,7 @@ jobs:
 
       - name: Name the AAC registry the tests read
         run: |
-          sha=$(git -C .aac rev-parse HEAD)
+          sha=$(git --git-dir=.aac/.git rev-parse HEAD)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-action-capsule: no commit in .aac"; exit 1; }
           echo "agent-action-capsule main at $sha"
           echo "AAC_REGISTRY_MD=$GITHUB_WORKSPACE/.aac/spec/REGISTRY.md" >> "$GITHUB_ENV"
@@ -284,9 +284,10 @@ jobs:
 
       - name: Build capsulectl and the capsulectl-book plugin
         run: |
-          # A checkout with no commit fails the step; an empty SHA is never recorded.
+          # A checkout with no commit fails the step (--git-dir: never fall back to this
+          # repository's own .git); an empty SHA is never recorded.
           for repo in capsule-evidence evidencebook; do
-            sha=$(git -C ".deps/$repo" rev-parse HEAD)
+            sha=$(git --git-dir=".deps/$repo/.git" rev-parse HEAD)
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "$repo: no commit in .deps/$repo"; exit 1; }
             echo "action-state-group/$repo main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
           done
