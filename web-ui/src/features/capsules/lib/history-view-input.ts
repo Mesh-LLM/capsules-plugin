@@ -65,7 +65,8 @@ const witnessName = (name: string): string =>
  *  told which witness that is. None when no listed own witness has a parseable
  *  host, or when the own witnesses sit on more than one host (a mark we are not
  *  sure of is not made). */
-const PLAIN_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i
+// The view's own rule for a domain (history-view readDomain): at most 253 characters of these.
+const PLAIN_DOMAIN = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/
 
 function ownWitnessDomain(sharing: HistorySharing): string | undefined {
   const hosts = new Set<string>()
@@ -75,8 +76,8 @@ function ownWitnessDomain(sharing: HistorySharing): string | undefined {
     try {
       const host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(name) ? name : `https://${name}`).hostname
       // The view refuses a whole page over a domain that is not a plain one (a
-      // trailing dot, an IP address): then no domain is named.
-      if (!PLAIN_DOMAIN.test(host) || /^[0-9.]+$/.test(host)) return undefined
+      // trailing dot, an IPv6 address, one over 253 characters): then no domain is named.
+      if (host.length > 253 || !PLAIN_DOMAIN.test(host)) return undefined
       hosts.add(host.toLowerCase())
     } catch {
       return undefined
