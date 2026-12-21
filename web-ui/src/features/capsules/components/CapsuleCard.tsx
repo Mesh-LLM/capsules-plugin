@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
-import { fetchDisclosurePreimage, fetchSignedStatement } from '@/features/capsules/api/client'
+import { fetchDisclosurePreimage } from '@/features/capsules/api/client'
 import type { CapsuleRecord, DisclosurePreimage, JsonRecord } from '@/features/capsules/api/types'
 import { reconcileAdvertisedVsServed } from '@/features/capsules/lib/advertisement'
 import { digestFacts, type JsonValue, recomputeCapsuleId } from '@/features/capsules/lib/canonical'
-import { ed25519PublicKeyFromSpkiPem, verifyCoseSign1 } from '@/features/capsules/lib/cose'
+import { checkOwnRecordSignature, NO_ML_DSA_KEYS } from '@/features/capsules/lib/recompute-identity'
 import {
   friendlyModelName,
   plainGenParamsLine,
@@ -89,11 +89,14 @@ function buildVerdict(sp: ServingProvenance, inputs: VerdictInputs): VerdictLine
 type CapsuleCardProps = {
   record: CapsuleRecord
   nodePubKeyPem: string | null
+  /** This node's ML-DSA public keys (`/ledger` `ml_dsa_keys`), hex. */
+  mlDsaKeys?: readonly string[]
 }
 
 type DigestCheck = { sealedDigest: string | null; computedDigest: string | null; matches: boolean | null }
 
-export function CapsuleCard({ record, nodePubKeyPem }: CapsuleCardProps) {
+export function CapsuleCard({ record, nodePubKeyPem, mlDsaKeys = NO_ML_DSA_KEYS }: CapsuleCardProps) {
+  const keysKey = mlDsaKeys.join(',')
   const capsuleId = record.capsule_id ?? '(none)'
   const sp = servingProvenance(record)
   const friendlyModel = friendlyModelName(sp)
@@ -121,20 +124,10 @@ export function CapsuleCard({ record, nodePubKeyPem }: CapsuleCardProps) {
         if (!cancelled) setIdMatch(null)
       }
 
-      if (nodePubKeyPem && record.capsule_id) {
-        try {
-          const statementBytes = await fetchSignedStatement(record.capsule_id)
-          if (cancelled) return
-          if (statementBytes) {
-            const publicKey = ed25519PublicKeyFromSpkiPem(nodePubKeyPem)
-            const result = verifyCoseSign1(statementBytes, publicKey)
-            setSignatureOk(result.verified)
-          } else {
-            setSignatureOk(null)
-          }
-        } catch {
-          if (!cancelled) setSignatureOk(null)
-        }
+      if (nodePubKeyPem || mlDsaKeys.length > 0) {
+        const checked = await checkOwnRecordSignature(record, nodePubKeyPem, mlDsaKeys)
+        if (cancelled) return
+        setSignatureOk(checked)
       }
 
       const disclosed = record.capsule_id ? await fetchDisclosurePreimage(record.capsule_id) : null
@@ -218,7 +211,7 @@ export function CapsuleCard({ record, nodePubKeyPem }: CapsuleCardProps) {
     // verification (id recompute + signature check) must re-run when any field
     // changes, not only when the id does. (ported from mesh-pane-a cdc2dd778)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [record, nodePubKeyPem])
+  }, [record, nodePubKeyPem, keysKey])
 
   const verdict = buildVerdict(sp, {
     idMatch,

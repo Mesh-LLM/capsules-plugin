@@ -59,7 +59,7 @@ import {
 } from '@/features/capsules/lib/exchange-row-state'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
 import type { RailSegment } from '@/features/capsules/lib/exchange-stream'
-import { usePeerLedgerRecompute, useRecomputedIdentity } from '@/features/capsules/lib/recompute-identity'
+import { NO_ML_DSA_KEYS, usePeerLedgerRecompute, useRecomputedIdentity } from '@/features/capsules/lib/recompute-identity'
 import {
   durationText,
   pocBlock,
@@ -242,6 +242,8 @@ export type ExchangeStreamRowProps = {
    *  them (#388): the row says so instead of "not loaded yet". */
   ownRecordMissing?: boolean
   nodePubKeyPem?: string | null
+  /** This node's ML-DSA public keys, hex: the keys its own record's signature is checked under beside `nodePubKeyPem`. */
+  mlDsaKeys?: readonly string[]
   /** Whether the latest checkpoint covers this row's own record (look
    *  finding 2, `checkpointCoverageByRecord`); `null` = not reported. */
   checkpointCovered?: boolean | null
@@ -286,6 +288,7 @@ export function ExchangeStreamRow({
   localRecord = null,
   ownRecordMissing = false,
   nodePubKeyPem = null,
+  mlDsaKeys = NO_ML_DSA_KEYS,
   checkpointCovered = null,
   witnessCoverage = null,
   ownerLinked = null,
@@ -420,7 +423,7 @@ export function ExchangeStreamRow({
   // results as the panel, so this node's own record is recomputed for every
   // rendered row, not only an expanded one. It is a local hash + signature
   // verify over bytes already in the browser -- no fetch.
-  const identity = useRecomputedIdentity(localRecord, nodePubKeyPem)
+  const identity = useRecomputedIdentity(localRecord, nodePubKeyPem, mlDsaKeys)
   // ONE set of check results for both the strip and the panel; the gate's
   // verdict feeds the outcome row so the badge, strip and panel agree.
   const checksRows = buildChecksRows(row.raw, identity, theirsRecompute, {

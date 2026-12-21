@@ -83,6 +83,8 @@ export type CapsuleLedgerEntry = {
 export type CapsuleLedger = {
   records: CapsuleRecord[]
   nodePubKeyPem: string | null
+  /** This node's ML-DSA public keys, lowercase hex (`/ledger` `ml_dsa_keys`); `[]` when none. */
+  mlDsaKeys: string[]
 }
 
 // The OPTIONAL local disclosure preimage a producer may write to

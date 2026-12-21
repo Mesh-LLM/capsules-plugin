@@ -1,0 +1,3 @@
+### Changed
+
+- **The Evidence page verifies this node's own ML-DSA records (Mesh-LLM/capsules-plugin#689).** A record this node signed with ML-DSA-65 or ML-DSA-87 now reads as signed, not as failing or unchecked. The page checks the record's producer signature under the keys the node itself serves: its Ed25519 key and its new `ml_dsa_keys` (from `/ledger`), never a key the record names, with the same library call as for peers' records. A browser without WebCrypto ML-DSA says the signature could not be checked; a record with only one of `signature` and `key_id` does not verify. The record's header now names the algorithm its own signature declares (EdDSA, ML-DSA-65 or ML-DSA-87) instead of always EdDSA. Checkpoints and refusals stay Ed25519.

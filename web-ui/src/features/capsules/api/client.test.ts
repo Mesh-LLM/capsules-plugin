@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { servedHistoryFrom } from '@/features/capsules/api/client'
+import { describe, expect, it, vi } from 'vitest'
+import { fetchCapsuleLedger, servedHistoryFrom } from '@/features/capsules/api/client'
+import { PluginRouteError, getPluginJson } from '@/plugin-host/host'
+
+vi.mock('@/plugin-host/host', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/plugin-host/host')>()),
+  getPluginJson: vi.fn()
+}))
 
 const KEY = 'a'.repeat(64)
 const SHARING = {
@@ -72,5 +78,25 @@ describe('servedHistoryFrom', () => {
     for (const body of [null, 'text', {}, { outcome: 'answered', reply: 7 }, { outcome: 'maybe', reply: '{}' }]) {
       expect(() => servedHistoryFrom(body)).toThrow('this node did not give its history')
     }
+  })
+})
+
+describe('fetchCapsuleLedger ml_dsa_keys (#689)', () => {
+  const PEM = '-----BEGIN PUBLIC KEY-----\nAAA=\n-----END PUBLIC KEY-----'
+  it('reads the node’s ML-DSA public keys, dropping anything that is not a non-empty string', async () => {
+    vi.mocked(getPluginJson).mockResolvedValue({ records: [], node_pub_key_pem: PEM, ml_dsa_keys: ['ab12', 7, '', null, 'cd34'] })
+    expect((await fetchCapsuleLedger()).mlDsaKeys).toEqual(['ab12', 'cd34'])
+  })
+
+  it('reads a node that serves no ml_dsa_keys (an older node) as holding none', async () => {
+    vi.mocked(getPluginJson).mockResolvedValue({ records: [], node_pub_key_pem: PEM })
+    expect(await fetchCapsuleLedger()).toMatchObject({ nodePubKeyPem: PEM, mlDsaKeys: [] })
+    vi.mocked(getPluginJson).mockResolvedValue({ records: [], ml_dsa_keys: 'not-a-list' })
+    expect((await fetchCapsuleLedger()).mlDsaKeys).toEqual([])
+  })
+
+  it('reads a ledger that is not there yet as empty, with no keys', async () => {
+    vi.mocked(getPluginJson).mockRejectedValue(new PluginRouteError(404, 'ledger'))
+    expect(await fetchCapsuleLedger()).toEqual({ records: [], nodePubKeyPem: null, mlDsaKeys: [] })
   })
 })

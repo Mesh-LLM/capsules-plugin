@@ -6,6 +6,7 @@
 //
 // Security boundary: NO user-visible strings may name internal tooling,
 // internal item IDs, or any branded service name. Comments are exempt.
+import { NO_ML_DSA_KEYS } from '@/features/capsules/lib/recompute-identity'
 import { Fragment, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, FolderOpen, MoreHorizontal, Search as SearchIcon, Trash2, Users } from 'lucide-react'
@@ -447,6 +448,7 @@ function rememberedHistory(
 function ExchangesSection({
   recordsById,
   nodePubKeyPem,
+  mlDsaKeys,
   onGoToIntegrity,
   sampleData = false,
   requesterStartedDate,
@@ -463,6 +465,7 @@ function ExchangesSection({
    *  only when its exchange is older than that fetch (#388). */
   ledgerFetchedAt?: number | null
   nodePubKeyPem: string | null
+  mlDsaKeys: readonly string[]
   /** §3E -- "Get the other side’s record" and
    *  "Register a checkpoint" beside the headline both land on the Integrity
    *  tab's setup checklist, the one place either step actually exists today
@@ -1109,6 +1112,7 @@ function ExchangesSection({
                           row.raw.mine.capsule_id ? (witnessCoverage.get(row.raw.mine.capsule_id) ?? null) : null
                         }
                         nodePubKeyPem={nodePubKeyPem}
+                        mlDsaKeys={mlDsaKeys}
                         askOutcome={askOutcomes.get(row.exchangeKey) ?? null}
                         onAskForRecord={harnessMode || sampleData ? undefined : handleAskForRecord}
                         historyOutcome={
@@ -1690,6 +1694,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
   })
   const loweredMargin = loweredMarginNotice(refereeMarginQuery.data)
   const nodePubKeyPem = ledgerQuery.data?.nodePubKeyPem ?? null
+  const mlDsaKeys = ledgerQuery.data?.mlDsaKeys ?? NO_ML_DSA_KEYS
   const sidecarConnected = paneAStatusQuery.isSuccess
   // Look finding 6: a replayed fixture run reads "Sample data", never "Live".
   const source = evidenceSource(sidecarConnected, import.meta.env.VITE_EVIDENCE_FIXTURES as string | undefined)
@@ -1943,6 +1948,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
                   <ExchangesSection
                     focusExchangeKey={focusExchangeKey}
                     nodePubKeyPem={nodePubKeyPem}
+                    mlDsaKeys={mlDsaKeys}
                     onGoToIntegrity={() => setActiveTab('integrity')}
                     sampleData={source === 'sample'}
                     recordsById={recordsById}

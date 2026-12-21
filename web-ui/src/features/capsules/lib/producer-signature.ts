@@ -180,7 +180,7 @@ async function heldKeyForKid(kid: Uint8Array, held: readonly CoseKey[]): Promise
 /** The COSE `alg` in a COSE_Sign1's protected header, or `undefined` when it
  *  cannot be read. Only used to grade a record no node key resolved: the
  *  library leaves `alg` unset on a failure, and SHA-384 key ids are -50 only. */
-function protectedAlg(envelope: Uint8Array): number | undefined {
+export function protectedAlg(envelope: Uint8Array): number | undefined {
   let at = 0
   const head = (): { major: number; value: number } | null => {
     const first = envelope[at++]
@@ -221,4 +221,15 @@ function keyIdCouldNameKid(keyId: Uint8Array, kid: Uint8Array, alg: number | und
   if (sameBytes(keyId, kid)) return true
   if (keyId.length === kid.length) return false
   return keyId.length === 32 || (keyId.length === 48 && alg === ALG_MLDSA87)
+}
+
+const ALGORITHM_LABEL: Record<number, string> = { [-8]: 'EdDSA / Ed25519', [ALG_MLDSA65]: 'ML-DSA-65', [ALG_MLDSA87]: 'ML-DSA-87' }
+
+/** The signing algorithm a record's own envelope declares, by name; `null`
+ *  when it carries no readable envelope or names an algorithm this page does
+ *  not know. Read off the record, never assumed. */
+export function recordAlgorithmLabel(record: Record<string, unknown> | null | undefined): string | null {
+  const envelope = hexBytes(str(record?.signature) ?? '')
+  const alg = envelope ? protectedAlg(envelope) : undefined
+  return alg === undefined ? null : (ALGORITHM_LABEL[alg] ?? null)
 }
