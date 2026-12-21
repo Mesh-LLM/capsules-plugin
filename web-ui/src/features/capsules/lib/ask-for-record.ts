@@ -27,6 +27,7 @@ import {
   announcedKeyBytes,
   checkProducerSignature,
   hexBytes,
+  keysFingerprint,
   outcomeOk,
   type NodeKeys,
   type SignatureOutcome
@@ -357,6 +358,7 @@ export async function judgeAskReply(
       const signature = held(keys) ? await judges.producerSignature(receipt, keys) : null
       const servedKeys = served ? servedNodeKeys(served) : null
       const servedSignature = servedKeys && held(servedKeys) ? await judges.producerSignature(receipt, servedKeys) : undefined
+      const servedFor = servedKeys && servedSignature !== undefined ? keysFingerprint(servedKeys) : undefined
       return {
         kind: 'record',
         at: askedAt,
@@ -367,6 +369,7 @@ export async function judgeAskReply(
           idMatch,
           signatureOk: signature === null ? null : outcomeOk(signature),
           servedSignature,
+          servedKeys: servedFor,
           peerRecord: receipt,
           fetch: () => {}
         }

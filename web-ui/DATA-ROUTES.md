@@ -43,7 +43,9 @@ without `split` render as before. No pane emits it yet.
 **Served exchanges (#412).** On a `panes/pane-c` row, and on each `confirmed_siblings` entry of a
 `panes/pane-b` row, a `mine` cell whose `role` is `served` carries `requester_key_id`: the key the requesting node announced
 through its host (`plugin_keys.v1`), or `null` when it announced none
-(`src/evidence_panes.rs` `attach_requester_keys`). The requester is the node this node's own record
+(`src/evidence_panes.rs` `attach_requester_keys`), and `requester_ml_dsa_keys`: the ML-DSA public keys (raw, hex) the
+registry gives that requester, `[]` when none. The ML-DSA keys are given only when the requester's announced key binds
+(`requester_key_id` is not `null`), never from the operator's map alone. The requester is the node this node's own record
 names (`requesting_party`, set by the host from the connection's authenticated node id). An entry in
 the operator's `CAPSULES_PEER_KEYS` alone is not that node's announcement and gives no key
 (`src/peer_keys.rs` `key_bound_to`). The page counts

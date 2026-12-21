@@ -26,7 +26,7 @@ import { hex, signedBy, withRequesterSignature } from '@/features/capsules/lib/c
 import { parseCoseKey } from '@action-state-group/agent-action-capsule'
 import { attachPushedHalfRecomputeToPaneC } from '@/features/capsules/lib/pushed-half-recompute'
 import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
-import { checkProducerSignature, hexBytes } from '@/features/capsules/lib/producer-signature'
+import { checkProducerSignature, hexBytes, keysFingerprint } from '@/features/capsules/lib/producer-signature'
 
 function paneCRow(overrides: Partial<PaneCRow> = {}): PaneCRow {
   return {
@@ -779,7 +779,7 @@ describe('deriveRightCellState — a SERVED row: the record must be signed by th
   /** A live fetch of `record`, its requester check settled as the fetch does. */
   async function servedFetched(record: Record<string, unknown>) {
     const servedSignature = await checkProducerSignature(record, { ed25519: REQUESTER_KEY, mlDsa: [] })
-    return fetched({ peerRecord: record, servedSignature })
+    return fetched({ peerRecord: record, servedSignature, servedKeys: keysFingerprint({ ed25519: REQUESTER_KEY, mlDsa: [] }) })
   }
 
   it('a record signed by the requester’s announced key confirms', async () => {
@@ -821,6 +821,17 @@ describe('deriveRightCellState — a SERVED row: the record must be signed by th
   it('a record with no signature of its own never confirms on a SERVED row', async () => {
     const { signature: _dropped, ...unsigned } = theirRecord(REQUESTER)
     expect(deriveRightCellState(await servedRow(unsigned)).kind).toBe('open_not_held')
+  })
+
+  it('a verdict reached under other keys than the row is bound to now never confirms (removed or rotated binding)', async () => {
+    const evidence = await servedFetched(theirRecord(REQUESTER))
+    const local = fixtureHalfBody({ capsuleId: 'mine-1' }) as never
+    const bound = { requesterKeyId: REQUESTER_KEY, mlDsaKeys: [] }
+    expect(recordVerdict(evidence, local, 'fetched', bound).kind).not.toBe('no_verdict')
+    // The refreshed row lost its binding, or the requester's key rotated.
+    for (const now of [{ requesterKeyId: null, mlDsaKeys: [] }, { requesterKeyId: hex(ed25519.getPublicKey(OTHER_NODE)), mlDsaKeys: [] }]) {
+      expect(recordVerdict(evidence, local, 'fetched', now)).toEqual({ kind: 'no_verdict', why: 'other_provider' })
+    }
   })
 
   it('an ASKED row keeps its own check: no requester key is needed', async () => {

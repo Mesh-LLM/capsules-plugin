@@ -30,7 +30,7 @@ import {
 import { judgeRow } from './row-evidence'
 import { servedBinding } from './exchange-row-state'
 import { coseSign1, hex, signedBy } from './cose-test-signing'
-import { checkProducerSignature } from './producer-signature'
+import { checkProducerSignature, keysFingerprint } from './producer-signature'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 
 const ASKED_AT = '2026-09-28T21:00:00Z'
@@ -625,7 +625,15 @@ describe('settleRowAsk — a SERVED row keeps only a record the requester signed
     return {
       kind: 'record',
       at: '2026-11-27T12:00:00Z',
-      evidence: { status: 'found', idMatch: true, signatureOk: true, servedSignature, peerRecord, fetch: () => {} }
+      evidence: {
+        status: 'found',
+        idMatch: true,
+        signatureOk: true,
+        servedSignature,
+        servedKeys: requesterKey ? keysFingerprint({ ed25519: requesterKey, mlDsa: [] }) : undefined,
+        peerRecord,
+        fetch: () => {}
+      }
     }
   }
 

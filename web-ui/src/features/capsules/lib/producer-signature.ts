@@ -37,6 +37,12 @@ export type NodeKeys = { ed25519: string | null; mlDsa: readonly string[] }
 
 export const NO_NODE_KEYS: NodeKeys = { ed25519: null, mlDsa: [] }
 
+/** A stable name for a set of keys, so a verdict can say which keys it was
+ *  reached under (`PeerRecomputeState.servedKeys`). */
+export function keysFingerprint(keys: NodeKeys): string {
+  return `${keys.ed25519?.toLowerCase() ?? ''}|${keys.mlDsa.map((k) => k.toLowerCase()).sort().join(',')}`
+}
+
 /** What a producer signature check found. `unchecked` is a check that could
  *  not run (no ML-DSA verifier in this browser, or the signing key is not one
  *  this node holds): neither verified nor a forgery. */
@@ -85,11 +91,24 @@ async function keyIdNamesSigner(keyId: Uint8Array, alg: number, pub: Uint8Array)
  *  `capsule_id`, under a key this node was told the peer signs with. `key_id`
  *  must name the key that verified it: for Ed25519 the announced key itself,
  *  for ML-DSA a thumbprint of one of the node's keys. A record naming any
- *  other key is `invalid`; a peer with no key held is `invalid` too. */
+ *  other key is `invalid`. A check that could not run (no ML-DSA in this
+ *  browser, an ML-DSA record when no key of that peer is held, a failed
+ *  WebCrypto call) is `unchecked`. */
 export async function checkProducerSignature(
   record: Record<string, unknown>,
   keys: NodeKeys
 ): Promise<SignatureOutcome> {
+  try {
+    return await gradeProducerSignature(record, keys)
+  } catch {
+    // A WebCrypto computation that failed is a check that could not run, never a
+    // pass and never a failed signature, and never a rejection that takes the
+    // caller's whole pane with it.
+    return 'unchecked'
+  }
+}
+
+async function gradeProducerSignature(record: Record<string, unknown>, keys: NodeKeys): Promise<SignatureOutcome> {
   const envelope = hexBytes(str(record.signature) ?? '')
   const keyId = hexBytes(str(record.key_id) ?? '')
   const capsuleId = str(record.capsule_id)?.toLowerCase()
@@ -97,17 +116,20 @@ export async function checkProducerSignature(
   const announced = keys.ed25519 ? hexBytes(keys.ed25519) : null
   const ed25519 = announced && announced.length === 32 ? announced : null
   const mlDsa = mlDsaCoseKeys(keys.mlDsa)
-  await probeMlDsa()
-  let result
-  try {
-    result = await verifyProducerEnvelope(capsuleId, envelope, mlDsa)
-  } catch {
-    return 'unchecked'
-  }
+  // Settles whether this browser has WebCrypto ML-DSA before the verifier reads it
+  // (`mldsaAvailable` can say true until the first probe); a failed probe leaves
+  // the verifier to report the same itself.
+  await probeMlDsa().catch(() => false)
+  const result = await verifyProducerEnvelope(capsuleId, envelope, mlDsa)
   if (result.signatureNotChecked !== undefined) {
-    return result.kid === undefined || keyIdCouldNameKid(keyId, result.kid, protectedAlg(envelope))
-      ? 'unchecked'
-      : 'invalid'
+    // Well formed, but this browser cannot check the signature itself. The key
+    // the record names can still be told apart from the one that signed it:
+    // resolve the held key by `kid`, then check `key_id` names that key.
+    if (result.kid === undefined) return 'unchecked'
+    const alg = protectedAlg(envelope)
+    const signer = await heldKeyForKid(result.kid, mlDsa)
+    if (signer) return (await keyIdNamesSigner(keyId, signer.alg, signer.pub)) ? 'unchecked' : 'invalid'
+    return keyIdCouldNameKid(keyId, result.kid, alg) ? 'unchecked' : 'invalid'
   }
   if (!result.ok) {
     // No node key resolved the envelope's `kid`: a check that could not run when
@@ -124,6 +146,18 @@ export async function checkProducerSignature(
     return ed25519 && sameBytes(publicKey, ed25519) && sameBytes(keyId, ed25519) ? 'verified' : 'invalid'
   }
   return (await keyIdNamesSigner(keyId, alg, publicKey)) ? 'verified' : 'invalid'
+}
+
+/** The held ML-DSA key whose RFC 9679 thumbprint is `kid` (SHA-256 for 32
+ *  bytes, SHA-384 for 48), if any. */
+async function heldKeyForKid(kid: Uint8Array, held: readonly CoseKey[]): Promise<CoseKey | null> {
+  const hash = kid.length === 32 ? 'SHA-256' : kid.length === 48 ? 'SHA-384' : null
+  if (!hash) return null
+  for (const key of held) {
+    const print = await coseKeyThumbprint(key, hash)
+    if (print !== undefined && sameBytes(print, kid)) return key
+  }
+  return null
 }
 
 /** The COSE `alg` in a COSE_Sign1's protected header, or `undefined` when it

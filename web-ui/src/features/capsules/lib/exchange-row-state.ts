@@ -9,7 +9,7 @@ import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
-import type { NodeKeys } from '@/features/capsules/lib/producer-signature'
+import { keysFingerprint, type NodeKeys } from '@/features/capsules/lib/producer-signature'
 import {
   CLOSED_CELL_TOOLTIPS,
   confirmedWords,
@@ -255,12 +255,16 @@ export function servedNodeKeys(served: ServedBinding): NodeKeys {
  *  No key announced: never from them. */
 function fromServedRequester(
   localRecord: CapsuleRecord | null | undefined,
-  evidence: PeerRecomputeState
+  evidence: PeerRecomputeState,
+  served: ServedBinding
 ): boolean {
   // `servedSignature` was settled before this ran, wherever the record came
   // in (`pushed-half-recompute.ts`, a live fetch, an ask): it is `verified`
   // only for a signature under the requester's key. Missing: never from them.
+  // A verdict reached under other keys than the requester is bound to now (a
+  // refreshed row that lost or changed its binding) counts for nothing.
   if (!evidence.peerRecord || evidence.servedSignature !== 'verified') return false
+  if (evidence.servedKeys !== keysFingerprint(servedNodeKeys(served))) return false
   return providerMatches(localRecord, evidence.peerRecord)
 }
 
@@ -310,12 +314,14 @@ export function servedOtherProviderReason(
  *  (`pushed-half-recompute.ts`). `null` when the row carries no pushed body. */
 export function pushedHalfRecompute(row: PaneCRow): PeerRecomputeState | null {
   const theirs = row.theirs
+  const served = servedBinding(row.mine)
   if (!theirs.record || theirs.signature_ok === undefined) return null
   return {
     status: 'found',
     idMatch: theirs.id_match ?? null,
     signatureOk: theirs.signature_ok === true,
     servedSignature: theirs.requester_signature,
+    servedKeys: served ? keysFingerprint(servedNodeKeys(served)) : undefined,
     peerRecord: theirs.record,
     fetch: () => {}
   }
@@ -368,7 +374,7 @@ export function recordVerdict(
 ): RecordVerdict {
   if (evidence.idMatch === null) return { kind: 'no_verdict', why: 'not_verified' }
   const fromProvider = served
-    ? fromServedRequester(localRecord, evidence)
+    ? fromServedRequester(localRecord, evidence, served)
     : providerMatches(localRecord, evidence.peerRecord)
   if (source === 'pushed' && !fromProvider) return { kind: 'no_verdict', why: 'other_provider' }
   if (evidence.idMatch === false) return { kind: 'contradicted', why: 'altered' }
