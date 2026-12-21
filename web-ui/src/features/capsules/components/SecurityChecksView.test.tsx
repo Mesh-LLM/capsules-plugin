@@ -200,6 +200,26 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     expect(screen.getAllByText('their record', { selector: 'span' })).toHaveLength(1)
   })
 
+  // #670: at 393 px the chip and "· checked here" / "node says" were one unbreakable row wider than
+  // their column, so the note ran past the Checks box and over the next column's chip. jsdom has no
+  // layout, so this pins the classes that let the cell wrap and the chip shrink; the geometry is
+  // measured in headless Chrome at 393 and 1280 px (PR record).
+  it('lets a result cell wrap its source words under the chip and trims the chip at narrow widths', async () => {
+    renderView()
+    await openAllGroups()
+    const cells = document.querySelectorAll('[data-check-line] [data-source]')
+    expect(cells.length).toBeGreaterThan(0)
+    for (const cell of cells) {
+      expect(cell.className).toContain('flex-wrap')
+      expect(cell.className).toContain('min-w-0')
+    }
+    const note = document.querySelector('[data-check-source-words]') as HTMLElement
+    expect(note).toBeTruthy()
+    const chip = (note.parentElement as HTMLElement).querySelector('[style]') as HTMLElement
+    expect(chip.className).toContain('max-sm:px-1.5')
+    expect(chip.className).toContain('px-2.5')
+  })
+
   // #665: at 393 px the labels floated away from the ids. jsdom has no layout, so this pins the
   // structure (label stacked over its own id, one cell); the alignment is measured in headless
   // Chrome (PR record).
