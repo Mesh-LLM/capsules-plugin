@@ -2112,16 +2112,7 @@ impl CapsuleState {
             &mut capsule,
             self.record_signer.signer(),
         )?;
-        let payload = crate::producer::capsule::payload_bytes(&capsule);
-        let statement = build_signed_statement_with(
-            &SignedStatementInput {
-                payload: &payload,
-                issuer: &self.node_id,
-                subject: &capsule_id,
-                content_type: &CAPSULE_CONTENT_TYPE,
-            },
-            self.record_signer.signer(),
-        )?;
+        let statement = self.local_statement(&capsule, &capsule_id)?;
         for (stage, stage_statement) in &stage_records {
             ledger.append(&stage.capsule, stage_statement)?;
         }
