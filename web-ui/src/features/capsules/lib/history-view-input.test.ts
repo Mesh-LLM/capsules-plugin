@@ -121,7 +121,13 @@ describe('historyViewInput', () => {
       const input = draw(own, ['https://witness.example/path'], [0])
       expect(input.sharing.own_witness_domain).toBe('witness.example')
       expect(input.chain?.witness).toMatchObject({ own: true, own_witness_domain: 'witness.example' })
-      expect(historyViewHtml(input)).toContain('witness.example')
+      expect(historyViewHtml(input)).toMatch(/your directory's witness<\/data><data[^>]*key="witness\.domain">\s*\(<data[^>]*>witness\.example</)
+      // A host the view would refuse (trailing dot, IP address) names no domain and does not break the page.
+      for (const odd of ['https://witness.example./', 'https://[::1]/', 'https://10.0.0.1/']) {
+        const bad = draw(own, [odd], [0])
+        expect(bad.sharing.own_witness_domain).toBeUndefined()
+        expect(() => historyViewHtml(bad)).not.toThrow()
+      }
       const two = draw(own, ['https://witness.example', 'https://witness.example/b', 'https://other.example'], [0, 2])
       expect(two.sharing.own_witness_domain).toBeUndefined()
       expect(draw(own, ['https://witness.example/'], []).sharing.own_witness_domain).toBeUndefined()

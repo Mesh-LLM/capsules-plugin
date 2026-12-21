@@ -33,11 +33,11 @@ export function headlineAmount(row: Books): HeadlineAmount | null {
   return received > 0 ? { kind: 'received', msat: received, text: amountText(received) } : null
 }
 
-/** What a payer's row leads with: the metered bill when one is recorded and
- *  differs from what the wallet paid (the wallet payment may be a deposit, and
+/** What a payer's row leads with: the metered bill when a wallet paid and the
+ *  bill recorded differs from that payment (the payment may be a deposit, and
  *  the row's small text still says what the wallet paid, #679), else
- *  `headlineAmount`. The wallet payment itself is never replaced: Spent totals
- *  and the chat line read `headlineAmount`. */
+ *  `headlineAmount`. The wallet payment itself is never replaced: the chat line
+ *  reads `headlineAmount`, and the period totals read the wallet entries. */
 export function rowHeadline(row: Books): { kind: 'paid' | 'received' | 'billed'; text: string } | null {
   const headline = headlineAmount(row)
   const bill = row.settlement?.final_accounted_msat

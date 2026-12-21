@@ -953,6 +953,26 @@ describe('ExchangeStreamRow — what the row is called (#504)', () => {
   })
 })
 
+describe('ExchangeStreamRow — the headline amount (#679)', () => {
+  const wallet = { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0, timestamp: null, payment_hash: null }
+
+  it('leads with the metered bill, and keeps what the wallet paid in the small text beside it', () => {
+    const base = makeRow('closed')
+    const settlement = {
+      observed_by: 'payer',
+      state: 'settled',
+      terms_digests: [],
+      entries: [wallet],
+      final_accounted_msat: 17
+    }
+    const row = { ...base, roleTag: 'ASKED', raw: { ...base.raw, settlement } } as unknown as ExchangeLedgerRow
+    render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
+    expect(document.querySelector('[data-row-headline-amount="billed"]')).toHaveTextContent('17 msat billed')
+    expect(document.querySelector('[data-row-amount="true"]')).toHaveTextContent('your wallet made this payment: 1,000 msat')
+    expect(document.querySelector('[data-row-headline-amount="paid"]')).toBeNull()
+  })
+})
+
 describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
   it('renders at a stable, addressable DOM id derived from the exchange key', () => {
     const row = makeRow('closed')
