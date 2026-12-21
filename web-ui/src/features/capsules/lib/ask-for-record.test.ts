@@ -30,7 +30,7 @@ import {
 import { judgeRow } from './row-evidence'
 import { servedBinding } from './exchange-row-state'
 import { coseSign1, hex, signedBy } from './cose-test-signing'
-import { checkProducerSignature, keysFingerprint } from './producer-signature'
+import { checkKeyedSignature, checkProducerSignature } from './producer-signature'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 
 const ASKED_AT = '2026-09-28T21:00:00Z'
@@ -619,9 +619,7 @@ describe('settleRowAsk — a SERVED row keeps only a record the requester signed
   // The ask settles the requester check before the outcome reaches the row.
   const asked = async (signer: Uint8Array, requesterKey: string | null = served.requesterKeyId): Promise<AskOutcome> => {
     const peerRecord = signedBy(fixtureHalfBody({ capsuleId: 'f'.repeat(64) }), signer)
-    const servedSignature = requesterKey
-      ? await checkProducerSignature(peerRecord, { ed25519: requesterKey, mlDsa: [] })
-      : undefined
+    const servedSignature = requesterKey ? await checkKeyedSignature(peerRecord, { ed25519: requesterKey, mlDsa: [] }) : undefined
     return {
       kind: 'record',
       at: '2026-11-27T12:00:00Z',
@@ -630,7 +628,6 @@ describe('settleRowAsk — a SERVED row keeps only a record the requester signed
         idMatch: true,
         signatureOk: true,
         servedSignature,
-        servedKeys: requesterKey ? keysFingerprint({ ed25519: requesterKey, mlDsa: [] }) : undefined,
         peerRecord,
         fetch: () => {}
       }

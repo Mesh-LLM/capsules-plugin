@@ -263,8 +263,9 @@ function fromServedRequester(
   // only for a signature under the requester's key. Missing: never from them.
   // A verdict reached under other keys than the requester is bound to now (a
   // refreshed row that lost or changed its binding) counts for nothing.
-  if (!evidence.peerRecord || evidence.servedSignature !== 'verified') return false
-  if (evidence.servedKeys !== keysFingerprint(servedNodeKeys(served))) return false
+  const verdict = evidence.servedSignature
+  if (!evidence.peerRecord || verdict?.outcome !== 'verified') return false
+  if (verdict.keys !== keysFingerprint(servedNodeKeys(served))) return false
   return providerMatches(localRecord, evidence.peerRecord)
 }
 
@@ -314,14 +315,12 @@ export function servedOtherProviderReason(
  *  (`pushed-half-recompute.ts`). `null` when the row carries no pushed body. */
 export function pushedHalfRecompute(row: PaneCRow): PeerRecomputeState | null {
   const theirs = row.theirs
-  const served = servedBinding(row.mine)
   if (!theirs.record || theirs.signature_ok === undefined) return null
   return {
     status: 'found',
     idMatch: theirs.id_match ?? null,
     signatureOk: theirs.signature_ok === true,
     servedSignature: theirs.requester_signature,
-    servedKeys: served ? keysFingerprint(servedNodeKeys(served)) : undefined,
     peerRecord: theirs.record,
     fetch: () => {}
   }

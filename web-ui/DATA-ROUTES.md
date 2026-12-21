@@ -50,7 +50,8 @@ names (`requesting_party`, set by the host from the connection's authenticated n
 the operator's `CAPSULES_PEER_KEYS` alone is not that node's announcement and gives no key
 (`src/peer_keys.rs` `key_bound_to`). The page counts
 the other side's record of a served exchange as from that node only when its signature holds under
-this key (`exchange-row-state.ts` `servedBinding`).
+the requester's bound Ed25519 key or one of its `requester_ml_dsa_keys`, a verdict this page reached under
+exactly the keys the row carries now (`exchange-row-state.ts` `servedBinding`, `fromServedRequester`).
 
 **Payments.** This node's sealed payment-lifecycle records (`x-mesh-settlement-v1`, one per
 `payment.lifecycle.v1` event the plugin observed) are this node's own log entries: Pane A lists

@@ -38,7 +38,7 @@ export type NodeKeys = { ed25519: string | null; mlDsa: readonly string[] }
 export const NO_NODE_KEYS: NodeKeys = { ed25519: null, mlDsa: [] }
 
 /** A stable name for a set of keys, so a verdict can say which keys it was
- *  reached under (`PeerRecomputeState.servedKeys`). */
+ *  reached under (`KeyedOutcome`). */
 export function keysFingerprint(keys: NodeKeys): string {
   return `${keys.ed25519?.toLowerCase() ?? ''}|${keys.mlDsa.map((k) => k.toLowerCase()).sort().join(',')}`
 }
@@ -47,6 +47,14 @@ export function keysFingerprint(keys: NodeKeys): string {
  *  not run (no ML-DSA verifier in this browser, or the signing key is not one
  *  this node holds): neither verified nor a forgery. */
 export type SignatureOutcome = 'verified' | 'invalid' | 'unchecked'
+
+/** A verdict with the keys it was reached under (`keysFingerprint`): a
+ *  consumer that is bound to other keys now must not count it. */
+export type KeyedOutcome = { outcome: SignatureOutcome; keys: string }
+
+export async function checkKeyedSignature(record: Record<string, unknown>, keys: NodeKeys): Promise<KeyedOutcome> {
+  return { outcome: await checkProducerSignature(record, keys), keys: keysFingerprint(keys) }
+}
 
 /** `PeerRecomputeState.signatureOk` for an outcome: `null` is a check that could not run. */
 export function outcomeOk(outcome: SignatureOutcome): boolean | null {
@@ -79,12 +87,14 @@ function mlDsaCoseKeys(keys: readonly string[]): CoseKey[] {
 }
 
 /** Whether `keyId` is the RFC 9679 thumbprint of the key that verified the
- *  envelope, under the hash its own length selects (SHA-384 only for -50). */
-async function keyIdNamesSigner(keyId: Uint8Array, alg: number, pub: Uint8Array): Promise<boolean> {
+ *  envelope, under the hash its own length selects (SHA-384 only for -50);
+ *  `undefined` when this runtime has no digest to compute it with. */
+async function keyIdNamesSigner(keyId: Uint8Array, alg: number, pub: Uint8Array): Promise<boolean | undefined> {
   const hash = keyId.length === 32 ? 'SHA-256' : keyId.length === 48 && alg === ALG_MLDSA87 ? 'SHA-384' : null
   if (!hash) return false
   const print = await coseKeyThumbprint({ kty: AKP, alg, crv: 0, pub }, hash)
-  return print !== undefined && sameBytes(print, keyId)
+  // No digest in this runtime: it could not be told, which is not "names another key".
+  return print === undefined ? undefined : sameBytes(print, keyId)
 }
 
 /** A record's producer signature: a COSE_Sign1 over its own 32-byte
@@ -128,7 +138,11 @@ async function gradeProducerSignature(record: Record<string, unknown>, keys: Nod
     if (result.kid === undefined) return 'unchecked'
     const alg = protectedAlg(envelope)
     const signer = await heldKeyForKid(result.kid, mlDsa)
-    if (signer) return (await keyIdNamesSigner(keyId, signer.alg, signer.pub)) ? 'unchecked' : 'invalid'
+    if (signer === undefined) return 'unchecked'
+    if (signer) {
+      const names = await keyIdNamesSigner(keyId, signer.alg, signer.pub)
+      return names === false ? 'invalid' : 'unchecked'
+    }
     return keyIdCouldNameKid(keyId, result.kid, alg) ? 'unchecked' : 'invalid'
   }
   if (!result.ok) {
@@ -145,17 +159,20 @@ async function gradeProducerSignature(record: Record<string, unknown>, keys: Nod
     // The raw key is the `kid`; it must be the key this node was told, and the record must name it.
     return ed25519 && sameBytes(publicKey, ed25519) && sameBytes(keyId, ed25519) ? 'verified' : 'invalid'
   }
-  return (await keyIdNamesSigner(keyId, alg, publicKey)) ? 'verified' : 'invalid'
+  const names = await keyIdNamesSigner(keyId, alg, publicKey)
+  return names === undefined ? 'unchecked' : names ? 'verified' : 'invalid'
 }
 
 /** The held ML-DSA key whose RFC 9679 thumbprint is `kid` (SHA-256 for 32
- *  bytes, SHA-384 for 48), if any. */
-async function heldKeyForKid(kid: Uint8Array, held: readonly CoseKey[]): Promise<CoseKey | null> {
+ *  bytes, SHA-384 for 48): `null` when none, `undefined` when this runtime has
+ *  no digest to tell. */
+async function heldKeyForKid(kid: Uint8Array, held: readonly CoseKey[]): Promise<CoseKey | null | undefined> {
   const hash = kid.length === 32 ? 'SHA-256' : kid.length === 48 ? 'SHA-384' : null
   if (!hash) return null
   for (const key of held) {
     const print = await coseKeyThumbprint(key, hash)
-    if (print !== undefined && sameBytes(print, kid)) return key
+    if (print === undefined) return undefined
+    if (sameBytes(print, kid)) return key
   }
   return null
 }

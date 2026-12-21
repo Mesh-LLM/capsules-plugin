@@ -548,11 +548,11 @@ export type PaneCRow = {
      *  it, so it never closes. */
     signature_ok?: boolean
     /** On an exchange this node SERVED: the producer signature of `record`
-     *  checked IN THIS BROWSER under the requester's keys (`mine.requester_key_id`
+     *  checked IN THIS BROWSER under the requester's keys (`keys` names which: `keysFingerprint`) (`mine.requester_key_id`
      *  and `mine.requester_ml_dsa_keys`), by `attachPushedHalfRecompute` before
      *  the pane query resolves (never sent by the host). Absent when there is
      *  no held record or no requester key. */
-    requester_signature?: 'verified' | 'invalid' | 'unchecked'
+    requester_signature?: { outcome: 'verified' | 'invalid' | 'unchecked'; keys: string }
     /** The TDX quote in their held record, as this node checked it. */
     tee?: TeeFact
     received_from?: string

@@ -357,8 +357,10 @@ export async function judgeAskReply(
       const held = (under: NodeKeys) => under.ed25519 !== null || under.mlDsa.length > 0
       const signature = held(keys) ? await judges.producerSignature(receipt, keys) : null
       const servedKeys = served ? servedNodeKeys(served) : null
-      const servedSignature = servedKeys && held(servedKeys) ? await judges.producerSignature(receipt, servedKeys) : undefined
-      const servedFor = servedKeys && servedSignature !== undefined ? keysFingerprint(servedKeys) : undefined
+      const servedSignature =
+        servedKeys && held(servedKeys)
+          ? { outcome: await judges.producerSignature(receipt, servedKeys), keys: keysFingerprint(servedKeys) }
+          : undefined
       return {
         kind: 'record',
         at: askedAt,
@@ -369,7 +371,6 @@ export async function judgeAskReply(
           idMatch,
           signatureOk: signature === null ? null : outcomeOk(signature),
           servedSignature,
-          servedKeys: servedFor,
           peerRecord: receipt,
           fetch: () => {}
         }

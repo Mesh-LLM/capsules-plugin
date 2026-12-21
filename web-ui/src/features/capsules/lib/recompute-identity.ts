@@ -17,6 +17,7 @@ import {
   checkProducerSignature,
   keysFingerprint,
   outcomeOk,
+  type KeyedOutcome,
   type NodeKeys,
   type SignatureOutcome
 } from '@/features/capsules/lib/producer-signature'
@@ -62,7 +63,7 @@ export async function recomputeFromFetchedRecord(
   claimedCapsuleId: string | null,
   keys: NodeKeys,
   served: NodeKeys | null = null
-): Promise<RecomputedIdentity & { servedSignature?: SignatureOutcome; servedKeys?: string }> {
+): Promise<RecomputedIdentity & { servedSignature?: KeyedOutcome }> {
   const idMatch = await recomputeIdMatch(record, claimedCapsuleId)
   // The signature covers the record's own `capsule_id`: it must be the id asked
   // for, or a signature over another id would count beside a match for this one.
@@ -70,10 +71,10 @@ export async function recomputeFromFetchedRecord(
   const check = (under: NodeKeys): Promise<SignatureOutcome> =>
     namesAskedId ? checkProducerSignature(record, under) : Promise.resolve('invalid')
   const held = (under: NodeKeys) => under.ed25519 !== null || under.mlDsa.length > 0
-  const servedSignature = served && held(served) ? await check(served) : undefined
-  const servedKeys = served && servedSignature !== undefined ? keysFingerprint(served) : undefined
-  if (!held(keys)) return { idMatch, signatureOk: null, servedSignature, servedKeys }
-  return { idMatch, signatureOk: outcomeOk(await check(keys)), servedSignature, servedKeys }
+  const servedSignature =
+    served && held(served) ? { outcome: await check(served), keys: keysFingerprint(served) } : undefined
+  if (!held(keys)) return { idMatch, signatureOk: null, servedSignature }
+  return { idMatch, signatureOk: outcomeOk(await check(keys)), servedSignature }
 }
 
 async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): Promise<RecomputedIdentity> {
@@ -159,10 +160,7 @@ export type PeerRecomputeState = {
   /** On a row this node served: the record's signature under the keys the
    *  REQUESTER is known by (`recordVerdict`'s `fromServedRequester`), settled
    *  before the verdict is read. Absent on any other row. */
-  servedSignature?: SignatureOutcome
-  /** The requester keys `servedSignature` was reached under (`keysFingerprint`):
-   *  the gate counts it only while the row is still bound to the same keys. */
-  servedKeys?: string
+  servedSignature?: KeyedOutcome
   errorMessage?: string
   /** The peer's actual capsule record, present only once `status ===
    *  'found'` -- carried through (never re-derived) so a caller can compare
@@ -238,7 +236,6 @@ export function usePeerLedgerRecompute(row: PaneCRow): PeerRecomputeState {
           idMatch: identity.idMatch,
           signatureOk: identity.signatureOk,
           servedSignature: identity.servedSignature,
-          servedKeys: identity.servedKeys,
           peerRecord: outcome.capsule
         }
       })

@@ -8,7 +8,7 @@
 // OPEN first and then jumps to CLOSED.
 import type { PaneBJson, PaneCListJson, PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { servedBinding, servedNodeKeys } from '@/features/capsules/lib/exchange-row-state'
-import { checkProducerSignature } from '@/features/capsules/lib/producer-signature'
+import { checkKeyedSignature } from '@/features/capsules/lib/producer-signature'
 import { recomputeIdMatch } from '@/features/capsules/lib/recompute-identity'
 
 type Theirs = PaneCRow['theirs']
@@ -21,7 +21,7 @@ async function withIdMatch(theirs: Theirs, mine: PaneCRow['mine'] | undefined): 
   const served = servedBinding(mine)
   const keys = served ? servedNodeKeys(served) : null
   if (!keys || (!keys.ed25519 && keys.mlDsa.length === 0)) return { ...theirs, id_match: idMatch }
-  return { ...theirs, id_match: idMatch, requester_signature: await checkProducerSignature(theirs.record, keys) }
+  return { ...theirs, id_match: idMatch, requester_signature: await checkKeyedSignature(theirs.record, keys) }
 }
 
 export async function attachPushedHalfRecomputeToPaneC(payload: PaneCListJson): Promise<PaneCListJson> {

@@ -179,3 +179,14 @@ describe('a WebCrypto call that throws', () => {
     )
   })
 })
+
+describe('a runtime with no SubtleCrypto at all', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads a valid ML-DSA-87 record that needs SHA-384 as not checked, never as naming another key', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
+    const cases = recordVectors.cases as unknown as RecordCase[]
+    const c = cases.find((x) => x.name === 'mldsa87-kid-sha384-keyid-sha384-signer')!
+    expect(await checkProducerSignature(c.record, { ed25519: null, mlDsa: rawKeys(c.keys) })).toBe('unchecked')
+  })
+})

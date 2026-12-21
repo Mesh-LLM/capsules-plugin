@@ -3,7 +3,7 @@
 import { ed25519 } from '@noble/curves/ed25519'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { servedBinding, servedNodeKeys } from '@/features/capsules/lib/exchange-row-state'
-import { checkProducerSignature } from '@/features/capsules/lib/producer-signature'
+import { checkKeyedSignature } from '@/features/capsules/lib/producer-signature'
 
 export const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -61,6 +61,6 @@ export async function withRequesterSignature<
 >(row: T): Promise<T> {
   const served = servedBinding(row.mine)
   if (!served || !row.theirs.record) return row
-  const requester_signature = await checkProducerSignature(row.theirs.record, servedNodeKeys(served))
+  const requester_signature = await checkKeyedSignature(row.theirs.record, servedNodeKeys(served))
   return { ...row, theirs: { ...row.theirs, requester_signature } }
 }
