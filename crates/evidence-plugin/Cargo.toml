@@ -211,8 +211,9 @@ evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook"
 # with, so the plugin runs no second one. Its admission evaluator
 # (`capsule_engine::admission`) decides the base pack (#178). The engine moved
 # from the archived capsule-engine repository to evidencebook's
-# `engine/rust/capsule-engine`; this is the head of evidencebook#1957 (the two
-# peer-verdict rows, #1954), to be moved to evidencebook main once it merges.
+# `engine/rust/capsule-engine`; this is the merge commit of evidencebook#1957 (the
+# two peer-verdict rows, #1954). No crates.io release carries the engine yet
+# (Mesh-LLM/capsules-plugin#464 takes the released crate), so it stays a pin.
 capsule-engine = { git = "https://github.com/action-state-group/evidencebook", rev = "0ba373f501538a0e65ea6612f7a1f1033e730dca" }
 # Class 1 verification of a received half (capsule-evidence main moved it here),
 # and, with `inference-history`, the Service History's derivation and checks
@@ -302,7 +303,7 @@ opt-level = 3
 # PR 3380) is in 0.81.0 plus that PR, but crates.io has no mesh-llm-plugin
 # past 0.78.1. Taken from the PR 3380 merge commit until a published
 # mesh-llm-plugin carries both; then this goes and the requirement above
-# moves to that release.
+# moves to that release (Mesh-LLM/capsules-plugin#52 tracks it).
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
 # capsule-evidence 0.0.19 and capsule-evidence-artifact 0.0.7 from the
