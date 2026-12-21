@@ -35,15 +35,22 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('ledger client', () => {
   it('reads the wrapped ledger from the plugin route and skips a malformed entry', async () => {
-    const spy = stubFetch({ records: [{ capsule_id: 'a' }, 'not-a-record', null, { capsule_id: 'b' }], node_pub_key_pem: 'PEM' })
+    const spy = stubFetch({ records: [{ capsule_id: 'a' }, 'not-a-record', null, { capsule_id: 'b' }], node_pub_key_pem: 'PEM', ml_dsa_keys: ['ab12', 7, '', 'cd34'] })
     const ledger = await fetchCapsuleLedger()
     expect(requestedUrls(spy)).toEqual(['/api/plugins/capsules/http/ledger'])
-    expect(ledger).toEqual({ records: [{ capsule_id: 'a' }, { capsule_id: 'b' }], nodePubKeyPem: 'PEM' })
+    expect(ledger).toEqual({ records: [{ capsule_id: 'a' }, { capsule_id: 'b' }], nodePubKeyPem: 'PEM', mlDsaKeys: ['ab12', 'cd34'] })
+  })
+
+  it('reads a node that serves no ml_dsa_keys (an older node) as holding none', async () => {
+    stubFetch({ records: [], node_pub_key_pem: 'PEM' })
+    await expect(fetchCapsuleLedger()).resolves.toEqual({ records: [], nodePubKeyPem: 'PEM', mlDsaKeys: [] })
+    stubFetch({ records: [], ml_dsa_keys: 'not-a-list' })
+    expect((await fetchCapsuleLedger()).mlDsaKeys).toEqual([])
   })
 
   it('reads a 404 (nothing sealed yet) as an empty ledger, and throws on any other failure', async () => {
     stubFetch({}, 404)
-    await expect(fetchCapsuleLedger()).resolves.toEqual({ records: [], nodePubKeyPem: null })
+    await expect(fetchCapsuleLedger()).resolves.toEqual({ records: [], nodePubKeyPem: null, mlDsaKeys: [] })
     stubFetch({}, 500)
     await expect(fetchCapsuleLedger()).rejects.toThrow(/HTTP 500/)
   })
