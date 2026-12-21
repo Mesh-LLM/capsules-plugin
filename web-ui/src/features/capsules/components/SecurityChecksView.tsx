@@ -243,7 +243,9 @@ function SideView({
     )
   }
   return (
-    <StatusBadge size="caption" tone={MARK_TONE[side.mark]}>
+    // #672: a text side can carry a whole 64-hex id ("Served by", "differs: <digest>"); the pill
+    // must break inside its column instead of running past the Checks box.
+    <StatusBadge className="max-w-full min-w-0 wrap-anywhere" size="caption" tone={MARK_TONE[side.mark]}>
       {side.text}
     </StatusBadge>
   )
@@ -513,14 +515,14 @@ export function SecurityChecksView({
                   <TwoCol
                     theirs={
                       identityRow.theirs ? (
-                        <p className="font-mono text-xs text-foreground">
+                        <p className="wrap-anywhere font-mono text-xs text-foreground">
                           {identityRow.theirs.value}
                           <span className="block text-fg-faint">{identityRow.theirs.note}</span>
                         </p>
                       ) : null
                     }
                     yours={
-                      <p className="font-mono text-xs text-foreground">
+                      <p className="wrap-anywhere font-mono text-xs text-foreground">
                         {identityRow.yours.value}
                         <span className="block text-fg-faint">{identityRow.yours.note}</span>
                       </p>
@@ -536,7 +538,7 @@ export function SecurityChecksView({
                       <TwoCol
                         theirs={
                           headerRow.theirs ? (
-                            <p className="text-xs text-foreground">
+                            <p className="wrap-anywhere text-xs text-foreground">
                               {headerRow.theirs.value}
                               {headerRow.theirs.note ? (
                                 <span className="ml-1 text-fg-faint">{headerRow.theirs.note}</span>
@@ -544,7 +546,7 @@ export function SecurityChecksView({
                             </p>
                           ) : null
                         }
-                        yours={<p className="text-xs text-foreground">{headerRow.yours.value}</p>}
+                        yours={<p className="wrap-anywhere text-xs text-foreground">{headerRow.yours.value}</p>}
                       />
                     </div>
                   ))}
