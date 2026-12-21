@@ -480,6 +480,9 @@ mod tests {
         for check in [
             r#"{"page":"mismatch","verification":"VALID"}"#,
             r#"{"page":"match","verification":"INVALID"}"#,
+            // One field alone is still a check that ran: not a "could not run".
+            r#"{"page":"match"}"#,
+            r#"{"verification":"VALID"}"#,
         ] {
             let setup = Setup {
                 report_dir: Some(report_dir(dir.path())),
