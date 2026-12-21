@@ -1884,3 +1884,23 @@ fn write_startup_fixture() {
         seal(&state, n);
     }
 }
+
+/// An upgrade check: opens the data directory `CAPSULES_UPGRADE_DATA_DIR`,
+/// which an earlier build wrote (its `write_startup_fixture`), with this
+/// build, and seals one more record on the same chain. The caller compares
+/// the shelf's tables before and after; nothing earlier may change. Run
+/// `cargo test --bin capsules open_upgrade_data_dir -- --ignored`.
+#[test]
+#[ignore]
+fn open_upgrade_data_dir() {
+    let dir = PathBuf::from(
+        std::env::var("CAPSULES_UPGRADE_DATA_DIR")
+            .expect("CAPSULES_UPGRADE_DATA_DIR names the directory to open"),
+    );
+    let state = CapsuleState::open(&dir, "capsules").unwrap();
+    let ledger = state.ledger_dir().to_path_buf();
+    let before = line_count(&ledger);
+    assert!(before > 0, "{} holds no ledger line", ledger.display());
+    seal(&state, before);
+    assert_eq!(line_count(&ledger), before + 1);
+}
