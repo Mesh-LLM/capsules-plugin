@@ -79,7 +79,10 @@ function ChecksCell({
     <p
       // No coloured bar (it read as a selection cursor); the source
       // is said in words beside any result.
-      className={cn('flex items-baseline gap-1.5 text-xs', cell.recomputed ? 'text-foreground' : 'text-fg-dim')}
+      // flex-wrap: at 393 px the chip and its source words are wider than the column, so the words
+      // drop under the chip instead of painting over the next column, and below 640 px the chip's own padding is trimmed so a
+      // one-word chip such as "established" fits a ~70 px column without touching its neighbour (#670).
+      className={cn('flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs', cell.recomputed ? 'text-foreground' : 'text-fg-dim')}
       data-detail={cell.detail}
       data-recomputed={cell.recomputed ? 'true' : 'false'}
       data-source={cell.recomputed ? 'recomputed-in-browser' : 'from-sidecar'}
@@ -93,7 +96,7 @@ function ChecksCell({
         factKey={factKey}
         propertyKey={propertyKey}
       >
-        <StatusBadge size="caption" tone={badgeToneFor(cell.state)}>
+        <StatusBadge className="max-sm:px-1.5" size="caption" tone={badgeToneFor(cell.state)}>
           {cell.label}
         </StatusBadge>
       </ChipExplanationPopover>
