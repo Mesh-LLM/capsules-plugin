@@ -1,0 +1,3 @@
+### Fixed
+
+- **The settlement report script says when the page builder dropped receipts (Mesh-LLM/capsules-plugin#96).** `scripts/settlement-report.sh --with-receipts` hands the node's receipts to `capsulectl book report build`, which pairs a receipt with the deal whose claims cite its exchange record and drops, without an error, one it cannot pair, so that deal read "Receipt not carried with this page". The run now prints how many receipts were not paired. The pairing itself is fixed in evidencebook (action-state-group/evidencebook#2443, `capsulectl book report build` pairs a receipt by the exchange payload's capsule id and requires a state per deal); a capsulectl-book older than that still drops every receipt, and the run now says so.

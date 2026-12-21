@@ -45,7 +45,10 @@ mkdir -p "$work/data/keys" "$work/bin"
 openssl genpkey -algorithm ed25519 -out "$work/data/keys/node-key.pem" 2>/dev/null
 cat >"$work/bin/capsules" <<EOF
 #!/usr/bin/env bash
-[ "\$1" = chain-lines ] && cat "$work/chain.jsonl"
+case "\$1" in
+  chain-lines) cat "$work/chain.jsonl" ;;
+  deal-receipts) cat "$work/deal-receipts.out" ;;
+esac
 EOF
 chmod +x "$work/bin/capsules"
 
@@ -228,4 +231,43 @@ grep -q "not the expected" "$work/run.log" || fail "the wrong pack's refusal doe
 
 [ "$before" = "$(shasum -a 256 "$work/report/settlement.html")" ] || fail "a refused run changed the page"
 [ ! -e "$work/report/node.seed" ] || fail "a refused run left the book's seed behind"
+# --with-receipts against the real tools (#96 check 5). A node's deal-receipts
+# keys each receipt by the node's own capsule id; the reporting book publishes
+# each record under a capsule of its own, and the report's claims cite those.
+# A receipt left under the node's id is ignored by `book report build`, and the
+# page then says "Receipt not carried" on every deal line. The node hands over
+# a receipt for every exchange it holds, so here every exchange record of the
+# chain (the host-served ones) is held; the builder must then drop none.
+rm -rf "$work/report"
+openssl genpkey -algorithm ed25519 -out "$work/data/keys/node-key.pem" 2>/dev/null
+cp "$fixture" "$work/chain.jsonl"
+python3 - "$fixture" >"$work/deal-receipts.out" <<'EOF5'
+import json, sys
+for line in open(sys.argv[1]):
+    record = json.loads(line)
+    # A free exchange is no deal: the node prints no receipt line for it, and the
+    # builder rightly ignores one.
+    if "capsule-emit-mesh-host-served" in record.get("action_id", "") and "free" not in json.dumps(record):
+        print(json.dumps({"exchange_capsule_id": record["capsule_id"], "held": True}))
+EOF5
+[ -s "$work/deal-receipts.out" ] || fail "the fixture has no exchange record to hold a receipt for"
+run --with-receipts || { cat "$work/run.log"; fail "the run with receipts did not seal a page"; }
+# The receipts reached the builder: the page's receipts map (a held receipt is
+# null) names one deal per receipt the node printed.
+python3 - "$work/report/settlement.html" "$(wc -l <"$work/deal-receipts.out" | tr -d ' ')" <<'EOF8' || fail "the page does not carry one receipt entry per deal exchange"
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index('"receipts":{') + len('"receipts":')
+carried, _ = json.JSONDecoder().raw_decode(text, start)
+if len(carried) != int(sys.argv[2]):
+    print(f"page receipts {sorted(carried)}, node printed {sys.argv[2]}", file=sys.stderr)
+    sys.exit(1)
+EOF8
+# The builder drops a receipt it cannot pair and nothing else, so none dropped means
+# every exchange record's deal carries its held receipt.
+if grep -q "were not paired with a deal" "$work/run.log"; then
+  sed -n '/"ignored_receipts"/,/\]/p' "$work/run.log" >&2
+  fail "the page builder dropped the receipts: $(grep 'were not paired' "$work/run.log")"
+fi
+
 echo "settlement-report.test: ok"
