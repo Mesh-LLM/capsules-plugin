@@ -252,6 +252,17 @@ for line in open(sys.argv[1]):
 EOF5
 [ -s "$work/deal-receipts.out" ] || fail "the fixture has no exchange record to hold a receipt for"
 run --with-receipts || { cat "$work/run.log"; fail "the run with receipts did not seal a page"; }
+# The receipts reached the builder: the page's receipts map (a held receipt is
+# null) names one deal per receipt the node printed.
+python3 - "$work/report/settlement.html" "$(wc -l <"$work/deal-receipts.out" | tr -d ' ')" <<'EOF8' || fail "the page does not carry one receipt entry per deal exchange"
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index('"receipts":{') + len('"receipts":')
+carried, _ = json.JSONDecoder().raw_decode(text, start)
+if len(carried) != int(sys.argv[2]):
+    print(f"page receipts {sorted(carried)}, node printed {sys.argv[2]}", file=sys.stderr)
+    sys.exit(1)
+EOF8
 # The builder drops a receipt it cannot pair and nothing else, so none dropped means
 # every exchange record's deal carries its held receipt.
 if grep -q "were not paired with a deal" "$work/run.log"; then
