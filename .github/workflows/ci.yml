@@ -275,13 +275,6 @@ jobs:
           path: .deps/evidencebook
           persist-credentials: false
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: action-state-group/evidencebook-skills
-          ref: main
-          path: .deps/evidencebook-skills
-          persist-credentials: false
-
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: .deps/evidencebook/report/go/go.mod
@@ -291,7 +284,6 @@ jobs:
         run: |
           echo "capsule-cli main at $(git -C .deps/capsule-cli rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "evidencebook main at $(git -C .deps/evidencebook rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "evidencebook-skills main at $(git -C .deps/evidencebook-skills rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
           chmod 755 "$RUNNER_TEMP/plugins"
           (cd .deps/capsule-cli && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
@@ -303,7 +295,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml rfc8785
           PATH="$RUNNER_TEMP/venv/bin:$PATH" SETTLEMENT_REPORT_REQUIRED=1 \
             CAPSULECTL="$RUNNER_TEMP/bin/capsulectl" CAPSULECTL_PLUGIN_ROOTS="$RUNNER_TEMP/plugins" \
-            EVIDENCEBOOK_SKILLS="$GITHUB_WORKSPACE/.deps/evidencebook-skills" \
+            EVIDENCEBOOK="$GITHUB_WORKSPACE/.deps/evidencebook" \
             scripts/settlement-report.test.sh
 
   # The release packaging, end to end on a debug build, twice per archive

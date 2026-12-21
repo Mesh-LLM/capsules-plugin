@@ -125,7 +125,7 @@ under no session has no such member.
 
 The digest is `INFERENCE_DEALS_DIGEST` in `agreement.rs`, copied from the
 pack's `compiled.json`. Any change to the pack source changes it, so a pack
-recompile in evidencebook-skills needs a plugin release that bumps the
+recompile in evidencebook needs a plugin release that bumps the
 constant; until both nodes run it they refuse each other's proposals, and the
 judge refuses records citing the old digest.
 

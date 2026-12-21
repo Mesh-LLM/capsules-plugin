@@ -3,7 +3,7 @@ import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 
 // The page header's Reports group (Mesh-LLM/capsules-plugin#96, #339): one
 // entry per grade of the evidencebook-report skill
-// (evidencebook-skills `skills/evidencebook-report/SKILL.md`), in the skill's
+// (evidencebook `skills/evidencebook-report/SKILL.md`), in the skill's
 // own grade words. No score, grade letter or percentage.
 
 /** Grade 1. A narration is an agent reading sealed records; the dashboard has

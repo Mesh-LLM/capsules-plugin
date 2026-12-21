@@ -4,8 +4,8 @@
 //!
 //! The node never builds the report. Its owner runs
 //! `scripts/settlement-report.sh`, which publishes the node's records into a
-//! capsulectl book under the node's own key, runs evidencebook-skills'
-//! `report.sh --seal` over the inference-deals pack, and leaves the page as
+//! capsulectl book under the node's own key, runs evidencebook's
+//! `judge/report.sh --seal` over the inference-deals pack, and leaves the page as
 //! `settlement.html` in the reporting book's folder (the console's
 //! "Settlement report folder", or `CAPSULES_SETTLEMENT_REPORT_DIR`) with
 //! `settlement.json` (when it was sealed, the day it reports on). This route
@@ -43,6 +43,8 @@ pub const PROFILE: &str = "settlement";
 /// The page and its note, in the reporting book's directory.
 pub const PAGE_FILE: &str = "settlement.html";
 pub const NOTE_FILE: &str = "settlement.json";
+/// The refusal when `book report check` returned no verdict at all.
+const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. It does not mean the page or its seal is wrong. A report made on another machine records that machine's capsulectl and plugin folders, which are not here. Make the report again on this machine with scripts/settlement-report.sh.";
 /// How long `book report check` may take before the page is refused.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -230,6 +232,13 @@ pub async fn answer(setup: &Setup) -> Value {
         Ok(check) => check,
         Err(why) => return refused(why),
     };
+    // A check that ran always reports both fields. Neither means it never ran
+    // (the book.json of a report made on another machine names a capsulectl
+    // or plugin folders this one does not have), which says nothing against
+    // the page or its seal (#667).
+    if check.get("page").is_none() && check.get("verification").is_none() {
+        return refused(CHECK_DID_NOT_RUN);
+    }
     if check.get("page").and_then(Value::as_str) != Some("match")
         || check.get("verification").and_then(Value::as_str) != Some("VALID")
     {
@@ -482,6 +491,35 @@ mod tests {
             let why = answered["why"].as_str().unwrap();
             assert!(why.contains("did not match its seal"));
             assert!(!why.contains('{'), "no raw check JSON in the reason: {why}");
+            assert!(answered.get("page").is_none());
+        }
+    }
+
+    /// The hand run's case (#667): the report was made elsewhere, so the
+    /// recorded capsulectl is gone, and a local capsulectl from the node's
+    /// environment runs but cannot check (no verdict fields). The refusal
+    /// says the check could not run, not that the seal did not match.
+    #[tokio::test]
+    async fn a_check_that_could_not_run_is_not_called_a_seal_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = report_dir(dir.path());
+        std::fs::write(
+            report.join("book.json"),
+            r#"{"capsulectl":"/home/other/rep/bin/capsulectl","plugin_roots":"/home/other/rep/plugins"}"#,
+        )
+        .unwrap();
+        for check in [r#"{"error":"the profile has no book yet"}"#, "{}"] {
+            let answered = answer(&Setup {
+                report_dir: Some(report.clone()),
+                capsulectl: Some(fake_capsulectl(dir.path(), check)),
+                ..Default::default()
+            })
+            .await;
+            assert_eq!(answered["state"], "refused", "{check}");
+            let why = answered["why"].as_str().unwrap();
+            assert!(why.contains("could not run"), "{why}");
+            assert!(why.contains("scripts/settlement-report.sh"), "{why}");
+            assert!(!why.contains("did not match its seal"), "{why}");
             assert!(answered.get("page").is_none());
         }
     }
