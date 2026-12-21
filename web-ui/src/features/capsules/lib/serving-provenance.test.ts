@@ -45,9 +45,9 @@ describe('friendlyModelName', () => {
       } as unknown as CapsuleRecord)
     expect(rowModel(side('e2e-model'), side('other'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: false })
     expect(rowModel(side('auto'), side('e2e-model'))).toEqual({ name: 'e2e-model', ref: 'e2e-model', theirs: true })
-    expect(rowModel(side('auto'), side('unknown'))).toEqual({ name: 'local model', ref: 'auto', theirs: false })
+    expect(rowModel(side('auto'), side('unknown'))).toEqual({ name: 'unnamed model', ref: 'auto', theirs: false })
     // A model whose own name reads like the placeholder is still our name.
-    expect(rowModel(side('local model experimental'), side('other'))?.theirs).toBe(false)
+    expect(rowModel(side('unnamed model experimental'), side('other'))?.theirs).toBe(false)
     const unnamed = servingProvenance({
       model_attestation: {
         compute_attestation: {
@@ -59,8 +59,8 @@ describe('friendlyModelName', () => {
   })
 
   it('reads a hash id or a routing word as no name', () => {
-    expect(named('local-gguf/sha256-abc')).toBe('local model')
-    expect(named('auto')).toBe('local model')
+    expect(named('local-gguf/sha256-abc')).toBe('unnamed model')
+    expect(named('auto')).toBe('unnamed model')
   })
 })
 
@@ -75,7 +75,7 @@ describe('an architecture is looked up by its own key only (#564)', () => {
 
   it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty'])('%s names no family', (inherited) => {
     const sp = arch(inherited)
-    expect(friendlyModelName(sp)).toBe('local model')
+    expect(friendlyModelName(sp)).toBe('unnamed model')
     // an inherited key must not make the row prefer this side as "named"
     const named = servingProvenance({
       model_attestation: { model_id: 'real-name', compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: {} } } }

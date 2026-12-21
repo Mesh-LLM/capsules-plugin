@@ -14,7 +14,7 @@
 //! `accountability_pane_routes.build_pane_{a,b,c}_json` byte-for-byte on a
 //! plugin-shaped fixture (no checkpoint, no peer-fetch, no serving-
 //! provenance block): capsule id/timestamp, `model_claimed`'s honest
-//! last-resort default (always `"local model"` when no serving-provenance
+//! last-resort default (always `"unnamed model"` when no serving-provenance
 //! data has landed yet), the Pane-A rungs' structural
 //! defaults (`freshness`/`runtime_binding`/`tee_citation`/
 //! `hardware_inventory` = `"absent"`, `log_integrity` =
@@ -98,7 +98,7 @@ const NO_COUNTERPARTY_EVIDENCE_TEXT: &str = "no counterparty evidence for this r
 /// The unconditional last-resort model name when no serving-provenance
 /// architecture/parameter_size/ref data is on the record -- true of every
 /// plugin-written record until the serving-provenance protocol PR lands.
-const MODEL_CLAIMED_FALLBACK: &str = "local model";
+const MODEL_CLAIMED_FALLBACK: &str = "unnamed model";
 
 fn not_checked_state() -> Value {
     json!({ "state": NOT_CHECKED })
@@ -1495,7 +1495,7 @@ pub(crate) fn build_pane_a(records: &[Value], card: Value) -> Value {
                     "capsule_id": record.get("capsule_id").cloned().unwrap_or(Value::Null),
                     "timestamp": record.get("timestamp").cloned().unwrap_or(Value::Null),
                     "kind": "counterparty_half_citation",
-                    // NOT a served model -- an honest marker, never "local model".
+                    // NOT a served model -- an honest marker, never "unnamed model".
                     "model_claimed": Value::Null,
                     "hardware_claimed": Value::Null,
                     "verify_ok": Value::Null,
@@ -3423,7 +3423,7 @@ mod tests {
         let row = &pane["rows"][0];
         assert_eq!(row["capsule_id"], json!("cap-1"));
         assert_eq!(row["verify_ok"], Value::Null);
-        assert_eq!(row["model_claimed"], json!("local model"));
+        assert_eq!(row["model_claimed"], json!("unnamed model"));
         assert_eq!(row["hardware_claimed"], Value::Null);
         assert_eq!(row["rungs"]["freshness"]["state"], json!("absent"));
         assert_eq!(row["rungs"]["cross_party"]["state"], json!("NOT_PRESENT"));

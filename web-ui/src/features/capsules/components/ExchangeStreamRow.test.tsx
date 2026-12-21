@@ -816,6 +816,27 @@ describe('ExchangeStreamRow — one "Technical details" disclosure, no modal', (
     expect(parts.map((part) => part.querySelector('h3')!.textContent)).toEqual(['Content', 'Payment steps', 'Checks'])
   })
 
+  it("names the payer in the payment steps by the node the row names, not the pane's key label (#679)", () => {
+    const base = makeRow('closed')
+    const node = 'a'.repeat(64)
+    const key = 'key:' + 'e'.repeat(12) + 'eee3'
+    const book = { observed_by: 'provider', who_paid: 'requester', state: 'settled', terms_digests: [], entries: [] }
+    const served = {
+      ...base,
+      raw: {
+        ...base.raw,
+        counterparty: key,
+        theirs: { ...base.raw.theirs, received_from: node },
+        provider_settlement: book as never
+      }
+    }
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={served} />)
+    const strip = document.querySelector('[aria-label="payment as provider"]')
+    // The node the row's own line names (its ask peer), not the `key:` label.
+    expect(strip).toHaveTextContent('invoiced to cccccccccc')
+    expect(strip).not.toHaveTextContent('eee3')
+  })
+
   it('a deal with no payment has no "Payment steps" heading over nothing', () => {
     const { container } = render(
       <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('closed')} />
@@ -932,6 +953,26 @@ describe('ExchangeStreamRow — what the row is called (#504)', () => {
   })
 })
 
+describe('ExchangeStreamRow — the headline amount (#679)', () => {
+  const wallet = { source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000, segment: 0, timestamp: null, payment_hash: null }
+
+  it('leads with the metered bill, and keeps what the wallet paid in the small text beside it', () => {
+    const base = makeRow('closed')
+    const settlement = {
+      observed_by: 'payer',
+      state: 'settled',
+      terms_digests: [],
+      entries: [wallet],
+      final_accounted_msat: 17
+    }
+    const row = { ...base, roleTag: 'ASKED', raw: { ...base.raw, settlement } } as unknown as ExchangeLedgerRow
+    render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
+    expect(document.querySelector('[data-row-headline-amount="billed"]')).toHaveTextContent('17 msat billed')
+    expect(document.querySelector('[data-row-amount="true"]')).toHaveTextContent('your wallet made this payment: 1,000 msat')
+    expect(document.querySelector('[data-row-headline-amount="paid"]')).toBeNull()
+  })
+})
+
 describe('ExchangeStreamRow — focus/highlight/checks toggle', () => {
   it('renders at a stable, addressable DOM id derived from the exchange key', () => {
     const row = makeRow('closed')
@@ -1008,7 +1049,7 @@ describe('ExchangeStreamRow — UX §3: the left cell is the event in words; no 
     const line = document.querySelector('[data-event-line="true"]') as HTMLElement
     // The model's name, never the local-gguf/<hash> path (§3); the full
     // reference stays on hover.
-    expect(line).toHaveTextContent('You asked key:71eb7777 · local model · 212 → 256 tokens · 1.4 s')
+    expect(line).toHaveTextContent('You asked key:71eb7777 · unnamed model · 212 → 256 tokens · 1.4 s')
     expect(line).not.toHaveTextContent('local-gguf')
     expect(screen.queryByText('exch-closed')).not.toBeInTheDocument()
     expect(screen.queryByText('mine-1')).not.toBeInTheDocument()
@@ -1497,7 +1538,7 @@ describe('ExchangeStreamRow — §3A model identity + short/copyable ids', () =>
         row={row}
       />
     )
-    const modelEl = screen.getByText('local model')
+    const modelEl = screen.getByText('unnamed model')
     expect(modelEl).toHaveAttribute('title', 'local-gguf/7089c7abcdef0123456789')
   })
 

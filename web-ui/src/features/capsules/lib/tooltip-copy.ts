@@ -470,7 +470,7 @@ export const SETTLEMENT_STATE_TOOLTIPS = {
 
 /** An exchange this node served for pay: its own records as the provider. */
 export const SETTLEMENT_PROVIDER_PAID_TOOLTIP =
-  'You served this request for pay. These are the payment steps this node recorded as the provider; the requester’s own record isn’t shared with this node.'
+  'You served this request for pay. These are the payment steps this node recorded as the provider; the requester’s wallet records are not shared with this node.'
 
 export const SETTLEMENT_PROVIDER_STATE_TOOLTIPS = {
   settled: 'Every invoice you issued for this request was reported received by your wallet.',

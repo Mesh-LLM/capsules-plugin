@@ -82,6 +82,8 @@ export type HistorySharing = {
   exchange_corroboration: boolean
   witnesses?: string[]
   own_witnesses?: number[]
+  /** Set by the page from the owned witness's URL, never sent by the node (#679). */
+  own_witness_domain?: string
 }
 
 export type ServedHistory = {

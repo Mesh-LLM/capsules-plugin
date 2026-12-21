@@ -2,6 +2,7 @@
 // this node worked out for its own side, the profile's ordering finding, and
 // the count and spend against the agreement's terms.
 import type { AgreementCoverage } from '@/features/capsules/api/sidecarTypes'
+import { shortId } from '@/features/capsules/lib/short-id'
 import { AGREEMENT_COVERAGE_TOOLTIPS, AGREEMENT_FINDING_TOOLTIPS } from '@/features/capsules/lib/tooltip-copy'
 
 type CoverageKey = keyof typeof AGREEMENT_COVERAGE_TOOLTIPS
@@ -64,8 +65,15 @@ function msat(n: number): string {
 
 /** The warning for an agreement whose cumulative spend passed its cap: both
  *  numbers, and that the cap is the agent's own statement, not enforced here. */
-export function overCapText(spend: { observed_msat: number; lower_bound: boolean; spend_cap_msat: number }): string {
-  return `${spend.lower_bound ? 'Spent at least' : 'Spent'} ${msat(spend.observed_msat)} against a ${msat(spend.spend_cap_msat)} cap. This plugin does not stop spending at the cap.`
+export function overCapText(
+  spend: { observed_msat: number; lower_bound: boolean; spend_cap_msat: number },
+  acceptanceDigest?: string
+): string {
+  // Name whose cap it is (#679): the agreement's own, not the node's overall spending limit.
+  const whose = acceptanceDigest
+    ? `the cap of agreement ${shortId(acceptanceDigest)}, not this node's overall spending limit`
+    : "the agreement's own cap, not this node's overall spending limit"
+  return `${spend.lower_bound ? 'Spent at least' : 'Spent'} ${msat(spend.observed_msat)} against a ${msat(spend.spend_cap_msat)} cap (${whose}). This plugin does not stop spending at the cap.`
 }
 
 /** Whether the requester's own spend passed its cap, judged from the figures:
@@ -116,11 +124,16 @@ export function agreementView(
     // check itself failed.
     const key =
       agreement.finding ?? (agreement.finding_not_evaluated === 'evaluation_failed' ? 'evaluation_failed' : 'not_evaluated')
+    // On the provider's own row "not cited by the provider" would address the
+    // provider itself (#679): say it is this node's record that does not cite it.
+    const own = agreement.side === 'provider' && key === 'accepted_not_cited'
     finding = Object.hasOwn(FINDING_LABEL, key)
       ? {
           key: key as FindingKey,
-          label: FINDING_LABEL[key as FindingKey],
-          tooltip: AGREEMENT_FINDING_TOOLTIPS[key as FindingKey]
+          label: own ? 'accepted; not cited in your record of this request' : FINDING_LABEL[key as FindingKey],
+          tooltip: own
+            ? 'The agreement was accepted, but your own record of this request does not cite it.'
+            : AGREEMENT_FINDING_TOOLTIPS[key as FindingKey]
         }
       : { key: 'unrecognised', label: key, tooltip: 'A finding this page does not recognise, shown as recorded.' }
   }
@@ -133,7 +146,7 @@ export function agreementView(
       ? `${agreement.spend.lower_bound ? 'at least ' : ''}${msat(agreement.spend.observed_msat)} of a ${msat(agreement.spend.spend_cap_msat)} cap`
       : null
   const capHidden = servedForPay && CAP_COVERAGE.has(agreement.coverage)
-  const overCap = agreement.spend && !servedForPay && spendPassedCap(agreement) ? overCapText(agreement.spend) : null
+  const overCap = agreement.spend && !servedForPay && spendPassedCap(agreement) ? overCapText(agreement.spend, agreement.acceptance_digest) : null
   return {
     coverageKey,
     label: capHidden ? null : known ? COVERAGE_LABEL[coverageKey as CoverageKey] : agreement.coverage,

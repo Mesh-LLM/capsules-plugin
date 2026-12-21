@@ -164,7 +164,7 @@ describe('the chat reply line', () => {
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [over] } })
     render(<EvidenceChip host={h} subject={subject} />)
     expect(await screen.findByTestId('evidence-chip-over-cap')).toHaveTextContent(
-      'Spent 26,100 msat against a 3,000 msat cap. This plugin does not stop spending at the cap.'
+      "Spent 26,100 msat against a 3,000 msat cap (the agreement's own cap, not this node's overall spending limit). This plugin does not stop spending at the cap."
     )
   })
 })

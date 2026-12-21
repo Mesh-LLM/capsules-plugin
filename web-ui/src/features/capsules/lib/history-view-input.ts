@@ -60,6 +60,32 @@ function slotOf(slot: WitnessSlot | undefined) {
 const witnessName = (name: string): string =>
   name.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[./]+$/, '')
 
+/** The host of the one witness the node's own list marks as the directory's
+ *  (#679): the page says it beside "your directory's witness", so a reader is
+ *  told which witness that is. None when no listed own witness has a parseable
+ *  host, or when the own witnesses sit on more than one host (a mark we are not
+ *  sure of is not made). */
+// The view's own rule for a domain (history-view readDomain): at most 253 characters of these.
+const PLAIN_DOMAIN = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/
+
+function ownWitnessDomain(sharing: HistorySharing): string | undefined {
+  const hosts = new Set<string>()
+  for (const i of sharing.own_witnesses ?? []) {
+    const name = sharing.witnesses?.[i]
+    if (!name) return undefined
+    try {
+      const host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(name) ? name : `https://${name}`).hostname
+      // The view refuses a whole page over a domain that is not a plain one (a
+      // trailing dot, an IPv6 address, one over 253 characters): then no domain is named.
+      if (host.length > 253 || !PLAIN_DOMAIN.test(host)) return undefined
+      hosts.add(host.toLowerCase())
+    } catch {
+      return undefined
+    }
+  }
+  return hosts.size === 1 ? [...hosts][0] : undefined
+}
+
 /** The chain's witness slot and the sharing settings, with a name marked "own"
  *  in both or in neither: the view refuses a page that marks one spelling of a
  *  witness and not another, and a mark we are not sure of is not made. */
@@ -87,7 +113,12 @@ function withOwnMarks(witness: ReturnType<typeof slotOf>, all: HistorySharing) {
   }
   const own = [...marked].filter((i) => names[i] !== dropped && !unmarked.has(names[i]!))
   const { own_witnesses: _marks, ...rest } = sharing
-  return { witness: slot, sharing: { ...rest, ...(own.length ? { own_witnesses: own } : {}) } }
+  const kept: HistorySharing = { ...rest, ...(own.length ? { own_witnesses: own } : {}) }
+  const domain = ownWitnessDomain(kept)
+  return {
+    witness: domain && 'own' in slot && slot.own ? { ...slot, own_witness_domain: domain } : slot,
+    sharing: domain ? { ...kept, own_witness_domain: domain } : kept
+  }
 }
 
 export function historyViewInput(verdict: HistoryVerdict, context: HistoryPageContext) {

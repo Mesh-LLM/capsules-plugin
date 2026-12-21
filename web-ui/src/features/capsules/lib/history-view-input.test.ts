@@ -117,6 +117,26 @@ describe('historyViewInput', () => {
       expect(historyViewHtml(input)).toContain('your directory')
     })
 
+    it("says which witness is the directory's own, by its host, only when that is one host (#679)", () => {
+      const input = draw(own, ['https://witness.example/path'], [0])
+      expect(input.sharing.own_witness_domain).toBe('witness.example')
+      expect(input.chain?.witness).toMatchObject({ own: true, own_witness_domain: 'witness.example' })
+      expect(historyViewHtml(input)).toMatch(/your directory's witness<\/data><data[^>]*key="witness\.domain">\s*\(<data[^>]*>witness\.example</)
+      // A host the view would refuse (trailing dot, IP address) names no domain and does not break the page.
+      // A host of exactly n characters, in labels of 50.
+      const hostOf = (n: number) => `${('a'.repeat(49) + '.').repeat(Math.ceil(n / 50)).slice(0, n - 1)}z`
+      expect(hostOf(253)).toHaveLength(253)
+      expect(draw(own, [`https://${hostOf(253)}/`], [0]).sharing.own_witness_domain).toBe(hostOf(253))
+      for (const odd of ['https://witness.example./', 'https://[::1]/', `https://${hostOf(254)}/`]) {
+        const bad = draw(own, [odd], [0])
+        expect(bad.sharing.own_witness_domain).toBeUndefined()
+        expect(() => historyViewHtml(bad)).not.toThrow()
+      }
+      const two = draw(own, ['https://witness.example', 'https://witness.example/b', 'https://other.example'], [0, 2])
+      expect(two.sharing.own_witness_domain).toBeUndefined()
+      expect(draw(own, ['https://witness.example/'], []).sharing.own_witness_domain).toBeUndefined()
+    })
+
     it('drops both marks when two spellings of one witness would differ', () => {
       for (const input of [
         draw(own, ['https://Witness.example.'], []),

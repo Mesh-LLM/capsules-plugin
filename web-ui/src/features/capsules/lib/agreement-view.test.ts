@@ -60,6 +60,15 @@ describe('agreementView', () => {
     )
   })
 
+  it("does not tell the provider its own record is 'not cited by the provider' (#679)", () => {
+    const own = agreementView({ ...covered, side: 'provider', finding: 'accepted_not_cited' }, true)
+    expect(own?.finding?.label).toBe('accepted; not cited in your record of this request')
+    expect(own?.finding?.label).not.toContain('by the provider')
+    expect(agreementView({ ...covered, finding: 'accepted_not_cited' }, true)?.finding?.label).toBe(
+      'accepted; not cited by the provider'
+    )
+  })
+
   it('says ordering is not checked when the provider record is not held', () => {
     expect(agreementView({ ...covered, finding: null }, true)?.finding?.key).toBe('not_evaluated')
   })

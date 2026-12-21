@@ -1,0 +1,3 @@
+### Fixed
+
+- **Plugin-drawn wording that overstated or misled (Mesh-LLM/capsules-plugin#679).** The red over-cap alert names the agreement whose cap it is and says it is not the node's overall limit; a paid row leads with the metered bill when it differs from what the wallet paid, such as a deposit (the wallet payment stays in its small text); the placeholder for an unnamed model is "unnamed model", not "local model", which read as served on this machine; the provider's own row no longer says an agreement is "not cited by the provider"; the payer in the provider's payment steps is named as the row names it; the "requester's own record isn't shared" tooltip now speaks of the requester's wallet records; the History page says which witness is the directory's own.
