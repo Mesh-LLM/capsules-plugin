@@ -27,7 +27,7 @@
 # decides; this script reads no setting, and `capsules deal-receipts` reads it from
 # CAPSULES_SHARE_SETTLEMENT_RECEIPTS in this script's environment, not from config.toml
 # (without it every receipt is held). The capsulectl folder needs capsulectl-deal too. Receipts carry the deal records'
-# contents, so the option is off by default, and without it the report is built
+# contents, the seller's billed token counts and the amount the payer was billed, so the option is off by default, and without it the report is built
 # exactly as before.
 #
 # Usage:

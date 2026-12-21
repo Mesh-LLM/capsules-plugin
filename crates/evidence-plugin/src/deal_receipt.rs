@@ -10,8 +10,8 @@
 //! report. Their payloads are disclosed, except an earlier report's, withheld
 //! as PROFILE §1 has it for later bundles; nothing else of the ledger is
 //! carried (not the exchange record, not any other record) but one: the
-//! payer's own billed-usage settlement record for the exchange, when one is
-//! sealed and a checkpoint covers it (below). The baseline's
+//! payer's own billed-usage and final-accounted settlement records for the
+//! exchange, when sealed and a checkpoint covers them (below). The baseline's
 //! intent stays closed: the nonce that opens it is never in the bundle, so
 //! the receipt shows the commitment, not the words (Sherlock2, #96 design
 //! thread). The selection is the producer's, so the strict verifier reads the
@@ -23,7 +23,7 @@
 //! needs them, so that one record joins the bundle, named by
 //! `extensions["x-mesh-settlement-v1"].billed_usage`. A carried Capsule shows
 //! its whole `model_attestation`, so the record is carried only when it holds
-//! exactly the usage and nothing else ([`billed_usage_eligible`]). The
+//! exactly the usage and nothing else ([`settlement_eligible`]). The
 //! bundle's holder newly learns, for that one exchange, the billed prompt,
 //! completion and cached counts with their `provider_billed` label, the
 //! record's `event_ref` and `terms_digest`, and the host's `exchange_id` (in
@@ -33,6 +33,17 @@
 //! latest bill's, as `capsules show` reads it, or none when that bill may not be
 //! carried. Where the host
 //! id names more than one exchange record of this node, no bill is carried.
+//!
+//! **The bill** (Mesh-LLM/capsules-plugin#681; Sherlock's what on that issue).
+//! The billed-usage record's amount is 0 by the payment contract, so the
+//! amount billed comes from the payer's own `final_accounted` record
+//! (payer-asserted, its `amount_msat` is the payer's total for the exchange), named by
+//! `extensions["x-mesh-settlement-v1"].final_accounted` under its own key list
+//! ([`FINAL_BLOCK_KEYS`]: no payment hash, preimage, fee, credit, rate or
+//! model). The holder newly learns the final billed amount in msat; both
+//! records may also show `target_peer_id`, the peer this node routed to (the
+//! payer's own statement, never a verified seller), and `attempt`. Each kind's
+//! latest record decides, and each is carried once a checkpoint covers it.
 //!
 //! The route is the owner's own local API, like `history-page`; the share gate
 //! does not apply. The owner may forward the file, but it carries the owner's
@@ -474,19 +485,25 @@ pub fn bundle(
                 (id.clone(), members)
             })
             .collect();
-        let build = |billed: Option<&str>| {
+        let build = |billed: Option<&str>, accounted: Option<&str>| {
             let mut ids = deal.ids.clone();
             let mut extensions = Map::new();
             extensions.insert(
                 deal::PROFILE.into(),
                 json!({ deal::REPORT_POINTER: deal.report }),
             );
-            if let Some(billed) = billed {
-                ids.push(billed.to_string());
-                extensions.insert(
-                    BILLED_USAGE_EXTENSION.into(),
-                    json!({ BILLED_USAGE_POINTER: billed }),
-                );
+            let mut settlement = Map::new();
+            for (pointer, id) in [
+                (BILLED_USAGE_POINTER, billed),
+                (FINAL_ACCOUNTED_POINTER, accounted),
+            ] {
+                if let Some(id) = id {
+                    ids.push(id.to_string());
+                    settlement.insert(pointer.into(), json!(id));
+                }
+            }
+            if !settlement.is_empty() {
+                extensions.insert(BILLED_USAGE_EXTENSION.into(), Value::Object(settlement));
             }
             selected_bundle(
                 index,
@@ -499,13 +516,27 @@ pub fn bundle(
                 },
             )
         };
-        let billed = billed_usage_record(index, exchange_capsule_id);
-        match build(billed.as_deref()) {
-            // The bill is sealed but no checkpoint covers it yet: the receipt
-            // that was readable stays so, without the count, until one does.
-            Err(Error::Refused(Refusal::NotCheckpointed)) if billed.is_some() => build(None),
-            built => built,
+        let (billed, accounted) = settlement_records(index, exchange_capsule_id);
+        // A sealed record that no checkpoint covers yet stays out, and the
+        // receipt that was readable keeps what is covered: every candidate
+        // set, fullest first, until one is covered.
+        let mut sets = vec![(billed.as_deref(), accounted.as_deref())];
+        if billed.is_some() && accounted.is_some() {
+            sets.push((billed.as_deref(), None));
         }
+        if accounted.is_some() && billed.is_some() {
+            sets.push((None, accounted.as_deref()));
+        }
+        if billed.is_some() || accounted.is_some() {
+            sets.push((None, None));
+        }
+        for (b, a) in sets {
+            match build(b, a) {
+                Err(Error::Refused(Refusal::NotCheckpointed)) if b.is_some() || a.is_some() => {}
+                built => return built,
+            }
+        }
+        unreachable!("the empty set is always tried last when any other was")
     })
     .map_err(unreadable)?
 }
@@ -514,11 +545,31 @@ pub fn bundle(
 /// takes the one record and scans nothing.
 pub const BILLED_USAGE_EXTENSION: &str = "x-mesh-settlement-v1";
 pub const BILLED_USAGE_POINTER: &str = "billed_usage";
+/// Where the same extension names the payer's own `final_accounted` record,
+/// whose `amount_msat` is the bill (the billed-usage record's amount is 0 by
+/// the payment contract; Mesh-LLM/capsules-plugin#681).
+pub const FINAL_ACCOUNTED_POINTER: &str = "final_accounted";
+
+/// Which of the payer's two settlement records a carried record is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Carried {
+    BilledUsage,
+    FinalAccounted,
+}
+
+impl Carried {
+    fn phase(self) -> &'static str {
+        match self {
+            Carried::BilledUsage => "billed_usage",
+            Carried::FinalAccounted => "final_accounted",
+        }
+    }
+}
 
 /// The members a carried billed-usage settlement block may hold (the keys
 /// `seal_settlement_record` writes for a `billed_usage` observation; the
 /// optional `cached_tokens` is the only one that may be absent).
-const BILLED_BLOCK_KEYS: [&str; 13] = [
+const BILLED_BLOCK_KEYS: [&str; 15] = [
     "v",
     "observed_by",
     "channel",
@@ -532,6 +583,25 @@ const BILLED_BLOCK_KEYS: [&str; 13] = [
     "completion_tokens",
     "cached_tokens",
     "usage_source",
+    "target_peer_id",
+    "attempt",
+];
+
+/// The members a carried `final_accounted` settlement block may hold: the
+/// bill and where the payer routed, never a payment hash, preimage, fee,
+/// credit, rate or model (Sherlock's what on #681).
+const FINAL_BLOCK_KEYS: [&str; 11] = [
+    "v",
+    "observed_by",
+    "channel",
+    "exchange_id",
+    "event_ref",
+    "terms_digest",
+    "phase",
+    "source",
+    "amount_msat",
+    "target_peer_id",
+    "attempt",
 ];
 
 /// The top-level members a carried billed-usage Capsule may hold: what
@@ -556,14 +626,16 @@ const BILLED_CAPSULE_KEYS: [&str; 17] = [
     "chain",
 ];
 
-/// Whether `record` is a billed-usage settlement record that may be carried
+/// Whether `record` is a settlement record of the `kind` that may be carried
 /// in a receipt bundle for the exchange the host calls `host_id`: a carried
 /// Capsule shows its whole `model_attestation`, so the record is carried only
-/// when it holds exactly the usage a receipt needs (the seller's billed
-/// counts and their label, a zero amount) and nothing else: no payment hash,
+/// when it holds exactly what a receipt needs (for billed usage the seller's
+/// billed counts, their label and a zero amount; for the final accounting the
+/// payer's total as `amount_msat`; either may add the payer's `target_peer_id`
+/// and `attempt`) and nothing else: no payment hash,
 /// preimage, fee, rate, model or discount, no other attestation block and no
 /// reference. Anything else is not carried, and the receipt shows no count.
-fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
+fn settlement_eligible(record: &Value, host_id: &str, kind: Carried) -> bool {
     let Some(object) = record.as_object() else {
         return false;
     };
@@ -601,6 +673,11 @@ fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
     };
     let text = |key: &str| block.get(key).and_then(Value::as_str);
     let count = |key: &str| block.get(key).is_some_and(Value::is_u64);
+    let text_if_present = |key: &str| {
+        block
+            .get(key)
+            .is_none_or(|v| v.as_str().is_some_and(|t| !t.is_empty() && t.len() <= 128))
+    };
     let digest = |key: &str| {
         text(key).is_some_and(|d| {
             d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -642,67 +719,102 @@ fn billed_usage_eligible(record: &Value, host_id: &str) -> bool {
                         })
             })
         })
-        && block
-            .keys()
-            .all(|k| BILLED_BLOCK_KEYS.contains(&k.as_str()))
+        && block.keys().all(|k| match kind {
+            Carried::BilledUsage => BILLED_BLOCK_KEYS.contains(&k.as_str()),
+            Carried::FinalAccounted => FINAL_BLOCK_KEYS.contains(&k.as_str()),
+        })
         && block.get("v") == Some(&json!(1))
         && text("observed_by") == Some("payer")
         && text("channel") == Some(crate::producer::capsule::SETTLEMENT_CHANNEL)
         && text("exchange_id") == Some(host_id)
-        && text("phase") == Some("billed_usage")
-        && text("source") == Some("provider_asserted")
-        && text("usage_source") == Some(crate::producer::capsule::USAGE_SOURCE_PROVIDER_BILLED)
-        && block.get("amount_msat") == Some(&json!(0))
-        && count("prompt_tokens")
-        && count("completion_tokens")
-        && (!block.contains_key("cached_tokens") || count("cached_tokens"))
+        && text("phase") == Some(kind.phase())
         && digest("event_ref")
         && digest("terms_digest")
+        // The payer's own routing statement, not a verified seller.
+        && text_if_present("target_peer_id")
+        && (!block.contains_key("attempt") || count("attempt"))
+        && match kind {
+            Carried::BilledUsage => {
+                text("source") == Some("provider_asserted")
+                    && text("usage_source")
+                        == Some(crate::producer::capsule::USAGE_SOURCE_PROVIDER_BILLED)
+                    && block.get("amount_msat") == Some(&json!(0))
+                    && count("prompt_tokens")
+                    && count("completion_tokens")
+                    && (!block.contains_key("cached_tokens") || count("cached_tokens"))
+            }
+            Carried::FinalAccounted => {
+                text("source") == Some("payer_asserted") && count("amount_msat")
+            }
+        }
 }
 
-/// The latest billed-usage settlement record this node sealed for the
-/// exchange record `exchange_capsule_id`, matched by the host exchange id the
-/// exchange record names (the id a settlement record states, never the
-/// capsule id). `None` when the exchange names none, when another record of
-/// this node binds the same id (the bill could belong to either), or when no
-/// eligible record exists. The index also correlates nonces, so each
-/// candidate's own `exchange_id` is read back.
-fn billed_usage_record(index: &LedgerIndex, exchange_capsule_id: &str) -> Option<String> {
-    let view = index.view().ok()?;
+/// The latest payer-observed `billed_usage` and `final_accounted` settlement
+/// records this node sealed for the exchange record `exchange_capsule_id`,
+/// matched by the host exchange id the exchange record names (the id a
+/// settlement record states, never the capsule id). A side is `None` when no
+/// eligible record exists; both are `None` when the exchange names no host id
+/// or when another record of this node binds the same id (the bill could
+/// belong to either). The index also correlates nonces, so each candidate's
+/// own `exchange_id` is read back.
+fn settlement_records(
+    index: &LedgerIndex,
+    exchange_capsule_id: &str,
+) -> (Option<String>, Option<String>) {
+    let view = index.view().ok();
+    let Some(view) = view else {
+        return (None, None);
+    };
     let read = |leaf: u64| {
         view.record_at(leaf)
             .and_then(|r| crate::producer::jcs::decode_record(&r.body).ok())
     };
-    let exchange = read(index.leaf_index_of(exchange_capsule_id)?)?;
-    let host_id = crate::evidence_panes::record_exchange_id(&exchange)?.to_string();
-    // The latest payer-observed billed-usage record states the count (the rule
-    // of `payer_book`); when that one may not be carried, no earlier one
-    // stands in for it, or the receipt would show a number `capsules show`
+    let Some(exchange) = index.leaf_index_of(exchange_capsule_id).and_then(read) else {
+        return (None, None);
+    };
+    let Some(host_id) = crate::evidence_panes::record_exchange_id(&exchange).map(str::to_string)
+    else {
+        return (None, None);
+    };
+    // The latest payer-observed record of a phase states the count or the bill
+    // (the rule of `payer_book`); when that one may not be carried, no earlier
+    // one stands in for it, or the receipt would show a number `capsules show`
     // does not.
-    let mut latest: Option<(String, bool)> = None;
+    let mut billed: Option<(String, bool)> = None;
+    let mut accounted: Option<(String, bool)> = None;
     for &leaf in index.correlated(&host_id) {
         let Some(record) = read(leaf) else { continue };
         let Some(id) = record.get("capsule_id").and_then(Value::as_str) else {
             continue;
         };
         if let Some(block) = record.pointer(crate::producer::capsule::SETTLEMENT_BLOCK_POINTER) {
-            let states_usage = block.get("exchange_id").and_then(Value::as_str)
+            let payer_of_this = block.get("exchange_id").and_then(Value::as_str)
                 == Some(host_id.as_str())
-                && block.get("observed_by").and_then(Value::as_str) != Some("provider")
-                && block.get("phase").and_then(Value::as_str) == Some("billed_usage")
+                && block.get("observed_by").and_then(Value::as_str) != Some("provider");
+            let phase = block.get("phase").and_then(Value::as_str);
+            if payer_of_this
+                && phase == Some("billed_usage")
                 && block.get("prompt_tokens").is_some_and(Value::is_u64)
                 && block.get("completion_tokens").is_some_and(Value::is_u64)
-                && block.get("usage_source").is_some_and(Value::is_string);
-            if states_usage {
-                latest = Some((id.to_string(), billed_usage_eligible(&record, &host_id)));
+                && block.get("usage_source").is_some_and(Value::is_string)
+            {
+                let ok = settlement_eligible(&record, &host_id, Carried::BilledUsage);
+                billed = Some((id.to_string(), ok));
+            } else if payer_of_this
+                && phase == Some("final_accounted")
+                && block.get("amount_msat").is_some_and(Value::is_u64)
+            {
+                let ok = settlement_eligible(&record, &host_id, Carried::FinalAccounted);
+                accounted = Some((id.to_string(), ok));
             }
         } else if id != exchange_capsule_id
             && crate::evidence_panes::record_exchange_id(&record) == Some(host_id.as_str())
         {
-            return None;
+            return (None, None);
         }
     }
-    latest.and_then(|(id, eligible)| eligible.then_some(id))
+    let carried = |latest: Option<(String, bool)>| latest.and_then(|(id, ok)| ok.then_some(id));
+    (carried(billed), carried(accounted))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1781,6 +1893,33 @@ pub(crate) mod tests {
         bundle["extensions"][BILLED_USAGE_EXTENSION][BILLED_USAGE_POINTER].as_str()
     }
 
+    fn final_pointer(bundle: &Value) -> Option<&str> {
+        bundle["extensions"][BILLED_USAGE_EXTENSION][FINAL_ACCOUNTED_POINTER].as_str()
+    }
+
+    /// The payer's `final_accounted` observation, as the payment plugin sends
+    /// it: payer-asserted, the bill as the amount, where the payer routed.
+    fn final_obs(
+        exchange_id: &'static str,
+        amount_msat: u64,
+    ) -> crate::producer::capsule::SettlementObservation<'static> {
+        let mut ev = billed_obs(exchange_id, 0, 0);
+        ev.phase = "final_accounted";
+        ev.source = "payer_asserted";
+        ev.amount_msat = amount_msat;
+        ev.prompt_tokens = None;
+        ev.completion_tokens = None;
+        ev.target_peer_id = Some("peer-seller");
+        ev.attempt = Some(1);
+        ev
+    }
+
+    fn seal_final(state: &CapsuleState, host_id: &'static str, event: u8, amount: u64) -> Value {
+        let mut ev = final_obs(host_id, amount);
+        ev.event_ref = format!("{event:02x}").repeat(32).leak();
+        state.emit_settlement_record(&ev).unwrap().unwrap().capsule
+    }
+
     fn carried<'a>(bundle: &'a Value, id: &str) -> Option<&'a Value> {
         bundle["records"]
             .as_array()
@@ -1908,12 +2047,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = CapsuleState::open(dir.path(), "probe").unwrap();
         let plain = seal_bill(&state, "e-1", 1, 12, 0);
-        assert!(billed_usage_eligible(&plain, "e-1"));
-        assert!(!billed_usage_eligible(&plain, "e-2"));
+        assert!(settlement_eligible(&plain, "e-1", Carried::BilledUsage));
+        assert!(!settlement_eligible(&plain, "e-2", Carried::BilledUsage));
         let mutate = |f: &dyn Fn(&mut Value)| {
             let mut record = plain.clone();
             f(&mut record);
-            billed_usage_eligible(&record, "e-1")
+            settlement_eligible(&record, "e-1", Carried::BilledUsage)
         };
         let attestation = "/model_attestation/compute_attestation";
         assert!(!mutate(&|r| {
@@ -1965,10 +2104,15 @@ pub(crate) mod tests {
             .as_str()
             .unwrap()
             .to_string();
+        let fin = seal_final(&state, "e-1", 2, 17)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         cut(&state);
         let (shared, _) = lines_for(&state, std::slice::from_ref(&exchange), None);
         let receipt: Value = serde_json::from_str(shared[0]["receipt"].as_str().unwrap()).unwrap();
         assert_eq!(billed_pointer(&receipt), Some(bill.as_str()));
+        assert_eq!(final_pointer(&receipt), Some(fin.as_str()));
         let (held, why) = lines_for(&state, std::slice::from_ref(&exchange), HELD);
         assert_eq!(held[0]["held"], true);
         assert!(held[0].get("receipt").is_none());
@@ -2006,5 +2150,191 @@ pub(crate) mod tests {
         cut(&state);
         let bundle = built_for(&state, &exchange).unwrap();
         assert_eq!(billed_pointer(&bundle), Some(bill.as_str()));
+    }
+
+    /// The bill: the payer's `final_accounted` record rides in the receipt
+    /// next to the billed-usage record, with the amount and the payer's own
+    /// routing statement, and the bundle still verifies strictly. The billed
+    /// record's amount stays 0 (#681).
+    #[test]
+    fn the_final_bill_is_carried_next_to_the_billed_usage() {
+        let (_dir, state, exchange) = real_node();
+        let mut real = billed_obs("e-1", 35, 2);
+        real.target_peer_id = Some("peer-seller");
+        real.attempt = Some(1);
+        let billed = state
+            .emit_settlement_record(&real)
+            .unwrap()
+            .unwrap()
+            .capsule;
+        let billed_id = billed["capsule_id"].as_str().unwrap().to_string();
+        let fin = seal_final(&state, "e-1", 2, 17)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(billed_pointer(&bundle), Some(billed_id.as_str()));
+        assert_eq!(final_pointer(&bundle), Some(fin.as_str()));
+        let block = |id: &str| {
+            carried(&bundle, id).unwrap()["model_attestation"]["compute_attestation"]
+                ["x-mesh-settlement-v1"]
+                .clone()
+        };
+        assert_eq!(block(&fin)["amount_msat"], 17);
+        assert_eq!(block(&fin)["target_peer_id"], "peer-seller");
+        assert_eq!(block(&billed_id)["amount_msat"], 0);
+        assert_eq!(block(&billed_id)["prompt_tokens"], 35);
+        let checked = agent_action_capsule::bundle::verify_bundle_strict(
+            &bundle,
+            &agent_action_capsule::bundle::StrictOptions {
+                require_signature: true,
+                witness_directory: None,
+                ..Default::default()
+            },
+        );
+        let failed: Vec<_> = checked
+            .claims
+            .iter()
+            .filter(|(name, c)| *name != "interval_coverage" && c.status.as_str() != "pass")
+            .map(|(name, c)| (*name, c.status.as_str()))
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    /// Each record is carried once a checkpoint covers it, whichever is
+    /// covered first: the receipt that was readable keeps what is covered.
+    #[test]
+    fn each_bill_record_is_carried_once_covered_in_either_order() {
+        let (_dir, state, exchange) = real_node();
+        let fin = seal_final(&state, "e-1", 1, 17)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cut(&state);
+        let billed = seal_bill(&state, "e-1", 2, 35, 2)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let final_first = built_for(&state, &exchange).unwrap();
+        assert_eq!(final_pointer(&final_first), Some(fin.as_str()));
+        assert_eq!(billed_pointer(&final_first), None);
+        cut(&state);
+        let both = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&both), Some(billed.as_str()));
+        assert_eq!(final_pointer(&both), Some(fin.as_str()));
+
+        let (_dir, state, exchange) = real_node();
+        let billed = seal_bill(&state, "e-1", 1, 35, 2)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cut(&state);
+        seal_final(&state, "e-1", 2, 17);
+        let billed_first = built_for(&state, &exchange).unwrap();
+        assert_eq!(billed_pointer(&billed_first), Some(billed.as_str()));
+        assert_eq!(final_pointer(&billed_first), None);
+    }
+
+    /// The latest `final_accounted` decides, as for the billed usage: when it
+    /// may not be carried, no earlier bill stands in for it. A bill that is
+    /// not the payer's own, another exchange's, or holds a payment hash,
+    /// preimage, fee or credit is never carried.
+    #[test]
+    fn a_final_bill_that_is_not_plain_is_not_carried_and_no_earlier_one_stands_in() {
+        let (_dir, state, exchange) = real_node();
+        let mine = seal_final(&state, "e-1", 1, 17)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        seal_final(&state, "another-exchange", 2, 9);
+        let mut provider = final_obs("e-1", 5);
+        provider.observed_by = "provider";
+        provider.event_ref = "03".repeat(32).leak();
+        state.emit_settlement_record(&provider).unwrap();
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap();
+        assert_eq!(
+            final_pointer(&bundle),
+            Some(mine.as_str()),
+            "the payer's own is carried"
+        );
+
+        type Tweak = fn(&mut crate::producer::capsule::SettlementObservation<'static>);
+        let tweaks: [Tweak; 6] = [
+            |e| e.payment_hash = Some("ab".repeat(32).leak()),
+            |e| e.preimage = Some("cd".repeat(32).leak()),
+            |e| e.fee_msat = Some(1),
+            |e| e.credited_msat = Some(9),
+            |e| e.model = Some("model-x"),
+            |e| e.source = "provider_asserted",
+        ];
+        for (n, tweak) in tweaks.into_iter().enumerate() {
+            let (_dir, state, exchange) = real_node();
+            let earlier = seal_final(&state, "e-1", 1, 17)["capsule_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let mut later = final_obs("e-1", 18);
+            tweak(&mut later);
+            later.event_ref = format!("{:02x}", 0x20 + n).repeat(32).leak();
+            let later_id = state
+                .emit_settlement_record(&later)
+                .unwrap()
+                .unwrap()
+                .capsule["capsule_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            cut(&state);
+            let bundle = built_for(&state, &exchange).unwrap();
+            assert_eq!(final_pointer(&bundle), None, "case {n}");
+            assert!(
+                carried(&bundle, &earlier).is_none(),
+                "case {n}: no stand-in"
+            );
+            assert!(
+                carried(&bundle, &later_id).is_none(),
+                "case {n}: not carried"
+            );
+        }
+    }
+
+    /// The final bill allowlist covers the whole Capsule like the billed
+    /// usage's, with its own block key list.
+    #[test]
+    fn the_final_bill_allowlist_covers_the_whole_capsule() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CapsuleState::open(dir.path(), "probe").unwrap();
+        let plain = seal_final(&state, "e-1", 1, 17);
+        let eligible = |r: &Value, id: &str| settlement_eligible(r, id, Carried::FinalAccounted);
+        assert!(eligible(&plain, "e-1"));
+        assert!(!eligible(&plain, "e-2"));
+        assert!(!settlement_eligible(&plain, "e-1", Carried::BilledUsage));
+        let attestation = "/model_attestation/compute_attestation/x-mesh-settlement-v1";
+        for key in [
+            "payment_hash",
+            "preimage",
+            "fee_msat",
+            "credited_msat",
+            "model",
+            "tokens",
+        ] {
+            let mut record = plain.clone();
+            record.pointer_mut(attestation).unwrap()[key] = json!("x");
+            assert!(!eligible(&record, "e-1"), "{key}");
+        }
+        for (key, bad) in [
+            ("amount_msat", json!("17")),
+            ("target_peer_id", json!(7)),
+            ("attempt", json!("1")),
+        ] {
+            let mut record = plain.clone();
+            record.pointer_mut(attestation).unwrap()[key] = bad;
+            assert!(!eligible(&record, "e-1"), "{key}");
+        }
+        let mut record = plain.clone();
+        record["references"] = json!([{"capsule_id": "a".repeat(64), "relation": "cites"}]);
+        assert!(!eligible(&record, "e-1"));
     }
 }
