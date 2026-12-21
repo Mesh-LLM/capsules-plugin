@@ -6662,7 +6662,14 @@ mod record_signer_tests {
     /// ledger reopens.
     #[test]
     fn a_seal_whose_signing_fails_is_refused_and_the_ledger_reopens() {
-        for after in [0, 1] {
+        // The nonce the first exchange sealed reaches the exchange's own two
+        // signatures; a fresh one fails at its subject root first.
+        for (after, nonce) in [
+            (0, "nonce-1"),
+            (1, "nonce-1"),
+            (0, "a-fresh-nonce"),
+            (1, "a-fresh-nonce"),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let mut state =
                 CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
@@ -6674,9 +6681,7 @@ mod record_signer_tests {
                 signed: Default::default(),
             });
             let mut exchange = sample_exchange("p");
-            // A nonce no record has sealed yet: its subject root is sealed
-            // ahead of the half, under the same writer turn.
-            exchange.client_nonce = Some("a-fresh-nonce");
+            exchange.client_nonce = Some(nonce);
             let error = state.emit_for_exchange(&exchange).err().expect("refused");
             assert!(
                 format!("{error:#}").contains("injected"),

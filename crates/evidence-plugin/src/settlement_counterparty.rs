@@ -620,30 +620,72 @@ mod ml_dsa_tests {
         assert_eq!(verified.key_id, ed);
     }
 
-    /// Node `b` sealing its own records with ML-DSA-65
-    /// (`CAPSULES_RECORD_SIGNER`): its bundle, as built, verifies once its
-    /// ML-DSA public key is listed beside its Ed25519 one, and not before.
+    /// One host-shaped `payment.lifecycle.v1` event, sealed on `state`
+    /// (as `tests::seal` does).
+    fn settled(state: &CapsuleState, exchange_id: &str, role: &str, wallet: Option<(u64, u64)>) {
+        let mut event = json!({
+            "exchange_id": exchange_id,
+            "event_ref": "",
+            "terms_digest": "7d".repeat(32),
+            "role": role,
+            "phase": "input_settlement_observed",
+            "source": "wallet_reported",
+            "settlement": "terminal",
+            "segment": 0,
+            "payment_hash": "aa".repeat(32),
+            "amount_msat": 1000,
+            "tokens": null,
+        });
+        if let Some((credited, fee)) = wallet {
+            event["credited_msat"] = json!(credited);
+            event["fee_msat"] = json!(fee);
+        }
+        event["event_ref"] = json!(crate::producer::jcs::json_digest(&event).unwrap());
+        let checked =
+            crate::settlement_channel::parse_and_check(&serde_json::to_vec(&event).unwrap())
+                .unwrap();
+        state
+            .emit_settlement_record(&checked.observation())
+            .unwrap();
+    }
+
+    /// Provider `b` sealing its own records with ML-DSA-65
+    /// (`CAPSULES_RECORD_SIGNER`): payer `a` pairs b's settlement record with
+    /// its own once b's ML-DSA public key is listed beside its Ed25519 one,
+    /// and holds nothing of b's before.
     #[test]
-    fn a_bundle_from_a_node_that_seals_with_ml_dsa_verifies_under_its_listed_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = CapsuleState::open_as(
-            dir.path(),
-            "b",
-            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
-        )
-        .unwrap();
-        let id = b
-            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("a"))
-            .unwrap()
-            .capsule_id;
+    fn a_provider_that_seals_with_ml_dsa_is_paired_under_its_listed_keys() {
+        use crate::capsule_evidence::RecordAlgorithm;
+        let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let a = CapsuleState::open(da.path(), "a").unwrap();
+        let b = CapsuleState::open_as(db.path(), "b", RecordAlgorithm::MlDsa65).unwrap();
+        for (state, exchange_id, peer) in [(&a, "a-ex", "b"), (&b, "b-ex", "a")] {
+            let mut served = crate::capsule_evidence::tests::sample_exchange(peer);
+            served.exchange_id = Some(exchange_id);
+            state.emit_for_exchange(&served).unwrap();
+        }
+        settled(&a, "a-ex", "payer", None);
+        settled(&b, "b-ex", "provider", Some((995, 5)));
         crate::deal_receipt::tests::cut(&b);
         let ed = crate::commitment::key_id(b.signing_key());
-        let body = bundle(b.ledger_dir(), &ed, &[id]).unwrap();
-        let own = crate::chain_store::node_ml_dsa_key(&dir.path().join("keys"))
+        let ids = select(b.ledger_dir(), &ed, "a").unwrap().ids;
+        let body = bundle(b.ledger_dir(), &ed, &ids).unwrap();
+        let ml_dsa = crate::chain_store::node_ml_dsa_key(&db.path().join("keys"))
             .unwrap()
             .unwrap();
-        let configured = json!({"b": [ed, hex::encode(own.public_key())]}).to_string();
-        assert_eq!(verified(&body, &configured).unwrap().peers, ["b"]);
+
+        let listed = json!({"b": [ed.clone(), hex::encode(ml_dsa.public_key())]}).to_string();
+        let checked = verified(&body, &listed).unwrap();
+        assert_eq!(checked.peers, ["b"]);
+        assert!(
+            !checked.observations.is_empty(),
+            "b's settlement record is read"
+        );
+        let books = books(&a, Some(&listed), &BTreeMap::new(), &body).unwrap();
+        let r = cross_check(&books);
+        assert_eq!(r["status"], "PASS", "{r:#}");
+        assert_eq!(r["paired"], 1);
+
         assert!(verified(&body, &json!({"b": ed}).to_string()).is_err());
     }
 

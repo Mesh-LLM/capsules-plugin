@@ -808,6 +808,56 @@ mod tests {
         );
     }
 
+    /// A referee that seals with ML-DSA-65 (`CAPSULES_RECORD_SIGNER`): its
+    /// verdict carries its ML-DSA key's thumbprint and is held under its
+    /// listed keys, and not under its Ed25519 key alone.
+    #[test]
+    fn a_verdict_sealed_with_the_referees_ml_dsa_key_is_held_under_its_listed_keys() {
+        let (dir, case) = requester_with_the_pair();
+        let live = assemble(dir.path(), "bracket-1").unwrap();
+        let sent: Value =
+            serde_json::from_str(case["requests"][0]["body"].as_str().unwrap()).unwrap();
+        let answer = &sent["referee_answer"];
+        let request =
+            adjudicate_request(&live, 2, &answer["request_body"], &answer["response_body"]);
+        let referee = CaseNode::new(&case["node"]);
+        let ml_dsa = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[31; 32],
+        )
+        .unwrap();
+        let door = crate::referee::service::Referee {
+            ledger_dir: referee.ledger_dir(),
+            signing_key: &referee.key,
+            record_signer: &ml_dsa,
+            peer_keys: referee.peer_keys.as_deref(),
+        };
+        let body = serde_json::to_vec(&request).unwrap();
+        let reply = crate::referee::service::handle_adjudicate_request(&door, &body, NOW).unwrap();
+        let verdict = &reply["verdict_capsule"];
+        assert_eq!(
+            verdict["key_id"],
+            json!(capsule_evidence_lib::cose::key_id(&ml_dsa)),
+            "{reply}"
+        );
+        assert!(
+            crate::referee::hold::verdict_facts(verdict, referee.peer_keys.as_deref()).is_none(),
+            "not under the referee's Ed25519 key alone"
+        );
+        let own =
+            crate::peer_keys::peer_id_for_key_in(referee.peer_keys.as_deref(), &referee.key_id())
+                .expect("the referee is named");
+        let mut listed: serde_json::Map<String, Value> =
+            serde_json::from_str(referee.peer_keys.as_deref().unwrap()).unwrap();
+        listed.insert(
+            own,
+            json!([referee.key_id(), hex::encode(ml_dsa.public_key())]),
+        );
+        let listed = Value::Object(listed).to_string();
+        crate::referee::hold::verdict_facts(verdict, Some(&listed))
+            .expect("held under the referee's listed ML-DSA key");
+    }
+
     /// The referee's door checks the requester's signature before it reads
     /// anything: a request signed for another node (relayed), one changed
     /// after signing, one signed for another channel (an Evidence Request, a
