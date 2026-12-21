@@ -13,7 +13,7 @@
 //! | `panes/pane-a`, `panes/pane-b` | the pane JSON ([`crate::evidence_panes`]) |
 //! | `panes/pane-c[?exchange_id=]` | the Exchanges list, or one exchange's drilldown |
 //! | `referee-margin` | `{threshold, rule, lowered}`: the referee margin in force now, in nats (decimal text), the 4.41 rule, and whether the former is below the latter |
-//! | `peer-key?peer=` | `{announced_key_id}`: the key the operator says that peer signs with, or null |
+//! | `peer-key?peer=` | `{announced_key_id, ml_dsa_keys}`: the Ed25519 key the registry gives that peer, or null, and its ML-DSA public keys (hex), `[]` when none |
 //! | `lookup?exchange_id=` or `?client_nonce=` | `{found, exchange_key, capsule_id, role}`: this node's own record of that exchange, for the console's chat and Logs contributions |
 //!
 //! The host turns query parameters into typed JSON (numbers stay numbers),
@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use crate::evidence_panes::{
     attach_asked_of_you, build_pane_json, read_capsule_records, read_received_log,
 };
-use crate::peer_keys::announced_key_in;
+use crate::peer_keys::{announced_key_in, ml_dsa_keys_of};
 
 /// The directory this node's log of requests made of it
 /// (`received_log.jsonl`, written by `evidence_answer::log_received`) lives in: the drill's
@@ -85,7 +85,9 @@ pub struct PeerKeyArgs {
 /// page never takes the key a reply names for itself. The key is read by the
 /// same rule the record-push receiver uses (`peer_keys::announced_key_in`),
 /// from the same registry (`peer_keys::registry`: the host's announced keys
-/// and the operator's map).
+/// and the operator's map). `ml_dsa_keys` are the ML-DSA public keys (raw, hex)
+/// the registry gives that same peer, `[]` when none: the page checks an ML-DSA
+/// record only under these.
 pub fn peer_key_json(registry: Option<&str>, peer: &Value) -> Result<Value, PluginError> {
     let Some(peer) = peer
         .as_str()
@@ -96,7 +98,11 @@ pub fn peer_key_json(registry: Option<&str>, peer: &Value) -> Result<Value, Plug
             "peer must be a 64-hex endpoint id",
         ));
     };
-    Ok(json!({ "announced_key_id": announced_key_in(registry, peer) }))
+    let ml_dsa_keys: Vec<String> = ml_dsa_keys_of(registry, peer)
+        .iter()
+        .map(hex::encode)
+        .collect();
+    Ok(json!({ "announced_key_id": announced_key_in(registry, peer), "ml_dsa_keys": ml_dsa_keys }))
 }
 
 /// `referee-margin`: the split-margin threshold this node applies now (the
@@ -629,11 +635,11 @@ mod tests {
         // As written, for exactly that id (the receiver's rule).
         assert_eq!(
             peer_key_json(Some(&registry), &json!(peer)).unwrap(),
-            json!({"announced_key_id": "CDef"})
+            json!({"announced_key_id": "CDef", "ml_dsa_keys": []})
         );
         assert_eq!(
             peer_key_json(Some(&registry), &json!(peer.to_uppercase())).unwrap(),
-            json!({"announced_key_id": null})
+            json!({"announced_key_id": null, "ml_dsa_keys": []})
         );
         for registry in [
             None,
@@ -644,7 +650,7 @@ mod tests {
         ] {
             assert_eq!(
                 peer_key_json(registry, &json!(peer)).unwrap(),
-                json!({"announced_key_id": null})
+                json!({"announced_key_id": null, "ml_dsa_keys": []})
             );
         }
         assert_eq!(
@@ -658,6 +664,42 @@ mod tests {
         for bad in [json!("ab"), json!(7), json!(null)] {
             assert!(peer_key_json(Some(&registry), &bad).is_err());
         }
+    }
+
+    #[test]
+    fn a_peer_key_lists_that_peers_ml_dsa_keys_and_no_other_peers() {
+        let peer = "ab".repeat(32);
+        let other = "cd".repeat(32);
+        let ed = "11".repeat(32);
+        let ml65 = "22".repeat(1952);
+        let ml87 = "33".repeat(2592);
+        let registry = format!(
+            "{{\"{peer}\": [\"{ed}\", \"{ml65}\", \"{ml87}\"], \"{other}\": \"{}\"}}",
+            "44".repeat(1952)
+        );
+        assert_eq!(
+            peer_key_json(Some(&registry), &json!(peer)).unwrap(),
+            json!({"announced_key_id": ed, "ml_dsa_keys": [ml65, ml87]})
+        );
+        // An ML-DSA key alone: it is still listed under `ml_dsa_keys`. (A lone
+        // string entry is also what `announced_key_in` returns as the peer's key
+        // id; the page takes `announced_key_id` as an Ed25519 key only when it is
+        // 32 bytes, so that value names no Ed25519 key.)
+        let alone = peer_key_json(Some(&registry), &json!(other)).unwrap();
+        assert_eq!(alone["ml_dsa_keys"], json!(["44".repeat(1952)]));
+        // A junk entry (wrong length, not hex) is no key, and a peer absent from the registry has none.
+        let junk = format!(
+            "{{\"{peer}\": [\"{ed}\", \"22\", \"zz{}\"]}}",
+            "22".repeat(1951)
+        );
+        assert_eq!(
+            peer_key_json(Some(&junk), &json!(peer)).unwrap(),
+            json!({"announced_key_id": ed, "ml_dsa_keys": []})
+        );
+        assert_eq!(
+            peer_key_json(Some(&registry), &json!("ef".repeat(32))).unwrap(),
+            json!({"announced_key_id": null, "ml_dsa_keys": []})
+        );
     }
 
     #[test]

@@ -3123,16 +3123,30 @@ fn attach_requester_keys(
         if mine.get("role").and_then(Value::as_str) != Some("served") {
             return;
         }
-        let key = mine
+        let requester = mine
             .get("capsule_id")
             .and_then(Value::as_str)
             .and_then(|id| ours_by_id.get(id))
             .filter(|record| label_role(record) == "served")
-            .and_then(|record| full_counterparty_node_id(record))
-            .and_then(|requester| {
-                crate::peer_keys::key_bound_to(configured, announced, &requester)
-            });
+            .and_then(|record| full_counterparty_node_id(record));
+        let key = requester
+            .as_deref()
+            .and_then(|requester| crate::peer_keys::key_bound_to(configured, announced, requester));
+        // The requester's ML-DSA keys ride the same binding: given only once the
+        // host's announcement has bound the requester (`key_bound_to`), never on
+        // the operator's map alone.
+        let ml_dsa_keys: Vec<String> = match (&key, requester.as_deref()) {
+            (Some(_), Some(requester)) => crate::peer_keys::ml_dsa_keys_of(
+                crate::peer_keys::merged(configured, announced).as_deref(),
+                requester,
+            )
+            .iter()
+            .map(hex::encode)
+            .collect(),
+            _ => Vec::new(),
+        };
         mine["requester_key_id"] = json!(key);
+        mine["requester_ml_dsa_keys"] = json!(ml_dsa_keys);
     };
     let Some(rows) = pane.get_mut("rows").and_then(Value::as_array_mut) else {
         return;
@@ -6004,6 +6018,47 @@ mod tests {
             rows[4]["confirmed_siblings"][0]["mine"]["requester_key_id"],
             json!(key_b)
         );
+    }
+
+    /// #687: the requester's ML-DSA keys ride the host-announce binding. A
+    /// requester the host announced and the operator also gave an ML-DSA key
+    /// carries it; one named only in the operator's map (no announcement) has no
+    /// bound key, so none of its ML-DSA keys reach the page either.
+    #[test]
+    fn served_cells_carry_the_requesters_ml_dsa_keys_only_under_the_announce_binding() {
+        let served = |id: &str, requester: &str| {
+            json!({
+                "capsule_id": id,
+                "model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+                    "role": "served",
+                    "serving_provenance": {"served_by_node_id": "self", "requesting_party": requester}
+                }}}
+            })
+        };
+        let records = vec![
+            served("s-bound", "node-b"),
+            served("s-operator-only", "node-z"),
+        ];
+        let key_b = "bb".repeat(32);
+        let ml_b = "22".repeat(1952);
+        let ml_z = "33".repeat(2592);
+        let announced: std::collections::BTreeMap<String, String> =
+            [("node-b".to_string(), key_b.clone())]
+                .into_iter()
+                .collect();
+        let configured =
+            format!("{{\"node-b\": [\"{key_b}\", \"{ml_b}\"], \"node-z\": [\"{ml_z}\"]}}");
+        let cell = |id: &str| json!({"capsule_id": id, "role": "served"});
+        let mut pane = json!({"rows": [
+            {"mine": cell("s-bound")},
+            {"mine": cell("s-operator-only")},
+        ]});
+        attach_requester_keys(&mut pane, &records, Some(&configured), &announced);
+        let rows = &pane["rows"];
+        assert_eq!(rows[0]["mine"]["requester_key_id"], json!(key_b));
+        assert_eq!(rows[0]["mine"]["requester_ml_dsa_keys"], json!([ml_b]));
+        assert_eq!(rows[1]["mine"]["requester_key_id"], Value::Null);
+        assert_eq!(rows[1]["mine"]["requester_ml_dsa_keys"], json!([]));
     }
 
     #[test]

@@ -191,6 +191,28 @@ pub fn is_ml_dsa_key_id(registry: Option<&str>, key_id: &str) -> bool {
         .any(|k| entry_key_ids(&hex::encode(k)).iter().any(|id| id == key_id))
 }
 
+/// The ML-DSA public keys (raw bytes) `registry` gives `peer_id` itself: the
+/// ML-DSA entries of that peer's value, in order. Empty when the peer is
+/// absent or names none. The page checks a record's ML-DSA envelope under
+/// exactly these (`peer-key`), never under another peer's key.
+pub fn ml_dsa_keys_of(registry: Option<&str>, peer_id: &str) -> Vec<Vec<u8>> {
+    let parsed = registry
+        .filter(|raw| !raw.is_empty() && !peer_id.is_empty())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    let Some(serde_json::Value::Object(map)) = parsed else {
+        return Vec::new();
+    };
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    for key in map.get(peer_id).map(entry_values).unwrap_or_default() {
+        if let Some(public) = ml_dsa_public(key) {
+            if !keys.contains(&public) {
+                keys.push(public);
+            }
+        }
+    }
+    keys
+}
+
 /// Every ML-DSA public key `registry` names (raw bytes), each a candidate a
 /// record's ML-DSA envelope is checked under: its `kid` picks the one it
 /// names, and acceptance ([`accepted_via`]) then binds that key's `key_id`
