@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# scripts/settlement-report.sh against evidencebook-skills' inference-deals
+# scripts/settlement-report.sh against evidencebook's inference-deals
 # payer fixture, with a stand-in `capsules chain-lines`. It counts the book's
 # records through capsulectl's own `cll list`, so it holds on capsulectl and
 # capsulectl-book v0.1.0-rc49 (jsonl store) and v0.1.0-rc52 (shelf database).
-# Needs a capsulectl that loads capsulectl-book and an evidencebook-skills checkout, so it runs
+# Needs a capsulectl that loads capsulectl-book and an evidencebook checkout, so it runs
 # only when both are named (ci.yml's settlement-report job names them, with
 # SETTLEMENT_REPORT_REQUIRED=1 so that a skip fails there):
 #
-#   CAPSULECTL=PATH EVIDENCEBOOK_SKILLS=DIR scripts/settlement-report.test.sh
+#   CAPSULECTL=PATH EVIDENCEBOOK=DIR scripts/settlement-report.test.sh
 #
 # It checks that:
 #   - a first run over part of the chain seals and checks a page;
@@ -29,13 +29,13 @@
 #     digest is not the pinned one is refused before the book is touched.
 set -euo pipefail
 
-if [ -z "${CAPSULECTL:-}" ] || [ -z "${EVIDENCEBOOK_SKILLS:-}" ]; then
-  echo "settlement-report.test: skipped (set CAPSULECTL and EVIDENCEBOOK_SKILLS)"
+if [ -z "${CAPSULECTL:-}" ] || [ -z "${EVIDENCEBOOK:-}" ]; then
+  echo "settlement-report.test: skipped (set CAPSULECTL and EVIDENCEBOOK)"
   [ "${SETTLEMENT_REPORT_REQUIRED:-}" != 1 ] || exit 1
   exit 0
 fi
 here=$(cd "$(dirname "$0")" && pwd)
-fixture="$EVIDENCEBOOK_SKILLS/tests/fixtures/inference-deals/payer.jsonl"
+fixture="$EVIDENCEBOOK/vectors/skills/inference-deals/payer.jsonl"
 total=$(wc -l <"$fixture" | tr -d ' ')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -54,7 +54,7 @@ chmod +x "$work/bin/capsules"
 
 run() {
   "$here/settlement-report.sh" "$@" --report-dir "$work/report" --capsulectl "$CAPSULECTL" \
-    --skills "$EVIDENCEBOOK_SKILLS" --capsules "$work/bin/capsules" --data-dir "$work/data" \
+    --skills "$EVIDENCEBOOK" --capsules "$work/bin/capsules" --data-dir "$work/data" \
     --date 2026-11-01 --now 2026-11-02T00:00:00Z </dev/null >"$work/run.log" 2>&1
 }
 id_at() { sed -n "$1p" "$fixture" | python3 -c 'import json,sys; print(json.load(sys.stdin)["capsule_id"])'; }
@@ -143,7 +143,7 @@ TIMEOUT=$(command -v timeout || command -v gtimeout || true)
 [ -n "$TIMEOUT" ] || fail "NOT RUN: no timeout or gtimeout to bound the absent-pending run"
 held_absent=$(held)
 "$TIMEOUT" 600 "$here/settlement-report.sh" --report-dir "$work/report" --capsulectl "$CAPSULECTL" \
-  --skills "$EVIDENCEBOOK_SKILLS" --capsules "$work/bin/capsules" --data-dir "$work/data" \
+  --skills "$EVIDENCEBOOK" --capsules "$work/bin/capsules" --data-dir "$work/data" \
   --date 2026-11-01 --now 2026-11-02T00:00:00Z </dev/null >"$work/run.log" 2>&1 \
   || { cat "$work/run.log"; fail "a run with a pending record absent from the book did not finish"; }
 [ -z "$(field pending)" ] || fail "an absent pending record's marker was left behind"
@@ -155,8 +155,8 @@ for c in "$CHROME" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
   if [ -n "$c" ] && command -v "$c" >/dev/null 2>&1; then CHROME=$c; break; else CHROME=; fi
 done
 [ -n "$CHROME" ] || fail "NOT RUN: no Chrome to read the page's text (set CHROME)"
-pack="$EVIDENCEBOOK_SKILLS/wording/inference-deals-settlement-en.json"
-# The window size matters to the viewer (see evidencebook-skills tests/fresh_env_deals.sh).
+pack="$EVIDENCEBOOK/compiler/wording/inference-deals-settlement-en.json"
+# The window size matters to the viewer (see evidencebook judge/tests/fresh_env_deals.sh).
 "$CHROME" --headless=new --disable-gpu --use-mock-keychain --password-store=basic --user-data-dir="$work/chrome-profile" \
   --window-size=1280,2400 --virtual-time-budget=60000 \
   --dump-dom "file://$work/report/settlement.html" >"$work/page.dom" 2>/dev/null || true

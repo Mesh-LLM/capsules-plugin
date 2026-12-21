@@ -142,7 +142,7 @@ while IFS= read -r -d '' f; do
   case "$f" in
     scripts/settlement-report*.sh)
       add script_tests settlement-report-receipts.test.sh
-      # Prints "skipped" unless CAPSULECTL and EVIDENCEBOOK_SKILLS are set.
+      # Prints "skipped" unless CAPSULECTL and EVIDENCEBOOK are set.
       add script_tests settlement-report.test.sh
       ;;
   esac

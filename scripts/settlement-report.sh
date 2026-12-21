@@ -10,10 +10,10 @@
 #      shelf is never written).
 #   2. Publish each record not yet in the reporting book into it: a capsulectl
 #      `jsonl` book under the node's own key, one `capsule-seal-request/v1` per
-#      record, its payload the record unchanged (the path evidencebook-skills'
-#      tests/fresh_env_deals.sh runs, so the inference-deals evaluator reads it
+#      record, its payload the record unchanged (the path evidencebook's
+#      judge/tests/fresh_env_deals.sh runs, so the inference-deals evaluator reads it
 #      as a Mesh node seals it).
-#   3. Run evidencebook-skills' report.sh over the inference-deals pack with
+#   3. Run evidencebook's judge/report.sh over the inference-deals pack with
 #      --seal: the Result and the page's digest are sealed in that book, and
 #      report.sh hands over a page only when `book report check` says match.
 #   4. Keep the page as <report dir>/settlement.html, with settlement.json
@@ -24,7 +24,9 @@
 # node's own `capsules deal-receipts` gives, for each deal whose exchange is on
 # the chain read in step 1 (a deal not ready yet fails the run), the receipt bundle only when the node's
 # `share_settlement_receipts` allows it, and `held` otherwise. The node
-# decides; this script reads no setting. Receipts carry the deal records'
+# decides; this script reads no setting, and `capsules deal-receipts` reads it from
+# CAPSULES_SHARE_SETTLEMENT_RECEIPTS in this script's environment, not from config.toml
+# (without it every receipt is held). The capsulectl folder needs capsulectl-deal too. Receipts carry the deal records'
 # contents, so the option is off by default, and without it the report is built
 # exactly as before.
 #
@@ -37,7 +39,7 @@
 #                  setting (Configuration > Plugins > Capsules > Reports, or CAPSULES_SETTLEMENT_REPORT_DIR)
 #   --capsulectl   a capsulectl that loads capsulectl-book v0.1.0-rc31 or later; recorded in
 #                  book.json, where the node finds it (CAPSULES_CAPSULECTL overrides it)
-#   --skills       an evidencebook-skills checkout (scripts/report.sh, packs/inference-deals)
+#   --skills       an evidencebook checkout (judge/report.sh, packs/inference-deals)
 #   --capsules     the plugin binary (default: capsules on PATH)
 #   --data-dir     the node's data directory (default: CAPSULES_DATA_DIR)
 #   --date         the day the report covers up to (default: yesterday, UTC)
@@ -45,20 +47,20 @@
 #   --now          report.sh's clock (default: the wall clock); for tests
 #   --wording, --wording-digest
 #                  the 9b wording pack and its sha256, given together. Default: the
-#                  pack evidencebook-skills last changed in #210 (994a33e), at
-#                  <skills>/wording/inference-deals-settlement-en.json, pinned by
+#                  pack evidencebook last changed in e8877aaf9 (#2151), at
+#                  <skills>/compiler/wording/inference-deals-settlement-en.json, pinned by
 #                  the digest below. The pack's digest is checked before the run
 #                  touches the book, so a checkout whose pack differs is refused.
 #   --with-receipts hand report.sh the deal receipts (needs a capsulectl whose
 #                  `book report build --receipts` takes `not_closed` (evidencebook#786) and an
-#                  evidencebook-skills whose report.sh takes --receipts FILE, a JSON list of
+#                  evidencebook whose judge/report.sh takes --receipts FILE, a JSON list of
 #                  {"exchange_capsule_id", "receipt" | "held": true | "not_closed": true})
 set -euo pipefail
 
-# The 9b wording pack (action-state-group/evidencebook-skills#206, as #210 changed it at 994a33e)
+# The 9b wording pack (action-state-group/evidencebook compiler/wording, as e8877aaf9 (#2151) left it)
 # the sealed report renders in (Mesh-LLM/capsules-plugin#96, button 2).
-PACK_REL=wording/inference-deals-settlement-en.json
-PACK_DIGEST=393d9985558e10aa2a031c7fb97eff95a4ef532ec2b0cd943d6a40a5322dba86
+PACK_REL=compiler/wording/inference-deals-settlement-en.json
+PACK_DIGEST=6893734fc3bde48629507647feda8860a65348af57a0ddb2670bb8c88a686c38
 
 usage() { sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "settlement-report: $*" >&2; exit 1; }
@@ -90,12 +92,12 @@ if [ -z "$WORDING" ]; then
   WORDING="$SKILLS/$PACK_REL" WORDING_DIGEST=$PACK_DIGEST
 fi
 [ -x "$CAPSULECTL" ] || fail "no capsulectl at $CAPSULECTL"
-[ -f "$SKILLS/scripts/report.sh" ] || fail "$SKILLS is not an evidencebook-skills checkout (no scripts/report.sh)"
+[ -f "$SKILLS/judge/report.sh" ] || fail "$SKILLS is not an evidencebook checkout (no judge/report.sh)"
 SPEC="$SKILLS/packs/inference-deals/compiled/compiled.json"
 [ -f "$SPEC" ] || fail "$SKILLS has no inference-deals pack ($SPEC)"
-[ -f "$WORDING" ] || fail "no wording pack at $WORDING (the pack is evidencebook-skills' $PACK_REL, last changed in evidencebook-skills#210 at 994a33e; check out evidencebook-skills at that commit or later with the pack, or pass --wording FILE --wording-digest SHA256 for another pack)"
+[ -f "$WORDING" ] || fail "no wording pack at $WORDING (the pack is evidencebook's $PACK_REL, last changed in e8877aaf9 (#2151); check out evidencebook at that commit or later with the pack, or pass --wording FILE --wording-digest SHA256 for another pack)"
 ACTUAL=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$WORDING")
-[ "$ACTUAL" = "$WORDING_DIGEST" ] || fail "the wording pack $WORDING has sha256 $ACTUAL, not the expected $WORDING_DIGEST (this script pins the pack last changed in evidencebook-skills#210 at 994a33e, sha256 $PACK_DIGEST: check out that pack, or pass --wording FILE --wording-digest SHA256 for another)"
+[ "$ACTUAL" = "$WORDING_DIGEST" ] || fail "the wording pack $WORDING has sha256 $ACTUAL, not the expected $WORDING_DIGEST (this script pins the pack last changed in evidencebook e8877aaf9 (#2151), sha256 $PACK_DIGEST: check out that pack, or pass --wording FILE --wording-digest SHA256 for another)"
 DATE=${DATE:-$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).date())')}
 
 [ -n "$DATA_DIR" ] || fail "set --data-dir (or CAPSULES_DATA_DIR) to the node's data directory"
@@ -302,7 +304,7 @@ if [ "$WITH_RECEIPTS" = 1 ]; then
     extra+=(--receipts "$WORK/receipts.json")
   fi
 fi
-bash "$SKILLS/scripts/report.sh" --spec "$SPEC" --profile "$PROFILE" --date "$DATE" \
+bash "$SKILLS/judge/report.sh" --spec "$SPEC" --profile "$PROFILE" --date "$DATE" \
   --out "$WORK/settlement.html" --capsulectl "$CAPSULECTL" --work "$WORK/report" --seal ${extra[@]+"${extra[@]}"} \
   >"$WORK/report.out" || { cat "$WORK/report.out"; fail "report.sh did not hand over a checked page (its output above says why)"; }
 cat "$WORK/report.out"

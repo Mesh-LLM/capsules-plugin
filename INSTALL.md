@@ -816,20 +816,21 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   it on the node's machine, while the node runs, by hand or on a schedule:
 
   ```bash
-  scripts/settlement-report.sh --report-dir DIR --capsulectl PATH --skills EVIDENCEBOOK_SKILLS \
+  scripts/settlement-report.sh --report-dir DIR --capsulectl PATH --skills EVIDENCEBOOK_CHECKOUT \
       --data-dir DATA_DIR
   ```
 
+  `--skills` takes the evidencebook checkout.
   The script reads the node's records with `capsules chain-lines`, publishes the new ones into
-  a capsulectl book under the node's own key in `DIR`, and runs evidencebook-skills'
-  `report.sh --seal` over the inference-deals pack. It keeps the page as `DIR/settlement.html`.
-  The page is worded with the 9b wording pack, `wording/inference-deals-settlement-en.json` in
-  the evidencebook-skills checkout (last changed in evidencebook-skills#210 at `994a33e`), pinned by
-  its sha256 `393d9985558e10aa2a031c7fb97eff95a4ef532ec2b0cd943d6a40a5322dba86`; the script
+  a capsulectl book under the node's own key in `DIR`, and runs evidencebook's
+  `judge/report.sh --seal` over the inference-deals pack. It keeps the page as `DIR/settlement.html`.
+  The page is worded with the 9b wording pack, `compiler/wording/inference-deals-settlement-en.json` in
+  the evidencebook checkout (last changed in evidencebook e8877aaf9, #2151), pinned by
+  its sha256 `6893734fc3bde48629507647feda8860a65348af57a0ddb2670bb8c88a686c38`; the script
   refuses a checkout whose pack differs, before it touches the book. `--wording FILE
   --wording-digest SHA256` name another pack.
-  It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later), an evidencebook-skills
-  checkout, and Python with PyYAML. Only one run goes at a time (a lock in `DIR`), and a run cut
+  It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later), an evidencebook
+  checkout (action-state-group/evidencebook; the archived evidencebook-skills no longer gets fixes), and Python with PyYAML and rfc8785, and jq. Only one run goes at a time (a lock in `DIR`), and a run cut
   short resumes where it stopped without publishing a record twice. The node checks the page
   with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. A run keeps a copy of the node's key in `DIR` only while it
   publishes and seals; `book report check` needs no signing secret from capsulectl-book
@@ -852,8 +853,15 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   and you run again after the next checkpoint), so a page is never built that says "Receipt not
   carried with this page" for a deal that is only not checkpointed. A deal with no report (it had not
   closed) is a `not_closed` entry, whatever the setting, and the page says so; it needs a capsulectl
-  that takes `not_closed` (evidencebook#786). It needs an evidencebook-skills whose `report.sh` takes
+  that takes `not_closed` (evidencebook#786). It needs an evidencebook whose `judge/report.sh` takes
   `--receipts`.
+
+  Run the script with `CAPSULES_SHARE_SETTLEMENT_RECEIPTS=on` in its environment: the script runs
+  `capsules deal-receipts` as its own process, which reads `share_settlement_receipts` from that
+  variable and not from `config.toml`, so a run without it holds every receipt even when the node's
+  setting is `on` (`share_record_at_completion` still applies). With receipts, the capsulectl folder
+  (the one holding capsulectl, also `CAPSULECTL_PLUGIN_ROOTS`) needs `capsulectl-deal` beside
+  `capsulectl`, or the script stops with "--receipts needs the deal plugin installed".
 
   Set **Settlement report folder** to `DIR` under Configuration › Plugins › Capsules › Reports
   (or `CAPSULES_SETTLEMENT_REPORT_DIR=DIR` in the node's environment). The script records the

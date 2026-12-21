@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # scripts/settlement-report.sh --with-receipts (Mesh-LLM/capsules-plugin#336),
-# against stand-ins for capsulectl, `capsules` and evidencebook-skills'
+# against stand-ins for capsulectl, `capsules` and evidencebook's
 # report.sh, so it needs none of them installed:
 #
 #   scripts/settlement-report-receipts.test.sh
@@ -26,7 +26,7 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "settlement-report-receipts.test: FAIL: $*" >&2; exit 1; }
 command -v openssl >/dev/null || { echo "settlement-report-receipts.test: skipped (no openssl)"; exit 0; }
 
-mkdir -p "$work/data/keys" "$work/bin" "$work/skills/scripts" "$work/skills/packs/inference-deals/compiled"
+mkdir -p "$work/data/keys" "$work/bin" "$work/skills/judge" "$work/skills/packs/inference-deals/compiled"
 openssl genpkey -algorithm ed25519 -out "$work/data/keys/node-key.pem" 2>/dev/null
 echo '{}' >"$work/skills/packs/inference-deals/compiled/compiled.json"
 echo '{"entries":{}}' >"$work/pack.json"
@@ -62,7 +62,7 @@ case "\$1" in
 esac
 EOF
 # report.sh: records what it was given and leaves a page.
-cat >"$work/skills/scripts/report.sh" <<EOF
+cat >"$work/skills/judge/report.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$@" >"$work/report.argv"
 out=""; receipts=""
@@ -73,7 +73,7 @@ done
 [ ! -e "$work/report.ignored" ] || [ -z "\$receipts" ] || echo '{"ignored_receipts": ["aa", "bb"], "page": "written"}'
 echo '<html></html>' >"\$out"
 EOF
-chmod +x "$work/bin/capsulectl" "$work/bin/capsules" "$work/skills/scripts/report.sh"
+chmod +x "$work/bin/capsulectl" "$work/bin/capsules" "$work/skills/judge/report.sh"
 
 run() {
   rm -rf "$work/report"
