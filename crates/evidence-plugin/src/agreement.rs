@@ -48,7 +48,7 @@ pub const UNIT: &str = "msat";
 /// A pack recompile changes it: bump this in the same release (evidencebook
 /// `compiler/tests/test_inference_deals.py` pins the value it must equal).
 pub const INFERENCE_DEALS_DIGEST: &str =
-    "f110746cc5be8c28509c3a6659e5876ce66be58b19bc457d7354f77261c0d958";
+    "678aac6674049c5ad06a4fafb0c244068d6fbf0c4f30e40f2945da4d17e214d7";
 /// The member that carries it, in the terms document and beside
 /// `acceptance` in an `x-mesh-poc-v1` block.
 pub const DIGEST_MEMBER: &str = "inference_deals_digest";
@@ -1113,6 +1113,17 @@ mod tests {
             )
             .err(),
             Some(Refusal::Window)
+        );
+    }
+
+    /// Regression guard for the 0.1.4 bump (#674): the value is evidencebook
+    /// `packs/inference-deals/compiled/compiled.json`'s `pack_source_digest`
+    /// at main 3805ff83. It cannot see a later recompile; that needs the bump.
+    #[test]
+    fn the_digest_is_the_inference_deals_0_1_4_pack() {
+        assert_eq!(
+            INFERENCE_DEALS_DIGEST,
+            "678aac6674049c5ad06a4fafb0c244068d6fbf0c4f30e40f2945da4d17e214d7"
         );
     }
 
