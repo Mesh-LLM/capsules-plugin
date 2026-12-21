@@ -242,6 +242,37 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     for (const value of headerBlock.querySelectorAll('p.text-xs')) expect(value.className).toContain('wrap-anywhere')
   })
 
+  // #676: the record rows under "what it commits to" are `truncate`d, so a whole 64-hex value is cut
+  // to "eeee…" on screen. Each cell carries the full value (and, on their side, its note) as a title.
+  it('gives a truncated "what it commits to" value its full text as a hover title, on both sides', async () => {
+    const nodeId = 'e'.repeat(64)
+    const localRecord = { effect: { request_digest: 'a'.repeat(64) } } as never
+    const theirsRecompute = {
+      status: 'found' as const,
+      idMatch: true,
+      signatureOk: true,
+      peerRecord: { effect: { request_digest: 'c'.repeat(64) } },
+      fetch: () => {}
+    }
+    renderView(
+      { role_tag: 'ASKED', theirs: { state: 'NOT_CHECKED', capsule_id: 'd'.repeat(64), peer_id: nodeId } } as Partial<PaneCRow>,
+      { localRecord, theirsRecompute }
+    )
+    const user = await openAllGroups()
+    await user.click(screen.getByRole('button', { name: /The record itself/ }))
+    const block = document.querySelector('[data-block-heading="what it commits to"]')?.parentElement as HTMLElement
+    expect(block, 'the what-it-commits-to block renders').toBeTruthy()
+    const truncated = Array.from(block.querySelectorAll('p.truncate')) as HTMLElement[]
+    expect(truncated.length).toBeGreaterThan(0)
+    for (const cell of truncated) expect(cell.getAttribute('title'), cell.textContent ?? '').toBeTruthy()
+    const served = Array.from(truncated).find((el) => el.textContent === nodeId) as HTMLElement
+    expect(served, 'served by (yours) is the whole node id').toBeTruthy()
+    expect(served).toHaveAttribute('title', nodeId)
+    const theirs = Array.from(truncated).find((el) => el.textContent?.startsWith('c'.repeat(64))) as HTMLElement
+    expect(theirs, 'their request digest cell renders').toBeTruthy()
+    expect(theirs).toHaveAttribute('title', `${'c'.repeat(64)} ✕ differs`)
+  })
+
   // #665: at 393 px the labels floated away from the ids. jsdom has no layout, so this pins the
   // structure (label stacked over its own id, one cell); the alignment is measured in headless
   // Chrome (PR record).
