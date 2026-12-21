@@ -458,8 +458,8 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                      for every counterparty on it, goes to whoever gets the page, and each \
                      receipt shows what your deal records say, the token counts the seller \
                      billed for that exchange and the amount you were billed, in msat, with the \
-                     exchange's host id and the peer your node routed to (your own routing \
-                     statement, not a verified seller); the words of the \
+                     exchange's host id, the peer your node routed to and how many attempts it \
+                     took (your own routing statement, not a verified seller); the words of the \
                      deal's intent stay closed, only its commitment shows. Off \
                      (the default) marks each deal held back. Your own copy of a receipt is \
                      still on this node's local receipt route, whatever this is set to. Never \

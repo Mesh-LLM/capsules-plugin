@@ -10,8 +10,8 @@
 //! report. Their payloads are disclosed, except an earlier report's, withheld
 //! as PROFILE §1 has it for later bundles; nothing else of the ledger is
 //! carried (not the exchange record, not any other record) but one: the
-//! payer's own billed-usage settlement record for the exchange, when one is
-//! sealed and a checkpoint covers it (below). The baseline's
+//! payer's own billed-usage and final-accounted settlement records for the
+//! exchange, when sealed and a checkpoint covers them (below). The baseline's
 //! intent stays closed: the nonce that opens it is never in the bundle, so
 //! the receipt shows the commitment, not the words (Sherlock2, #96 design
 //! thread). The selection is the producer's, so the strict verifier reads the
@@ -36,8 +36,8 @@
 //!
 //! **The bill** (Mesh-LLM/capsules-plugin#681; Sherlock's what on that issue).
 //! The billed-usage record's amount is 0 by the payment contract, so the
-//! metered amount comes from the payer's own `final_accounted` record
-//! (payer-asserted, `amount_msat` is the bill), named by
+//! amount billed comes from the payer's own `final_accounted` record
+//! (payer-asserted, its `amount_msat` is the payer's total for the exchange), named by
 //! `extensions["x-mesh-settlement-v1"].final_accounted` under its own key list
 //! ([`FINAL_BLOCK_KEYS`]: no payment hash, preimage, fee, credit, rate or
 //! model). The holder newly learns the final billed amount in msat; both
@@ -524,7 +524,7 @@ pub fn bundle(
         if billed.is_some() && accounted.is_some() {
             sets.push((billed.as_deref(), None));
         }
-        if accounted.is_some() {
+        if accounted.is_some() && billed.is_some() {
             sets.push((None, accounted.as_deref()));
         }
         if billed.is_some() || accounted.is_some() {
@@ -626,11 +626,13 @@ const BILLED_CAPSULE_KEYS: [&str; 17] = [
     "chain",
 ];
 
-/// Whether `record` is a billed-usage settlement record that may be carried
+/// Whether `record` is a settlement record of the `kind` that may be carried
 /// in a receipt bundle for the exchange the host calls `host_id`: a carried
 /// Capsule shows its whole `model_attestation`, so the record is carried only
-/// when it holds exactly the usage a receipt needs (the seller's billed
-/// counts and their label, a zero amount) and nothing else: no payment hash,
+/// when it holds exactly what a receipt needs (for billed usage the seller's
+/// billed counts, their label and a zero amount; for the final accounting the
+/// payer's total as `amount_msat`; either may add the payer's `target_peer_id`
+/// and `attempt`) and nothing else: no payment hash,
 /// preimage, fee, rate, model or discount, no other attestation block and no
 /// reference. Anything else is not carried, and the receipt shows no count.
 fn settlement_eligible(record: &Value, host_id: &str, kind: Carried) -> bool {
@@ -2241,7 +2243,10 @@ pub(crate) mod tests {
     #[test]
     fn a_final_bill_that_is_not_plain_is_not_carried_and_no_earlier_one_stands_in() {
         let (_dir, state, exchange) = real_node();
-        seal_final(&state, "e-1", 1, 17);
+        let mine = seal_final(&state, "e-1", 1, 17)["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         seal_final(&state, "another-exchange", 2, 9);
         let mut provider = final_obs("e-1", 5);
         provider.observed_by = "provider";
@@ -2249,8 +2254,9 @@ pub(crate) mod tests {
         state.emit_settlement_record(&provider).unwrap();
         cut(&state);
         let bundle = built_for(&state, &exchange).unwrap();
-        assert!(
-            final_pointer(&bundle).is_some(),
+        assert_eq!(
+            final_pointer(&bundle),
+            Some(mine.as_str()),
             "the payer's own is carried"
         );
 
@@ -2265,14 +2271,32 @@ pub(crate) mod tests {
         ];
         for (n, tweak) in tweaks.into_iter().enumerate() {
             let (_dir, state, exchange) = real_node();
-            seal_final(&state, "e-1", 1, 17);
+            let earlier = seal_final(&state, "e-1", 1, 17)["capsule_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             let mut later = final_obs("e-1", 18);
             tweak(&mut later);
             later.event_ref = format!("{:02x}", 0x20 + n).repeat(32).leak();
-            state.emit_settlement_record(&later).unwrap();
+            let later_id = state
+                .emit_settlement_record(&later)
+                .unwrap()
+                .unwrap()
+                .capsule["capsule_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             cut(&state);
             let bundle = built_for(&state, &exchange).unwrap();
             assert_eq!(final_pointer(&bundle), None, "case {n}");
+            assert!(
+                carried(&bundle, &earlier).is_none(),
+                "case {n}: no stand-in"
+            );
+            assert!(
+                carried(&bundle, &later_id).is_none(),
+                "case {n}: not carried"
+            );
         }
     }
 

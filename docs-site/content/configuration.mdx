@@ -70,7 +70,7 @@ never sent to a peer.
 | Stopping routing to a peer after N contradictions | a request to your own host | **off** | `stop_routing_after_contradictions` (needs `allow_peer_blocks = true` for this plugin in mesh-llm's config) |
 | Signed checkpoints of the log | the witness services you name | **off**: no witness is contacted until you name one | `witness` |
 | A signed commitment to public Nostr relays (latest checkpoint and history card), and signed answers to requests addressed to this node's mailbox there | public relays, readable by anyone who reads them | **off** | `advertise_evidence_requests` |
-| Each deal's receipt, with the seller's billed token counts and the amount you were billed (and the peer your node routed to), carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
+| Each deal's receipt, with the seller's billed token counts and the amount you were billed (and the peer your node routed to, with its attempt count), carried on the settlement report | whoever gets the report | **off** | `share_settlement_receipts` |
 
 A signed request proves who a node is when its key is bound to that node:
 announced by the mesh host, or listed in your `peer_keys`. A request signed by
