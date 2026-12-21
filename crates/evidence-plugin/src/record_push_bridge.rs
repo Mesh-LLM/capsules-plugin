@@ -2315,3 +2315,106 @@ mod queue_push_tests {
         assert_eq!(next.unwrap(), Some("next"));
     }
 }
+
+/// A peer's half signed with ML-DSA under its Ed25519 checkpoint, pushed
+/// over `record-push/1` (Mesh-LLM/capsules-plugin#465): the wire split, the
+/// receive and the citing record, as `bridge_inbound_record_push` runs them,
+/// with the host announcing the peer's Ed25519 key and the operator listing
+/// its ML-DSA key under that peer id.
+#[cfg(test)]
+mod ml_dsa_push {
+    use super::*;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+
+    /// A real bundle sealed under `dir`, its half enveloped again under the
+    /// ML-DSA `key` (its `capsule_id`, so its inclusion, unchanged), and the
+    /// sender's Ed25519 key.
+    fn ml_dsa_bundle(dir: &std::path::Path, key: &MlDsaSigningKey) -> (serde_json::Value, String) {
+        let mut body = tests::real_bundle(dir);
+        let ed = hex::encode(
+            CapsuleState::open(dir, "rust-node")
+                .unwrap()
+                .signing_key()
+                .verifying_key()
+                .to_bytes(),
+        );
+        let half = body["capsule"].as_object_mut().unwrap();
+        half.remove("signature");
+        half.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut body["capsule"], key).unwrap();
+        (body, ed)
+    }
+
+    /// Writes `tests/fixtures/mldsa-record-push/push.json`, the ML-DSA-65
+    /// push `tests/mldsa_record_push.rs` sends the binary: the bundle, the
+    /// sender's Ed25519 key and its ML-DSA public key. Run to regenerate:
+    ///   cargo test writes_the_ml_dsa_push_fixture -- --ignored
+    #[test]
+    #[ignore = "regenerates a committed fixture"]
+    fn writes_the_ml_dsa_push_fixture() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[12; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (body, ed) = ml_dsa_bundle(dir.path(), &key);
+        let fixture = serde_json::json!({
+            "body": body,
+            "ed25519": ed,
+            "ml_dsa": hex::encode(key.public_key()),
+        });
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mldsa-record-push/push.json");
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        std::fs::write(&out, serde_json::to_string_pretty(&fixture).unwrap() + "\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_ml_dsa_half_pushed_by_an_announced_peer_is_held_and_cited() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[11; 32])
+            .unwrap();
+        let theirs = tempfile::tempdir().unwrap();
+        let (body, ed) = ml_dsa_bundle(theirs.path(), &key);
+        let thumb = capsule_evidence_lib::cose::key_id(&key);
+
+        let mine_dir = tempfile::tempdir().unwrap();
+        let mine = Arc::new(CapsuleState::open(mine_dir.path(), "my-node").unwrap());
+        // A peer id of this test's own, so no other test's announcement meets it.
+        let peer = "ml-dsa-push-peer";
+        crate::peer_keys::announced::announce_for_test(peer, &ed);
+        let configured = serde_json::json!({ peer: hex::encode(key.public_key()) }).to_string();
+
+        let mut wire = format!("{peer}\n").into_bytes();
+        wire.extend_from_slice(body.to_string().as_bytes());
+        let (sender, bytes) = split_wire(&wire).unwrap();
+        let (reply, accepted_key) =
+            receive_record_with_for_test(&mine, sender, bytes, Some(configured))
+                .await
+                .unwrap();
+        assert_eq!(reply["status"], "received", "{reply}");
+        let accepted_key = accepted_key.expect("accepted");
+        assert_eq!(accepted_key.peers, [peer]);
+        seal_citing_records_for_push(&mine, sender, bytes, &reply, Some(&accepted_key))
+            .await
+            .unwrap();
+
+        let cited: Vec<serde_json::Value> =
+            crate::chain_store::read_chain_string(mine.ledger_dir())
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| {
+                    serde_json::from_str::<serde_json::Value>(l)
+                        .unwrap()
+                        .pointer("/model_attestation/compute_attestation/received_half")
+                        .cloned()
+                })
+                .collect();
+        assert_eq!(cited.len(), 1, "{cited:?}");
+        assert_eq!(cited[0]["cited_capsule_id"], body["capsule"]["capsule_id"]);
+        assert_eq!(cited[0]["received_from"], peer);
+        assert_eq!(
+            cited[0]["sender_key_id"],
+            serde_json::json!(thumb),
+            "{:#}",
+            cited[0]
+        );
+    }
+}

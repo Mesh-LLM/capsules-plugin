@@ -173,7 +173,14 @@ fn verdict_json_with(
     let Some(capsule) = held_verdict(ledger_dir, verdict_capsule_id) else {
         return json!({ "capsule": null, "signed_by_key_id": null, "verify_ok": false });
     };
-    let signature = crate::producer::cose::verify_producer_envelope(&capsule);
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(peer_keys)
+        .iter()
+        .filter_map(|k| crate::producer::cose::ml_dsa_key(k))
+        .collect();
+    let signature =
+        crate::producer::cose::verify_producer_envelope_with_keys(&capsule, &candidates)
+            .map(|verified| verified.key_id)
+            .map_err(|e| e.to_string());
     let recorded = recorded_as(ledger_dir, verdict_capsule_id);
     let referee = capsule
         .pointer("/model_attestation/compute_attestation/adjudication/referee_node_id")
@@ -238,7 +245,7 @@ pub fn hold_delivered_audit(
     sender: &str,
     now: &str,
 ) -> std::io::Result<Result<Value, &'static str>> {
-    use crate::referee::half::{record_checks, served_by, signer};
+    use crate::referee::half::{record_checks, served_by, signer_in};
     let exact = body.as_object().is_some_and(|o| {
         o.len() == 3 && o.contains_key("audit_capsule") && o.contains_key("exchange_capsule")
     });
@@ -265,12 +272,11 @@ pub fn hold_delivered_audit(
     let Some(member) = member else {
         return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
     };
-    let key = crate::peer_keys::announced_key_in(node.peer_keys, sender);
     let signed_by_sender = |record: &Value| {
-        let signed = signer(record);
-        signed.is_some()
-            && signed == key
-            && record.get("key_id").and_then(Value::as_str) == signed.as_deref()
+        signer_in(record, node.peer_keys).is_some_and(|signed| {
+            crate::peer_keys::gives_key(node.peer_keys, sender, &signed)
+                && record.get("key_id").and_then(Value::as_str) == Some(signed.as_str())
+        })
     };
     if !record_checks(audit)
         || !record_checks(exchange)
@@ -479,5 +485,47 @@ mod tests {
             verdict_json(dir.path(), &"0".repeat(64))["capsule"],
             Value::Null
         );
+    }
+
+    /// A held verdict its referee signed with ML-DSA (the reference verdict,
+    /// enveloped again; its `capsule_id` unchanged) verifies under the
+    /// ML-DSA key listed for that referee, and under no other entry
+    /// (Mesh-LLM/capsules-plugin#465).
+    #[test]
+    fn a_held_verdict_signed_with_ml_dsa_verifies_under_its_referees_listed_key() {
+        let key = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[13; 32],
+        )
+        .unwrap();
+        let mut capsule = fixture()["verdict_capsule"].clone();
+        let fields = capsule.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut capsule, &key).unwrap();
+        let referee = capsule
+            .pointer("/model_attestation/compute_attestation/adjudication/referee_node_id")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let id = capsule["capsule_id"].as_str().unwrap().to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let held = json!({ "verdict_capsule_id": id, "verdict_capsule": capsule });
+        std::fs::write(
+            dir.path().join(RECEIVED_ADJUDICATIONS_FILENAME),
+            format!("{held}\n"),
+        )
+        .unwrap();
+        let thumb = capsule_evidence_lib::cose::key_id(&key);
+        let listed = json!({ referee.as_str(): hex::encode(key.public_key()) }).to_string();
+        let out = verdict_json_with(dir.path(), &id, Some(&listed));
+        assert_eq!(out["signed_by_key_id"], json!(thumb), "{out}");
+        assert_eq!(out["verify_ok"], json!(true), "{out}");
+
+        let elsewhere = json!({ "another-referee": hex::encode(key.public_key()) }).to_string();
+        let out = verdict_json_with(dir.path(), &id, Some(&elsewhere));
+        assert_eq!(out["verify_ok"], json!(false), "{out}");
+        let out = verdict_json_with(dir.path(), &id, Some("{}"));
+        assert_eq!(out["verify_ok"], json!(false), "{out}");
     }
 }

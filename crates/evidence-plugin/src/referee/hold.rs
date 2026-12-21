@@ -30,11 +30,11 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::half::{record_checks, served_by, signer};
+use super::half::{record_checks, served_by, signer_in};
 use super::verdict::{
     VERDICT_CONTRADICTED_PREFIX, VERDICT_CORROBORATED, VERDICT_INCONCLUSIVE, VERDICT_NOT_COMPARABLE,
 };
-use crate::peer_keys::{announced_key_in, peer_id_for_key_in};
+use crate::peer_keys::peer_id_for_key_in;
 use crate::record_push_receive::{append, json_lines};
 
 pub const DELIVERY_MARKER: &str = crate::adjudication_records::DELIVERY_MARKER;
@@ -128,9 +128,9 @@ pub fn verdict_facts(capsule: &Value, peer_keys: Option<&str>) -> Option<Facts> 
     if !ruling || !record_checks(capsule) {
         return None;
     }
-    let signed_by = signer(capsule)?;
+    let signed_by = signer_in(capsule, peer_keys)?;
     if capsule.get("key_id").and_then(Value::as_str) != Some(signed_by.as_str())
-        || announced_key_in(peer_keys, &referee).as_deref() != Some(signed_by.as_str())
+        || !crate::peer_keys::gives_key(peer_keys, &referee, &signed_by)
     {
         return None;
     }

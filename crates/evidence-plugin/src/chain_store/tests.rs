@@ -1904,3 +1904,119 @@ fn open_upgrade_data_dir() {
     seal(&state, before);
     assert_eq!(line_count(&ledger), before + 1);
 }
+
+// ---------------------------------------------------------------------------
+// ML-DSA records on the chain (Mesh-LLM/capsules-plugin#465)
+// ---------------------------------------------------------------------------
+
+/// The node's ML-DSA record key under `dir`, its seed file written as a
+/// later build that signs with ML-DSA-65 writes it.
+fn ml_dsa_key_file(dir: &Path, seed: u8) -> MlDsaSigningKey {
+    let keys = dir.join("keys");
+    fs::create_dir_all(&keys).unwrap();
+    fs::write(keys.join(ML_DSA_KEY_FILE), [seed; 32]).unwrap();
+    MlDsaSigningKey::from_seed(ALG_MLDSA65, &[seed; 32]).unwrap()
+}
+
+/// A scratch node's chain with an ML-DSA record between two Ed25519 ones,
+/// signed by the key of its seed file `seed`.
+fn mixed_chain(dir: &Path, seed: u8) -> String {
+    let key = ml_dsa_key_file(dir, seed);
+    let state = CapsuleState::open(dir, "node-under-test").unwrap();
+    seal(&state, 0);
+    let id = state.append_ml_dsa_record_for_test(&key);
+    seal(&state, 1);
+    id
+}
+
+#[test]
+fn a_chain_with_ml_dsa_records_reopens_while_its_key_file_is_there() {
+    let dir = temp_dir("ml-dsa-store");
+    let id = mixed_chain(&dir, 8);
+    let state = CapsuleState::open(&dir, "node-under-test").unwrap();
+    assert!(state.lookup(&id).unwrap().is_some());
+    assert_eq!(line_count(state.ledger_dir()), 3);
+    drop(state);
+    // Without its key the store trusts no ML-DSA signer of the chain.
+    fs::remove_file(dir.join("keys").join(ML_DSA_KEY_FILE)).unwrap();
+    let refused = CapsuleState::open(&dir, "node-under-test")
+        .err()
+        .expect("refused");
+    assert!(
+        format!("{refused:#}").to_lowercase().contains("signer"),
+        "{refused:#}"
+    );
+}
+
+/// The same chain laid out flat, as an earlier layout keeps it: the flat
+/// ledger opens with the key file there and refuses the line without it, and
+/// the import onto the stores (the legacy ledger) takes the key too.
+#[test]
+fn a_flat_chain_with_ml_dsa_records_opens_and_imports_with_its_key_file() {
+    let scratch = temp_dir("ml-dsa-flat-scratch");
+    let id = mixed_chain(&scratch, 8);
+    let ledger = {
+        let state = CapsuleState::open(&scratch, "node-under-test").unwrap();
+        state.ledger_dir().to_path_buf()
+    };
+    let lines = chain_lines(&ledger).unwrap();
+    let dir = temp_dir("ml-dsa-flat");
+    copy_dir(&scratch.join("keys"), &dir.join("keys"));
+    let flat = dir.join("ledger");
+    fs::create_dir_all(flat.join("signed-statements")).unwrap();
+    let mut text = Vec::new();
+    for line in &lines {
+        let line_id = serde_json::from_slice::<Value>(line).unwrap()["capsule_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        fs::write(
+            flat.join("signed-statements")
+                .join(format!("{line_id}.cose")),
+            statement(&ledger, &line_id).unwrap(),
+        )
+        .unwrap();
+        text.extend_from_slice(line);
+        text.push(b'\n');
+    }
+    fs::write(flat.join(FLAT_CAPSULES_FILE), &text).unwrap();
+
+    // The flat ledger: the key file's key resolves the line; without it the
+    // line's key is unresolved (the test key beside it is another key).
+    let opened = Ledger::open_with_keys(
+        &flat,
+        crate::producer::index::record_index_keys,
+        &ml_dsa_candidates!(&flat),
+    );
+    assert_eq!(opened.unwrap().0.lines().len(), 3);
+    let none: Vec<_> = Vec::new()
+        .iter()
+        .filter_map(|k: &Vec<u8>| crate::producer::cose::ml_dsa_key(k))
+        .collect();
+    let unresolved =
+        Ledger::open_with_keys(&flat, crate::producer::index::record_index_keys, &none)
+            .expect_err("unresolved");
+    assert!(
+        matches!(unresolved, LedgerError::KeyUnresolved { .. }),
+        "{unresolved:?}"
+    );
+
+    // A flat chain whose ML-DSA key file is gone does not import (copied
+    // before the import below moves the flat files onto the stores).
+    let gone = temp_dir("ml-dsa-flat-gone");
+    copy_dir(&dir.join("keys"), &gone.join("keys"));
+    fs::remove_file(gone.join("keys").join(ML_DSA_KEY_FILE)).unwrap();
+    fs::create_dir_all(gone.join("ledger").join("signed-statements")).unwrap();
+    copy_dir(
+        &flat.join("signed-statements"),
+        &gone.join("ledger").join("signed-statements"),
+    );
+    fs::write(gone.join("ledger").join(FLAT_CAPSULES_FILE), &text).unwrap();
+    // The import onto the stores, at the node's start.
+    let state = CapsuleState::open(&dir, "node-under-test").unwrap();
+    assert!(is_store_layout(state.ledger_dir()));
+    assert!(state.lookup(&id).unwrap().is_some());
+    drop(state);
+
+    assert!(CapsuleState::open(&gone, "node-under-test").is_err());
+}

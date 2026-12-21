@@ -356,7 +356,7 @@ dependencies = [
 [[package]]
 name = "capsule-evidence"
 version = "0.0.19"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=271d4062de0e5fcc69fdc9b1795892550e443bb5#271d4062de0e5fcc69fdc9b1795892550e443bb5"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=e51c77c9ae82c1e6a82bfc77cd217983bf11c883#e51c77c9ae82c1e6a82bfc77cd217983bf11c883"
 dependencies = [
  "agent-action-capsule 0.18.0",
  "anyhow",
@@ -398,7 +398,7 @@ dependencies = [
 [[package]]
 name = "capsule-evidence-artifact"
 version = "0.0.7"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=271d4062de0e5fcc69fdc9b1795892550e443bb5#271d4062de0e5fcc69fdc9b1795892550e443bb5"
+source = "git+https://github.com/action-state-group/capsule-evidence?rev=e51c77c9ae82c1e6a82bfc77cd217983bf11c883#e51c77c9ae82c1e6a82bfc77cd217983bf11c883"
 dependencies = [
  "agent-action-capsule 0.18.0",
  "base64 0.22.1",
@@ -2961,7 +2961,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

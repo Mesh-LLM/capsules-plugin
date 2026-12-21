@@ -302,11 +302,12 @@ opt-level = 3
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
 # capsule-evidence 0.0.19 and capsule-evidence-artifact 0.0.7 from the
-# capsule-evidence commit that adds ML-DSA producer signing and -8/-49/-50
-# verification (action-state-group/capsule-evidence PR 1064), which no release
-# carries yet. The shelf (`capsule-evidence-store` 0.0.4) takes artifact ^0.0.7,
+# capsule-evidence commit whose producer signing and verification take
+# Ed25519 (-8), ML-DSA-65 (-49) and ML-DSA-87 (-50) on every path the plugin
+# calls (action-state-group/capsule-evidence PRs 1064 and 1068), which no
+# release carries yet. The shelf (`capsule-evidence-store` 0.0.4) takes artifact ^0.0.7,
 # so the ledger and the shelf share one artifact `Store` trait. It also carries
 # the SCRAPI dispatch (Mesh-LLM/capsules-plugin#458). Drop these two lines and
 # raise the version requirements once a release carries this commit.
-capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "271d4062de0e5fcc69fdc9b1795892550e443bb5" }
-capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "271d4062de0e5fcc69fdc9b1795892550e443bb5" }
+capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "e51c77c9ae82c1e6a82bfc77cd217983bf11c883" }
+capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "e51c77c9ae82c1e6a82bfc77cd217983bf11c883" }

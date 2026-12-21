@@ -371,8 +371,9 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
     // the records' bytes.
     let key_id = steps[0]["capsule"]["key_id"]
         .as_str()
-        .filter(|k| receive::is_lower_hex(k, 64))
+        .filter(|k| receive::is_key_id(k))
         .ok_or_else(|| refused(REASON_SIGNATURE_UNVERIFIED, Some(1), "step 1 names no key"))?;
+
     let accepted = crate::peer_keys::accepted_via(
         keys.configured,
         &NO_ANNOUNCED,
@@ -389,6 +390,7 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
         )
     })?;
     let registry = crate::peer_keys::merged(keys.configured, &NO_ANNOUNCED);
+    let ml_dsa = crate::peer_keys::ml_dsa_keys_in(registry.as_deref());
     let peer = accepted
         .peers
         .iter()
@@ -449,12 +451,23 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
                 "the Capsule fails the Class 1 checks",
             ));
         };
-        if !receive::signed_by(capsule, key_id) {
-            return Err(refused(
-                REASON_SIGNATURE_UNVERIFIED,
-                Some(n),
-                "the producer envelope does not verify under the half's key",
-            ));
+        match receive::signed_by(capsule, key_id, &ml_dsa) {
+            receive::Signed::Yes => {}
+            receive::Signed::KeyUnresolved => {
+                return Err(refused(
+                    REASON_SIGNATURE_UNVERIFIED,
+                    Some(n),
+                    "the producer envelope is ML-DSA and CAPSULES_PEER_KEYS gives no public key \
+                     whose thumbprint is the half's key; its signature was not checked",
+                ))
+            }
+            receive::Signed::No => {
+                return Err(refused(
+                    REASON_SIGNATURE_UNVERIFIED,
+                    Some(n),
+                    "the producer envelope does not verify under the half's key",
+                ))
+            }
         }
         let subject = format!("{deal_id}/{n}");
         if capsule["action_id"] != subject.as_str() || capsule["deal_id"] != deal_id {
@@ -562,19 +575,42 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
     // The stapled cards, outside the signed steps: each presented by the
     // steps' key, and the book's card as of this half's checkpoint under the
     // half's checkpoint key, as the Goose node's `verify_half` checks them.
+    // A card's holder is an Ed25519 key: the steps' key, or only for steps
+    // the peer signed with an ML-DSA key the registry names, an Ed25519 key
+    // the operator lists under the same peer name (its own entry, or
+    // `<peer>/checkpoint`). Ed25519 steps keep their own key as holder.
+    let mut holders = vec![key_id.to_string()];
+    let ml_dsa_steps = crate::peer_keys::is_ml_dsa_key_id(registry.as_deref(), key_id);
+    for name in [peer.clone(), format!("{peer}{CHECKPOINT_SUFFIX}")]
+        .into_iter()
+        .filter(|_| ml_dsa_steps)
+    {
+        if let Some(listed) = crate::peer_keys::announced_key_in(registry.as_deref(), &name) {
+            if !listed.is_empty() && !holders.contains(&listed) {
+                holders.push(listed);
+            }
+        }
+    }
+    let card_under_a_holder = |doc: &Value, derivation: &str| {
+        let mut last = String::new();
+        for holder in &holders {
+            match stapled_card(doc, holder, derivation) {
+                Ok(card) => return Ok(card),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    };
     if let Some(doc) = half.get(HISTORY_STAPLE_MEMBER) {
-        stapled_card(
-            doc,
-            key_id,
-            evidencebook::staple::DERIVATION_STANDARD_HISTORY,
-        )
-        .map_err(|e| {
-            refused(
-                REASON_RECORD_UNVERIFIED,
-                None,
-                format!("the history staple: {e}"),
-            )
-        })?;
+        card_under_a_holder(doc, evidencebook::staple::DERIVATION_STANDARD_HISTORY).map_err(
+            |e| {
+                refused(
+                    REASON_RECORD_UNVERIFIED,
+                    None,
+                    format!("the history staple: {e}"),
+                )
+            },
+        )?;
     }
     let Some(doc) = half.get(HISTORY_CARD_MEMBER) else {
         return Err(malformed(
@@ -583,7 +619,7 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
         ));
     };
     {
-        let book_card = stapled_card(doc, key_id, evidencebook::answer::DERIVATION_HISTORY_CARD)
+        let book_card = card_under_a_holder(doc, evidencebook::answer::DERIVATION_HISTORY_CARD)
             .map_err(|e| {
                 refused(
                     REASON_RECORD_UNVERIFIED,
@@ -753,6 +789,15 @@ pub fn receive_half(
         Ok(verified) => verified,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    // This node's own ML-DSA record key is never a counterparty's, however
+    // the operator's map names it (`own_key` covers its Ed25519 key).
+    if receive::own_ml_dsa_key_ids(ledger_dir).contains(&verified.key_id) {
+        return Ok(Err(refused(
+            REASON_SIGNATURE_UNVERIFIED,
+            None,
+            format!("the key {} is this node's own", verified.key_id),
+        )));
+    }
     hold_verified(ledger_dir, signing_key, configured, verified, now)
 }
 
@@ -846,3 +891,149 @@ pub async fn receive_and_cite(
 
 #[cfg(test)]
 mod tests;
+
+/// A deal half whose steps the counterparty signed with ML-DSA, under its
+/// Ed25519 checkpoint and history card (Mesh-LLM/capsules-plugin#465). The
+/// registry is the operator's alone.
+#[cfg(test)]
+mod ml_dsa_tests {
+    use super::*;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+    use serde_json::json;
+
+    /// A buyer's final half of the current form, with its book's history card
+    /// (`vectors/SOURCES.md`).
+    const HALF: &str =
+        include_str!("../../../vectors/goose-deal-half/current-buyer-final-half.json");
+    const NOW: &str = "2026-11-01T00:00:00Z";
+
+    fn key() -> MlDsaSigningKey {
+        MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[4u8; 32]).unwrap()
+    }
+
+    /// `HALF` with each step enveloped again under `key` (each `capsule_id`
+    /// unchanged), and the half's Ed25519 record and checkpoint keys.
+    fn half_under(key: &MlDsaSigningKey) -> (Vec<u8>, String, String) {
+        half_under_key_id(key, None)
+    }
+
+    /// [`half_under`], each step's `key_id` replaced by `key_id` when given.
+    fn half_under_key_id(key: &MlDsaSigningKey, key_id: Option<&str>) -> (Vec<u8>, String, String) {
+        let mut half: Value = serde_json::from_str(HALF).unwrap();
+        assert!(
+            half.get("history_card").is_some(),
+            "the half carries its card"
+        );
+        let ed = half["steps"][0]["capsule"]["key_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let checkpoint = half["checkpoint"]["key_id"].as_str().unwrap().to_string();
+        for step in half["steps"].as_array_mut().unwrap() {
+            let capsule = &mut step["capsule"];
+            let fields = capsule.as_object_mut().unwrap();
+            fields.remove("signature");
+            fields.remove("key_id");
+            capsule_evidence_lib::capsule::attach_producer_envelope(capsule, key).unwrap();
+            if let Some(key_id) = key_id {
+                capsule["key_id"] = json!(key_id);
+            }
+        }
+        (serde_json::to_vec(&half).unwrap(), ed, checkpoint)
+    }
+
+    fn check(text: &[u8], configured: &str) -> Result<Verified, Refused> {
+        let own = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        verify(
+            text,
+            &Keys {
+                configured: Some(configured),
+                own_key: &own,
+                accept_current_form: true,
+            },
+            NOW,
+        )
+    }
+
+    #[test]
+    fn the_ml_dsa_key_beside_the_peers_ed25519_keys_verifies_the_half_and_its_card() {
+        let key = key();
+        let (text, ed, checkpoint) = half_under(&key);
+        let configured = json!({
+            "goose-buyer": [ed, hex::encode(key.public_key())],
+            "goose-buyer/checkpoint": checkpoint,
+        })
+        .to_string();
+        let verified = check(&text, &configured).expect("verified");
+        assert_eq!(verified.key_id, capsule_evidence_lib::cose::key_id(&key));
+        assert_eq!(verified.peer, "goose-buyer");
+    }
+
+    /// The card's holder is the half's Ed25519 key: bound to the ML-DSA
+    /// record key only when the operator lists it under that peer's name.
+    #[test]
+    fn a_card_holder_under_another_name_is_not_the_peers() {
+        let key = key();
+        let (text, ed, checkpoint) = half_under(&key);
+        let configured = json!({
+            "goose-buyer": hex::encode(key.public_key()),
+            "goose-buyer/checkpoint": checkpoint,
+            "someone-else": ed,
+        })
+        .to_string();
+        let refused = check(&text, &configured).expect_err("refused");
+        assert_eq!(refused.reason, "record_unverified", "{}", refused.detail);
+        assert!(
+            refused.detail.contains("history card"),
+            "{}",
+            refused.detail
+        );
+    }
+
+    #[test]
+    fn an_unlisted_ml_dsa_key_is_refused_before_any_record_is_read() {
+        let (text, ed, checkpoint) = half_under(&key());
+        let configured = json!({
+            "goose-buyer": ed,
+            "goose-buyer/checkpoint": checkpoint,
+        })
+        .to_string();
+        let refused = check(&text, &configured).expect_err("refused");
+        assert_eq!(refused.reason, "signature_unverified", "{}", refused.detail);
+        assert!(
+            refused.detail.contains("accepts no peer"),
+            "{}",
+            refused.detail
+        );
+    }
+
+    /// ML-DSA-87 with its `kid` and the steps' `key_id` under different
+    /// thumbprint hashes: one key either way round.
+    #[test]
+    fn an_ml_dsa_87_half_whose_kid_and_key_id_hash_differently_verifies() {
+        let plain =
+            MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[8; 32])
+                .unwrap();
+        let cnsa = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[8; 32])
+            .unwrap()
+            .with_cnsa2()
+            .unwrap();
+        let sha256 = capsule_evidence_lib::cose::key_id(&plain);
+        let sha384 = capsule_evidence_lib::cose::key_id(&cnsa);
+        for (signer, key_id) in [(&plain, &sha384), (&cnsa, &sha256)] {
+            let (text, ed, checkpoint) = half_under_key_id(signer, Some(key_id));
+            let configured = json!({
+                "goose-buyer": [ed, hex::encode(plain.public_key())],
+                "goose-buyer/checkpoint": checkpoint,
+            })
+            .to_string();
+            let verified = check(&text, &configured)
+                .unwrap_or_else(|r| panic!("{key_id}: {} {}", r.reason, r.detail));
+            assert_eq!(&verified.key_id, key_id);
+        }
+    }
+}

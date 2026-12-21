@@ -100,6 +100,9 @@ pub const DETAIL_NO_SENDER: &str = "no_sender_id";
 pub const DETAIL_KEY_ID_INVALID: &str = "key_id_missing_or_malformed";
 pub const DETAIL_KEY_NOT_ACCEPTED: &str = "key_not_accepted_by_registry";
 pub const DETAIL_SIGNATURE_INVALID: &str = "signature_does_not_verify";
+/// An ML-DSA record whose public key the operator's map does not give: its
+/// signature could not be checked (AAC `unchecked`), so it is not accepted.
+pub const DETAIL_KEY_UNRESOLVED: &str = "ml_dsa_key_not_configured";
 pub const REASON_MODEL_MISMATCH: &str = "model_mismatch";
 pub const REASON_INCLUSION_UNVERIFIED: &str = "inclusion_unverified";
 pub const REASON_CHECKPOINT_STALE: &str = "checkpoint_stale";
@@ -338,7 +341,7 @@ fn receive_checked(
     let claimed_key = half
         .get("key_id")
         .and_then(Value::as_str)
-        .filter(|key| is_lower_hex(key, 64));
+        .filter(|key| is_key_id(key));
     // A refusal issued before the record's signature has verified (no sender,
     // a key this node does not accept, or a signature that does not verify)
     // may use only a small share of the log: anyone can fill that share, but
@@ -407,16 +410,22 @@ fn receive_checked(
     }
     let own_key = hex::encode(node.signing_key.verifying_key().to_bytes());
     let declaration = bundle.and_then(|b| b.get(CONTROLLER_BINDING));
-    let Some(accepted) = claimed_key.and_then(|key| {
-        crate::peer_keys::accepted_via(
-            node.peer_keys,
-            node.announced,
-            key,
-            &own_key,
-            declaration,
-            evidence_request::time::parse_utc(now),
-        )
-    }) else {
+    // This node's own ML-DSA record key is never a peer's, however the
+    // operator's map names it.
+    let own_ml_dsa = own_ml_dsa_key_ids(node.ledger_dir);
+    let Some(accepted) = claimed_key
+        .filter(|key| !own_ml_dsa.iter().any(|own| own == key))
+        .and_then(|key| {
+            crate::peer_keys::accepted_via(
+                node.peer_keys,
+                node.announced,
+                key,
+                &own_key,
+                declaration,
+                evidence_request::time::parse_utc(now),
+            )
+        })
+    else {
         let detail = if claimed_key.is_none() {
             DETAIL_KEY_ID_INVALID
         } else {
@@ -436,14 +445,28 @@ fn receive_checked(
         return Ok(refuse(malformed));
     };
     logged_id = Some(capsule_id);
-    if !signed_by(half, &key) {
-        return reject(
-            logged_id,
-            REASON_SIGNATURE_UNVERIFIED,
-            None,
-            false,
-            Some(DETAIL_SIGNATURE_INVALID),
-        );
+    let registry = crate::peer_keys::merged(node.peer_keys, node.announced);
+    let ml_dsa = crate::peer_keys::ml_dsa_keys_in(registry.as_deref());
+    match signed_by(half, &key, &ml_dsa) {
+        Signed::Yes => {}
+        Signed::KeyUnresolved => {
+            return reject(
+                logged_id,
+                REASON_SIGNATURE_UNVERIFIED,
+                None,
+                false,
+                Some(DETAIL_KEY_UNRESOLVED),
+            )
+        }
+        Signed::No => {
+            return reject(
+                logged_id,
+                REASON_SIGNATURE_UNVERIFIED,
+                None,
+                false,
+                Some(DETAIL_SIGNATURE_INVALID),
+            )
+        }
     }
     // From here on the record is signed by a key this node accepts.
     let reject =
@@ -462,7 +485,7 @@ fn receive_checked(
 
     let mut split_records: &[Value] = &[];
     if let Some(records) = bundle.and_then(|b| b.get(SPLIT_STAGE_RECORDS)) {
-        if !split_stage_records_ok(half, records) {
+        if !split_stage_records_ok(half, records, &ml_dsa) {
             return reject(REASON_BUNDLE_MALFORMED, None);
         }
         split_records = records.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -470,7 +493,8 @@ fn receive_checked(
 
     let mut inclusion = None;
     if let Some(bundle) = bundle {
-        let Some(verified) = verify_bundle_inclusion(capsule_id, &key, bundle) else {
+        let checkpoint_keys = checkpoint_keys_for(&key, &accepted, registry.as_deref());
+        let Some(verified) = verify_bundle_inclusion(capsule_id, &checkpoint_keys, bundle) else {
             return reject(REASON_INCLUSION_UNVERIFIED, None);
         };
         match history_verdict(&held_inclusions(node.ledger_dir)?, capsule_id, &verified) {
@@ -731,10 +755,78 @@ pub(crate) fn record_id(half: &Value) -> Option<&str> {
         .then_some(carried)
 }
 
-/// Whether `half`'s producer envelope verifies and was made by `key_id`.
+/// Whether `value` has the form of a record's `key_id`: 64 lowercase hex
+/// (an Ed25519 key, or an ML-DSA key's SHA-256 COSE Key Thumbprint) or 96
+/// (an ML-DSA-87 key's SHA-384 thumbprint, the CNSA 2.0 form).
+pub(crate) fn is_key_id(value: &str) -> bool {
+    is_lower_hex(value, 64) || is_lower_hex(value, 96)
+}
+
+/// The `key_id` values of this node's own ML-DSA record key beside
+/// `ledger_dir`, which no peer may push under.
+pub(crate) fn own_ml_dsa_key_ids(ledger_dir: &Path) -> Vec<String> {
+    crate::chain_store::ml_dsa_keys_beside(ledger_dir)
+        .iter()
+        .flat_map(|k| crate::peer_keys::entry_key_ids(&hex::encode(k.public_key())))
+        .collect()
+}
+
+/// What checking a record's producer envelope found ([`signed_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signed {
+    /// It verifies, and its signer is the `key_id` asked about.
+    Yes,
+    /// An ML-DSA envelope whose key none of the candidates is: its signature
+    /// could not be checked (AAC `unchecked`). Never accepted.
+    KeyUnresolved,
+    /// It does not verify, or another key signed it.
+    No,
+}
+
+/// Whether `half`'s producer envelope verifies and was made by `key_id`:
+/// an Ed25519 envelope under the key it carries, an ML-DSA one under the
+/// candidate of `ml_dsa` (raw public keys, [`crate::peer_keys::ml_dsa_keys_in`])
+/// its `kid` names (capsule-evidence `verify_producer_envelope_with_keys`).
 /// The caller has already required `half["key_id"] == key_id`.
-pub(crate) fn signed_by(half: &Value, key_id: &str) -> bool {
-    capsule_evidence_lib::cose::verify_producer_envelope(half).is_ok_and(|signer| signer == key_id)
+pub(crate) fn signed_by(half: &Value, key_id: &str, ml_dsa: &[Vec<u8>]) -> Signed {
+    let candidates: Vec<_> = ml_dsa
+        .iter()
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .collect();
+    match capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates) {
+        Ok(verified) if verified.key_id == key_id => Signed::Yes,
+        Ok(_) => Signed::No,
+        Err(capsule_evidence_lib::cose::EnvelopeCheckError::Unresolved(_)) => Signed::KeyUnresolved,
+        Err(capsule_evidence_lib::cose::EnvelopeCheckError::Invalid(_)) => Signed::No,
+    }
+}
+
+/// The keys a bundle's checkpoint may be signed by for a half signed by
+/// `key`: `key` itself, and only when it is the thumbprint of an ML-DSA key
+/// the registry names (checkpoints are Ed25519;
+/// [`crate::peer_keys::is_ml_dsa_key_id`]), the Ed25519 key the registry
+/// gives each peer `accepted` binds
+/// `key` to. A peer's two keys are one node's only through that binding,
+/// which the operator's map makes by listing both under one peer.
+fn checkpoint_keys_for(
+    key: &str,
+    accepted: &crate::peer_keys::Accepted,
+    registry: Option<&str>,
+) -> Vec<String> {
+    let mut keys = vec![key.to_string()];
+    if !crate::peer_keys::is_ml_dsa_key_id(registry, key) {
+        return keys;
+    }
+    for peer in &accepted.peers {
+        if let Some(ed25519) = crate::peer_keys::announced_key_in(registry, peer) {
+            if crate::peer_keys::peers_for_key_in(registry, key).contains(peer)
+                && !keys.contains(&ed25519)
+            {
+                keys.push(ed25519);
+            }
+        }
+    }
+    keys
 }
 
 // ---------------------------------------------------------------------------
@@ -850,19 +942,20 @@ pub(crate) fn checkpoint_from_value(cp: &Value) -> Option<cll::checkpoint::Check
 }
 
 /// A bundle's checkpoint and proof, once [`bundle_exact`] held: the checkpoint
-/// is signed by the announced key (which is the half's own), and the proof
+/// is signed by one of `checkpoint_keys` (the half's own key, or for an
+/// ML-DSA half its peer's Ed25519 key, [`checkpoint_keys_for`]), and the proof
 /// puts the half's `capsule_id` at `leaf_index` under the checkpoint's root.
 /// Returns the facts to hold and cite, rebuilt from the parsed values.
 fn verify_bundle_inclusion(
     capsule_id: &str,
-    announced: &str,
+    checkpoint_keys: &[String],
     bundle: &Value,
 ) -> Option<Map<String, Value>> {
     let checkpoint = checkpoint_from_value(&bundle["checkpoint"])?;
-    if checkpoint.key_id != announced {
+    if !checkpoint_keys.contains(&checkpoint.key_id) {
         return None;
     }
-    let key_bytes: [u8; 32] = hex::decode(announced).ok()?.try_into().ok()?;
+    let key_bytes: [u8; 32] = hex::decode(&checkpoint.key_id).ok()?.try_into().ok()?;
     let key = VerifyingKey::from_bytes(&key_bytes).ok()?;
     let signature_bytes: [u8; 64] = hex::decode(&checkpoint.signature).ok()?.try_into().ok()?;
     let signature = Signature::from_bytes(&signature_bytes);
@@ -1166,7 +1259,11 @@ pub(crate) fn claims_verdict(
 /// block of the main record's split, and is one its receipt names, with no
 /// record carried twice. The stage's key is not linked to a node here: the
 /// requester never learned the stages' announced keys.
-fn split_stage_records_ok(main: &Value, records: &Value) -> bool {
+fn split_stage_records_ok(main: &Value, records: &Value, ml_dsa: &[Vec<u8>]) -> bool {
+    let candidates: Vec<_> = ml_dsa
+        .iter()
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .collect();
     use crate::producer::stage::{
         stage_block_of, CoordinatorReceipt, Side, COORDINATOR_RECEIPT_BLOCK,
     };
@@ -1207,7 +1304,9 @@ fn split_stage_records_ok(main: &Value, records: &Value) -> bool {
         if !named.contains(id) || !seen.insert(id) {
             return false;
         }
-        if capsule_evidence_lib::cose::verify_producer_envelope(record).is_err() {
+        if capsule_evidence_lib::cose::verify_producer_envelope_with_keys(record, &candidates)
+            .is_err()
+        {
             return false;
         }
         match stage_block_of(record) {
@@ -1815,5 +1914,331 @@ mod tests {
                 "{case}"
             );
         }
+    }
+}
+
+/// The AAC post-quantum vectors (`vectors/pq-mldsa/`, agent-action-capsule
+/// 15ef4e5f) through this node's record check: each record's verdict, as the
+/// door reads it from the candidates a peer's registry entry gives.
+#[cfg(test)]
+mod pq_mldsa_vectors {
+    use super::{signed_by, Signed};
+    use serde_json::Value;
+
+    fn vectors(name: &str) -> Vec<Value> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/pq-mldsa/");
+        let text = std::fs::read_to_string(format!("{path}{name}/vectors.json")).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["cases"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    /// A case's candidate COSE_Keys as the registry holds keys: the raw
+    /// public key (an ML-DSA one is a candidate, any other is not).
+    fn raw_keys(case: &Value) -> Vec<Vec<u8>> {
+        case["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                let cbor = hex::decode(k.as_str().unwrap()).unwrap();
+                agent_action_capsule::cosekey::parse(&cbor).unwrap().public
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_record_case_gets_its_verdict() {
+        let cases = vectors("record");
+        assert_eq!(cases.len(), 23);
+        for case in &cases {
+            let record = &case["record"];
+            let key_id = record["key_id"].as_str().unwrap();
+            let got = signed_by(record, key_id, &raw_keys(case));
+            let want = match case["expected"]["verdict"].as_str().unwrap() {
+                "authored" => Signed::Yes,
+                "unchecked" => Signed::KeyUnresolved,
+                "invalid" => Signed::No,
+                other => panic!("verdict {other}"),
+            };
+            assert_eq!(got, want, "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_record_with_no_candidate_is_never_accepted() {
+        for case in &vectors("record") {
+            let record = &case["record"];
+            let key_id = record["key_id"].as_str().unwrap();
+            assert_ne!(
+                signed_by(record, key_id, &[]),
+                Signed::Yes,
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    /// The envelope cases the door's conversion of registry keys can meet:
+    /// each verifies exactly when the vector says, -8 included. An OKP or
+    /// mislabelled candidate never becomes an ML-DSA one.
+    #[test]
+    fn every_envelope_case_verifies_as_the_vector_says() {
+        let cases = vectors("envelope");
+        assert_eq!(cases.len(), 11);
+        for case in &cases {
+            let candidates: Vec<_> = raw_keys(case)
+                .iter()
+                .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+                .collect();
+            let envelope = hex::decode(case["envelope"].as_str().unwrap()).unwrap();
+            let result = capsule_evidence_lib::cose::verify_envelope_with_keys(
+                case["capsule_id"].as_str().unwrap(),
+                &envelope,
+                &candidates,
+            );
+            assert_eq!(
+                result.ok,
+                case["expected"]["ok"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    /// A 96-hex `key_id` (an ML-DSA-87 SHA-384 thumbprint) is a key's form
+    /// at the door; 64 stays one, anything else is not.
+    #[test]
+    fn key_id_forms() {
+        assert!(super::is_key_id(&"a".repeat(64)));
+        assert!(super::is_key_id(&"a".repeat(96)));
+        assert!(!super::is_key_id(&"a".repeat(80)));
+        assert!(!super::is_key_id(&"A".repeat(64)));
+    }
+}
+
+/// A pushed half its peer signed with ML-DSA, under that peer's Ed25519
+/// checkpoint (Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod ml_dsa_push {
+    use super::*;
+    use crate::capsule_evidence::CapsuleState;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+
+    const NOW: &str = "2026-10-28T12:00:00Z";
+
+    /// A real bundle whose half is enveloped again under `key`: its
+    /// `capsule_id`, and so its inclusion under the Ed25519 checkpoint, is
+    /// unchanged. Also the sender's Ed25519 key (hex).
+    fn ml_dsa_bundle(dir: &Path, key: &MlDsaSigningKey) -> (Value, String) {
+        let mut body = crate::record_push_bridge::tests::real_bundle(dir);
+        let ed = hex::encode(
+            CapsuleState::open(dir, "rust-node")
+                .unwrap()
+                .signing_key()
+                .verifying_key()
+                .to_bytes(),
+        );
+        let half = body["capsule"].as_object_mut().unwrap();
+        half.remove("signature");
+        half.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut body["capsule"], key).unwrap();
+        assert_eq!(
+            body["capsule"]["key_id"].as_str().unwrap(),
+            capsule_evidence_lib::cose::key_id(key)
+        );
+        (body, ed)
+    }
+
+    fn key() -> MlDsaSigningKey {
+        MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[5u8; 32]).unwrap()
+    }
+
+    fn push(
+        receiver: &CapsuleState,
+        configured: Option<&str>,
+        announced: &BTreeMap<String, String>,
+        body: &Value,
+    ) -> Value {
+        let node = Receiver {
+            ledger_dir: receiver.ledger_dir(),
+            signing_key: receiver.signing_key(),
+            peer_keys: configured,
+            announced,
+            record_at_completion_off: false,
+            rejected_log_limit: MAX_REJECTED_LOG_BYTES,
+        };
+        receive_via(
+            &node,
+            &body.to_string().into_bytes(),
+            Some("node-n"),
+            NOW,
+            "push",
+        )
+        .unwrap()
+        .0
+    }
+
+    fn fixture(key: &MlDsaSigningKey) -> (tempfile::TempDir, CapsuleState, Value, String, String) {
+        let sender = tempfile::tempdir().unwrap();
+        let (body, ed) = ml_dsa_bundle(sender.path(), key);
+        let receiving = tempfile::tempdir().unwrap();
+        let receiver = CapsuleState::open(receiving.path(), "receiver").unwrap();
+        std::mem::forget(sender);
+        (receiving, receiver, body, ed, hex::encode(key.public_key()))
+    }
+
+    #[test]
+    fn both_keys_under_one_name_receive_the_half_with_its_checkpoint() {
+        let (_dir, receiver, body, ed, ml) = fixture(&key());
+        let configured = json!({"node-n": [ed, ml]}).to_string();
+        let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+        assert_eq!(reply["status"], "received", "{reply}");
+        assert!(reply.get("inclusion").is_some(), "{reply}");
+    }
+
+    #[test]
+    fn an_ml_dsa_key_listed_under_the_announced_peer_id_is_that_peers() {
+        let (_dir, receiver, body, ed, ml) = fixture(&key());
+        let announced = BTreeMap::from([("node-n".to_string(), ed)]);
+        let configured = json!({"node-n": ml}).to_string();
+        let reply = push(&receiver, Some(&configured), &announced, &body);
+        assert_eq!(reply["status"], "received", "{reply}");
+    }
+
+    #[test]
+    fn keys_under_two_names_do_not_bind_the_checkpoint() {
+        let (_dir, receiver, body, ed, ml) = fixture(&key());
+        let announced = BTreeMap::from([("node-n".to_string(), ed)]);
+        let configured = json!({"another-label": ml}).to_string();
+        let reply = push(&receiver, Some(&configured), &announced, &body);
+        assert_eq!(reply["reason"], REASON_INCLUSION_UNVERIFIED, "{reply}");
+    }
+
+    #[test]
+    fn an_unlisted_ml_dsa_key_is_not_accepted() {
+        let (_dir, receiver, body, ed, _) = fixture(&key());
+        let announced = BTreeMap::from([("node-n".to_string(), ed)]);
+        let reply = push(&receiver, None, &announced, &body);
+        assert_eq!(reply["reason"], REASON_SIGNATURE_UNVERIFIED, "{reply}");
+    }
+
+    /// An operator that names the key by its thumbprint alone gives no key to
+    /// check the signature under: unchecked, so refused.
+    #[test]
+    fn a_thumbprint_without_its_key_leaves_the_signature_unchecked() {
+        let (_dir, receiver, body, ed, _) = fixture(&key());
+        let thumb = capsule_evidence_lib::cose::key_id(&key());
+        let configured = json!({"node-n": [ed, thumb]}).to_string();
+        let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+        assert_eq!(reply["reason"], REASON_SIGNATURE_UNVERIFIED, "{reply}");
+        assert!(
+            !lines_with(receiver.ledger_dir(), RECEIVED_CAPSULES_FILENAME),
+            "nothing held"
+        );
+    }
+
+    #[test]
+    fn a_half_under_the_receivers_own_ml_dsa_key_is_refused() {
+        let own = crate::chain_store::test_ml_dsa_key();
+        let (_dir, receiver, body, ed, ml) = fixture(&own);
+        let configured = json!({"node-n": [ed, ml]}).to_string();
+        let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+        assert_eq!(reply["reason"], REASON_SIGNATURE_UNVERIFIED, "{reply}");
+    }
+
+    #[test]
+    fn an_altered_ml_dsa_half_is_refused() {
+        let (_dir, receiver, mut body, ed, ml) = fixture(&key());
+        let sig = body["capsule"]["signature"].as_str().unwrap().to_string();
+        let flipped = format!(
+            "{}{}",
+            &sig[..sig.len() - 2],
+            if sig.ends_with("00") { "01" } else { "00" }
+        );
+        body["capsule"]["signature"] = json!(flipped);
+        let configured = json!({"node-n": [ed, ml]}).to_string();
+        let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+        assert_eq!(reply["reason"], REASON_SIGNATURE_UNVERIFIED, "{reply}");
+    }
+
+    /// ML-DSA-87 under its SHA-384 thumbprint (a 96-hex `key_id`), listed by
+    /// its public key: one key, either thumbprint.
+    #[test]
+    fn an_ml_dsa_87_half_under_its_sha_384_thumbprint_is_received() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[6; 32])
+            .unwrap()
+            .with_cnsa2()
+            .unwrap();
+        let (_dir, receiver, body, ed, ml) = fixture(&key);
+        assert_eq!(body["capsule"]["key_id"].as_str().unwrap().len(), 96);
+        let configured = json!({"node-n": [ed, ml]}).to_string();
+        let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+        assert_eq!(reply["status"], "received", "{reply}");
+    }
+
+    /// ML-DSA-87 with its `kid` under one thumbprint hash and the record's
+    /// `key_id` under the other: both are that key's, so either way round
+    /// the half is received (agent-action-capsule vectors/pq-mldsa).
+    #[test]
+    fn an_ml_dsa_87_half_whose_kid_and_key_id_hash_differently_is_received() {
+        let plain =
+            MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[6; 32])
+                .unwrap();
+        let cnsa = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[6; 32])
+            .unwrap()
+            .with_cnsa2()
+            .unwrap();
+        let sha256 = capsule_evidence_lib::cose::key_id(&plain);
+        let sha384 = capsule_evidence_lib::cose::key_id(&cnsa);
+        for (signer, key_id) in [(&plain, &sha384), (&cnsa, &sha256)] {
+            let (_dir, receiver, mut body, ed, ml) = fixture(signer);
+            body["capsule"]["key_id"] = json!(key_id);
+            let configured = json!({"node-n": [ed, ml]}).to_string();
+            let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+            assert_eq!(reply["status"], "received", "{key_id}: {reply}");
+        }
+    }
+
+    /// Another checkpoint key of the same peer binds an ML-DSA record key
+    /// only: an Ed25519 half keeps its own key's checkpoint.
+    #[test]
+    fn only_an_ml_dsa_record_key_takes_its_peers_ed25519_checkpoint() {
+        let ml = key();
+        let ml_hex = hex::encode(ml.public_key());
+        let thumb = capsule_evidence_lib::cose::key_id(&ml);
+        let (ed_a, ed_b) = ("aa".repeat(32), "bb".repeat(32));
+        let registry = json!({"p": [ed_a.clone(), ml_hex]}).to_string();
+        let accepted = |key: &str| crate::peer_keys::Accepted {
+            peers: vec!["p".into()],
+            ..crate::peer_keys::accepted_via(
+                Some(&registry),
+                &BTreeMap::new(),
+                key,
+                "00",
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        assert!(crate::peer_keys::is_ml_dsa_key_id(Some(&registry), &thumb));
+        assert!(!crate::peer_keys::is_ml_dsa_key_id(Some(&registry), &ed_a));
+        assert_eq!(
+            checkpoint_keys_for(&thumb, &accepted(&thumb), Some(&registry)),
+            [thumb.clone(), ed_a.clone()]
+        );
+        // Two Ed25519 keys under one name: each half keeps its own key's.
+        let two = json!({"p": [ed_a.clone(), ed_b.clone()]}).to_string();
+        let accepted_b =
+            crate::peer_keys::accepted_via(Some(&two), &BTreeMap::new(), &ed_b, "00", None, None)
+                .unwrap();
+        assert_eq!(checkpoint_keys_for(&ed_b, &accepted_b, Some(&two)), [ed_b]);
+    }
+
+    fn lines_with(dir: &Path, name: &str) -> bool {
+        json_lines(dir, name)
+            .map(|l| !l.is_empty())
+            .unwrap_or(false)
     }
 }

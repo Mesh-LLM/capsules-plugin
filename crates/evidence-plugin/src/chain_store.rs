@@ -48,7 +48,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use agent_action_capsule::cosekey::ALG_MLDSA65;
 use capsule_evidence_artifact::{Record, Store};
+use capsule_evidence_lib::mldsa::MlDsaSigningKey;
 use cll::checkpoint::{
     try_sign_checkpoint_digest, verify_checkpoint_cose_offline, CheckpointRecord,
     WitnessRecord as CheckpointWitness,
@@ -168,8 +170,112 @@ pub(crate) fn keys_beside(ledger_dir: &Path) -> Vec<SigningKey> {
     keys
 }
 
-fn trusted(keys: &[SigningKey]) -> Vec<[u8; 32]> {
-    keys.iter().map(|k| k.verifying_key().to_bytes()).collect()
+/// The public keys the stores trust for the ledger at `ledger_dir`: the
+/// Ed25519 `keys`, then the node's ML-DSA record key beside it
+/// ([`ml_dsa_keys_beside`]). A trusted ML-DSA key also resolves the ledger's
+/// ML-DSA lines when it opens.
+fn trusted(keys: &[SigningKey], ledger_dir: &Path) -> Vec<Vec<u8>> {
+    keys.iter()
+        .map(|k| k.verifying_key().to_bytes().to_vec())
+        .chain(
+            ml_dsa_keys_beside(ledger_dir)
+                .iter()
+                .map(|k| k.public_key().to_vec()),
+        )
+        .collect()
+}
+
+/// The file under `<data dir>/keys` that holds this node's ML-DSA-65 record
+/// key: its 32-byte FIPS 204 seed (capsule-evidence `mldsa`). This build
+/// signs nothing with it and makes none (signing own records with ML-DSA-65
+/// waits on action-state-group/agent-action-capsule#1062,
+/// Mesh-LLM/capsules-plugin#465); when the file is there, the ledger trusts
+/// its key, so a chain a later build extended with ML-DSA records reopens.
+pub(crate) const ML_DSA_KEY_FILE: &str = "node-key.ml-dsa-65.seed";
+
+/// The node's ML-DSA-65 record key under `keys_dir`, `None` when it has
+/// none. A file that is there but is no seed is an error: the ledger's
+/// ML-DSA lines need that key to reopen.
+pub(crate) fn node_ml_dsa_key(keys_dir: &Path) -> anyhow::Result<Option<MlDsaSigningKey>> {
+    let path = keys_dir.join(ML_DSA_KEY_FILE);
+    let seed = match fs::read(&path) {
+        Ok(seed) => seed,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("read {}: {e}", path.display())),
+    };
+    let seed: [u8; capsule_evidence_lib::mldsa::SEED_LEN] =
+        seed.as_slice().try_into().map_err(|_| {
+            anyhow::anyhow!(
+                "{} holds {} bytes, not a {}-byte ML-DSA seed",
+                path.display(),
+                seed.len(),
+                capsule_evidence_lib::mldsa::SEED_LEN
+            )
+        })?;
+    MlDsaSigningKey::from_seed(ALG_MLDSA65, &seed)
+        .map(Some)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+}
+
+/// The ML-DSA record keys of the node whose ledger directory is
+/// `ledger_dir`, found as [`keys_beside`] finds its Ed25519 keys. A seed
+/// that does not read is left out here; the ledger's open then names the
+/// line it cannot resolve.
+pub(crate) fn ml_dsa_keys_beside(ledger_dir: &Path) -> Vec<MlDsaSigningKey> {
+    #[allow(unused_mut)]
+    let mut keys: Vec<MlDsaSigningKey> = ledger_dir
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|dir| dir.join("keys"))
+        .find(|keys| keys.join("node-key.pem").exists())
+        .and_then(|keys| match node_ml_dsa_key(&keys) {
+            Ok(key) => key,
+            Err(error) => {
+                tracing::warn!("{error:#}");
+                None
+            }
+        })
+        .into_iter()
+        .collect();
+    // The fixed key tests seal ML-DSA records with when a test node keeps
+    // no key on disk.
+    #[cfg(test)]
+    keys.push(test_ml_dsa_key());
+    keys
+}
+
+/// The fixed ML-DSA-65 key tests seal with ([`ml_dsa_keys_beside`]).
+#[cfg(test)]
+pub(crate) fn test_ml_dsa_key() -> MlDsaSigningKey {
+    MlDsaSigningKey::from_seed(ALG_MLDSA65, &[7u8; 32]).expect("a fixed seed makes a key")
+}
+
+/// The ML-DSA candidates (`Vec` of COSE_Keys) the ledger at a directory
+/// resolves its ML-DSA lines with ([`ml_dsa_publics_beside`]), for
+/// `Ledger::open_with_keys`. A macro, not a function: the COSE_Key is
+/// capsule-evidence's own agent-action-capsule type, which this crate cannot
+/// name (it depends on a later agent-action-capsule), so it is inferred
+/// from `cose::ml_dsa_key`.
+macro_rules! ml_dsa_candidates {
+    ($ledger_dir:expr) => {
+        $crate::chain_store::ml_dsa_publics_beside($ledger_dir)
+            .iter()
+            .filter_map(|k| $crate::producer::cose::ml_dsa_key(k))
+            .collect::<Vec<_>>()
+    };
+}
+pub(crate) use ml_dsa_candidates;
+
+/// The raw public keys of [`ml_dsa_keys_beside`]: what the ledger at
+/// `ledger_dir` resolves its ML-DSA lines with. A caller turns each into
+/// the COSE_Key candidate `Ledger::open_with_keys` takes with
+/// `cose::ml_dsa_key`, so the candidate is capsule-evidence's own type.
+pub(crate) fn ml_dsa_publics_beside(ledger_dir: &Path) -> Vec<Vec<u8>> {
+    ml_dsa_keys_beside(ledger_dir)
+        .iter()
+        .map(|k| k.public_key().to_vec())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -472,6 +578,9 @@ impl WitnessStateStore for ChainLog {
 pub struct ChainStores {
     log: Arc<ChainLog>,
     artifacts: Arc<capsule_evidence_artifact::sqlite::SqliteStore>,
+    /// The node's ML-DSA record keys (raw), which resolve the chain's ML-DSA
+    /// lines.
+    ml_dsa_publics: Vec<Vec<u8>>,
 }
 
 /// The data directory's writer lock, as the shelf asks for it (§2.4): held
@@ -526,7 +635,11 @@ impl ChainStores {
         let key = fs::canonicalize(ledger_dir)?;
         if let Some((log, artifacts)) = open.get(&key) {
             if let (Some(log), Some(artifacts)) = (log.upgrade(), artifacts.upgrade()) {
-                return Ok(Self { log, artifacts });
+                return Ok(Self {
+                    log,
+                    artifacts,
+                    ml_dsa_publics: ml_dsa_publics_beside(ledger_dir),
+                });
             }
         }
         let stores = Self::open_new(ledger_dir, log_id, keys)?;
@@ -564,8 +677,12 @@ impl ChainStores {
         }
         let log_id = held_id.as_deref().unwrap_or(log_id);
         let artifacts = Arc::new(
-            capsule_evidence_artifact::sqlite::SqliteStore::new(conn, NAMESPACE, trusted(keys))
-                .map_err(|e| anyhow::anyhow!("chain records {}: {e}", path.display()))?,
+            capsule_evidence_artifact::sqlite::SqliteStore::new(
+                conn,
+                NAMESPACE,
+                trusted(keys, ledger_dir),
+            )
+            .map_err(|e| anyhow::anyhow!("chain records {}: {e}", path.display()))?,
         );
         if held {
             artifacts
@@ -619,16 +736,23 @@ impl ChainStores {
         Ok(Self {
             log: Arc::new(ChainLog::open(&path, log, log_id, shelf)?),
             artifacts,
+            ml_dsa_publics: ml_dsa_publics_beside(ledger_dir),
         })
     }
 
     /// The chain as capsule-evidence's [`Ledger`] over these stores, under this
     /// plugin's index (`producer::index::record_index_keys`).
     pub fn open_ledger(&self) -> Result<(Ledger, RecoveryReport), LedgerError> {
-        Ledger::open_stores_with_indexer(
+        let producer_keys: Vec<_> = self
+            .ml_dsa_publics
+            .iter()
+            .filter_map(|k| crate::producer::cose::ml_dsa_key(k))
+            .collect();
+        Ledger::open_stores_with_keys(
             self.log.clone(),
             self.artifacts.clone(),
             crate::producer::index::record_index_keys,
+            &producer_keys,
         )
     }
 
@@ -704,7 +828,7 @@ impl ShelfView {
         let artifacts = capsule_evidence_artifact::sqlite::SqliteStore::new(
             connect(&path, false)?,
             NAMESPACE,
-            trusted(&keys),
+            trusted(&keys, ledger_dir),
         )
         .map_err(|e| {
             other(format!(
@@ -1512,8 +1636,7 @@ fn copy_flat(
     deadline: std::time::Instant,
 ) -> anyhow::Result<Copied> {
     use capsule_evidence_lib::legacy_ledger::LegacyLedger;
-    let trusted: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
-    let legacy = LegacyLedger::new(ledger_dir, NAMESPACE, &trusted)?;
+    let legacy = LegacyLedger::new(ledger_dir, NAMESPACE, trusted(keys, ledger_dir))?;
     legacy.init()?;
 
     // 2. The records and entries, in chunks of [`IMPORT_CHUNK`] lines: each
