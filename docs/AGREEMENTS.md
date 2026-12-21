@@ -127,9 +127,10 @@ The digest is `INFERENCE_DEALS_DIGEST` in `agreement.rs`, copied from the
 pack's `compiled.json`. Any change to the pack source changes it, so a pack
 recompile in evidencebook needs a plugin release that bumps the
 constant; until both nodes run it they refuse each other's proposals. The
-judge refuses records citing a digest other than its pack's, except the one
-earlier digest that pack lists as accepted (evidencebook's inference-deals 0.1.4
-pack accepts 0.1.3's); a later recompile does not inherit it.
+judge marks a deal `not_evaluable` when one of its exchange records cites a
+digest other than its pack's, except the one earlier digest that pack lists as
+accepted (evidencebook's inference-deals 0.1.4 pack accepts 0.1.3's); a later
+recompile does not inherit it.
 
 - The requester's requested half and the provider's served half cite the
   session between the two nodes for the model the host states was served.
