@@ -489,7 +489,11 @@ The node's identity stays its Ed25519 key: its checkpoints, the key it announces
 History responder id and its controller binding. While it signs with
 ML-DSA-65 it takes no TEE quote for its records (the TEE binding covers an
 Ed25519 key only), and each record's TEE slot says so
-(Mesh-LLM/capsules-plugin#465).
+(Mesh-LLM/capsules-plugin#465). Its receipt pages and the evidence bundles it
+sends carry no ML-DSA key: a bundle never does, and the verifier supplies it
+(agent-action-capsule#842). So a receipt page opened offline reports those
+records' producer signatures as not checked and reads Incomplete; the
+checkpoint that covers them, signed with the node's Ed25519 key, still checks.
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it
 starts. Name its key in `CAPSULES_PEER_KEYS` under any label, and its pushed
