@@ -17,14 +17,22 @@
 //!   loses its key after [`announced::UNLISTED_TTL`]. Off a host without the
 //!   capability, nothing is read.
 //! - **The operator's map,** `CAPSULES_PEER_KEYS`: a JSON object mapping peer
-//!   id to that peer's `key_id` (the raw Ed25519 public key, lowercase hex),
-//!   e.g. `{"node-a": "3a1f…", "node-b": "9c02…"}`. It still works alone,
-//!   and is the fallback for a peer whose host announces nothing. The name
-//!   may be any label: the stopgap for a node with no stable peer id.
+//!   id to that peer's key: the raw Ed25519 public key (its `key_id`),
+//!   lowercase hex, e.g. `{"node-a": "3a1f…", "node-b": "9c02…"}`, or a list
+//!   of one Ed25519 and one ML-DSA key, `{"node-b": ["9c02…", "<ML-DSA-65
+//!   public key, 3904 hex>"]}`. An ML-DSA key is given whole, since a record
+//!   names it only by its COSE Key Thumbprint (RFC 9679): its `key_id` is
+//!   that thumbprint ([`entry_key_ids`]), and the key itself is a candidate
+//!   the record's envelope is checked under ([`ml_dsa_keys_in`]). It still
+//!   works alone, and is the fallback for a peer whose host announces
+//!   nothing. The name may be any label: the stopgap for a node with no
+//!   stable peer id.
 //!
 //! A peer absent from both is unknown. A peer the two sources give different
 //! keys is "cannot verify" until the operator removes the stale entry: never
-//! a choice between them. Every way the operator's value can fail (empty,
+//! a choice between them. Only keys of one algorithm can differ: a host
+//! announces an Ed25519 key alone, so an ML-DSA key the operator names
+//! beside it is a second key of that peer, not a conflict. Every way the operator's value can fail (empty,
 //! not JSON, not an object, the entry not a non-empty string) means "cannot
 //! verify", never a guessed or default key.
 
@@ -67,13 +75,135 @@ pub fn merged(
     }
     for (peer, key) in announced {
         let agreed = match map.get(peer) {
-            None => key.clone(),
-            Some(serde_json::Value::String(set)) if set == key => key.clone(),
-            Some(_) => String::new(),
+            None => serde_json::Value::String(key.clone()),
+            Some(serde_json::Value::String(set)) if set == key => {
+                serde_json::Value::String(key.clone())
+            }
+            // The operator's list agrees when its Ed25519 keys are the
+            // announced one or none: its ML-DSA keys stay beside it.
+            Some(serde_json::Value::Array(set)) if listed_agrees(set, key) => {
+                let mut agreed = vec![serde_json::Value::String(key.clone())];
+                agreed.extend(
+                    set.iter()
+                        .filter(|v| v.as_str().is_some_and(|v| ml_dsa_public(v).is_some()))
+                        .cloned(),
+                );
+                serde_json::Value::Array(agreed)
+            }
+            // A conflict that ML-DSA keys alone cannot be: an operator's
+            // single ML-DSA key beside an announced Ed25519 one.
+            Some(serde_json::Value::String(set)) if ml_dsa_public(set).is_some() => {
+                serde_json::Value::Array(vec![
+                    serde_json::Value::String(key.clone()),
+                    serde_json::Value::String(set.clone()),
+                ])
+            }
+            Some(_) => serde_json::Value::String(String::new()),
         };
-        map.insert(peer.clone(), serde_json::Value::String(agreed));
+        map.insert(peer.clone(), agreed);
     }
     Some(serde_json::Value::Object(map).to_string())
+}
+
+/// Whether the operator's list `set` agrees with the announced key `key`:
+/// every entry is a string, and each that is not an ML-DSA key is `key`.
+fn listed_agrees(set: &[serde_json::Value], key: &str) -> bool {
+    set.iter().all(|v| match v.as_str() {
+        Some(v) => v == key || ml_dsa_public(v).is_some(),
+        None => false,
+    })
+}
+
+/// The raw ML-DSA-65 or ML-DSA-87 public key `hex` names (1952 or 2592
+/// bytes), `None` for anything else.
+fn ml_dsa_public(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() != 2 * 1952 && hex.len() != 2 * 2592 {
+        return None;
+    }
+    hex::decode(hex).ok()
+}
+
+/// The `key_id` values a registry entry's key `value` is known by: itself
+/// for an Ed25519 key (or any value that is not an ML-DSA key, which then
+/// matches nothing but itself), and for an ML-DSA key the hex of its COSE
+/// Key Thumbprint, under SHA-256, and for ML-DSA-87 under SHA-384 too (the
+/// CNSA 2.0 form).
+pub fn entry_key_ids(value: &str) -> Vec<String> {
+    use agent_action_capsule::cosekey;
+    let Some(key) = ml_dsa_public(value).and_then(|public| aac_ml_dsa_key(&public)) else {
+        return vec![value.to_string()];
+    };
+    let mut hashes = vec![cosekey::ThumbprintHash::Sha256];
+    if key.alg == cosekey::ALG_MLDSA87 {
+        hashes.push(cosekey::ThumbprintHash::Sha384);
+    }
+    hashes
+        .into_iter()
+        .filter_map(|hash| cosekey::thumbprint(&key, hash))
+        .map(hex::encode)
+        .collect()
+}
+
+/// A raw ML-DSA-65 or ML-DSA-87 public key as the AKP COSE_Key this
+/// crate's agent-action-capsule takes as a candidate (its bundle verifier);
+/// `None` for any other length. capsule-evidence's verifiers take their own
+/// (`cose::ml_dsa_key`).
+pub fn aac_ml_dsa_key(public: &[u8]) -> Option<agent_action_capsule::cosekey::Key> {
+    use agent_action_capsule::cosekey;
+    let alg = match public.len() {
+        1952 => cosekey::ALG_MLDSA65,
+        2592 => cosekey::ALG_MLDSA87,
+        _ => return None,
+    };
+    Some(cosekey::Key {
+        kty: cosekey::KTY_AKP,
+        alg,
+        crv: 0,
+        public: public.to_vec(),
+    })
+}
+
+/// The key values of one registry entry: a string, or each string of a
+/// list. Anything else gives none.
+fn entry_values(value: &serde_json::Value) -> Vec<&str> {
+    match value {
+        serde_json::Value::String(key) => vec![key.as_str()],
+        serde_json::Value::Array(keys) => keys.iter().filter_map(|k| k.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a registry entry gives `key_id` (an empty one never matches).
+fn entry_gives(value: &serde_json::Value, key_id: &str) -> bool {
+    !key_id.is_empty()
+        && entry_values(value)
+            .into_iter()
+            .filter(|key| !key.is_empty())
+            .any(|key| entry_key_ids(key).iter().any(|id| id == key_id))
+}
+
+/// Every ML-DSA public key `registry` names (raw bytes), each a candidate a
+/// record's ML-DSA envelope is checked under: its `kid` picks the one it
+/// names, and acceptance ([`accepted_via`]) then binds that key's `key_id`
+/// to a peer as for any key.
+pub fn ml_dsa_keys_in(registry: Option<&str>) -> Vec<Vec<u8>> {
+    let parsed = registry
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    let Some(serde_json::Value::Object(map)) = parsed else {
+        return Vec::new();
+    };
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    for value in map.values() {
+        for key in entry_values(value) {
+            if let Some(public) = ml_dsa_public(key) {
+                if !keys.contains(&public) {
+                    keys.push(public);
+                }
+            }
+        }
+    }
+    keys
 }
 
 /// The keys the host announces for this plugin, read from the host's
@@ -378,8 +508,76 @@ pub fn announced_key_in(registry: Option<&str>, peer_id: &str) -> Option<String>
     let parsed: serde_json::Value = serde_json::from_str(raw).ok()?;
     match parsed.as_object()?.get(peer_id)? {
         serde_json::Value::String(key_id) if !key_id.is_empty() => Some(key_id.clone()),
+        // A list's Ed25519 key: the one key a peer announces.
+        value @ serde_json::Value::Array(_) => entry_values(value)
+            .into_iter()
+            .find(|key| !key.is_empty() && ml_dsa_public(key).is_none())
+            .map(str::to_string),
         _ => None,
     }
+}
+
+/// Whether `registry` gives `peer_id` the key `key_id`: its entry's Ed25519
+/// key, or the thumbprint of an ML-DSA key it lists ([`entry_key_ids`]).
+pub fn gives_key(registry: Option<&str>, peer_id: &str, key_id: &str) -> bool {
+    if peer_id.is_empty() {
+        return false;
+    }
+    let parsed = registry
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    parsed
+        .as_ref()
+        .and_then(|p| p.get(peer_id))
+        .is_some_and(|entry| entry_gives(entry, key_id))
+}
+
+/// Whether `a` and `b` are one peer's keys: equal, or both given to one
+/// peer by `registry` (a peer's Ed25519 key and the ML-DSA key listed beside
+/// it). A record a peer signs with its ML-DSA key is then that peer's, where
+/// its Ed25519 key is what another record names.
+pub fn same_peer(registry: Option<&str>, a: &str, b: &str) -> bool {
+    !a.is_empty() && (a == b || keys_of_peers_of(registry, b).iter().any(|k| k == a))
+}
+
+/// The key `key_id`'s peer is named by where a party is named by its
+/// Ed25519 key: `key_id` itself, unless it is an ML-DSA key's thumbprint that
+/// `registry` gives exactly one peer, and that peer has an Ed25519 key; then
+/// that key.
+pub fn issuing_key(registry: Option<&str>, key_id: &str) -> String {
+    let peers = peers_for_key_in(registry, key_id);
+    match peers.as_slice() {
+        [peer] => announced_key_in(registry, peer)
+            .filter(|ed25519| ml_dsa_public(ed25519).is_none())
+            .unwrap_or_else(|| key_id.to_string()),
+        _ => key_id.to_string(),
+    }
+}
+
+/// Every `key_id` `registry` gives a peer that it gives `key_id` (its
+/// Ed25519 key and the thumbprints of its ML-DSA keys), `key_id` first.
+/// Empty for an empty key; just `key_id` for a key no entry gives.
+pub fn keys_of_peers_of(registry: Option<&str>, key_id: &str) -> Vec<String> {
+    if key_id.is_empty() {
+        return Vec::new();
+    }
+    let mut keys = vec![key_id.to_string()];
+    let parsed = registry
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    let Some(serde_json::Value::Object(map)) = parsed else {
+        return keys;
+    };
+    for entry in map.values().filter(|entry| entry_gives(entry, key_id)) {
+        for value in entry_values(entry).into_iter().filter(|v| !v.is_empty()) {
+            for id in entry_key_ids(value) {
+                if !keys.contains(&id) {
+                    keys.push(id);
+                }
+            }
+        }
+    }
+    keys
 }
 
 /// Every peer `registry` gives exactly `key_id`, in the registry's order.
@@ -395,7 +593,7 @@ pub fn peers_for_key_in(registry: Option<&str>, key_id: &str) -> Vec<String> {
         return Vec::new();
     };
     map.into_iter()
-        .filter(|(_, key)| key.as_str() == Some(key_id))
+        .filter(|(_, key)| entry_gives(key, key_id))
         .map(|(peer, _)| peer)
         .collect()
 }
@@ -579,7 +777,7 @@ pub fn peer_id_for_key_in(registry: Option<&str>, key_id: &str) -> Option<String
     let mut named = parsed
         .as_object()?
         .iter()
-        .filter(|(_, key)| key.as_str() == Some(key_id))
+        .filter(|(_, key)| entry_gives(key, key_id))
         .map(|(peer, _)| peer.clone());
     match (named.next(), named.next()) {
         (Some(peer), None) => Some(peer),
@@ -1165,5 +1363,129 @@ mod tests {
         let (announced, sent) = announce_capturing(true, [3; 32], Err("not a key")).await;
         assert_eq!(announced, own::Announced::Refused("not a key".into()));
         assert!(sent.is_some());
+    }
+}
+
+/// ML-DSA keys in the registry (Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod ml_dsa_tests {
+    use super::*;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+    use std::collections::BTreeMap;
+
+    const ED: &str = "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a";
+    const ED_OTHER: &str = "9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c";
+
+    fn key65() -> MlDsaSigningKey {
+        MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[1u8; 32]).unwrap()
+    }
+
+    fn key87() -> MlDsaSigningKey {
+        MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[2u8; 32]).unwrap()
+    }
+
+    fn public(key: &MlDsaSigningKey) -> String {
+        hex::encode(key.public_key())
+    }
+
+    #[test]
+    fn an_ml_dsa_key_is_known_by_its_thumbprints() {
+        let k65 = key65();
+        assert_eq!(
+            entry_key_ids(&public(&k65)),
+            [capsule_evidence_lib::cose::key_id(&k65)]
+        );
+        let k87 = key87();
+        let cnsa = key87().with_cnsa2().unwrap();
+        let ids = entry_key_ids(&public(&k87));
+        assert_eq!(
+            ids,
+            [
+                capsule_evidence_lib::cose::key_id(&k87),
+                capsule_evidence_lib::cose::key_id(&cnsa)
+            ]
+        );
+        assert_eq!(ids[1].len(), 96);
+        // An Ed25519 key, or anything else, is known by itself.
+        assert_eq!(entry_key_ids(ED), [ED]);
+    }
+
+    #[test]
+    fn a_list_entry_gives_both_keys_to_one_peer() {
+        let k65 = key65();
+        let thumb = capsule_evidence_lib::cose::key_id(&k65);
+        let configured = serde_json::json!({"node-b": [ED, public(&k65)]}).to_string();
+        let registry = merged(Some(&configured), &BTreeMap::new());
+        let registry = registry.as_deref();
+        assert_eq!(peers_for_key_in(registry, ED), ["node-b"]);
+        assert_eq!(peers_for_key_in(registry, &thumb), ["node-b"]);
+        assert_eq!(announced_key_in(registry, "node-b").as_deref(), Some(ED));
+        assert!(gives_key(registry, "node-b", &thumb));
+        assert!(same_peer(registry, &thumb, ED));
+        assert_eq!(
+            keys_of_peers_of(registry, ED),
+            [ED.to_string(), thumb.clone()]
+        );
+        assert_eq!(issuing_key(registry, &thumb), ED);
+        assert_eq!(ml_dsa_keys_in(registry), [k65.public_key().to_vec()]);
+    }
+
+    #[test]
+    fn an_ml_dsa_key_beside_an_announced_one_is_no_conflict() {
+        let k65 = key65();
+        let thumb = capsule_evidence_lib::cose::key_id(&k65);
+        let announced = BTreeMap::from([("node-b".to_string(), ED.to_string())]);
+        for configured in [
+            serde_json::json!({"node-b": public(&k65)}),
+            serde_json::json!({"node-b": [ED, public(&k65)]}),
+            serde_json::json!({"node-b": [public(&k65)]}),
+        ] {
+            let registry = merged(Some(&configured.to_string()), &announced);
+            let registry = registry.as_deref();
+            assert_eq!(
+                announced_key_in(registry, "node-b").as_deref(),
+                Some(ED),
+                "{configured}"
+            );
+            assert!(same_peer(registry, &thumb, ED), "{configured}");
+        }
+    }
+
+    #[test]
+    fn a_differing_ed25519_key_still_clears_the_peer() {
+        let k65 = key65();
+        let thumb = capsule_evidence_lib::cose::key_id(&k65);
+        let announced = BTreeMap::from([("node-b".to_string(), ED.to_string())]);
+        let configured = serde_json::json!({"node-b": [ED_OTHER, public(&k65)]}).to_string();
+        let registry = merged(Some(&configured), &announced);
+        let registry = registry.as_deref();
+        assert_eq!(announced_key_in(registry, "node-b"), None);
+        assert!(peers_for_key_in(registry, ED).is_empty());
+        assert!(peers_for_key_in(registry, &thumb).is_empty());
+        assert!(ml_dsa_keys_in(registry).is_empty());
+    }
+
+    #[test]
+    fn keys_under_two_names_are_not_one_peers() {
+        let k65 = key65();
+        let thumb = capsule_evidence_lib::cose::key_id(&k65);
+        let configured = serde_json::json!({"node-b": ED, "node-c": public(&k65)}).to_string();
+        let registry = merged(Some(&configured), &BTreeMap::new());
+        let registry = registry.as_deref();
+        assert!(!same_peer(registry, &thumb, ED));
+        // A thumbprint with no Ed25519 key beside it issues as itself.
+        assert_eq!(issuing_key(registry, &thumb), thumb);
+    }
+
+    #[test]
+    fn the_own_key_and_an_unknown_ml_dsa_key_are_not_accepted() {
+        let k65 = key65();
+        let thumb = capsule_evidence_lib::cose::key_id(&k65);
+        let configured = serde_json::json!({"node-b": [ED, public(&k65)]}).to_string();
+        let none = BTreeMap::new();
+        assert!(accepted_via(Some(&configured), &none, &thumb, ED_OTHER, None, None).is_some());
+        let other = capsule_evidence_lib::cose::key_id(&key87());
+        assert!(accepted_via(Some(&configured), &none, &other, ED_OTHER, None, None).is_none());
+        assert!(accepted_via(Some(&configured), &none, &thumb, &thumb, None, None).is_none());
     }
 }

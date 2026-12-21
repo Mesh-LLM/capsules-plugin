@@ -173,7 +173,14 @@ fn verdict_json_with(
     let Some(capsule) = held_verdict(ledger_dir, verdict_capsule_id) else {
         return json!({ "capsule": null, "signed_by_key_id": null, "verify_ok": false });
     };
-    let signature = crate::producer::cose::verify_producer_envelope(&capsule);
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(peer_keys)
+        .iter()
+        .filter_map(|k| crate::producer::cose::ml_dsa_key(k))
+        .collect();
+    let signature =
+        crate::producer::cose::verify_producer_envelope_with_keys(&capsule, &candidates)
+            .map(|verified| verified.key_id)
+            .map_err(|e| e.to_string());
     let recorded = recorded_as(ledger_dir, verdict_capsule_id);
     let referee = capsule
         .pointer("/model_attestation/compute_attestation/adjudication/referee_node_id")
@@ -238,7 +245,7 @@ pub fn hold_delivered_audit(
     sender: &str,
     now: &str,
 ) -> std::io::Result<Result<Value, &'static str>> {
-    use crate::referee::half::{record_checks, served_by, signer};
+    use crate::referee::half::{record_checks, served_by, signer_in};
     let exact = body.as_object().is_some_and(|o| {
         o.len() == 3 && o.contains_key("audit_capsule") && o.contains_key("exchange_capsule")
     });
@@ -265,12 +272,11 @@ pub fn hold_delivered_audit(
     let Some(member) = member else {
         return Ok(Err(REASON_AUDIT_REQUEST_MALFORMED));
     };
-    let key = crate::peer_keys::announced_key_in(node.peer_keys, sender);
     let signed_by_sender = |record: &Value| {
-        let signed = signer(record);
-        signed.is_some()
-            && signed == key
-            && record.get("key_id").and_then(Value::as_str) == signed.as_deref()
+        signer_in(record, node.peer_keys).is_some_and(|signed| {
+            crate::peer_keys::gives_key(node.peer_keys, sender, &signed)
+                && record.get("key_id").and_then(Value::as_str) == Some(signed.as_str())
+        })
     };
     if !record_checks(audit)
         || !record_checks(exchange)

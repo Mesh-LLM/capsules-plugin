@@ -445,8 +445,24 @@ a key from any of three places:
   carried declaration binds to this node's own key is refused, however else
   it is known: it is this node's side, never a counterparty.
 
-If the host and `CAPSULES_PEER_KEYS` give a peer different keys, nothing
+If the host and `CAPSULES_PEER_KEYS` give a peer different Ed25519 keys, nothing
 signed by either key for that peer verifies until you remove the stale entry.
+
+**A peer that signs with ML-DSA** (ML-DSA-65 or ML-DSA-87, as the other
+reference implementations can) names its key in a record only by its
+thumbprint, so this node needs the whole public key: give it in
+`CAPSULES_PEER_KEYS` as hex (3904 characters for ML-DSA-65, 5184 for
+ML-DSA-87), alone or in a list beside the peer's Ed25519 key:
+`{"node-b": ["<Ed25519 key>", "<ML-DSA public key>"]}`. A host announces
+Ed25519 keys only, so an ML-DSA key you list under a peer id the host
+announces is that peer's second key, not a conflict. Such a peer's
+checkpoints are signed with its Ed25519 key: a record it signs with its
+ML-DSA key is accepted with its checkpoint only when both keys are that
+peer's, listed under one name or the ML-DSA key listed under the peer id
+whose Ed25519 key the host announces. A record signed with an ML-DSA key
+you have not listed is refused `signature_unverified` (the node log says
+`ml_dsa_key_not_configured`): its signature could not be checked. This node
+itself still signs with Ed25519 (Mesh-LLM/capsules-plugin#465).
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it
 starts. Name its key in `CAPSULES_PEER_KEYS` under any label, and its pushed

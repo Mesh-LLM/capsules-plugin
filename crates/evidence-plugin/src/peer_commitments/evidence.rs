@@ -195,12 +195,19 @@ fn proofs(capsules: &CapsuleState, responder_key: &str, this_node: &str) -> Vec<
         .iter()
         .filter_map(|h| h["capsule_id"].as_str().map(str::to_string))
         .collect();
+    // The responder's records: under its key, or under an ML-DSA key the
+    // registry gives the same peer (checked under that key).
+    let registry = crate::peer_keys::registry();
+    let responder_keys = crate::peer_keys::keys_of_peers_of(registry.as_deref(), responder_key);
+    let ml_dsa = crate::peer_keys::ml_dsa_keys_in(registry.as_deref());
     held.iter()
         .filter_map(|held| {
-            if held["key_id"].as_str() != Some(responder_key)
+            let key = held["key_id"].as_str()?;
+            if !responder_keys.iter().any(|k| k == key)
                 || crate::evidence_panes::full_counterparty_node_id(held).as_deref()
                     != Some(this_node)
-                || !crate::record_push_receive::signed_by(held, responder_key)
+                || crate::record_push_receive::signed_by(held, key, &ml_dsa)
+                    != crate::record_push_receive::Signed::Yes
             {
                 return None;
             }

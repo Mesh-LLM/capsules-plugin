@@ -661,9 +661,10 @@ impl CapsuleState {
                 tracing::info!("{why}");
                 (
                     None,
-                    crate::producer::ledger::Ledger::open_with_indexer(
+                    crate::producer::ledger::Ledger::open_with_keys(
                         &ledger_dir,
                         crate::producer::index::record_index_keys,
+                        &crate::chain_store::ml_dsa_candidates!(&ledger_dir),
                     )?,
                 )
             }
@@ -691,9 +692,10 @@ impl CapsuleState {
                         drop(stores);
                         (
                             None,
-                            crate::producer::ledger::Ledger::open_with_indexer(
+                            crate::producer::ledger::Ledger::open_with_keys(
                                 &ledger_dir,
                                 crate::producer::index::record_index_keys,
+                                &crate::chain_store::ml_dsa_candidates!(&ledger_dir),
                             )?,
                         )
                     }
@@ -1511,6 +1513,77 @@ impl CapsuleState {
         self.seal_observed_host_exchange_with(observed, None)
     }
 
+    /// This node's record of a sample exchange with `peer`, enveloped again
+    /// under the ML-DSA key `key` (its `capsule_id` unchanged): a peer's
+    /// record as a peer that signs with ML-DSA sends it
+    /// (Mesh-LLM/capsules-plugin#465).
+    #[cfg(test)]
+    pub(crate) fn ml_dsa_exchange_record_for_test(
+        &self,
+        peer: &str,
+        key: &capsule_evidence_lib::mldsa::MlDsaSigningKey,
+    ) -> Value {
+        let mut record = self
+            .emit_for_exchange(&tests::sample_exchange(peer))
+            .unwrap()
+            .capsule;
+        let fields = record.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut record, key).unwrap();
+        record
+    }
+
+    /// Seal one local record signed with the ML-DSA key `key` onto this
+    /// node's chain, as a later build that signs with ML-DSA-65 does
+    /// (Mesh-LLM/capsules-plugin#465): for the tests that reopen a chain
+    /// holding such records. Returns its `capsule_id`.
+    #[cfg(test)]
+    pub(crate) fn append_ml_dsa_record_for_test(
+        &self,
+        key: &capsule_evidence_lib::mldsa::MlDsaSigningKey,
+    ) -> String {
+        let mut ledger = self.ledger();
+        let chain = ledger.chain_head().map(|parent| ChainLink {
+            parent_capsule_id: parent.to_string(),
+            relation: crate::producer::capsule::CHAIN_RELATION_FOLLOWS.to_string(),
+        });
+        let header = capsule_evidence_lib::capsule::LocalRecordHeader {
+            operator: crate::producer::capsule::LOCAL_RECORD_OPERATOR,
+            developer: crate::producer::capsule::LOCAL_RECORD_DEVELOPER,
+            provider: "mesh-llm",
+            model_id: "m",
+        };
+        let mut blocks = serde_json::Map::new();
+        blocks.insert("ml_dsa_test".into(), json!({"n": ledger.lines().len()}));
+        let capsule = capsule_evidence_lib::capsule::seal_local_record(
+            &header,
+            format!(
+                "mesh-poc/ml-dsa-test/{}",
+                crate::producer::capsule::fresh_store_nonce()
+            ),
+            blocks,
+            None,
+            chain,
+            key,
+        )
+        .unwrap();
+        let capsule_id = capsule["capsule_id"].as_str().unwrap().to_string();
+        let payload = crate::producer::capsule::payload_bytes(&capsule);
+        let statement = crate::producer::cose::build_signed_statement_with(
+            &SignedStatementInput {
+                payload: &payload,
+                issuer: &self.node_id,
+                subject: &capsule_id,
+                content_type: &CAPSULE_CONTENT_TYPE,
+            },
+            key,
+        )
+        .unwrap();
+        ledger.append(&capsule, &statement).unwrap();
+        capsule_id
+    }
+
     fn seal_observed_host_exchange_with(
         &self,
         observed: &ObservedHostExchange,
@@ -2018,9 +2091,10 @@ impl CapsuleState {
         let mut ledger = self.ledger();
         let (rebuilt, report) = match self.stores() {
             Some(stores) => stores.open_ledger()?,
-            None => crate::producer::ledger::Ledger::open_with_indexer(
+            None => crate::producer::ledger::Ledger::open_with_keys(
                 &self.ledger_dir,
                 crate::producer::index::record_index_keys,
+                &crate::chain_store::ml_dsa_candidates!(&self.ledger_dir),
             )?,
         };
         if rebuilt.chain_head() != ledger.chain_head() {

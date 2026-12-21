@@ -1096,11 +1096,29 @@ fn is_counterparty(index: &LedgerIndex, principal: &[String]) -> bool {
 /// under (`Leaf::counterparty_key`): its holder is the other side of that
 /// exchange.
 fn holds_a_cited_key(index: &LedgerIndex, principal_key: Option<&str>) -> bool {
-    principal_key.is_some_and(|key| {
-        index.leaves.iter().any(|leaf| {
-            !leaf.padding && !leaf.never_leaves && leaf.counterparty_key.as_deref() == Some(key)
-        })
+    let keys = principal_keys(principal_key);
+    !keys.is_empty()
+        && index
+            .leaves
+            .iter()
+            .any(|leaf| !leaf.padding && !leaf.never_leaves && cited_key_is(&keys, leaf))
+}
+
+/// The keys of `principal_key`'s peer: itself, and every key the registry
+/// gives the same peer ([`crate::peer_keys::keys_of_peers_of`]), so a half
+/// its sender signed with its ML-DSA key counts as that peer's.
+fn principal_keys(principal_key: Option<&str>) -> Vec<String> {
+    principal_key.map_or_else(Vec::new, |key| {
+        crate::peer_keys::keys_of_peers_of(crate::peer_keys::registry().as_deref(), key)
     })
+}
+
+/// Whether the key `leaf`'s cited half verified under is one of `keys`
+/// ([`principal_keys`]).
+fn cited_key_is(keys: &[String], leaf: &crate::evidence_log::Leaf) -> bool {
+    leaf.counterparty_key
+        .as_deref()
+        .is_some_and(|cited| keys.iter().any(|k| k == cited))
 }
 
 /// Whether every record in `records` may go to `principal` under
@@ -1132,6 +1150,7 @@ pub(crate) fn may_serve_all_to(
         return false;
     }
     let proven = principal.iter().any(|node| !node.trim().is_empty());
+    let keys = principal_keys(principal_key);
     records.iter().all(|&i| {
         let Some(leaf) = index.leaves.get(i as usize) else {
             return false;
@@ -1139,8 +1158,7 @@ pub(crate) fn may_serve_all_to(
         !leaf.never_leaves
             && proven
             && !leaf.padding
-            && (names(principal, leaf.counterparty.as_deref())
-                || principal_key.is_some_and(|key| leaf.counterparty_key.as_deref() == Some(key)))
+            && (names(principal, leaf.counterparty.as_deref()) || cited_key_is(&keys, leaf))
     })
 }
 

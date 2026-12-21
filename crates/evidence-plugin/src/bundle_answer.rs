@@ -25,9 +25,12 @@
 //! interval must be one the requester may have.
 
 use agent_action_capsule::bundle::{
-    build_evidence_bundle, bundle_digest, verify_bundle_strict, BuildOptions, Interval,
+    build_evidence_bundle, bundle_digest, verify_bundle_strict_with_keys, BuildOptions, Interval,
     StrictOptions,
 };
+// The tests (`tests.rs`) check built bundles with the plain strict check.
+#[cfg(test)]
+use agent_action_capsule::bundle::verify_bundle_strict;
 use base64::Engine as _;
 use cll::checkpoint::DecodedCheckpointCose;
 use cll::mmr::leaf_count;
@@ -226,13 +229,21 @@ pub(crate) fn check_artifact(
     if hex::encode(Sha256::digest(&cose)) != anchor {
         return Err("the bundle is proven under another checkpoint than the anchor".into());
     }
-    let checked = verify_bundle_strict(
+    // A responder's records may be ML-DSA-signed: they check under the
+    // ML-DSA keys this node's registry names (`peer_keys::ml_dsa_keys_in`).
+    let candidates: Vec<_> =
+        crate::peer_keys::ml_dsa_keys_in(crate::peer_keys::registry().as_deref())
+            .iter()
+            .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k))
+            .collect();
+    let checked = verify_bundle_strict_with_keys(
         &bundle,
         &StrictOptions {
             require_signature: false,
             witness_directory: None,
             ..Default::default()
         },
+        &candidates,
     );
     let passed = |claim: &str| checked.claim(claim).is_some_and(|c| c.status == "pass");
     if !checked.ok()

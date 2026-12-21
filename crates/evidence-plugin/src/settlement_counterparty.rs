@@ -272,19 +272,28 @@ pub struct Verified {
 }
 
 /// Verify a counterparty's `settlement-bundle`. `accept` returns the peers a
-/// key is accepted for (`None`: not accepted, or this node's own).
+/// key is accepted for (`None`: not accepted, or this node's own). `ml_dsa`
+/// are the ML-DSA public keys the registry names
+/// ([`crate::peer_keys::ml_dsa_keys_in`]): an ML-DSA record verifies under
+/// the one its `kid` names.
 pub fn verify(
     bundle: &Value,
+    ml_dsa: &[Vec<u8>],
     accept: impl Fn(&str) -> Option<Vec<String>>,
 ) -> Result<Verified, String> {
-    use agent_action_capsule::bundle::{verify_bundle_strict, StrictOptions};
-    let result = verify_bundle_strict(
+    use agent_action_capsule::bundle::{verify_bundle_strict_with_keys, StrictOptions};
+    let candidates: Vec<_> = ml_dsa
+        .iter()
+        .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k))
+        .collect();
+    let result = verify_bundle_strict_with_keys(
         bundle,
         &StrictOptions {
             require_signature: true,
             witness_directory: None,
             ..Default::default()
         },
+        &candidates,
     );
     if !result.ok() {
         return Err(format!("the bundle is {}", result.verdict()));
@@ -304,19 +313,32 @@ pub fn verify(
         .as_ref()
         .map(|c| c.key_id.clone())
         .ok_or("the bundle's checkpoint is not authenticated")?;
-    if result.signer_matches_checkpoint != Some(true) {
-        return Err("a record is signed by a key other than the checkpoint's".into());
-    }
     let records = bundle
         .get("records")
         .and_then(Value::as_array)
         .ok_or("the bundle carries no records")?;
+    let peers = accept(&key_id).ok_or("the bundle's key is not accepted for any peer")?;
+    // AAC holds each record's `key_id` to the checkpoint's. Checkpoints are
+    // Ed25519, so a record signed with the node's ML-DSA key differs: it
+    // passes only when its key is accepted for a peer the checkpoint key is
+    // accepted for (the registry lists both keys under one peer).
+    if result.signer_matches_checkpoint != Some(true) {
+        let bound = |record: &Value| {
+            let Some(record_key) = record.get("key_id").and_then(Value::as_str) else {
+                return false;
+            };
+            record_key == key_id
+                || accept(record_key).is_some_and(|theirs| theirs.iter().any(|p| peers.contains(p)))
+        };
+        if !records.iter().all(bound) {
+            return Err("a record is signed by a key not bound to the checkpoint's peer".into());
+        }
+    }
     let observations = records
         .iter()
         .filter_map(Observation::from_lifecycle_record)
         .filter(|o| o.kind == Kind::Settlement && o.terminal)
         .collect();
-    let peers = accept(&key_id).ok_or("the bundle's key is not accepted for any peer")?;
     Ok(Verified {
         key_id,
         peers,
@@ -344,7 +366,9 @@ pub fn books(
     bundle: &Value,
 ) -> Result<Books, String> {
     let own_key = hex::encode(capsules.signing_key().verifying_key().to_bytes());
-    let counterparty = verify(bundle, |key| {
+    let registry = crate::peer_keys::merged(configured, announced);
+    let ml_dsa = crate::peer_keys::ml_dsa_keys_in(registry.as_deref());
+    let counterparty = verify(bundle, &ml_dsa, |key| {
         crate::peer_keys::accepted_via(configured, announced, key, &own_key, None, None)
             .map(|accepted| accepted.peers)
     })?;
@@ -522,3 +546,74 @@ pub fn not_run(status: Status, reason: &str) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+/// A counterparty's records signed with ML-DSA under its Ed25519 checkpoint
+/// (Mesh-LLM/capsules-plugin#465): the plugin checks that pairing itself.
+#[cfg(test)]
+mod ml_dsa_tests {
+    use super::*;
+    use crate::capsule_evidence::CapsuleState;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+
+    /// Node `b`'s bundle of its exchange record with `a`, the record then
+    /// enveloped again under `key` (its `capsule_id`, so its membership,
+    /// unchanged), and `b`'s Ed25519 key.
+    fn bundle_under(key: &MlDsaSigningKey) -> (tempfile::TempDir, Value, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let b = CapsuleState::open(dir.path(), "b").unwrap();
+        let id = b
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("a"))
+            .unwrap()
+            .capsule_id;
+        crate::deal_receipt::tests::cut(&b);
+        let ed = crate::commitment::key_id(b.signing_key());
+        let mut body = bundle(b.ledger_dir(), &ed, &[id]).unwrap();
+        for record in body["records"].as_array_mut().unwrap() {
+            let fields = record.as_object_mut().unwrap();
+            fields.remove("signature");
+            fields.remove("key_id");
+            capsule_evidence_lib::capsule::attach_producer_envelope(record, key).unwrap();
+        }
+        (dir, body, ed)
+    }
+
+    fn key() -> MlDsaSigningKey {
+        MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[6u8; 32]).unwrap()
+    }
+
+    /// `verify` the way [`books`] calls it, for the operator's `configured`.
+    fn verified(body: &Value, configured: &str) -> Result<Verified, String> {
+        let registry = crate::peer_keys::merged(Some(configured), &BTreeMap::new());
+        let ml_dsa = crate::peer_keys::ml_dsa_keys_in(registry.as_deref());
+        verify(body, &ml_dsa, |k| {
+            crate::peer_keys::accepted_via(Some(configured), &BTreeMap::new(), k, "00", None, None)
+                .map(|a| a.peers)
+        })
+    }
+
+    #[test]
+    fn records_under_the_checkpoint_peers_ml_dsa_key_verify() {
+        let key = key();
+        let (_dir, body, ed) = bundle_under(&key);
+        let configured = json!({"b": [ed, hex::encode(key.public_key())]}).to_string();
+        let verified = verified(&body, &configured).unwrap();
+        assert_eq!(verified.peers, ["b"]);
+        assert_eq!(verified.key_id, ed);
+    }
+
+    #[test]
+    fn an_ml_dsa_key_of_another_peer_is_not_bound_to_the_checkpoint() {
+        let key = key();
+        let (_dir, body, ed) = bundle_under(&key);
+        let configured = json!({"b": ed, "c": hex::encode(key.public_key())}).to_string();
+        let refused = verified(&body, &configured).err().unwrap();
+        assert!(refused.contains("not bound"), "{refused}");
+    }
+
+    #[test]
+    fn records_whose_ml_dsa_key_is_not_listed_are_refused() {
+        let (_dir, body, ed) = bundle_under(&key());
+        let configured = json!({"b": ed}).to_string();
+        assert!(verified(&body, &configured).is_err());
+    }
+}

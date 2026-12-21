@@ -1554,4 +1554,23 @@ mod tests {
             Checked::Failed(CheckFailure::Shape(_))
         ));
     }
+
+    /// A record signed with ML-DSA has no Ed25519 key for the quote to bind
+    /// until a build defines that binding (Mesh-LLM/capsules-plugin#465): its
+    /// check fails, never passes.
+    #[test]
+    fn check_4_a_record_signed_with_ml_dsa_fails_its_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut record, _) = sealed(dir.path(), "hi");
+        let key = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[2; 32],
+        )
+        .unwrap();
+        let fields = record.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut record, &key).unwrap();
+        assert_eq!(checked(&record), Checked::Failed(CheckFailure::ProducerKey));
+    }
 }

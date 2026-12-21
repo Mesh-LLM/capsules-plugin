@@ -587,9 +587,19 @@ impl Legs {
             )
         };
         let acceptance = match (payer_key, decided) {
+            // The terms leg's key is the payer's session key, or (a leg the
+            // payer signed with its ML-DSA key) a key the registry gives the
+            // same peer.
             (Some(key), Some(digest))
-                if crate::agreement_bridge::session_proposer(capsules, &digest).as_deref()
-                    == Some(key.as_str()) =>
+                if crate::agreement_bridge::session_proposer(capsules, &digest).is_some_and(
+                    |proposer| {
+                        crate::peer_keys::same_peer(
+                            crate::peer_keys::registry().as_deref(),
+                            &proposer,
+                            &key,
+                        )
+                    },
+                ) =>
             {
                 Some(digest)
             }

@@ -70,9 +70,24 @@ pub fn record_checks(record: &Value) -> bool {
         && agent_action_capsule::verify::verify(record, None).ok
 }
 
-/// The key that signed `record`'s producer envelope, when it verifies.
+/// The key that signed `record`'s producer envelope, when it verifies: an
+/// Ed25519 envelope only (this node's own records).
 pub fn signer(record: &Value) -> Option<String> {
     capsule_evidence_lib::cose::verify_producer_envelope(record).ok()
+}
+
+/// [`signer`] for a peer's record: an ML-DSA envelope verifies under the
+/// ML-DSA key `registry` names whose thumbprint is its `kid`
+/// ([`crate::peer_keys::ml_dsa_keys_in`]). The `key_id` it returns is the
+/// one the record carries: for ML-DSA, that thumbprint.
+pub fn signer_in(record: &Value, registry: Option<&str>) -> Option<String> {
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(registry)
+        .iter()
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .collect();
+    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(record, &candidates)
+        .ok()
+        .map(|verified| verified.key_id)
 }
 
 /// A temperature that says "sampled": a number, or a string that reads as
@@ -170,5 +185,41 @@ impl Half {
             Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
             _ => false,
         }
+    }
+}
+
+/// A peer's record signed with ML-DSA (Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod ml_dsa_tests {
+    use super::signer_in;
+    use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+
+    #[test]
+    fn a_record_is_signed_by_an_ml_dsa_key_the_registry_gives() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[9; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::capsule_evidence::CapsuleState::open(dir.path(), "peer").unwrap();
+        let record = peer.ml_dsa_exchange_record_for_test("node-a", &key);
+        let registry = serde_json::json!({"node-b": hex::encode(key.public_key())}).to_string();
+        let thumb = capsule_evidence_lib::cose::key_id(&key);
+        assert_eq!(signer_in(&record, Some(&registry)), Some(thumb.clone()));
+        assert!(crate::peer_keys::gives_key(
+            Some(&registry),
+            "node-b",
+            &thumb
+        ));
+        assert!(!crate::peer_keys::gives_key(
+            Some(&registry),
+            "node-c",
+            &thumb
+        ));
+        // Without its key, no signer; an Ed25519 record still has its own.
+        assert_eq!(signer_in(&record, None), None);
+        let own = peer
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
+            .unwrap()
+            .capsule;
+        assert_eq!(signer_in(&own, None).as_deref(), own["key_id"].as_str());
     }
 }

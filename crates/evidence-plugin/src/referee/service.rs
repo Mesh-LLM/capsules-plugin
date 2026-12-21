@@ -57,13 +57,15 @@ use std::path::Path;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Map, Value};
 
-use super::half::{model_hash, record_checks, served_by, signer, weights_digest, Half, HalfError};
+use super::half::{
+    model_hash, record_checks, served_by, signer, signer_in, weights_digest, Half, HalfError,
+};
 use super::verdict::{
     self, adjudicate, referee_verdict, Outcome, RefereeAnswer, UnknownWeights, Unreachable,
     ADJUDICATION_SCHEMA, CAPTURE_METHOD_DETERMINISTIC_REPLAY, NO_VERDICT_NOT_COMPARABLE,
     NO_VERDICT_REFEREE_UNREACHABLE, SOURCE_TWIN_COMPARISON, VERDICT_NOT_COMPARABLE,
 };
-use crate::peer_keys::{announced_key_in, peer_id_for_key_in};
+use crate::peer_keys::peer_id_for_key_in;
 
 pub const ADJUDICATE_SUBJECT_KIND: &str = "adjudicate";
 /// The member that marks a reply as an issued verdict.
@@ -119,10 +121,10 @@ fn half(entry: &Value, peer_keys: Option<&str>) -> Option<Half> {
     let capsule = entry.get("capsule")?;
     capsule.get("capsule_id").and_then(Value::as_str)?;
     let server = served_by(capsule)?;
-    let key = signer(capsule)?;
+    let key = signer_in(capsule, peer_keys)?;
     if !record_checks(capsule)
         || capsule.get("key_id").and_then(Value::as_str) != Some(key.as_str())
-        || announced_key_in(peer_keys, server).as_deref() != Some(key.as_str())
+        || !crate::peer_keys::gives_key(peer_keys, server, &key)
     {
         return None;
     }

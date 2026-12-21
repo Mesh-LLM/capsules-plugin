@@ -477,12 +477,27 @@ fn read_served_half(octets: &[u8]) -> Option<ExecutionRecord> {
 }
 
 /// The key `half` verifies under, when it passes its Class 1 checks and its
-/// producer envelope verifies.
+/// producer envelope verifies. A session names its parties by their Ed25519
+/// keys, so a half its producer signed with an ML-DSA key (checked under the
+/// ML-DSA keys the registry names) issues under the Ed25519 key the registry
+/// gives the same peer ([`crate::peer_keys::issuing_key`]); with none, under
+/// its own thumbprint, which names no party.
 fn verified_issuer(half: &Value) -> Option<String> {
+    verified_issuer_in(half, crate::peer_keys::registry().as_deref())
+}
+
+/// [`verified_issuer`] under the peer key registry `registry`.
+fn verified_issuer_in(half: &Value, registry: Option<&str>) -> Option<String> {
     if !agent_action_capsule::verify::verify(half, None).ok {
         return None;
     }
-    capsule_evidence_lib::cose::verify_producer_envelope(half).ok()
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(registry)
+        .iter()
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .collect();
+    let verified =
+        capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates).ok()?;
+    Some(crate::peer_keys::issuing_key(registry, &verified.key_id))
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -1445,5 +1460,28 @@ mod tests {
             ["not_evaluable", "met", "met"],
             "{agreement:#}"
         );
+    }
+
+    /// A served half a peer signed with ML-DSA states its issuer as that
+    /// peer's Ed25519 key when the registry gives both keys to it
+    /// (Mesh-LLM/capsules-plugin#465), and has none without its key.
+    #[test]
+    fn an_ml_dsa_half_names_its_peers_ed25519_key_as_issuer() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[3; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::capsule_evidence::CapsuleState::open(dir.path(), "peer").unwrap();
+        let half = peer.ml_dsa_exchange_record_for_test("node-a", &key);
+        let ed = hex::encode(peer.signing_key().verifying_key().to_bytes());
+        let both = serde_json::json!({"node-b": [ed, hex::encode(key.public_key())]}).to_string();
+        assert_eq!(verified_issuer_in(&half, Some(&both)), Some(ed.clone()));
+        let only_ml = serde_json::json!({"node-b": hex::encode(key.public_key())}).to_string();
+        assert_eq!(
+            verified_issuer_in(&half, Some(&only_ml)),
+            Some(capsule_evidence_lib::cose::key_id(&key))
+        );
+        let without = serde_json::json!({"node-b": ed}).to_string();
+        assert_eq!(verified_issuer_in(&half, Some(&without)), None);
     }
 }

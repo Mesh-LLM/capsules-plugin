@@ -148,5 +148,9 @@ pub fn open_ledger(ledger_dir: &Path) -> anyhow::Result<(Ledger, RecoveryReport)
             crate::chain_store::ChainStores::open(ledger_dir, "chain", &keys)?.open_ledger()?,
         );
     }
-    Ok(Ledger::open_with_indexer(ledger_dir, record_index_keys)?)
+    Ok(Ledger::open_with_keys(
+        ledger_dir,
+        record_index_keys,
+        &crate::chain_store::ml_dsa_candidates!(ledger_dir),
+    )?)
 }
