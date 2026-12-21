@@ -448,9 +448,9 @@ a key from any of three places:
 If the host and `CAPSULES_PEER_KEYS` give a peer different Ed25519 keys, nothing
 signed by either key for that peer verifies until you remove the stale entry.
 
-**A peer that signs with ML-DSA** (ML-DSA-65 or ML-DSA-87, as the other
-reference implementations can) names its key in a record only by its
-thumbprint, so this node needs the whole public key: give it in
+**A peer that signs with ML-DSA** (ML-DSA-65 or ML-DSA-87) names its key
+in a record only by its thumbprint, so this node needs the whole public
+key: give it in
 `CAPSULES_PEER_KEYS` as hex (3904 characters for ML-DSA-65, 5184 for
 ML-DSA-87), alone or in a list beside the peer's Ed25519 key:
 `{"node-b": ["<Ed25519 key>", "<ML-DSA public key>"]}`. A host announces
@@ -465,7 +465,9 @@ you have not listed is refused `signature_unverified` (the node log says
 names only its 64- or 96-hex thumbprint never verifies a record, which is
 refused the same way (the log says `ml_dsa_key_not_configured`, or
 `key_not_accepted_by_registry` when the host announces that peer id, since a
-thumbprint is not that peer's Ed25519 key). This node
+thumbprint is not that peer's Ed25519 key). Under a peer id the host
+announces, a thumbprint counts as a different key, so none of that peer's
+records verify until you replace it with the public key. This node
 itself still signs with Ed25519 (Mesh-LLM/capsules-plugin#465).
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it
