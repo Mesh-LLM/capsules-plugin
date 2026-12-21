@@ -1591,21 +1591,53 @@ impl CapsuleState {
         block: &crate::producer::stage::StageBlock,
         stage_record_id: Option<&str>,
     ) -> anyhow::Result<EmittedCapsule> {
+        let (emitted, statement) =
+            self.seal_stage_record_unappended(ledger.chain_head(), block, stage_record_id)?;
+        ledger.append(&emitted.capsule, &statement)?;
+        Ok(emitted)
+    }
+
+    /// A stage record sealed and signed (record and statement) after the
+    /// chain head `chain_head`, but not yet on the ledger: its `capsule_id`
+    /// is fixed before any signature, so a record that follows it can be
+    /// sealed without it being appended first.
+    fn seal_stage_record_unappended(
+        &self,
+        chain_head: Option<&str>,
+        block: &crate::producer::stage::StageBlock,
+        stage_record_id: Option<&str>,
+    ) -> anyhow::Result<(EmittedCapsule, Vec<u8>)> {
         let capsule = crate::producer::stage::seal_stage_record(
             block,
             stage_record_id,
-            ledger.chain_head(),
+            chain_head,
             self.record_signer.signer(),
         )?;
         let capsule_id = capsule["capsule_id"]
             .as_str()
             .expect("seal_stage_record always sets capsule_id")
             .to_string();
-        self.append_local(ledger, &capsule, &capsule_id)?;
-        Ok(EmittedCapsule {
-            capsule_id,
-            capsule,
-        })
+        let statement = self.local_statement(&capsule, &capsule_id)?;
+        Ok((
+            EmittedCapsule {
+                capsule_id,
+                capsule,
+            },
+            statement,
+        ))
+    }
+
+    fn local_statement(&self, capsule: &Value, capsule_id: &str) -> anyhow::Result<Vec<u8>> {
+        let payload = crate::producer::capsule::payload_bytes(capsule);
+        Ok(build_signed_statement_with(
+            &SignedStatementInput {
+                payload: &payload,
+                issuer: &self.node_id,
+                subject: capsule_id,
+                content_type: &CAPSULE_CONTENT_TYPE,
+            },
+            self.record_signer.signer(),
+        )?)
     }
 
     fn append_local(
@@ -1614,16 +1646,7 @@ impl CapsuleState {
         capsule: &Value,
         capsule_id: &str,
     ) -> anyhow::Result<()> {
-        let payload = crate::producer::capsule::payload_bytes(capsule);
-        let statement = build_signed_statement_with(
-            &SignedStatementInput {
-                payload: &payload,
-                issuer: &self.node_id,
-                subject: capsule_id,
-                content_type: &CAPSULE_CONTENT_TYPE,
-            },
-            self.record_signer.signer(),
-        )?;
+        let statement = self.local_statement(capsule, capsule_id)?;
         ledger.append(capsule, &statement)?;
         Ok(())
     }
@@ -1841,15 +1864,26 @@ impl CapsuleState {
 
         let mut ledger = self.ledger();
         let subject = self.subject_member(&mut ledger, nonce)?;
-        // A split's stage-exchange records go on the chain first, so the main
-        // record below chains after them and can cite them.
+        // A split's stage-exchange records chain before the main record, which
+        // cites them. Every record is sealed and signed in memory first (a
+        // record's id is fixed before its signature, so each is chained to the
+        // one before without it being on the ledger) and appended only once
+        // the main record is signed too: a signing failure leaves none of the
+        // exchange's records behind.
+        let mut stage_records = Vec::new();
+        let mut head = ledger.chain_head().map(str::to_string);
         let split = match split {
             Some(plan) => {
                 let mut stage_exchange_records = Vec::new();
                 for (block, stage_record_id) in &plan.exchanges {
-                    let emitted =
-                        self.append_stage_record(&mut ledger, block, stage_record_id.as_deref())?;
-                    stage_exchange_records.push((block.stage_index, emitted.capsule_id));
+                    let (emitted, statement) = self.seal_stage_record_unappended(
+                        head.as_deref(),
+                        block,
+                        stage_record_id.as_deref(),
+                    )?;
+                    head = Some(emitted.capsule_id.clone());
+                    stage_exchange_records.push((block.stage_index, emitted.capsule_id.clone()));
+                    stage_records.push((emitted, statement));
                 }
                 Some(crate::producer::stage::SplitMainExtension {
                     own_slice: plan.own_slice.clone(),
@@ -1859,8 +1893,8 @@ impl CapsuleState {
             }
             None => None,
         };
-        let chain = ledger.chain_head().map(|parent| ChainLink {
-            parent_capsule_id: parent.to_string(),
+        let chain = head.map(|parent| ChainLink {
+            parent_capsule_id: parent,
             relation: "follows".to_string(),
         });
 
@@ -2088,6 +2122,9 @@ impl CapsuleState {
             },
             self.record_signer.signer(),
         )?;
+        for (stage, stage_statement) in &stage_records {
+            ledger.append(&stage.capsule, stage_statement)?;
+        }
         ledger.append(&capsule, &statement)?;
         sequence_counters.commit(&self.node_id, &requesting_party, sequence)?;
 
@@ -5296,7 +5333,7 @@ pub(crate) mod tests {
 
     /// A released split for `name`, with every stage record sealed under its
     /// own key and handed to the collector.
-    fn released_split(name: &str) -> (crate::split_stage::SplitPlan, Vec<Value>) {
+    pub(super) fn released_split(name: &str) -> (crate::split_stage::SplitPlan, Vec<Value>) {
         use crate::producer::stage::{seal_stage_record, CoordinatorReceipt, StageBlock};
         use crate::split_stage::{plan_split, SplitCollector, StageEvent};
         let case = split_case(name);
@@ -6696,6 +6733,69 @@ mod record_signer_tests {
             let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
             assert_eq!(state.capsule_ids_in_order(), kept);
             state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        }
+    }
+
+    /// A split exchange whose signing fails at any of its signatures (the
+    /// stage records' and the main record's envelope and statement) leaves
+    /// none of its stage or main records on the ledger, which reopens and
+    /// seals the next split (Mesh-LLM/capsules-plugin#697).
+    #[test]
+    fn a_split_whose_signing_fails_appends_none_of_its_records() {
+        let observed = || tests::observed_with(DispatchPath::RawProxy, None);
+        let open = |dir: &Path, after: usize| {
+            let mut state = CapsuleState::open_as(dir, "n", RecordAlgorithm::MlDsa65).unwrap();
+            let signed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            state.record_signer = RecordSigner::Failing(FailingSigner {
+                key: on_disk(dir),
+                after,
+                signed: signed.clone(),
+            });
+            (state, signed)
+        };
+        // How many signatures a whole split takes.
+        let dir = tempfile::tempdir().unwrap();
+        let (state, signed) = open(dir.path(), usize::MAX);
+        let (plan, _) = tests::released_split("relayed_all_agree");
+        state
+            .emit_for_observed_split_exchange(&observed(), &plan)
+            .unwrap();
+        let total = signed.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            total >= 6,
+            "two stage records and the main record sign twice each: {total}"
+        );
+        assert_eq!(state.capsule_ids_in_order().len(), 3);
+        for after in 0..total {
+            let dir = tempfile::tempdir().unwrap();
+            let (state, _) = open(dir.path(), after);
+            let (plan, _) = tests::released_split("relayed_all_agree");
+            let error = state
+                .emit_for_observed_split_exchange(&observed(), &plan)
+                .err()
+                .expect("refused");
+            assert!(
+                format!("{error:#}").contains("injected"),
+                "{after}: {error:#}"
+            );
+            assert!(
+                state.capsule_ids_in_order().is_empty(),
+                "{after}: nothing appended"
+            );
+            drop(state);
+            let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+            assert!(
+                state.capsule_ids_in_order().is_empty(),
+                "{after}: reopens empty"
+            );
+            state
+                .emit_for_observed_split_exchange(&observed(), &plan)
+                .unwrap();
+            assert_eq!(
+                state.capsule_ids_in_order().len(),
+                3,
+                "{after}: the next split seals"
+            );
         }
     }
 
