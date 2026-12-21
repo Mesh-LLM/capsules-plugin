@@ -4945,6 +4945,78 @@ pub(crate) mod tests {
         );
     }
 
+    /// A receipt audit delivered by a peer that signs with ML-DSA: its audit
+    /// and its record of the exchange, enveloped again under its ML-DSA key
+    /// (each `capsule_id` unchanged), are held when the registry lists that
+    /// key for the sender, and refused when it does not
+    /// (Mesh-LLM/capsules-plugin#465).
+    #[test]
+    fn a_delivered_receipt_audit_signed_with_ml_dsa_is_held_under_the_senders_key() {
+        let (rdir, adir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let r = CapsuleState::open(rdir.path(), "req-peer").expect("open requester");
+        let a = CapsuleState::open(adir.path(), "aud-peer").expect("open audited");
+        let key = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[14; 32],
+        )
+        .unwrap();
+        let key_hex = |s: &CapsuleState| hex::encode(s.signing_key().verifying_key().to_bytes());
+        let mut observed = observed_with(DispatchPath::RemoteMesh, Some("aud-peer"));
+        observed.exchange_id = Some("shared-exchange");
+        let theirs = r.emit_for_observed_host_exchange(&observed).unwrap();
+        let mut served = observed_with(DispatchPath::RawProxy, Some("aud-peer"));
+        served.exchange_id = Some("shared-exchange");
+        served.host_provenance.requested_by_node_id = Some("req-peer".to_string());
+        a.emit_for_observed_host_exchange(&served).unwrap();
+        let audit = r
+            .emit_receipt_audit(
+                serde_json::json!({"status": "passed", "target_peer_id": "aud-peer", "attempt_id": "a1"}),
+                &theirs.capsule_id,
+                None,
+            )
+            .unwrap();
+        let under_ml_dsa = |capsule: &Value| {
+            let mut capsule = capsule.clone();
+            let fields = capsule.as_object_mut().unwrap();
+            fields.remove("signature");
+            fields.remove("key_id");
+            capsule_evidence_lib::capsule::attach_producer_envelope(&mut capsule, &key).unwrap();
+            capsule
+        };
+        let body = serde_json::json!({
+            "receipt_audit_delivery": 1,
+            "audit_capsule": under_ml_dsa(&audit.capsule),
+            "exchange_capsule": under_ml_dsa(&theirs.capsule),
+        });
+        let door = |registry: &str| {
+            let node = crate::referee::hold::Node {
+                ledger_dir: a.ledger_dir(),
+                peer_keys: Some(registry),
+                own_key_id: &key_hex(&a),
+            };
+            crate::adjudication_records::hold_delivered_audit(
+                &node,
+                &body,
+                "req-peer",
+                "2026-01-14T07:00:00Z",
+            )
+            .unwrap()
+        };
+        let ml = hex::encode(key.public_key());
+        // Its ML-DSA key listed for another peer, or not at all: refused.
+        let elsewhere =
+            serde_json::json!({"req-peer": key_hex(&r), "aud-peer": key_hex(&a), "other-peer": ml})
+                .to_string();
+        assert_eq!(door(&elsewhere), Err("audit_unverified"));
+        let unlisted =
+            serde_json::json!({"req-peer": key_hex(&r), "aud-peer": key_hex(&a)}).to_string();
+        assert_eq!(door(&unlisted), Err("audit_unverified"));
+        // Listed for the sender: held.
+        let listed =
+            serde_json::json!({"req-peer": [key_hex(&r), ml], "aud-peer": key_hex(&a)}).to_string();
+        assert!(door(&listed).is_ok(), "{:?}", door(&listed));
+    }
+
     /// The 2026-09-06 role ruling: `x-mesh-poc-v1.role`/`observation_point`
     /// live TOP-LEVEL, siblings of `serving_provenance` -- NOT nested inside
     /// it (that block has its own unrelated `role`-shaped fields in the
