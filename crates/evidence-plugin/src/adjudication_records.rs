@@ -486,4 +486,46 @@ mod tests {
             Value::Null
         );
     }
+
+    /// A held verdict its referee signed with ML-DSA (the reference verdict,
+    /// enveloped again; its `capsule_id` unchanged) verifies under the
+    /// ML-DSA key listed for that referee, and under no other entry
+    /// (Mesh-LLM/capsules-plugin#465).
+    #[test]
+    fn a_held_verdict_signed_with_ml_dsa_verifies_under_its_referees_listed_key() {
+        let key = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[13; 32],
+        )
+        .unwrap();
+        let mut capsule = fixture()["verdict_capsule"].clone();
+        let fields = capsule.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut capsule, &key).unwrap();
+        let referee = capsule
+            .pointer("/model_attestation/compute_attestation/adjudication/referee_node_id")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let id = capsule["capsule_id"].as_str().unwrap().to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let held = json!({ "verdict_capsule_id": id, "verdict_capsule": capsule });
+        std::fs::write(
+            dir.path().join(RECEIVED_ADJUDICATIONS_FILENAME),
+            format!("{held}\n"),
+        )
+        .unwrap();
+        let thumb = capsule_evidence_lib::cose::key_id(&key);
+        let listed = json!({ referee.as_str(): hex::encode(key.public_key()) }).to_string();
+        let out = verdict_json_with(dir.path(), &id, Some(&listed));
+        assert_eq!(out["signed_by_key_id"], json!(thumb), "{out}");
+        assert_eq!(out["verify_ok"], json!(true), "{out}");
+
+        let elsewhere = json!({ "another-referee": hex::encode(key.public_key()) }).to_string();
+        let out = verdict_json_with(dir.path(), &id, Some(&elsewhere));
+        assert_eq!(out["verify_ok"], json!(false), "{out}");
+        let out = verdict_json_with(dir.path(), &id, Some("{}"));
+        assert_eq!(out["verify_ok"], json!(false), "{out}");
+    }
 }

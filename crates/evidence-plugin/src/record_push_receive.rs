@@ -2173,6 +2173,29 @@ mod ml_dsa_push {
         assert_eq!(reply["status"], "received", "{reply}");
     }
 
+    /// ML-DSA-87 with its `kid` under one thumbprint hash and the record's
+    /// `key_id` under the other: both are that key's, so either way round
+    /// the half is received (agent-action-capsule vectors/pq-mldsa).
+    #[test]
+    fn an_ml_dsa_87_half_whose_kid_and_key_id_hash_differently_is_received() {
+        let plain =
+            MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[6; 32])
+                .unwrap();
+        let cnsa = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[6; 32])
+            .unwrap()
+            .with_cnsa2()
+            .unwrap();
+        let sha256 = capsule_evidence_lib::cose::key_id(&plain);
+        let sha384 = capsule_evidence_lib::cose::key_id(&cnsa);
+        for (signer, key_id) in [(&plain, &sha384), (&cnsa, &sha256)] {
+            let (_dir, receiver, mut body, ed, ml) = fixture(signer);
+            body["capsule"]["key_id"] = json!(key_id);
+            let configured = json!({"node-n": [ed, ml]}).to_string();
+            let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
+            assert_eq!(reply["status"], "received", "{key_id}: {reply}");
+        }
+    }
+
     fn lines_with(dir: &Path, name: &str) -> bool {
         json_lines(dir, name)
             .map(|l| !l.is_empty())

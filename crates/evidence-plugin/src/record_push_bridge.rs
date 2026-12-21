@@ -2326,14 +2326,13 @@ mod ml_dsa_push {
     use super::*;
     use capsule_evidence_lib::mldsa::MlDsaSigningKey;
 
-    #[tokio::test]
-    async fn an_ml_dsa_half_pushed_by_an_announced_peer_is_held_and_cited() {
-        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[11; 32])
-            .unwrap();
-        let theirs = tempfile::tempdir().unwrap();
-        let mut body = tests::real_bundle(theirs.path());
+    /// A real bundle sealed under `dir`, its half enveloped again under the
+    /// ML-DSA `key` (its `capsule_id`, so its inclusion, unchanged), and the
+    /// sender's Ed25519 key.
+    fn ml_dsa_bundle(dir: &std::path::Path, key: &MlDsaSigningKey) -> (serde_json::Value, String) {
+        let mut body = tests::real_bundle(dir);
         let ed = hex::encode(
-            CapsuleState::open(theirs.path(), "rust-node")
+            CapsuleState::open(dir, "rust-node")
                 .unwrap()
                 .signing_key()
                 .verifying_key()
@@ -2342,8 +2341,38 @@ mod ml_dsa_push {
         let half = body["capsule"].as_object_mut().unwrap();
         half.remove("signature");
         half.remove("key_id");
-        capsule_evidence_lib::capsule::attach_producer_envelope(&mut body["capsule"], &key)
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut body["capsule"], key).unwrap();
+        (body, ed)
+    }
+
+    /// Writes `tests/fixtures/mldsa-record-push/push.json`, the ML-DSA-65
+    /// push `tests/mldsa_record_push.rs` sends the binary: the bundle, the
+    /// sender's Ed25519 key and its ML-DSA public key. Run to regenerate:
+    ///   cargo test writes_the_ml_dsa_push_fixture -- --ignored
+    #[test]
+    #[ignore = "regenerates a committed fixture"]
+    fn writes_the_ml_dsa_push_fixture() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[12; 32])
             .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (body, ed) = ml_dsa_bundle(dir.path(), &key);
+        let fixture = serde_json::json!({
+            "body": body,
+            "ed25519": ed,
+            "ml_dsa": hex::encode(key.public_key()),
+        });
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mldsa-record-push/push.json");
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        std::fs::write(&out, serde_json::to_string_pretty(&fixture).unwrap() + "\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_ml_dsa_half_pushed_by_an_announced_peer_is_held_and_cited() {
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[11; 32])
+            .unwrap();
+        let theirs = tempfile::tempdir().unwrap();
+        let (body, ed) = ml_dsa_bundle(theirs.path(), &key);
         let thumb = capsule_evidence_lib::cose::key_id(&key);
 
         let mine_dir = tempfile::tempdir().unwrap();

@@ -461,7 +461,10 @@ ML-DSA key is accepted with its checkpoint only when both keys are that
 peer's, listed under one name or the ML-DSA key listed under the peer id
 whose Ed25519 key the host announces. A record signed with an ML-DSA key
 you have not listed is refused `signature_unverified` (the node log says
-`ml_dsa_key_not_configured`): its signature could not be checked. This node
+`key_not_accepted_by_registry`); one whose key you listed only by its
+64- or 96-hex thumbprint, not the public key itself, is refused the same
+way (the log says `ml_dsa_key_not_configured`): its signature could not be
+checked. This node
 itself still signs with Ed25519 (Mesh-LLM/capsules-plugin#465).
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it

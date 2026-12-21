@@ -909,6 +909,11 @@ mod ml_dsa_tests {
     /// `HALF` with each step enveloped again under `key` (each `capsule_id`
     /// unchanged), and the half's Ed25519 record and checkpoint keys.
     fn half_under(key: &MlDsaSigningKey) -> (Vec<u8>, String, String) {
+        half_under_key_id(key, None)
+    }
+
+    /// [`half_under`], each step's `key_id` replaced by `key_id` when given.
+    fn half_under_key_id(key: &MlDsaSigningKey, key_id: Option<&str>) -> (Vec<u8>, String, String) {
         let mut half: Value = serde_json::from_str(HALF).unwrap();
         assert!(
             half.get("history_card").is_some(),
@@ -925,6 +930,9 @@ mod ml_dsa_tests {
             fields.remove("signature");
             fields.remove("key_id");
             capsule_evidence_lib::capsule::attach_producer_envelope(capsule, key).unwrap();
+            if let Some(key_id) = key_id {
+                capsule["key_id"] = json!(key_id);
+            }
         }
         (serde_json::to_vec(&half).unwrap(), ed, checkpoint)
     }
@@ -996,5 +1004,31 @@ mod ml_dsa_tests {
             "{}",
             refused.detail
         );
+    }
+
+    /// ML-DSA-87 with its `kid` and the steps' `key_id` under different
+    /// thumbprint hashes: one key either way round.
+    #[test]
+    fn an_ml_dsa_87_half_whose_kid_and_key_id_hash_differently_verifies() {
+        let plain =
+            MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[8; 32])
+                .unwrap();
+        let cnsa = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA87, &[8; 32])
+            .unwrap()
+            .with_cnsa2()
+            .unwrap();
+        let sha256 = capsule_evidence_lib::cose::key_id(&plain);
+        let sha384 = capsule_evidence_lib::cose::key_id(&cnsa);
+        for (signer, key_id) in [(&plain, &sha384), (&cnsa, &sha256)] {
+            let (text, ed, checkpoint) = half_under_key_id(signer, Some(key_id));
+            let configured = json!({
+                "goose-buyer": [ed, hex::encode(plain.public_key())],
+                "goose-buyer/checkpoint": checkpoint,
+            })
+            .to_string();
+            let verified = check(&text, &configured)
+                .unwrap_or_else(|r| panic!("{key_id}: {} {}", r.reason, r.detail));
+            assert_eq!(&verified.key_id, key_id);
+        }
     }
 }

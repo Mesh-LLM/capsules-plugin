@@ -1,0 +1,11 @@
+{
+  "corpora": {
+    "envelope": "envelope/vectors.json",
+    "reanchor": "reanchor/vectors.json",
+    "record": "record/vectors.json",
+    "same-key": "same-key/vectors.json"
+  },
+  "generator": "go/cmd/pq_vectors",
+  "profile": "draft-mih-scitt-agent-action-capsule-07",
+  "set": "pq-mldsa"
+}
