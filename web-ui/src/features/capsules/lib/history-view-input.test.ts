@@ -117,6 +117,16 @@ describe('historyViewInput', () => {
       expect(historyViewHtml(input)).toContain('your directory')
     })
 
+    it("says which witness is the directory's own, by its host, only when that is one host (#679)", () => {
+      const input = draw(own, ['https://witness.example/path'], [0])
+      expect(input.sharing.own_witness_domain).toBe('witness.example')
+      expect(input.chain?.witness).toMatchObject({ own: true, own_witness_domain: 'witness.example' })
+      expect(historyViewHtml(input)).toContain('witness.example')
+      const two = draw(own, ['https://witness.example', 'https://witness.example/b', 'https://other.example'], [0, 2])
+      expect(two.sharing.own_witness_domain).toBeUndefined()
+      expect(draw(own, ['https://witness.example/'], []).sharing.own_witness_domain).toBeUndefined()
+    })
+
     it('drops both marks when two spellings of one witness would differ', () => {
       for (const input of [
         draw(own, ['https://Witness.example.'], []),

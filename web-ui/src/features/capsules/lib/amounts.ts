@@ -33,6 +33,20 @@ export function headlineAmount(row: Books): HeadlineAmount | null {
   return received > 0 ? { kind: 'received', msat: received, text: amountText(received) } : null
 }
 
+/** What a payer's row leads with: the metered bill when one is recorded and
+ *  differs from what the wallet paid (the wallet payment may be a deposit, and
+ *  the row's small text still says what the wallet paid, #679), else
+ *  `headlineAmount`. The wallet payment itself is never replaced: Spent totals
+ *  and the chat line read `headlineAmount`. */
+export function rowHeadline(row: Books): { kind: 'paid' | 'received' | 'billed'; text: string } | null {
+  const headline = headlineAmount(row)
+  const bill = row.settlement?.final_accounted_msat
+  if (headline?.kind === 'paid' && typeof bill === 'number' && bill !== headline.msat) {
+    return { kind: 'billed', text: `${amountText(bill)} billed` }
+  }
+  return headline
+}
+
 export type PeriodTotals = {
   spentToday: number
   spentWeek: number
@@ -115,7 +129,7 @@ export function periodTotals(
  *  highest figure any of its rows reports against that agreement's cap, never
  *  the page's total against one cap. A provider's row is not a spend. */
 export function overCapNotices(rows: readonly { raw: PaneCRow }[]): string[] {
-  const byAgreement = new Map<string, { observed: number; lower: boolean; cap: number }>()
+  const byAgreement = new Map<string, { observed: number; lower: boolean; cap: number; digest?: string }>()
   for (const { raw } of rows) {
     const agreement = raw.agreement
     if (!agreement || !agreement.spend || !spendPassedCap(agreement)) continue
@@ -125,11 +139,12 @@ export function overCapNotices(rows: readonly { raw: PaneCRow }[]): string[] {
       byAgreement.set(key, {
         observed: agreement.spend.observed_msat,
         lower: agreement.spend.lower_bound,
-        cap: agreement.spend.spend_cap_msat
+        cap: agreement.spend.spend_cap_msat,
+        digest: agreement.acceptance_digest
       })
     }
   }
   return [...byAgreement.values()].map((v) =>
-    overCapText({ observed_msat: v.observed, lower_bound: v.lower, spend_cap_msat: v.cap })
+    overCapText({ observed_msat: v.observed, lower_bound: v.lower, spend_cap_msat: v.cap }, v.digest)
   )
 }

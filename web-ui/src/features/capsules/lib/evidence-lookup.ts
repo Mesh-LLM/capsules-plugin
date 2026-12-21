@@ -70,7 +70,7 @@ export function chatLine(
       : ''
   const spend = row.agreement?.spend
   const warning =
-    money.kind === 'paid' && row.agreement && spend && spendPassedCap(row.agreement) ? overCapText(spend) : null
+    money.kind === 'paid' && row.agreement && spend && spendPassedCap(row.agreement) ? overCapText(spend, row.agreement.acceptance_digest) : null
   return {
     text: `${money.kind === 'paid' ? 'Paid' : 'Received'} ${money.text}${who} · Open the record`,
     warning

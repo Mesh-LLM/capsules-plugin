@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
 import { agreementView } from '@/features/capsules/lib/agreement-view'
-import { amountText, headlineAmount, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
+import { amountText, headlineAmount, rowHeadline, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
 
 const wallet = (amount: number, extra: object = {}, ids: string[] = []) =>
   ({
@@ -50,6 +50,18 @@ describe('the amount a paid row leads with', () => {
       entries: [{ source: 'host', phase: 'input_invoice_observed', amount_msat: 5 }]
     }
     expect(headlineAmount({ settlement: invoiced as unknown as PayerBook })).toBeNull()
+  })
+})
+
+describe('the amount a row leads with when a metered bill is recorded (#679)', () => {
+  it('leads with the bill, not the deposit the wallet paid, and never changes the wallet figure', () => {
+    const deposit = { ...(wallet(1000) as unknown as PayerBook), final_accounted_msat: 17 } as PayerBook
+    expect(rowHeadline({ settlement: deposit })).toEqual({ kind: 'billed', text: '0.017 sats · 17 msat billed' })
+    expect(headlineAmount({ settlement: deposit })).toMatchObject({ kind: 'paid', msat: 1000 })
+    // A bill equal to the payment, or no bill, leaves the wallet figure.
+    const exact = { ...deposit, final_accounted_msat: 1000 } as PayerBook
+    expect(rowHeadline({ settlement: exact })).toMatchObject({ kind: 'paid', msat: 1000 })
+    expect(rowHeadline({ settlement: wallet(3100) })).toMatchObject({ kind: 'paid' })
   })
 })
 
@@ -163,7 +175,9 @@ describe('the cap warning', () => {
       row('3', { agreement: agreement('B', 40, 5000, false) })
     ]
     const notices = overCapNotices(rows)
-    expect(notices).toEqual(['Spent 1,000 msat against a 900 msat cap. This plugin does not stop spending at the cap.'])
+    expect(notices).toEqual([
+      "Spent 1,000 msat against a 900 msat cap (the cap of agreement A, not this node's overall spending limit). This plugin does not stop spending at the cap."
+    ])
   })
 
   it('says at least when the observed amount is a lower bound, and skips a provider row', () => {
@@ -182,6 +196,11 @@ describe('the cap warning', () => {
   it('appears on the row as its own warning, apart from the neutral statuses', () => {
     const view = agreementView(agreement('A', 26100, 3000) as never, true)
     expect(view?.overCap).toContain('Spent 26,100 msat against a 3,000 msat cap')
+    // Names whose cap it is, so a reader can tell it from the node's overall limit (#679).
+    expect(view?.overCap).toContain("the cap of agreement A, not this node's overall spending limit")
+    expect(agreementView({ ...agreement('A', 26100, 3000), acceptance_digest: undefined } as never, true)?.overCap).toContain(
+      "the agreement's own cap, not this node's overall spending limit"
+    )
     expect(agreementView(agreement('A', 26100, 3000) as never, true, true)?.overCap).toBeNull()
     expect(agreementView(agreement('A', 10, 3000, false) as never, true)?.overCap).toBeNull()
   })

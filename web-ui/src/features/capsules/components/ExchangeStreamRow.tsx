@@ -77,7 +77,7 @@ import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
 import { rowCombinationText } from '@/features/capsules/lib/row-combination'
 import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer, type PeerNamer } from '@/features/capsules/lib/peer-names'
 import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
-import { headlineAmount } from '@/features/capsules/lib/amounts'
+import { rowHeadline } from '@/features/capsules/lib/amounts'
 import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
 import {
   CONFIRMED_NOT_KEPT,
@@ -497,7 +497,7 @@ export function ExchangeStreamRow({
   const theirDuration = theirRecord ? durationText(pocBlock(theirRecord).latency_ms) : null
   const duration = ownDuration ?? (theirDuration ? `${theirDuration} (their measure)` : null)
   const tone = rowStateTone(state.kind)
-  const headline = headlineAmount(row.raw)
+  const headline = rowHeadline(row.raw)
   const amount = rowAmountText({
     settlement: row.raw.settlement,
     providerSettlement: row.raw.provider_settlement,
@@ -578,7 +578,7 @@ export function ExchangeStreamRow({
     payment_steps: !hasPaymentSteps ? null : (
       <>
         <SettlementStrip settlement={row.raw.settlement} />
-        <ProviderSettlementStrip requester={row.raw.counterparty} settlement={row.raw.provider_settlement} />
+        <ProviderSettlementStrip requester={otherSideName ?? row.raw.counterparty} settlement={row.raw.provider_settlement} />
         <AgreementStrip
           agreement={row.raw.agreement}
           paid={Boolean(row.raw.settlement || row.raw.provider_settlement)}

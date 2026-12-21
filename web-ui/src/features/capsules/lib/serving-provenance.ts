@@ -228,7 +228,7 @@ function isModelName(ref: string): boolean {
 }
 
 /** Whether `friendlyModelName` names this record's model, rather than giving
- *  its "local model" placeholder. */
+ *  its "unnamed model" placeholder. */
 function hasName(sp: ServingProvenance): boolean {
   return isModelName(sp.modelCanonicalRef ?? sp.model ?? '') || Object.hasOwn(ARCH_FAMILY, (sp.architecture ?? '').toLowerCase())
 }
@@ -255,5 +255,5 @@ export function friendlyModelName(sp: ServingProvenance): string {
   }
   if (family) return quant ? `${family} · ${quant}` : family
 
-  return quant ? `local model · ${quant}` : 'local model'
+  return quant ? `unnamed model · ${quant}` : 'unnamed model'
 }
