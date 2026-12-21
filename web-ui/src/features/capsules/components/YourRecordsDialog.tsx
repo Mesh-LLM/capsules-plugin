@@ -41,6 +41,8 @@ export type YourRecordsDialogProps = {
   onExport: () => void
   /** The node's ML-DSA keys, as its records name them (`[]` when it has none). */
   recordKeys?: readonly RecordKey[]
+  /** Why the keys cannot be listed (not read, or no ids computable here); shown instead of a silent gap. */
+  recordKeysProblem?: string | null
   /** Why the last export did not write a file, when it did not. */
   exportNotice?: string | null
 }
@@ -64,6 +66,7 @@ export function YourRecordsDialog({
   checkpointNoLaterThan,
   onExport,
   recordKeys = [],
+  recordKeysProblem = null,
   exportNotice = null
 }: YourRecordsDialogProps) {
   return (
@@ -95,7 +98,7 @@ export function YourRecordsDialog({
               {recordCount} record{recordCount === 1 ? '' : 's'}
             </Fact>
             {signingKeyFact(status) ? (
-              <Fact term={recordKeys.length > 0 ? 'Identity key' : 'Signing key'}>
+              <Fact term={recordKeys.length > 0 || recordKeysProblem ? 'Identity key' : 'Signing key'}>
                 <span className="font-mono text-xs" data-testid="your-records-signing-key">
                   {signingKeyFact(status)}
                 </span>{' '}
@@ -113,6 +116,13 @@ export function YourRecordsDialog({
                 </span>{' '}
                 <span className="text-fg-dim">
                   The ML-DSA keys this node holds. A record signed with one carries this id as its key id; peers list its public key to check those records.
+                </span>
+              </Fact>
+            ) : null}
+            {recordKeysProblem ? (
+              <Fact term="Record keys">
+                <span className="text-fg-dim" data-testid="your-records-record-keys-problem">
+                  {recordKeysProblem}
                 </span>
               </Fact>
             ) : null}

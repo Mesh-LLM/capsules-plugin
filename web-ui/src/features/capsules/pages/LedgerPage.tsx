@@ -1423,9 +1423,16 @@ const NO_RECORD_KEYS: readonly RecordKey[] = []
  *  `/ledger` list (the page's own query, shared by key) and each key's
  *  thumbprints. `state` says whether the list is loaded, still loading or not
  *  served, so a file is never written from a list that was never read. */
-function useEvidenceKeys(): { state: EvidenceKeysState; recordKeys: readonly RecordKey[] } {
+function useEvidenceKeys(): {
+  state: EvidenceKeysState
+  recordKeys: readonly RecordKey[]
+  /** Why the keys cannot be listed, when the node holds some or could not say. */
+  problem: string | null
+} {
   const ledger = useQuery({ queryKey: ['capsules', 'ledger'], queryFn: fetchCapsuleLedger, refetchInterval: 15_000 })
-  const mlDsaKeys = ledger.data?.mlDsaKeys
+  // A failed refresh counts as failed even with an earlier answer in the cache:
+  // a file is never written from keys the node did not just give.
+  const mlDsaKeys = ledger.isError ? undefined : ledger.data?.mlDsaKeys
   const described = useQuery({
     queryKey: ['capsules', 'record-keys', mlDsaKeys?.join(',') ?? ''],
     queryFn: () => describeRecordKeys(mlDsaKeys ?? []),
@@ -1435,7 +1442,12 @@ function useEvidenceKeys(): { state: EvidenceKeysState; recordKeys: readonly Rec
   const state: EvidenceKeysState = mlDsaKeys
     ? { status: 'ready', mlDsaKeys }
     : { status: ledger.isError ? 'error' : 'pending' }
-  return { state, recordKeys: described.data ?? NO_RECORD_KEYS }
+  const problem = ledger.isError
+    ? 'This node’s ML-DSA keys could not be read.'
+    : mlDsaKeys && mlDsaKeys.length > 0 && described.isFetched && !described.data?.length
+      ? 'This node holds ML-DSA keys, but this browser could not work out their ids.'
+      : null
+  return { state, recordKeys: described.data ?? NO_RECORD_KEYS, problem }
 }
 
 /** Writes the evidence file, or says why not (`setNotice`), never a file whose
@@ -1924,6 +1936,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
             void saveEvidenceFile('mesh-evidence.json', paneARows, paneACard, evidenceKeys.state, setExportNotice)
           }
           recordKeys={evidenceKeys.recordKeys}
+          recordKeysProblem={evidenceKeys.problem}
           onOpenChange={setRecordsOpen}
           open={recordsOpen}
           recordCount={paneARows.length}

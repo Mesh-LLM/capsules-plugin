@@ -1895,6 +1895,28 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
       expect(saved).toHaveLength(0)
     })
 
+    it('saves no file once a refresh of the keys fails, even with an earlier answer in the cache', async () => {
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      let calls = 0
+      const user = await openIntegrityWithMlDsaRow(async () => {
+        calls += 1
+        if (calls > 1) throw new Error('ledger down')
+        return { records: [], nodePubKeyPem: null, mlDsaKeys: signerKeys }
+      })
+      const button = await screen.findByRole('button', { name: /save evidence file/i })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        await vi.advanceTimersByTimeAsync(16_000)
+      } finally {
+        vi.useRealTimers()
+      }
+      await waitFor(() => expect(calls).toBeGreaterThan(1))
+      expect(vi.mocked(fetchCapsuleLedger)).toHaveBeenCalled()
+      await user.click(button)
+      expect(await screen.findByTestId('evidence-export-notice')).toHaveTextContent(/not saved/i)
+      expect(saved).toHaveLength(0)
+    })
+
     it('"Your records" lists the record key and its Export button refuses the same way', async () => {
       const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
       const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')

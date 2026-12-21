@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ed25519 } from '@noble/curves/ed25519'
 import { parseCoseKey } from '@action-state-group/agent-action-capsule'
 import { buildIntegrityEvidenceFile, exchangeRowsToCsv } from '@/features/capsules/lib/exchange-export'
@@ -112,6 +112,33 @@ describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file a
       const file = await buildIntegrityEvidenceFile(rows, null, keys)
       expect(file.ok).toBe(false)
       if (!file.ok) expect(file.message).toMatch(/not saved/)
+    }
+  })
+
+  it('refuses a row whose key_id names a held key that is not the one that signed it', async () => {
+    // Signed by the first key; `key_id` names the vector's other key: holding only that one cannot check the row.
+    const v = vector('mldsa87-kid-sha256-keyid-sha384-other')
+    const rows = [sealed(v.record)]
+    const file = await buildIntegrityEvidenceFile(rows, null, { status: 'ready', mlDsaKeys: rawKeys(v).slice(1) })
+    expect(file.ok).toBe(false)
+    const both = await buildIntegrityEvidenceFile(rows, null, { status: 'ready', mlDsaKeys: rawKeys(v) })
+    expect(both.ok).toBe(false)
+  })
+
+  it('treats a failing digest as no digest: no file with ML-DSA rows, a file without them', async () => {
+    const v = vector('mldsa65-kid-sha256-keyid-sha256-signer')
+    const spy = vi.spyOn(globalThis.crypto.subtle, 'digest').mockRejectedValue(new Error('no digest'))
+    try {
+      const withRow = await buildIntegrityEvidenceFile([sealed(v.record)], null, { status: 'ready', mlDsaKeys: rawKeys(v) })
+      expect(withRow.ok).toBe(false)
+      const edOnly = await buildIntegrityEvidenceFile(
+        [sealed(signedBy({ capsule_id: 'ab'.repeat(32) }, ed25519.utils.randomSecretKey()))],
+        null,
+        { status: 'ready', mlDsaKeys: rawKeys(v) }
+      )
+      expect(edOnly.ok).toBe(true)
+    } finally {
+      spy.mockRestore()
     }
   })
 

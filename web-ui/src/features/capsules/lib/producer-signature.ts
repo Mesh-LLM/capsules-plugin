@@ -9,6 +9,7 @@
 // protected-`kid` rules of draft-mih-scitt-agent-action-capsule-07). It does not
 // know which keys this node holds for the producer, so this module adds the
 // binding: the record's `key_id` must name the key that actually verified it.
+import { coseSign1KeyId } from '@/features/capsules/lib/cose'
 import {
   coseKeyThumbprint,
   probeMlDsa,
@@ -261,16 +262,36 @@ export async function describeRecordKeys(keys: readonly string[]): Promise<Recor
   return out
 }
 
-/** How many of these records are ML-DSA signed and name a `key_id` that none of
- *  `keys` carries: those cannot be checked from a file holding only `keys`. */
-export function mlDsaRowsWithoutKey(
+/** How many of these records are ML-DSA signed and cannot be tied to one of
+ *  `keys` by what they name: the key their envelope's protected `kid` points at
+ *  must be held, and the record's `key_id` must be a thumbprint of that same
+ *  key. Those cannot be checked from a file holding only `keys`. `undefined`
+ *  when this runtime has no digest to tell. */
+export async function mlDsaRowsWithoutKey(
   records: ReadonlyArray<Record<string, unknown>>,
-  keys: readonly RecordKey[]
-): number {
-  const known = new Set(keys.flatMap((k) => k.key_ids))
-  return records.filter((record) => {
-    if (!recordAlgorithmLabel(record)?.startsWith('ML-DSA')) return false
-    const keyId = str(record.key_id)?.toLowerCase()
-    return !keyId || !known.has(keyId)
-  }).length
+  keys: readonly string[]
+): Promise<number | undefined> {
+  const held = mlDsaCoseKeys(keys)
+  let missing = 0
+  for (const record of records) {
+    if (!recordAlgorithmLabel(record)?.startsWith('ML-DSA')) continue
+    const envelope = hexBytes(str(record.signature) ?? '')
+    const keyId = hexBytes(str(record.key_id) ?? '')
+    const kid = envelope ? coseSign1KeyId(envelope) : undefined
+    const alg = envelope ? protectedAlg(envelope) : undefined
+    if (!kid || !keyId || alg === undefined) {
+      missing += 1
+      continue
+    }
+    const signer = await heldKeyForKid(kid, held)
+    if (signer === undefined) return undefined
+    if (!signer) {
+      missing += 1
+      continue
+    }
+    const names = await keyIdNamesSigner(keyId, alg, signer.pub)
+    if (names === undefined) return undefined
+    if (!names) missing += 1
+  }
+  return missing
 }

@@ -96,15 +96,19 @@ export async function buildIntegrityEvidenceFile(
           : 'The evidence file was not saved: this node’s keys could not be read, and some records need them.'
     }
   }
-  const recordKeys = await describeRecordKeys(keys.mlDsaKeys)
+  // A digest that fails (no WebCrypto, a rejected call) is the same as no digest here.
+  const recordKeys = await describeRecordKeys(keys.mlDsaKeys).catch(() => undefined)
   if (recordKeys === undefined) {
     if (!hasMlDsaRows) return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys: [] }) }
     return { ok: false, message: 'The evidence file was not saved: this browser could not work out the key ids.' }
   }
-  const missing = mlDsaRowsWithoutKey(
+  const missing = await mlDsaRowsWithoutKey(
     sealedRows.map((row) => row.record as Record<string, unknown>),
-    recordKeys
-  )
+    keys.mlDsaKeys
+  ).catch(() => undefined)
+  if (missing === undefined) {
+    return { ok: false, message: 'The evidence file was not saved: this browser could not work out the key ids.' }
+  }
   if (missing > 0) {
     return {
       ok: false,

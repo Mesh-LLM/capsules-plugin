@@ -12,7 +12,7 @@ const key65: RecordKey = { alg: 'ML-DSA-65', public_key: 'c0', key_ids: [id65] }
 const key87: RecordKey = { alg: 'ML-DSA-87', public_key: 'c1', key_ids: [id87, 'd'.repeat(96)] }
 const status = (signing_key_id?: string) => ({ records_path: '/d', signing_key_id }) as RecordsStatus
 
-function open(props: { status: RecordsStatus | null; recordKeys?: readonly RecordKey[]; exportNotice?: string | null }) {
+function open(props: { status: RecordsStatus | null; recordKeys?: readonly RecordKey[]; recordKeysProblem?: string | null; exportNotice?: string | null }) {
   render(
     <YourRecordsDialog
       checkpointNoLaterThan={null}
@@ -43,12 +43,12 @@ describe('YourRecordsDialog keys', () => {
     expect(screen.getByTestId('your-records-record-keys')).toHaveTextContent(`ML-DSA-65 ${id65}`)
   })
 
-  it('lists every key it holds, an ML-DSA-87 key by its SHA-256 id', () => {
+  it('lists every key it holds, an ML-DSA-87 key by both ids a record may carry', () => {
     open({ status: status('5f51dfeada3e'), recordKeys: [key65, key87] })
     expect(screen.getByText('Record keys')).toBeInTheDocument()
     const keys = screen.getByTestId('your-records-record-keys')
     expect(keys).toHaveTextContent(`ML-DSA-65 ${id65}`)
-    expect(keys).toHaveTextContent(`ML-DSA-87 ${id87}`)
+    expect(keys).toHaveTextContent(`ML-DSA-87 ${id87} or ${'d'.repeat(96)}`)
   })
 
   it('shows the ML-DSA keys even when the node did not say its Ed25519 key', () => {
@@ -60,6 +60,12 @@ describe('YourRecordsDialog keys', () => {
   it('does not say which key signs new records', () => {
     open({ status: status('5f51dfeada3e'), recordKeys: [key65] })
     expect(screen.getByTestId('your-records-facts').textContent).not.toMatch(/currently|signs new|active/i)
+  })
+
+  it('says why the keys are not listed rather than showing only the Ed25519 key', () => {
+    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'This node’s ML-DSA keys could not be read.' })
+    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('could not be read')
+    expect(screen.queryByTestId('your-records-record-keys')).not.toBeInTheDocument()
   })
 
   it('says why an export wrote no file', () => {

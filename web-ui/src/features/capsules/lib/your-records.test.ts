@@ -434,13 +434,13 @@ describe('receiptCheckNote (#597)', () => {
 })
 
 describe('recordKeyFacts (#695)', () => {
-  it('names each key by algorithm and its SHA-256 id, and none for a node with no ML-DSA key', () => {
+  it('names each key by algorithm and every id its records can carry, and none for a node with no ML-DSA key', () => {
     expect(
       recordKeyFacts([
         { alg: 'ML-DSA-65', public_key: 'aa', key_ids: ['11'] },
         { alg: 'ML-DSA-87', public_key: 'bb', key_ids: ['22', '33'] }
       ])
-    ).toEqual(['ML-DSA-65 11', 'ML-DSA-87 22'])
+    ).toEqual(['ML-DSA-65 11', 'ML-DSA-87 22 or 33'])
     expect(recordKeyFacts([])).toEqual([])
   })
 })
