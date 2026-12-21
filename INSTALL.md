@@ -475,7 +475,8 @@ in mesh-llm's environment (it is not in mesh-llm's console) and restart it to si
 with ML-DSA-65 instead (`ed25519` or unset keeps Ed25519). With any other
 value the plugin does not start and its error names the value; mesh-llm
 itself goes on serving, so this node keeps no records until you correct the
-value and restart (`capsules doctor` reports no running plugin meanwhile).
+value and restart (meanwhile `capsules doctor` says the running node did not
+answer).
 The first start with `ml-dsa-65` makes the key
 `keys/node-key.ml-dsa-65.seed` in the data directory, readable by you only,
 and writes its public key beside it as `keys/node-key.ml-dsa-65.pub.hex`:
