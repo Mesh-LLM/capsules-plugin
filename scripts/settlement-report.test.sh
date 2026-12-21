@@ -245,7 +245,9 @@ python3 - "$fixture" >"$work/deal-receipts.out" <<'EOF5'
 import json, sys
 for line in open(sys.argv[1]):
     record = json.loads(line)
-    if "capsule-emit-mesh-host-served" in record.get("action_id", ""):
+    # A free exchange is no deal: the node prints no receipt line for it, and the
+    # builder rightly ignores one.
+    if "capsule-emit-mesh-host-served" in record.get("action_id", "") and "free" not in json.dumps(record):
         print(json.dumps({"exchange_capsule_id": record["capsule_id"], "held": True}))
 EOF5
 [ -s "$work/deal-receipts.out" ] || fail "the fixture has no exchange record to hold a receipt for"
@@ -253,6 +255,7 @@ run --with-receipts || { cat "$work/run.log"; fail "the run with receipts did no
 # The builder drops a receipt it cannot pair and nothing else, so none dropped means
 # every exchange record's deal carries its held receipt.
 if grep -q "were not paired with a deal" "$work/run.log"; then
+  sed -n '/"ignored_receipts"/,/\]/p' "$work/run.log" >&2
   fail "the page builder dropped the receipts: $(grep 'were not paired' "$work/run.log")"
 fi
 
