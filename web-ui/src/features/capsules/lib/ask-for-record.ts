@@ -25,13 +25,18 @@ import type { CapsuleRecord } from '@/features/capsules/api/types'
 import type { AskSubject, EvidenceAskReply } from '@/features/capsules/api/evidenceRequestClient'
 import {
   announcedKeyBytes,
+  checkProducerSignature,
   hexBytes,
-  producerSignatureVerifies
+  keysFingerprint,
+  outcomeOk,
+  type NodeKeys,
+  type SignatureOutcome
 } from '@/features/capsules/lib/producer-signature'
 import {
   fullTimeInstant,
   isVerifiedRecord,
   recordVerdict,
+  servedNodeKeys,
   type RightCellStateKind,
   type ServedBinding
 } from '@/features/capsules/lib/exchange-row-state'
@@ -259,14 +264,12 @@ export function refusalProblem(
   }
 }
 
-export { producerSignatureVerifies }
-
 export type AskJudges = {
   recomputeIdMatch: (record: Record<string, unknown>, capsuleId: string | null) => Promise<boolean | null>
-  producerSignatureVerifies: (record: Record<string, unknown>, announcedKeyId: string | null) => boolean
+  producerSignature: (record: Record<string, unknown>, keys: NodeKeys) => Promise<SignatureOutcome>
 }
 
-const REAL_JUDGES: AskJudges = { recomputeIdMatch, producerSignatureVerifies }
+const REAL_JUDGES: AskJudges = { recomputeIdMatch, producerSignature: checkProducerSignature }
 
 /** Unpadded base64url, as the interop profile's reply carries bytes in a JSON frame. */
 function base64urlBytes(text: string): Uint8Array | null {
@@ -316,7 +319,8 @@ export async function judgeAskReply(
   reply: EvidenceAskReply,
   requestDigest: string | null,
   askedAt: string,
-  judges: AskJudges = REAL_JUDGES
+  judges: AskJudges = REAL_JUDGES,
+  served: ServedBinding | null = null
 ): Promise<AskOutcome> {
   if (reply.kind === 'no_answer') return { kind: 'no_reply', at: askedAt, detail: askFailureSentence(reply.message), plain: true }
   const answer = obj(reply.answer)
@@ -349,6 +353,14 @@ export async function judgeAskReply(
       const receipt = candidates[0]
       const idMatch = await judges.recomputeIdMatch(receipt, str(receipt.capsule_id))
       const receiptId = str(receipt.capsule_id)
+      const keys: NodeKeys = { ed25519: reply.announcedKeyId, mlDsa: reply.mlDsaKeys ?? [] }
+      const held = (under: NodeKeys) => under.ed25519 !== null || under.mlDsa.length > 0
+      const signature = held(keys) ? await judges.producerSignature(receipt, keys) : null
+      const servedKeys = served ? servedNodeKeys(served) : null
+      const servedSignature =
+        servedKeys && held(servedKeys)
+          ? { outcome: await judges.producerSignature(receipt, servedKeys), keys: keysFingerprint(servedKeys) }
+          : undefined
       return {
         kind: 'record',
         at: askedAt,
@@ -357,7 +369,8 @@ export async function judgeAskReply(
         evidence: {
           status: 'found',
           idMatch,
-          signatureOk: judges.producerSignatureVerifies(receipt, reply.announcedKeyId),
+          signatureOk: signature === null ? null : outcomeOk(signature),
+          servedSignature,
           peerRecord: receipt,
           fetch: () => {}
         }
@@ -422,7 +435,11 @@ export function recordProblems(evidence: PeerRecomputeState): string {
   const { idMatch, signatureOk } = evidence
   return [
     idMatch === true ? null : idMatch === false ? 'its id doesn’t match its contents' : 'its id couldn’t be checked',
-    signatureOk === true ? null : 'it is not signed with the key this node has for them'
+    signatureOk === true
+      ? null
+      : signatureOk === null
+        ? 'its signature could not be checked here'
+        : 'it is not signed with the key this node has for them'
   ]
     .filter((p): p is string => p !== null)
     .join('; ')

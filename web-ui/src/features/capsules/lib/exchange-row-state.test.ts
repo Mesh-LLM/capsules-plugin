@@ -11,7 +11,9 @@ import {
   rightCellStatusLabel,
   rightCellText,
   recordVerdict,
+  pushedHalfRecompute,
   servedBinding,
+  servedNodeKeys,
   type RightCellState,
   type RightCellStateKind
 } from '@/features/capsules/lib/exchange-row-state'
@@ -21,7 +23,11 @@ import type { PeerRecomputeState } from '@/features/capsules/lib/recompute-ident
 import { fixtureHalfBody, fixtureMineCell, fixtureTheirsCell } from '@/features/capsules/lib/pushed-half-fixtures'
 import { STANDING_WORD } from '@/features/capsules/lib/banned-terms'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
-import { hex, signedBy } from '@/features/capsules/lib/cose-test-signing'
+import { hex, signedBy, withRequesterSignature } from '@/features/capsules/lib/cose-test-signing'
+import { parseCoseKey } from '@action-state-group/agent-action-capsule'
+import { attachPushedHalfRecomputeToPaneC } from '@/features/capsules/lib/pushed-half-recompute'
+import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
+import { checkKeyedSignature, hexBytes, keysFingerprint } from '@/features/capsules/lib/producer-signature'
 
 function paneCRow(overrides: Partial<PaneCRow> = {}): PaneCRow {
   return {
@@ -760,59 +766,85 @@ describe('deriveRightCellState — a SERVED row: the record must be signed by th
     )
   }
 
-  function servedRow(record: Record<string, unknown>, ...key: [] | [string | null | undefined]): PaneCRow {
-    return paneCRow({
+  function servedRow(record: Record<string, unknown>, ...key: [] | [string | null | undefined]): Promise<PaneCRow> {
+    return withRequesterSignature(paneCRow({
       role_tag: 'SERVED',
       mine: servedMine(key.length === 0 ? REQUESTER_KEY : key[0]),
       // The door accepted the key (any announced key passes it) and the
       // body recomputes: only the requester binding is left to decide.
       theirs: { ...fixtureTheirsCell('agrees', { capsuleId: THEIRS_ID }), role: 'requested', record },
       digest_match: { state: 'verified' }
-    })
+    }))
   }
 
-  it('a record signed by the requester’s announced key confirms', () => {
-    expect(deriveRightCellState(servedRow(theirRecord(REQUESTER))).kind).toBe('closed')
+  /** A live fetch of `record`, its requester check settled as the fetch does. */
+  async function servedFetched(record: Record<string, unknown>) {
+    const servedSignature = await checkKeyedSignature(record, { ed25519: REQUESTER_KEY, mlDsa: [] })
+    return fetched({ peerRecord: record, servedSignature })
+  }
+
+  it('a record signed by the requester’s announced key confirms', async () => {
+    expect(deriveRightCellState(await servedRow(theirRecord(REQUESTER))).kind).toBe('closed')
   })
 
-  it('the key is compared without regard to hex case', () => {
-    expect(deriveRightCellState(servedRow(theirRecord(REQUESTER), REQUESTER_KEY.toUpperCase())).kind).toBe('closed')
+  it('the key is compared without regard to hex case', async () => {
+    expect(deriveRightCellState(await servedRow(theirRecord(REQUESTER), REQUESTER_KEY.toUpperCase())).kind).toBe('closed')
   })
 
-  it('a record signed by another node’s key, naming this node as server, never confirms nor disagrees', () => {
-    expect(deriveRightCellState(servedRow(theirRecord(OTHER_NODE))).kind).toBe('open_not_held')
-    expect(deriveRightCellState(servedRow(theirRecord(OTHER_NODE, 'disagrees'))).kind).toBe('open_not_held')
+  it('a PUSHED half verified under the requester’s key stops confirming once the row’s binding is removed or rotated', async () => {
+    const row = await servedRow(theirRecord(REQUESTER))
+    expect(deriveRightCellState(row).kind).toBe('closed')
+    const rotated = { ...row, mine: { ...row.mine, requester_key_id: hex(ed25519.getPublicKey(OTHER_NODE)) } }
+    const removed = { ...row, mine: { ...row.mine, requester_key_id: null } }
+    expect(deriveRightCellState(rotated).kind).toBe('open_not_held')
+    expect(deriveRightCellState(removed).kind).toBe('open_not_held')
   })
 
-  it('with no announcement for the requester, nothing confirms', () => {
-    expect(deriveRightCellState(servedRow(theirRecord(REQUESTER), null)).kind).toBe('open_not_held')
-    expect(deriveRightCellState(servedRow(theirRecord(REQUESTER), undefined)).kind).toBe('open_not_held')
+  it('a record signed by another node’s key, naming this node as server, never confirms nor disagrees', async () => {
+    expect(deriveRightCellState(await servedRow(theirRecord(OTHER_NODE))).kind).toBe('open_not_held')
+    expect(deriveRightCellState(await servedRow(theirRecord(OTHER_NODE, 'disagrees'))).kind).toBe('open_not_held')
   })
 
-  it('a record from the requester that differs from ours disagrees', () => {
-    expect(deriveRightCellState(servedRow(theirRecord(REQUESTER, 'disagrees'))).kind).toBe('contradicted')
+  it('with no announcement for the requester, nothing confirms', async () => {
+    expect(deriveRightCellState(await servedRow(theirRecord(REQUESTER), null)).kind).toBe('open_not_held')
+    expect(deriveRightCellState(await servedRow(theirRecord(REQUESTER), undefined)).kind).toBe('open_not_held')
   })
 
-  it('a record naming the requester’s key but signed by another key never confirms', () => {
+  it('a record from the requester that differs from ours disagrees', async () => {
+    expect(deriveRightCellState(await servedRow(theirRecord(REQUESTER, 'disagrees'))).kind).toBe('contradicted')
+  })
+
+  it('a record naming the requester’s key but signed by another key never confirms', async () => {
     const forged = { ...theirRecord(OTHER_NODE), key_id: REQUESTER_KEY }
-    expect(deriveRightCellState(servedRow(forged)).kind).toBe('open_not_held')
+    expect(deriveRightCellState(await servedRow(forged)).kind).toBe('open_not_held')
   })
 
-  it('a FETCHED record is judged by the same signature, not by the key its sender supplied', () => {
-    const row = servedRow(theirRecord(REQUESTER))
+  it('a FETCHED record is judged by the same signature, not by the key its sender supplied', async () => {
+    const row = await servedRow(theirRecord(REQUESTER))
     // The fetch verified its statement under a key the reply carried
     // (`signatureOk: true`), but the record itself is another node's.
     const forged = { ...theirRecord(OTHER_NODE), key_id: REQUESTER_KEY }
-    expect(deriveRightCellState(row, fetched({ peerRecord: forged })).kind).toBe('open_not_held')
-    expect(deriveRightCellState(row, fetched({ peerRecord: theirRecord(REQUESTER) })).kind).toBe('closed')
+    expect(deriveRightCellState(row, await servedFetched(forged)).kind).toBe('open_not_held')
+    expect(deriveRightCellState(row, await servedFetched(theirRecord(REQUESTER))).kind).toBe('closed')
   })
 
-  it('a record with no signature of its own never confirms on a SERVED row', () => {
+  it('a record with no signature of its own never confirms on a SERVED row', async () => {
     const { signature: _dropped, ...unsigned } = theirRecord(REQUESTER)
-    expect(deriveRightCellState(servedRow(unsigned)).kind).toBe('open_not_held')
+    expect(deriveRightCellState(await servedRow(unsigned)).kind).toBe('open_not_held')
   })
 
-  it('an ASKED row keeps its own check: no requester key is needed', () => {
+  it('a verdict reached under other keys than the row is bound to now never confirms (removed or rotated binding)', async () => {
+    const evidence = await servedFetched(theirRecord(REQUESTER))
+    const local = fixtureHalfBody({ capsuleId: 'mine-1' }) as never
+    const bound = { requesterKeyId: REQUESTER_KEY, mlDsaKeys: [] }
+    expect(recordVerdict(evidence, local, 'fetched', bound).kind).not.toBe('no_verdict')
+    // The refreshed row lost its binding, or the requester's key rotated.
+    for (const now of [{ requesterKeyId: null, mlDsaKeys: [] }, { requesterKeyId: hex(ed25519.getPublicKey(OTHER_NODE)), mlDsaKeys: [] }]) {
+      expect(recordVerdict(evidence, local, 'fetched', now)).toEqual({ kind: 'no_verdict', why: 'other_provider' })
+    }
+  })
+
+  it('an ASKED row keeps its own check: no requester key is needed', async () => {
     expect(servedBinding(fixtureMineCell())).toBeNull()
     expect(
       recordVerdict(
@@ -822,6 +854,51 @@ describe('deriveRightCellState — a SERVED row: the record must be signed by th
         servedBinding(fixtureMineCell())
       ).kind
     ).toBe('closed')
+  })
+})
+
+// An ML-DSA requester: the node holds the requester's ML-DSA public keys
+// (`mine.requester_ml_dsa_keys`), and the pane query settles the held record's
+// signature under them before any row is read (`pushed-half-recompute.ts`).
+describe('a SERVED row whose requester signs with ML-DSA', () => {
+  const vector = (recordVectors.cases as unknown as { name: string; record: Record<string, unknown>; keys: string[] }[]).find(
+    (c) => c.name === 'mldsa65-kid-sha256-keyid-sha256-signer'
+  )!
+  const other = (recordVectors.cases as unknown as { name: string; record: Record<string, unknown>; keys: string[] }[]).find(
+    (c) => c.name === 'mldsa87-kid-sha256-keyid-sha256-signer'
+  )!
+  const rawKey = (coseHex: string) => hex(parseCoseKey(hexBytes(coseHex) as Uint8Array).pub)
+
+  async function settled(requesterKeys: string[], record: Record<string, unknown>) {
+    const row = paneCRow({
+      role_tag: 'SERVED',
+      mine: { ...fixtureMineCell(), role: 'served', requester_key_id: null, requester_ml_dsa_keys: requesterKeys },
+      theirs: { ...fixtureTheirsCell('agrees', { capsuleId: String(record.capsule_id) }), role: 'requested', record },
+      digest_match: { state: 'verified' }
+    })
+    const { rows } = await attachPushedHalfRecomputeToPaneC({ rows: [row] } as never)
+    return rows[0]
+  }
+
+  it('checks the held record under the requester’s ML-DSA keys', async () => {
+    expect((await settled(vector.keys.map(rawKey), vector.record)).theirs.requester_signature?.outcome).toBe('verified')
+  })
+
+  it('does not count a record signed by a key that is not the requester’s', async () => {
+    expect((await settled(other.keys.map(rawKey), vector.record)).theirs.requester_signature?.outcome).toBe('unchecked')
+  })
+
+  it('carries the verdict into the gate: only a verified signature makes the record theirs', async () => {
+    const row = await settled(vector.keys.map(rawKey), vector.record)
+    const evidence = pushedHalfRecompute(row)
+    expect(evidence?.servedSignature?.outcome).toBe('verified')
+    const bound = servedBinding(row.mine)
+    expect(bound?.mlDsaKeys).toEqual(vector.keys.map(rawKey))
+    const forged = { ...evidence!, servedSignature: { ...evidence!.servedSignature!, outcome: 'invalid' as const } }
+    const verdict = (e: PeerRecomputeState) => recordVerdict({ ...e, idMatch: true, signatureOk: true }, null, 'pushed', bound)
+    expect(verdict(forged)).toEqual({ kind: 'no_verdict', why: 'other_provider' })
+    // The verdict names the keys it was reached under: the row's own binding.
+    expect(evidence?.servedSignature?.keys).toBe(keysFingerprint(servedNodeKeys(bound!)))
   })
 })
 

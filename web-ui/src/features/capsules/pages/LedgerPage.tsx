@@ -580,7 +580,7 @@ function ExchangesSection({
       )
     settle({ kind: 'asking', at: askedAt })
     void askForRecord(target.peerId, target)
-      .then((reply) => judgeAskReply(reply, requestDigest, askedAt))
+      .then((reply) => judgeAskReply(reply, requestDigest, askedAt, undefined, servedBinding(row.raw.mine)))
       .then((outcome) => {
         settle(outcome)
         // The plugin keeps a verified record it was asked for, in the same
