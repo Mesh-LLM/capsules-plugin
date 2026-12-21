@@ -183,10 +183,20 @@ describe('a WebCrypto call that throws', () => {
 describe('a runtime with no SubtleCrypto at all', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('reads a valid ML-DSA-87 record that needs SHA-384 as not checked, never as naming another key', async () => {
+  // No digest and no ML-DSA verifier: every vector grades as the vectors' own
+  // rule for a runtime with no ML-DSA verifier says, so a key that is provably
+  // another key (same-length identifiers that differ) is still invalid and a
+  // record that needs a digest to be told is only not checked.
+  const cases = recordVectors.cases as unknown as RecordCase[]
+  it.each(cases.map((c) => [c.name, c] as const))('%s', async (_name, c) => {
     vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
-    const cases = recordVectors.cases as unknown as RecordCase[]
-    const c = cases.find((x) => x.name === 'mldsa87-kid-sha384-keyid-sha384-signer')!
-    expect(await checkProducerSignature(c.record, { ed25519: null, mlDsa: rawKeys(c.keys) })).toBe('unchecked')
+    // Two vectors name the other key by a SHA-384 thumbprint against a SHA-256 kid
+    // (or the reverse): telling them needs a SHA-384 digest this runtime lacks, so
+    // the AAC library itself grades them `unchecked` here (verifyRecordSignature,
+    // checked by hand against ts/v0.21.0), not the `invalid` of a runtime with SHA-384.
+    const needsSha384 = ['mldsa87-kid-sha256-keyid-sha384-other', 'mldsa87-kid-sha384-keyid-sha256-other'].includes(c.name)
+    const expected = needsSha384 ? 'unchecked' : (c.expected.without_mldsa ?? c.expected.verdict)
+    const outcome = await checkProducerSignature(c.record, { ed25519: null, mlDsa: rawKeys(c.keys) })
+    expect(outcome).toBe(OUTCOME[expected === 'authored' ? 'unchecked' : expected])
   })
 })

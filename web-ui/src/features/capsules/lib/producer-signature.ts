@@ -138,7 +138,7 @@ async function gradeProducerSignature(record: Record<string, unknown>, keys: Nod
     if (result.kid === undefined) return 'unchecked'
     const alg = protectedAlg(envelope)
     const signer = await heldKeyForKid(result.kid, mlDsa)
-    if (signer === undefined) return 'unchecked'
+    if (signer === undefined) return keyIdCouldNameKid(keyId, result.kid, alg) ? 'unchecked' : 'invalid'
     if (signer) {
       const names = await keyIdNamesSigner(keyId, signer.alg, signer.pub)
       return names === false ? 'invalid' : 'unchecked'
