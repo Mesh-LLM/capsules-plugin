@@ -477,8 +477,9 @@ pub(crate) fn record_algorithm_for(raw: Option<&str>) -> Result<RecordAlgorithm,
 }
 
 /// The algorithm this node seals with ([`ENV_RECORD_SIGNER`]). A value it
-/// does not know stops the start: an operator who asked for post-quantum
-/// signing never gets Ed25519 by a guess.
+/// does not know keeps the plugin from starting (mesh-llm goes on without
+/// it): an operator who asked for post-quantum signing never gets Ed25519 by
+/// a guess.
 fn record_algorithm() -> anyhow::Result<RecordAlgorithm> {
     let raw = match crate::settings::var(ENV_RECORD_SIGNER) {
         Ok(value) => Some(value),
@@ -706,9 +707,10 @@ impl CapsuleState {
             )?)
         };
         let keys = crate::service_history::load_or_create_key(&data_dir.join("keys"))?;
-        // A seed file that is there but does not read stops the start, under
-        // either setting: the ledger's ML-DSA records need it to reopen, and
-        // without it this node could take its own records for a peer's.
+        // A seed file that is there but does not read keeps the plugin from
+        // starting, under either setting: the ledger's ML-DSA records need it
+        // to reopen, and without it this node could take its own records for a
+        // peer's.
         crate::chain_store::node_ml_dsa_key(&data_dir.join("keys"))?;
         let record_signer = match algorithm {
             RecordAlgorithm::Ed25519 => RecordSigner::Ed25519(keys.signing_key.clone()),
