@@ -471,7 +471,7 @@ records verify until you replace it with the public key.
 
 **Signing this node's records with ML-DSA-65** is off by default: records
 are signed with the node's Ed25519 key. Set `CAPSULES_RECORD_SIGNER=ml-dsa-65`
-(or `record_signer` in mesh's console) and restart mesh-llm to sign them
+in mesh-llm's environment (it is not in mesh's console) and restart it to sign them
 with ML-DSA-65 instead (`ed25519` or unset keeps Ed25519; any other value
 is logged and Ed25519 kept). The first start with it makes the key
 `keys/node-key.ml-dsa-65.seed` in the data directory, readable by you only,

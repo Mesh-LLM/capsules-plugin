@@ -25,8 +25,7 @@
 //! interval must be one the requester may have.
 
 use agent_action_capsule::bundle::{
-    build_evidence_bundle_with_keys, bundle_digest, verify_bundle_strict_with_keys, BuildOptions,
-    Interval, StrictOptions,
+    bundle_digest, verify_bundle_strict_with_keys, BuildOptions, Interval, StrictOptions,
 };
 // The tests (`tests.rs`) check built bundles with the plain strict check.
 #[cfg(test)]
@@ -158,11 +157,13 @@ pub(crate) fn envelope(
     let mut options = BuildOptions::new(root.clone(), Interval::From(first + 1));
     // The interval is the whole selection: no citation is followed.
     options.closure_depth = 0;
-    let keys = view.index.bundle_keys();
-    options.producer_key = keys
-        .declares_producer_key
-        .then(|| b.signing_key.verifying_key().to_bytes());
-    let bundle = build_evidence_bundle_with_keys(&source, &options, &keys.ml_dsa)
+    let bundle = view
+        .index
+        .build_bundle(
+            &source,
+            &options,
+            Some(b.signing_key.verifying_key().to_bytes()),
+        )
         .map_err(|e| declined("built", &e))?;
     let artifact =
         agent_action_capsule::canonical::jcs(&bundle).map_err(|e| declined("encoded", &e))?;

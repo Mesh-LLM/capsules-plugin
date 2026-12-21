@@ -620,6 +620,33 @@ mod ml_dsa_tests {
         assert_eq!(verified.key_id, ed);
     }
 
+    /// Node `b` sealing its own records with ML-DSA-65
+    /// (`CAPSULES_RECORD_SIGNER`): its bundle, as built, verifies once its
+    /// ML-DSA public key is listed beside its Ed25519 one, and not before.
+    #[test]
+    fn a_bundle_from_a_node_that_seals_with_ml_dsa_verifies_under_its_listed_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = CapsuleState::open_as(
+            dir.path(),
+            "b",
+            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+        )
+        .unwrap();
+        let id = b
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("a"))
+            .unwrap()
+            .capsule_id;
+        crate::deal_receipt::tests::cut(&b);
+        let ed = crate::commitment::key_id(b.signing_key());
+        let body = bundle(b.ledger_dir(), &ed, &[id]).unwrap();
+        let own = crate::chain_store::node_ml_dsa_key(&dir.path().join("keys"))
+            .unwrap()
+            .unwrap();
+        let configured = json!({"b": [ed, hex::encode(own.public_key())]}).to_string();
+        assert_eq!(verified(&body, &configured).unwrap().peers, ["b"]);
+        assert!(verified(&body, &json!({"b": ed}).to_string()).is_err());
+    }
+
     #[test]
     fn an_ml_dsa_key_of_another_peer_is_not_bound_to_the_checkpoint() {
         let key = key();

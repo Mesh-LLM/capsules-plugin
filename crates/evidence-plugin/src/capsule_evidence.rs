@@ -711,13 +711,14 @@ impl CapsuleState {
         // A seed file that is there but does not read stops the start, under
         // either setting: the ledger's ML-DSA records need it to reopen, and
         // without it this node could take its own records for a peer's.
-        let ml_dsa_key = crate::chain_store::node_ml_dsa_key(&data_dir.join("keys"))?;
+        crate::chain_store::node_ml_dsa_key(&data_dir.join("keys"))?;
         let record_signer = match algorithm {
             RecordAlgorithm::Ed25519 => RecordSigner::Ed25519(keys.signing_key.clone()),
-            RecordAlgorithm::MlDsa65 => RecordSigner::MlDsa65(match ml_dsa_key {
-                Some(key) => key,
-                None => crate::chain_store::load_or_create_ml_dsa_key(&data_dir.join("keys"))?,
-            }),
+            // Made when there is none, and its `.pub.hex` written again when
+            // a start was cut short before it.
+            RecordAlgorithm::MlDsa65 => RecordSigner::MlDsa65(
+                crate::chain_store::load_or_create_ml_dsa_key(&data_dir.join("keys"))?,
+            ),
         };
         if matches!(record_signer, RecordSigner::MlDsa65(_)) {
             tracing::info!(
@@ -6626,41 +6627,84 @@ mod record_signer_tests {
     use crate::chain_store::{ML_DSA_KEY_FILE, ML_DSA_PUBKEY_FILE};
     use tests::sample_exchange;
 
-    /// An ML-DSA-65 key whose signing always fails.
+    /// An ML-DSA-65 key whose signing fails from its `after`-th signature
+    /// on (0: every one).
     #[derive(Debug, Clone)]
-    pub(crate) struct FailingSigner(pub capsule_evidence_lib::mldsa::MlDsaSigningKey);
+    pub(crate) struct FailingSigner {
+        pub key: capsule_evidence_lib::mldsa::MlDsaSigningKey,
+        pub after: usize,
+        pub signed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
 
     impl crate::producer::capsule::ProducerSigner for FailingSigner {
         fn alg(&self) -> i64 {
-            self.0.alg()
+            self.key.alg()
         }
         fn kid(&self) -> Vec<u8> {
-            self.0.kid()
+            self.key.kid()
         }
         fn cose_key(&self) -> agent_action_capsule_ce::cosekey::Key {
-            self.0.cose_key()
+            self.key.cose_key()
         }
-        fn sign(&self, _: &[u8]) -> Result<Vec<u8>, capsule_evidence_lib::cose::SignError> {
-            Err(capsule_evidence_lib::cose::SignError("injected".into()))
+        fn sign(&self, message: &[u8]) -> Result<Vec<u8>, capsule_evidence_lib::cose::SignError> {
+            let n = self
+                .signed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n >= self.after {
+                return Err(capsule_evidence_lib::cose::SignError("injected".into()));
+            }
+            self.key.sign(message)
         }
     }
 
+    /// A failure at the envelope (the first signature) or at the
+    /// statement (the second) refuses the seal; nothing is appended and the
+    /// ledger reopens.
     #[test]
     fn a_seal_whose_signing_fails_is_refused_and_the_ledger_reopens() {
+        for after in [0, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut state =
+                CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+            state.emit_for_exchange(&sample_exchange("p")).unwrap();
+            let kept = state.capsule_ids_in_order();
+            state.record_signer = RecordSigner::Failing(FailingSigner {
+                key: on_disk(dir.path()),
+                after,
+                signed: Default::default(),
+            });
+            let mut exchange = sample_exchange("p");
+            // A nonce no record has sealed yet: its subject root is sealed
+            // ahead of the half, under the same writer turn.
+            exchange.client_nonce = Some("a-fresh-nonce");
+            let error = state.emit_for_exchange(&exchange).err().expect("refused");
+            assert!(
+                format!("{error:#}").contains("injected"),
+                "{after}: {error:#}"
+            );
+            assert_eq!(
+                state.capsule_ids_in_order(),
+                kept,
+                "{after}: nothing appended"
+            );
+            drop(state);
+            let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
+            assert_eq!(state.capsule_ids_in_order(), kept);
+            state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        }
+    }
+
+    /// A start cut short after the seed was linked but before its public
+    /// key was written leaves no `.pub.hex`; the next start writes it.
+    #[test]
+    fn the_next_start_writes_a_missing_public_key_file() {
         let dir = tempfile::tempdir().unwrap();
-        let mut state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
-        state.emit_for_exchange(&sample_exchange("p")).unwrap();
-        let kept = state.capsule_ids_in_order();
-        state.record_signer = RecordSigner::Failing(FailingSigner(on_disk(dir.path())));
-        let error = state
-            .emit_for_exchange(&sample_exchange("p"))
-            .err()
-            .expect("refused");
-        assert!(format!("{error:#}").contains("injected"), "{error:#}");
-        drop(state);
-        let state = CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap();
-        assert_eq!(state.capsule_ids_in_order(), kept);
-        state.emit_for_exchange(&sample_exchange("p")).unwrap();
+        drop(CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap());
+        let public = dir.path().join("keys").join(ML_DSA_PUBKEY_FILE);
+        let written = std::fs::read_to_string(&public).unwrap();
+        std::fs::remove_file(&public).unwrap();
+        drop(CapsuleState::open_as(dir.path(), "n", RecordAlgorithm::MlDsa65).unwrap());
+        assert_eq!(std::fs::read_to_string(&public).unwrap(), written);
     }
 
     fn on_disk(data_dir: &Path) -> capsule_evidence_lib::mldsa::MlDsaSigningKey {

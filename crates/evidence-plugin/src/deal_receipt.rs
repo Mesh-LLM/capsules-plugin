@@ -55,8 +55,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use agent_action_capsule::bundle::{
-    build_evidence_bundle_with_keys, BuildError, BuildOptions, InclusionProof, Interval,
-    ProofSource, RangeProof, StoredRecord,
+    BuildError, BuildOptions, InclusionProof, Interval, ProofSource, RangeProof, StoredRecord,
 };
 use cll::mmr::leaf_count;
 use evidencebook_deal as deal;
@@ -382,13 +381,11 @@ fn built(
     options.include = selection.ids.to_vec();
     options.disclosures = selection.disclosures;
     options.extensions = selection.extensions;
-    let keys = index.bundle_keys();
-    options.producer_key = keys
-        .declares_producer_key
-        .then(|| hex::decode(node_key_id).ok())
-        .flatten()
+    let ed25519 = hex::decode(node_key_id)
+        .ok()
         .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
-    build_evidence_bundle_with_keys(&source, &options, &keys.ml_dsa)
+    index
+        .build_bundle(&source, &options, ed25519)
         .map_err(|e| Error::Failed(format!("the bundle was not built: {e}")))
 }
 
@@ -1581,6 +1578,32 @@ pub(crate) mod tests {
         assert_eq!(
             bundle["extensions"]["producer-key/v1"]["public_key"],
             json!(crate::commitment::key_id(ed25519.signing_key()))
+        );
+
+        // A node back on Ed25519 keeps its ML-DSA seed; a bundle whose
+        // records are all Ed25519 still declares its key.
+        let back = tempfile::tempdir().unwrap();
+        drop(
+            CapsuleState::open_as(
+                back.path(),
+                "deal-receipt-test",
+                crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+            )
+            .unwrap(),
+        );
+        let state = CapsuleState::open_as(
+            back.path(),
+            "deal-receipt-test",
+            crate::capsule_evidence::RecordAlgorithm::Ed25519,
+        )
+        .unwrap();
+        assert!(crate::chain_store::ml_dsa_key_on_disk(state.ledger_dir()).is_some());
+        seal_deal(&state, &exchange_capsule(), true);
+        cut(&state);
+        let bundle = built(&state).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            bundle["extensions"]["producer-key/v1"]["public_key"],
+            json!(crate::commitment::key_id(state.signing_key()))
         );
     }
 
