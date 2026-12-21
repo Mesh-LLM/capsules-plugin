@@ -856,6 +856,13 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   that takes `not_closed` (evidencebook#786). It needs an evidencebook whose `judge/report.sh` takes
   `--receipts`.
 
+  Run the script with `CAPSULES_SHARE_SETTLEMENT_RECEIPTS=on` in its environment: the script runs
+  `capsules deal-receipts` as its own process, which reads `share_settlement_receipts` from that
+  variable and not from `config.toml`, so a run without it holds every receipt even when the node's
+  setting is `on` (`share_record_at_completion` still applies). With receipts, the capsulectl folder
+  (the one holding capsulectl, also `CAPSULECTL_PLUGIN_ROOTS`) needs `capsulectl-deal` beside
+  `capsulectl`, or the script stops with "--receipts needs the deal plugin installed".
+
   Set **Settlement report folder** to `DIR` under Configuration › Plugins › Capsules › Reports
   (or `CAPSULES_SETTLEMENT_REPORT_DIR=DIR` in the node's environment). The script records the
   capsulectl it ran in `DIR/book.json`, and the node checks the page with that one

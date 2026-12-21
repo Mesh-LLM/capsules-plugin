@@ -24,7 +24,9 @@
 # node's own `capsules deal-receipts` gives, for each deal whose exchange is on
 # the chain read in step 1 (a deal not ready yet fails the run), the receipt bundle only when the node's
 # `share_settlement_receipts` allows it, and `held` otherwise. The node
-# decides; this script reads no setting. Receipts carry the deal records'
+# decides; this script reads no setting, and `capsules deal-receipts` reads it from
+# CAPSULES_SHARE_SETTLEMENT_RECEIPTS in this script's environment, not from config.toml
+# (without it every receipt is held). The capsulectl folder needs capsulectl-deal too. Receipts carry the deal records'
 # contents, so the option is off by default, and without it the report is built
 # exactly as before.
 #
