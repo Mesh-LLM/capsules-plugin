@@ -53,7 +53,7 @@ even with counterparties.
 settlement report the owner builds carries each deal's receipt (the deal
 records' contents, the seller's billed token counts for that exchange and the
 amount the payer was billed, in msat, with the exchange's host id and the peer
-the payer's node routed to and how many attempts it took, which is the payer's
+the payer's node routed to and its routing attempt number, which is the payer's
 own routing statement, not a verified seller) to whoever gets that page. `on` means every deal's receipt
 on the page, for every counterparty on it; it is never on while
 `share_record_at_completion` is `off`. It is not a member of the signed

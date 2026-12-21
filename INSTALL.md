@@ -838,7 +838,7 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   directory.
 
   **Receipts on the page.** With `--with-receipts`, the page can open each deal's receipt from its
-  line. A receipt carries the contents of your deal records, the token counts the seller billed for the exchange and the amount you were billed, in msat (with the exchange's host id and the peer your node routed to and how many attempts it took, your own routing statement, not a verified seller), so it is off by default: the option hands
+  line. A receipt carries the contents of your deal records, the token counts the seller billed for the exchange and the amount you were billed, in msat (with the exchange's host id and the peer your node routed to and its routing attempt number, your own routing statement, not a verified seller), so it is off by default: the option hands
   `report.sh` a receipt only when the node's `share_settlement_receipts` setting ("Receipts in
   the settlement report", under "What you show others") is `on`. `on` means every deal's
   receipt on the page, for every counterparty on it, goes to whoever gets the page; the words of
