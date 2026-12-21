@@ -220,6 +220,28 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     expect(chip.className).toContain('px-2.5')
   })
 
+  // #672: at 393 px a whole 64-hex id in a text-kind result (the "Served by" node id) or in the
+  // record section ran past the Checks box. jsdom has no layout, so this pins the classes that let
+  // the pill and the record values break inside their column; the geometry is measured in headless
+  // Chrome at 393 and 1280 px (PR record).
+  it('lets a 64-hex id in a text result and in the record rows break inside its column', async () => {
+    const nodeId = 'e'.repeat(64)
+    renderView({ role_tag: 'ASKED', theirs: { state: 'NOT_CHECKED', capsule_id: 'a'.repeat(64), peer_id: nodeId } } as Partial<PaneCRow>)
+    const user = await openAllGroups()
+    const pill = screen.getAllByText(nodeId).find((el) => el.closest('[data-check-line]')) as HTMLElement
+    expect(pill, 'the Served by id renders as a result pill').toBeTruthy()
+    expect(pill.className).toContain('wrap-anywhere')
+    expect(pill.className).toContain('max-w-full')
+    expect(pill.className).toContain('min-w-0')
+    await user.click(screen.getByRole('button', { name: /The record itself/ }))
+    const heading = document.querySelector('[data-block-heading="identity"]') as HTMLElement
+    const values = (heading.parentElement as HTMLElement).querySelectorAll('p.text-xs')
+    expect(values.length).toBeGreaterThan(0)
+    for (const value of values) expect(value.className).toContain('wrap-anywhere')
+    const headerBlock = document.querySelector('[data-block-heading="header"]')?.parentElement as HTMLElement
+    for (const value of headerBlock.querySelectorAll('p.text-xs')) expect(value.className).toContain('wrap-anywhere')
+  })
+
   // #665: at 393 px the labels floated away from the ids. jsdom has no layout, so this pins the
   // structure (label stacked over its own id, one cell); the alignment is measured in headless
   // Chrome (PR record).
