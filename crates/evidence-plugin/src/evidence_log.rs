@@ -387,6 +387,48 @@ pub struct LedgerIndex {
 }
 
 impl LedgerIndex {
+    /// A Bundle over this node's records, built with the public key of its
+    /// ML-DSA record key (`build_evidence_bundle_with_keys`). It declares
+    /// the node's Ed25519 key as `producer-key/v1` only when every record it
+    /// carries is signed with that key: an ML-DSA producer leaves the
+    /// extension unset (agent-action-capsule#1062). A node that keeps no
+    /// ML-DSA key has signed only with Ed25519, so it builds once. `ed25519`
+    /// is `None` when the node's key is not one: then nothing is declared.
+    pub fn build_bundle<S: agent_action_capsule::bundle::ProofSource + ?Sized>(
+        &self,
+        source: &S,
+        options: &agent_action_capsule::bundle::BuildOptions,
+        ed25519: Option<[u8; 32]>,
+    ) -> Result<serde_json::Value, agent_action_capsule::bundle::BuildError> {
+        use agent_action_capsule::bundle::build_evidence_bundle_with_keys as build;
+        let mut options = options.clone();
+        let ml_dsa: Vec<_> = crate::chain_store::ml_dsa_keys_beside(&self.ledger_dir)
+            .iter()
+            .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k.public_key()))
+            .collect();
+        let Some(ed25519) = ed25519 else {
+            options.producer_key = None;
+            return build(source, &options, &ml_dsa);
+        };
+        if crate::chain_store::ml_dsa_key_on_disk(&self.ledger_dir).is_none() {
+            options.producer_key = Some(ed25519);
+            return build(source, &options, &ml_dsa);
+        }
+        options.producer_key = None;
+        let bundle = build(source, &options, &ml_dsa)?;
+        let own = hex::encode(ed25519);
+        let all_ed25519 = bundle["records"].as_array().is_some_and(|records| {
+            records
+                .iter()
+                .all(|r| r.get("key_id").and_then(serde_json::Value::as_str) == Some(&own))
+        });
+        if !all_ed25519 {
+            return Ok(bundle);
+        }
+        options.producer_key = Some(ed25519);
+        build(source, &options, &ml_dsa)
+    }
+
     fn new(ledger_dir: &Path, node_key_id: &str) -> Self {
         Self {
             ledger_dir: ledger_dir.to_path_buf(),

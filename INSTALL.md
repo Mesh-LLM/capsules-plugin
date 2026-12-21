@@ -467,8 +467,33 @@ refused the same way (the log says `ml_dsa_key_not_configured`, or
 `key_not_accepted_by_registry` when the host announces that peer id, since a
 thumbprint is not that peer's Ed25519 key). Under a peer id the host
 announces, a thumbprint counts as a different key, so none of that peer's
-records verify until you replace it with the public key. This node
-itself still signs with Ed25519 (Mesh-LLM/capsules-plugin#465).
+records verify until you replace it with the public key.
+
+**Signing this node's records with ML-DSA-65** is off by default: records
+are signed with the node's Ed25519 key. Set `CAPSULES_RECORD_SIGNER=ml-dsa-65`
+in mesh-llm's environment (it is not in mesh-llm's console) and restart it to sign them
+with ML-DSA-65 instead (`ed25519` or unset keeps Ed25519). With any other
+value the plugin does not start and its error names the value; mesh-llm
+itself goes on serving, so this node keeps no records until you correct the
+value and restart (meanwhile `capsules doctor` says the running node did not
+answer).
+The first start with `ml-dsa-65` makes the key
+`keys/node-key.ml-dsa-65.seed` in the data directory, readable by you only,
+and writes its public key beside it as `keys/node-key.ml-dsa-65.pub.hex`:
+that hex is what each peer's operator lists for this node in their
+`CAPSULES_PEER_KEYS`, beside its Ed25519 key, before they can verify its new
+records. Keep the seed as you keep `node-key.pem`; going back to `ed25519`
+keeps it, and the node needs it to reopen a ledger with ML-DSA records, so
+a seed file that is there but does not read stops the plugin the same way.
+The node's identity stays its Ed25519 key: its checkpoints, the key it announces, its
+History responder id and its controller binding. While it signs with
+ML-DSA-65 it takes no TEE quote for its records (the TEE binding covers an
+Ed25519 key only), and each record's TEE slot says so
+(Mesh-LLM/capsules-plugin#465). Its receipt pages and the evidence bundles it
+sends carry no ML-DSA key: a bundle never does, and the verifier supplies it
+(agent-action-capsule#842). So a receipt page opened offline reports those
+records' producer signatures as not checked and reads Incomplete; the
+checkpoint that covers them, signed with the node's Ed25519 key, still checks.
 
 **A client-only node (`mesh-llm client`)** gets a new peer id each time it
 starts. Name its key in `CAPSULES_PEER_KEYS` under any label, and its pushed

@@ -31,8 +31,13 @@ struct Node {
 
 impl Node {
     fn new(seals: &[Seal]) -> Self {
+        Self::new_as(seals, crate::capsule_evidence::RecordAlgorithm::Ed25519)
+    }
+
+    /// [`Self::new`], sealing with `algorithm`.
+    fn new_as(seals: &[Seal], algorithm: crate::capsule_evidence::RecordAlgorithm) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let state = CapsuleState::open(dir.path(), RESPONDER_NODE).unwrap();
+        let state = CapsuleState::open_as(dir.path(), RESPONDER_NODE, algorithm).unwrap();
         let mut node = Node {
             _dir: dir,
             state,
@@ -575,4 +580,140 @@ fn a_stranger_is_answered_exchange_corroboration_with_exactly_the_documented_mem
             ]
         );
     }
+}
+
+/// A responder that seals with ML-DSA-65 (`CAPSULES_RECORD_SIGNER`,
+/// Mesh-LLM/capsules-plugin#465): its bundle declares no producer key, carries
+/// records whose signatures check under its ML-DSA key once the requester
+/// lists it beside the responder's Ed25519 key, and the requester takes it.
+#[test]
+fn an_ml_dsa_responders_bundle_is_taken_under_its_listed_ml_dsa_key() {
+    use Seal::*;
+    let node = Node::new_as(
+        &[
+            Served("node-b"),
+            Cut,
+            Served("node-a"),
+            Served("node-a"),
+            Cut,
+        ],
+        crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+    );
+    let sent = signed("node-a", for_record(&node, 2, json!({"min_freshness": 1})));
+    let wire = wire_of(node.ask(&sent, "counterparties"));
+    let env = envelope_of(&wire);
+    let bundle: Value = serde_json::from_slice(&env.artifact).unwrap();
+    assert!(
+        bundle.pointer("/extensions/producer-key~1v1").is_none(),
+        "an ML-DSA producer declares no producer-key/v1"
+    );
+    let ml_dsa = crate::chain_store::node_ml_dsa_key(&node._dir.path().join("keys"))
+        .unwrap()
+        .unwrap();
+    for record in bundle["records"].as_array().unwrap() {
+        assert_eq!(
+            record["key_id"],
+            json!(capsule_evidence_lib::cose::key_id(&ml_dsa)),
+            "every carried record is signed with the ML-DSA key"
+        );
+    }
+
+    let statement = &env.verification_content[0];
+    let served = cll::checkpoint::verify_checkpoint_cose_offline(statement)
+        .decoded
+        .expect("the anchor checkpoint decodes");
+    // The checkpoint stays the node's Ed25519 identity.
+    assert_eq!(
+        served.key_id,
+        hex::encode(node.key().verifying_key().as_bytes())
+    );
+    let anchor = hex::encode(Sha256::digest(statement));
+    let registry = json!({
+        RESPONDER_NODE: [
+            hex::encode(node.key().verifying_key().as_bytes()),
+            hex::encode(ml_dsa.public_key()),
+        ]
+    })
+    .to_string();
+    let root = node.id(2);
+    let leaves = check_artifact_in(&env.artifact, &root, &served, &anchor, Some(&registry))
+        .expect("taken under the listed ML-DSA key");
+    assert!(!leaves.is_empty());
+    // Its records' own signatures check only under the listed key; without
+    // it they are withheld, and the answer stands on the responder's signed
+    // checkpoint and envelope, as `check_artifact` requires.
+    let signatures = |keys: &[agent_action_capsule::cosekey::Key]| {
+        verify_bundle_strict_with_keys(
+            &bundle,
+            &StrictOptions {
+                require_signature: false,
+                witness_directory: None,
+                ..Default::default()
+            },
+            keys,
+        )
+        .claim("signatures")
+        .unwrap()
+        .status
+        .clone()
+    };
+    let listed = [crate::peer_keys::aac_ml_dsa_key(ml_dsa.public_key()).unwrap()];
+    assert_eq!(signatures(&listed), "pass");
+    assert_eq!(signatures(&[]), "withheld");
+}
+
+/// A history that switched signer: an interval holding an Ed25519 record and
+/// an ML-DSA one declares no producer key, and both records' signatures
+/// check, the ML-DSA one under its listed key.
+#[test]
+fn an_interval_across_a_signer_switch_checks_both_records() {
+    use crate::capsule_evidence::RecordAlgorithm;
+    let dir = tempfile::tempdir().unwrap();
+    let served = |state: &CapsuleState, nonce: &'static str| {
+        let mut exchange = crate::capsule_evidence::tests::sample_exchange("node-a");
+        exchange.client_nonce = Some(nonce);
+        state.emit_for_exchange(&exchange).unwrap();
+    };
+    {
+        let state =
+            CapsuleState::open_as(dir.path(), RESPONDER_NODE, RecordAlgorithm::Ed25519).unwrap();
+        served(&state, "nonce-ed25519");
+    }
+    let state =
+        CapsuleState::open_as(dir.path(), RESPONDER_NODE, RecordAlgorithm::MlDsa65).unwrap();
+    served(&state, "nonce-ml-dsa");
+    crate::deal_receipt::tests::cut(&state);
+    let mut node = Node {
+        _dir: dir,
+        state,
+        ids: Vec::new(),
+    };
+    node.seal(&[]);
+    let sent = signed("node-a", for_record(&node, 0, json!({"min_freshness": 1})));
+    let wire = wire_of(node.ask(&sent, "counterparties"));
+    let bundle: Value = serde_json::from_slice(&envelope_of(&wire).artifact).unwrap();
+    assert!(bundle.pointer("/extensions/producer-key~1v1").is_none());
+    let ed = hex::encode(node.key().verifying_key().as_bytes());
+    let ml_dsa = crate::chain_store::node_ml_dsa_key(&node._dir.path().join("keys"))
+        .unwrap()
+        .unwrap();
+    let key_ids: Vec<&str> = bundle["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key_id"].as_str().unwrap())
+        .collect();
+    assert!(key_ids.contains(&ed.as_str()), "{key_ids:?}");
+    let thumbprint = capsule_evidence_lib::cose::key_id(&ml_dsa);
+    assert!(key_ids.contains(&thumbprint.as_str()), "{key_ids:?}");
+    let checked = verify_bundle_strict_with_keys(
+        &bundle,
+        &StrictOptions {
+            require_signature: true,
+            witness_directory: None,
+            ..Default::default()
+        },
+        &[crate::peer_keys::aac_ml_dsa_key(ml_dsa.public_key()).unwrap()],
+    );
+    assert_eq!(checked.claim("signatures").unwrap().status, "pass");
 }

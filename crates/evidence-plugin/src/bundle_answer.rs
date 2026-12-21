@@ -25,8 +25,7 @@
 //! interval must be one the requester may have.
 
 use agent_action_capsule::bundle::{
-    build_evidence_bundle, bundle_digest, verify_bundle_strict_with_keys, BuildOptions, Interval,
-    StrictOptions,
+    bundle_digest, verify_bundle_strict_with_keys, BuildOptions, Interval, StrictOptions,
 };
 // The tests (`tests.rs`) check built bundles with the plain strict check.
 #[cfg(test)]
@@ -158,8 +157,14 @@ pub(crate) fn envelope(
     let mut options = BuildOptions::new(root.clone(), Interval::From(first + 1));
     // The interval is the whole selection: no citation is followed.
     options.closure_depth = 0;
-    options.producer_key = Some(b.signing_key.verifying_key().to_bytes());
-    let bundle = build_evidence_bundle(&source, &options).map_err(|e| declined("built", &e))?;
+    let bundle = view
+        .index
+        .build_bundle(
+            &source,
+            &options,
+            Some(b.signing_key.verifying_key().to_bytes()),
+        )
+        .map_err(|e| declined("built", &e))?;
     let artifact =
         agent_action_capsule::canonical::jcs(&bundle).map_err(|e| declined("encoded", &e))?;
     let freshness = match &b.request.coverage {
@@ -200,6 +205,23 @@ pub(crate) fn check_artifact(
     served: &DecodedCheckpointCose,
     anchor: &str,
 ) -> Result<Vec<u64>, String> {
+    check_artifact_in(
+        artifact,
+        root,
+        served,
+        anchor,
+        crate::peer_keys::registry().as_deref(),
+    )
+}
+
+/// [`check_artifact`] under the peer key `registry` given.
+pub(crate) fn check_artifact_in(
+    artifact: &[u8],
+    root: &str,
+    served: &DecodedCheckpointCose,
+    anchor: &str,
+    registry: Option<&str>,
+) -> Result<Vec<u64>, String> {
     let bundle: Value =
         serde_json::from_slice(artifact).map_err(|_| "the artifact is not a bundle".to_string())?;
     // The octets are the bundle's own canonical form, so the response's
@@ -231,11 +253,10 @@ pub(crate) fn check_artifact(
     }
     // A responder's records may be ML-DSA-signed: they check under the
     // ML-DSA keys this node's registry names (`peer_keys::ml_dsa_keys_in`).
-    let candidates: Vec<_> =
-        crate::peer_keys::ml_dsa_keys_in(crate::peer_keys::registry().as_deref())
-            .iter()
-            .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k))
-            .collect();
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(registry)
+        .iter()
+        .filter_map(|k| crate::peer_keys::aac_ml_dsa_key(k))
+        .collect();
     let checked = verify_bundle_strict_with_keys(
         &bundle,
         &StrictOptions {

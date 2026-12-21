@@ -45,6 +45,7 @@
 //! `served_half_not_held`; `evaluation_failed` means the evaluation erred.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use evidence_request::acceptance::{self, ExecutionRecord, Finding, Inputs, TrustPolicy};
 use evidence_request::time::parse_rfc3339;
@@ -69,6 +70,58 @@ pub(super) struct Context<'a> {
     pub settlements: &'a SettlementIndex,
     /// When trust is decided (Unix seconds).
     pub now: i64,
+    /// This node's own keys.
+    pub own: &'a OwnKeys,
+}
+
+/// This node's own keys. A session names this node by its Ed25519 key, while
+/// the node may seal its halves with an ML-DSA-65 key
+/// (`CAPSULES_RECORD_SIGNER`, Mesh-LLM/capsules-plugin#465): such a half's
+/// `key_id` is that key's thumbprint, read here as the Ed25519 key.
+#[derive(Default)]
+pub(super) struct OwnKeys {
+    /// The Ed25519 key id sessions name this node by, when its key reads.
+    ed25519: Option<String>,
+    /// This node's ML-DSA public keys.
+    ml_dsa: Vec<Vec<u8>>,
+    /// The `key_id` values those keys are known by (their thumbprints).
+    ml_dsa_ids: Vec<String>,
+}
+
+impl OwnKeys {
+    /// The keys of the node whose ledger is `ledger_dir`: its Ed25519 key
+    /// from `keys/node-key.pem` and its ML-DSA keys from the seed beside it.
+    pub(super) fn of(ledger_dir: &Path) -> OwnKeys {
+        let ed25519 = ledger_dir
+            .parent()
+            .and_then(|data_dir| crate::deal_receipt::read_node_key_id(data_dir).ok());
+        OwnKeys::new(
+            ed25519,
+            crate::chain_store::ml_dsa_publics_beside(ledger_dir),
+        )
+    }
+
+    fn new(ed25519: Option<String>, ml_dsa: Vec<Vec<u8>>) -> OwnKeys {
+        let ml_dsa_ids = ml_dsa
+            .iter()
+            .flat_map(|public| crate::peer_keys::entry_key_ids(&hex::encode(public)))
+            .collect();
+        OwnKeys {
+            ed25519,
+            ml_dsa,
+            ml_dsa_ids,
+        }
+    }
+
+    /// The key a session names for a record this node sealed under
+    /// `key_id`: its Ed25519 key for one of its ML-DSA thumbprints, else
+    /// `key_id` itself.
+    fn session_key<'k>(&'k self, key_id: &'k str) -> &'k str {
+        match &self.ed25519 {
+            Some(ed) if self.ml_dsa_ids.iter().any(|id| id == key_id) => ed,
+            _ => key_id,
+        }
+    }
 }
 
 /// A settlement leg: a record carrying the -00 `settlement` member.
@@ -283,10 +336,11 @@ fn coverage(
 ) -> Option<Value> {
     let side = Side::of(half)?;
     let id = half.get("capsule_id")?.as_str()?;
-    let own_key = half
-        .get("key_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let own_key = ctx.own.session_key(
+        half.get("key_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     let t = half_time(half);
     let peer_key = counterparty_node(half, side)
         .and_then(|node| crate::peer_keys::announced_key_in(ctx.registry, node));
@@ -367,6 +421,7 @@ fn coverage(
             SERVED_HALF_NOT_HELD
         });
     }
+    let served = served.map(|h| (h, verified_issuer_in(h, ctx).is_some()));
     out["requirements"] = requirements(session, served, finding, &evidence);
     Some(out)
 }
@@ -425,7 +480,7 @@ fn finding(
             form_ii_objects: 0,
             profiles_implemented: &[acceptance::PROFILE_ID],
         },
-        read_served_half,
+        |octets| read_served_half(octets, ctx),
     );
     match result {
         Ok(r) => (Some(r.finding), r.evidence),
@@ -461,9 +516,9 @@ fn party_map(registry: Option<&str>, proposer: &str, acceptor: &str) -> BTreeMap
 /// the key its producer envelope verifies under, once its Class 1 checks
 /// pass; its action time is its own `timestamp`; it cites what its
 /// `acceptance` member cites. A session names no transaction per record.
-fn read_served_half(octets: &[u8]) -> Option<ExecutionRecord> {
+fn read_served_half(octets: &[u8], ctx: &Context<'_>) -> Option<ExecutionRecord> {
     let half: Value = serde_json::from_slice(octets).ok()?;
-    let issuer = verified_issuer(&half);
+    let issuer = verified_issuer_in(&half, ctx);
     Some(ExecutionRecord {
         issuer,
         action_at: half
@@ -481,42 +536,47 @@ fn read_served_half(octets: &[u8]) -> Option<ExecutionRecord> {
 /// keys, so a half its producer signed with an ML-DSA key (checked under the
 /// ML-DSA keys the registry names) issues under the Ed25519 key the registry
 /// gives the same peer ([`crate::peer_keys::issuing_key`]); with none, under
-/// its own thumbprint, which names no party.
-fn verified_issuer(half: &Value) -> Option<String> {
-    verified_issuer_in(half, crate::peer_keys::registry().as_deref())
-}
-
-/// [`verified_issuer`] under the peer key registry `registry`.
-fn verified_issuer_in(half: &Value, registry: Option<&str>) -> Option<String> {
+/// its own thumbprint, which names no party. A half this node sealed with its
+/// own ML-DSA key issues under its Ed25519 key ([`OwnKeys`]).
+fn verified_issuer_in(half: &Value, ctx: &Context<'_>) -> Option<String> {
     if !agent_action_capsule::verify::verify(half, None).ok {
         return None;
     }
-    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(registry)
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(ctx.registry)
         .iter()
+        .chain(&ctx.own.ml_dsa)
         .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
         .collect();
     let verified =
         capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates).ok()?;
-    Some(crate::peer_keys::issuing_key(registry, &verified.key_id))
+    let key = ctx.own.session_key(&verified.key_id);
+    if key != verified.key_id {
+        return Some(key.to_string());
+    }
+    Some(crate::peer_keys::issuing_key(
+        ctx.registry,
+        &verified.key_id,
+    ))
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
-/// `R-served` needs the served half held and verifying; `R-model-stated`
+/// `R-served` needs the served half held and verifying (`served` pairs it
+/// with whether it verified, [`verified_issuer_in`]); `R-model-stated`
 /// needs the model that half states to be one the session's policy names,
 /// as stated, never verified: by its id, or with none, by the local GGUF its
 /// weights digest names. Each result names what it relies on.
 fn requirements(
     session: &SessionView,
-    served: Option<&Value>,
+    served: Option<(&Value, bool)>,
     finding: Option<Finding>,
     evidence: &[String],
 ) -> Value {
+    let (served, served_ok) = (served.map(|(h, _)| h), served.map(|(_, ok)| ok));
     let prior = match finding {
         Some(Finding::AcceptedBeforeAction) => "met",
         Some(Finding::AcceptedAfterAction) => "not_met",
         _ => "not_evaluable",
     };
-    let served_ok = served.map(|h| verified_issuer(h).is_some());
     let served_result = match served_ok {
         Some(true) => "met",
         Some(false) => "not_met",
@@ -707,6 +767,27 @@ mod tests {
         registry: &str,
         now: i64,
     ) -> Vec<Value> {
+        attached_as(
+            halves,
+            sessions,
+            invoices,
+            legs,
+            registry,
+            now,
+            &OwnKeys::default(),
+        )
+    }
+
+    /// [`attached_in`] for a node whose own keys are `own`.
+    fn attached_as(
+        halves: &[Value],
+        sessions: &[SessionView],
+        invoices: &[Value],
+        legs: &[Value],
+        registry: &str,
+        now: i64,
+        own: &OwnKeys,
+    ) -> Vec<Value> {
         let mut index = SettlementIndex::default();
         for record in invoices {
             index.push(record.clone());
@@ -717,6 +798,7 @@ mod tests {
             legs,
             settlements: &index,
             now,
+            own,
         };
         let mut p = pane(&halves.iter().collect::<Vec<_>>());
         attach_rows(&mut p, halves, &ctx);
@@ -974,6 +1056,7 @@ mod tests {
             legs: &[],
             settlements: &index,
             now: T0,
+            own: &OwnKeys::default(),
         };
         let mut p = pane(&[&halves[1]]);
         attach_rows(&mut p, &halves, &ctx);
@@ -1043,6 +1126,7 @@ mod tests {
             legs: &legs,
             settlements: &index,
             now: T0 + 7_200,
+            own: &OwnKeys::default(),
         };
         let mut p = with_theirs(pane(&halves.iter().collect::<Vec<_>>()), &[Some(&theirs)]);
         attach_rows(&mut p, &records, &ctx);
@@ -1061,6 +1145,51 @@ mod tests {
             p["rows"][1]["agreement"]["finding_not_evaluated"],
             json!(SERVED_HALF_NOT_HELD)
         );
+    }
+
+    /// This node's own halves are matched to its session whichever key it
+    /// sealed them with (Mesh-LLM/capsules-plugin#465): on the requester
+    /// side, a half sealed with its ML-DSA key (its `key_id` that key's
+    /// thumbprint) and one sealed with Ed25519 after it went back both count
+    /// under the session that names it by its Ed25519 key. Without its
+    /// ML-DSA key known, the first is not evaluated.
+    #[test]
+    fn own_requester_halves_count_under_the_session_across_a_signer_switch() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[5; 32])
+            .unwrap();
+        let s = proposed_session("d1", T0, Some(2), 1_000);
+        let mut sealed_ml_dsa = requested("r1", T0 + 60, "e1", Some("d1"));
+        sealed_ml_dsa["key_id"] = json!(capsule_evidence_lib::cose::key_id(&key));
+        let halves = [sealed_ml_dsa, requested("r2", T0 + 120, "e2", Some("d1"))];
+        let invoices = [
+            invoice_by("payer", "e1", "p1"),
+            invoice_by("payer", "e2", "p2"),
+        ];
+        let legs = [payer_leg("p1", 400, 7), payer_leg("p2", 500, 9)];
+        let registry = json!({ PEER_NODE: PEER_KEY }).to_string();
+        let read = |own: &OwnKeys| {
+            attached_as(
+                &halves,
+                std::slice::from_ref(&s),
+                &invoices,
+                &legs,
+                &registry,
+                T0 + 7_200,
+                own,
+            )
+        };
+
+        let rows = read(&OwnKeys::new(
+            Some(ME.into()),
+            vec![key.public_key().to_vec()],
+        ));
+        assert_eq!(coverage_of(&rows), ["covered", "covered"]);
+        assert_eq!(rows[1]["count"]["position"], json!(2), "{:#}", rows[1]);
+        assert_eq!(rows[1]["spend"]["observed_msat"], json!(900));
+
+        let rows = read(&OwnKeys::default());
+        assert_eq!(coverage_of(&rows), ["not_evaluated", "covered"]);
     }
 
     /// A half citing a session this node does not keep is not evaluated
@@ -1251,6 +1380,27 @@ mod tests {
         stated_ref: Option<&str>,
         stated_digest: Option<&str>,
     ) -> (String, Value) {
+        use crate::capsule_evidence::RecordAlgorithm;
+        sealed_stating_as(
+            before,
+            keep,
+            model,
+            stated_ref,
+            stated_digest,
+            RecordAlgorithm::Ed25519,
+        )
+    }
+
+    /// [`sealed_stating`] with a provider that seals its records with
+    /// `algorithm` (`CAPSULES_RECORD_SIGNER`).
+    fn sealed_stating_as(
+        before: i64,
+        keep: bool,
+        model: &str,
+        stated_ref: Option<&str>,
+        stated_digest: Option<&str>,
+        algorithm: crate::capsule_evidence::RecordAlgorithm,
+    ) -> (String, Value) {
         use crate::agreement::SessionTerms;
         use crate::capsule_evidence::{CapsuleState, HostProvenance};
         use crate::lifecycle_channel::DispatchPath;
@@ -1258,7 +1408,7 @@ mod tests {
         let model_name = stated_ref.unwrap_or(model);
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let requester = CapsuleState::open(a.path(), "requester").unwrap();
-        let provider = CapsuleState::open(b.path(), "provider").unwrap();
+        let provider = CapsuleState::open_as(b.path(), "provider", algorithm).unwrap();
         // One node id per call: tests share the announced key registry.
         let requester_node = format!("{:064x}", 0xa9e_e0a1_0000u64 + before as u64);
         crate::peer_keys::announced::announce_for_test(
@@ -1367,6 +1517,18 @@ mod tests {
         let pane = super::super::build_pane_json("pane-c", provider.ledger_dir(), None).unwrap();
         let rows = pane["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{pane:#}");
+        // The served half carries the key the provider seals with: its
+        // Ed25519 key, or its ML-DSA key's thumbprint.
+        let ed = hex::encode(provider.public_key());
+        let served_key = crate::evidence_panes::read_capsule_records(provider.ledger_dir())
+            .into_iter()
+            .find(|r| label_role(r) == "served")
+            .and_then(|r| r["key_id"].as_str().map(String::from));
+        assert_eq!(
+            served_key.as_deref() == Some(ed.as_str()),
+            algorithm == crate::capsule_evidence::RecordAlgorithm::Ed25519,
+            "{served_key:?}"
+        );
         assert_eq!(
             rows[0]["agreement"]["spend"],
             json!({
@@ -1475,13 +1637,68 @@ mod tests {
         let half = peer.ml_dsa_exchange_record_for_test("node-a", &key);
         let ed = hex::encode(peer.signing_key().verifying_key().to_bytes());
         let both = serde_json::json!({"node-b": [ed, hex::encode(key.public_key())]}).to_string();
-        assert_eq!(verified_issuer_in(&half, Some(&both)), Some(ed.clone()));
+        let none = OwnKeys::default();
+        assert_eq!(issuer_under(&half, Some(&both), &none), Some(ed.clone()));
         let only_ml = serde_json::json!({"node-b": hex::encode(key.public_key())}).to_string();
         assert_eq!(
-            verified_issuer_in(&half, Some(&only_ml)),
+            issuer_under(&half, Some(&only_ml), &none),
             Some(capsule_evidence_lib::cose::key_id(&key))
         );
         let without = serde_json::json!({"node-b": ed}).to_string();
-        assert_eq!(verified_issuer_in(&half, Some(&without)), None);
+        assert_eq!(issuer_under(&half, Some(&without), &none), None);
+
+        // The same half read by the node that sealed it: under its own
+        // ML-DSA key it issues under its Ed25519 key, with no registry.
+        let own = OwnKeys::new(Some(ed.clone()), vec![key.public_key().to_vec()]);
+        assert_eq!(issuer_under(&half, None, &own), Some(ed.clone()));
+        let own_no_ed = OwnKeys::new(None, vec![key.public_key().to_vec()]);
+        assert_eq!(
+            issuer_under(&half, None, &own_no_ed),
+            Some(capsule_evidence_lib::cose::key_id(&key)),
+            "without its Ed25519 key it names its thumbprint, which names no party"
+        );
+    }
+
+    /// [`verified_issuer_in`] under `registry` and this node's keys `own`.
+    fn issuer_under(half: &Value, registry: Option<&str>, own: &OwnKeys) -> Option<String> {
+        let index = SettlementIndex::default();
+        verified_issuer_in(
+            half,
+            &Context {
+                sessions: &[],
+                registry,
+                legs: &[],
+                settlements: &index,
+                now: T0,
+                own,
+            },
+        )
+    }
+
+    /// A provider that seals its records with ML-DSA-65
+    /// (Mesh-LLM/capsules-plugin#465): its own served half carries its
+    /// ML-DSA thumbprint, the session names it by its Ed25519 key, and the
+    /// half is still matched to the session, verified under its own key and
+    /// evaluated: the same coverage, finding and requirement results as an
+    /// Ed25519 provider's.
+    #[test]
+    fn a_provider_sealing_with_ml_dsa_reads_its_own_half_under_the_session() {
+        const MODEL: &str = "hf:example/agreement-pane@main";
+        let (digest, agreement) = sealed_stating_as(
+            840,
+            true,
+            MODEL,
+            Some(MODEL),
+            None,
+            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+        );
+        assert_eq!(agreement["acceptance_digest"], json!(digest));
+        assert_eq!(agreement["coverage"], json!("covered"), "{agreement:#}");
+        assert_eq!(
+            agreement["finding"],
+            json!("accepted_before_action"),
+            "{agreement:#}"
+        );
+        assert_eq!(results(&agreement), ["met", "met", "met"], "{agreement:#}");
     }
 }

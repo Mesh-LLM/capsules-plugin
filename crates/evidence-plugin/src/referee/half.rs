@@ -71,7 +71,8 @@ pub fn record_checks(record: &Value) -> bool {
 }
 
 /// The key that signed `record`'s producer envelope, when it verifies: an
-/// Ed25519 envelope only (this node's own records).
+/// Ed25519 envelope only: an ML-DSA one verifies only under candidate keys
+/// ([`signer_in`] for a peer's, `service::own_referee_record` for this node's).
 pub fn signer(record: &Value) -> Option<String> {
     capsule_evidence_lib::cose::verify_producer_envelope(record).ok()
 }

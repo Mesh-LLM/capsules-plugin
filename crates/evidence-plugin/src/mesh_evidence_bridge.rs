@@ -1099,6 +1099,20 @@ pub(crate) fn verify_announced(
     }
 }
 
+/// This node as the referee's door: its Ed25519 identity, and its verdicts
+/// sealed with its record signer (`CAPSULES_RECORD_SIGNER`).
+fn referee_door<'a>(
+    capsules: &'a crate::capsule_evidence::CapsuleState,
+    peer_keys: Option<&'a str>,
+) -> crate::referee::service::Referee<'a> {
+    crate::referee::service::Referee {
+        ledger_dir: capsules.ledger_dir(),
+        signing_key: capsules.signing_key(),
+        record_signer: capsules.record_signer().signer(),
+        peer_keys,
+    }
+}
+
 /// The referee's answer to an `adjudicate` request, as wire bytes; `None`
 /// for any other request. `Some(None)` sends nothing: a verdict whose
 /// `adjudication_issued` record did not seal is never sent.
@@ -1113,11 +1127,7 @@ fn referee_answer(
         return None;
     }
     let peer_keys = crate::peer_keys::registry();
-    let referee = crate::referee::service::Referee {
-        ledger_dir: capsules.ledger_dir(),
-        signing_key: capsules.signing_key(),
-        peer_keys: peer_keys.as_deref(),
-    };
+    let referee = referee_door(capsules, peer_keys.as_deref());
     let announced = crate::peer_keys::announced::snapshot();
     let configured = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     let own_key = hex::encode(capsules.public_key());
@@ -2250,6 +2260,33 @@ mod tests {
         signed["requester_auth"] = json!({"key_id": "k", "sig": "s"});
         for given in [named, signed, json!([]), json!("x"), json!(1)] {
             assert_eq!(under_v1(&given), None, "{given}");
+        }
+    }
+
+    /// The referee's door seals verdicts with the node's record signer and
+    /// keeps its Ed25519 key as its identity.
+    #[test]
+    fn the_referee_door_seals_with_the_record_signer() {
+        use crate::capsule_evidence::{CapsuleState, RecordAlgorithm};
+        for algorithm in [RecordAlgorithm::Ed25519, RecordAlgorithm::MlDsa65] {
+            let dir = tempfile::tempdir().unwrap();
+            let capsules = CapsuleState::open_as(dir.path(), "n", algorithm).unwrap();
+            let door = referee_door(&capsules, None);
+            assert_eq!(
+                capsule_evidence_lib::cose::key_id(door.record_signer),
+                capsule_evidence_lib::cose::key_id(capsules.record_signer().signer()),
+                "{algorithm:?}"
+            );
+            assert_eq!(
+                door.signing_key.verifying_key(),
+                capsules.signing_key().verifying_key()
+            );
+            let ed25519 = hex::encode(capsules.public_key());
+            assert_eq!(
+                capsule_evidence_lib::cose::key_id(door.record_signer) == ed25519,
+                algorithm == RecordAlgorithm::Ed25519,
+                "{algorithm:?}: ML-DSA verdicts are not sealed with the identity key"
+            );
         }
     }
 }

@@ -2168,8 +2168,18 @@ pub(crate) mod tests {
     /// ledger, build the bundle -- and the bundle's proof verifies against its
     /// checkpoint, which is signed by the half's own key.
     pub(crate) fn real_bundle(dir: &std::path::Path) -> serde_json::Value {
+        real_bundle_as(dir, crate::capsule_evidence::RecordAlgorithm::Ed25519)
+    }
+
+    /// [`real_bundle`] from a node that seals with `algorithm`; its
+    /// checkpoint is signed with its Ed25519 key either way.
+    pub(crate) fn real_bundle_as(
+        dir: &std::path::Path,
+        algorithm: crate::capsule_evidence::RecordAlgorithm,
+    ) -> serde_json::Value {
         use crate::producer::anchor::AnchorClient;
-        let capsules = CapsuleState::open(dir, "rust-node").expect("open capsule state");
+        let capsules =
+            CapsuleState::open_as(dir, "rust-node", algorithm).expect("open capsule state");
         let exchange = crate::capsule_evidence::ExchangeRecord {
             model: "m",
             client_nonce: Some("n"),
@@ -2200,7 +2210,7 @@ pub(crate) mod tests {
         assert_eq!(coverage.leaf_index, 2);
         assert_eq!(
             coverage.checkpoint.key_id,
-            half.capsule["key_id"].as_str().unwrap()
+            crate::commitment::key_id(capsules.signing_key())
         );
         assert!(coverage.checkpoint.verify_signature_offline());
         bundle_body(&half.capsule, &coverage)
@@ -2416,5 +2426,52 @@ mod ml_dsa_push {
             "{:#}",
             cited[0]
         );
+    }
+
+    /// A peer that seals its own records with ML-DSA-65
+    /// (`CAPSULES_RECORD_SIGNER`): its pushed half is received once this
+    /// node lists its ML-DSA public key beside the Ed25519 key it announces,
+    /// and refused `signature_unverified` while it is not listed.
+    #[tokio::test]
+    async fn a_half_a_peer_sealed_with_ml_dsa_is_received_under_its_listed_key() {
+        let theirs = tempfile::tempdir().unwrap();
+        let body = tests::real_bundle_as(
+            theirs.path(),
+            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+        );
+        let key = crate::chain_store::node_ml_dsa_key(&theirs.path().join("keys"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            body["capsule"]["key_id"],
+            serde_json::json!(capsule_evidence_lib::cose::key_id(&key))
+        );
+        let ed = crate::commitment::key_id(
+            CapsuleState::open(theirs.path(), "rust-node")
+                .unwrap()
+                .signing_key(),
+        );
+
+        let mine_dir = tempfile::tempdir().unwrap();
+        let mine = Arc::new(CapsuleState::open(mine_dir.path(), "my-node").unwrap());
+        let peer = "ml-dsa-own-sign-peer";
+        crate::peer_keys::announced::announce_for_test(peer, &ed);
+        let mut wire = format!("{peer}\n").into_bytes();
+        wire.extend_from_slice(body.to_string().as_bytes());
+        let (sender, bytes) = split_wire(&wire).unwrap();
+
+        let (reply, _) = receive_record_with_for_test(&mine, sender, bytes, None)
+            .await
+            .unwrap();
+        assert_eq!(reply["reason"], "signature_unverified", "{reply}");
+
+        let configured =
+            serde_json::json!({ peer: [ed, hex::encode(key.public_key())] }).to_string();
+        let (reply, accepted) =
+            receive_record_with_for_test(&mine, sender, bytes, Some(configured))
+                .await
+                .unwrap();
+        assert_eq!(reply["status"], "received", "{reply}");
+        assert_eq!(accepted.expect("accepted").peers, [peer]);
     }
 }

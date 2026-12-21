@@ -7,7 +7,7 @@
 //!
 //! | Route | Answers |
 //! | --- | --- |
-//! | `ledger` | `{records, node_pub_key_pem}`: this node's records, padding left out |
+//! | `ledger` | `{records, node_pub_key_pem, ml_dsa_keys}`: this node's records, padding left out, and its ML-DSA public keys |
 //! | `ledger/signed-statement?capsule_id=` | `{signed_statement_b64}`, or null |
 //! | `ledger/disclosure?capsule_id=` | `{disclosure}`, the kept request/response text, or null |
 //! | `panes/pane-a`, `panes/pane-b` | the pane JSON ([`crate::evidence_panes`]) |
@@ -174,11 +174,21 @@ fn record_id(value: &Value) -> Result<&str, PluginError> {
         .ok_or_else(|| PluginError::invalid_params("capsule_id must be 64 lowercase hex"))
 }
 
-/// `{records, node_pub_key_pem}`.
+/// `{records, node_pub_key_pem, ml_dsa_keys}`. `ml_dsa_keys` lists this
+/// node's ML-DSA public keys as lowercase hex (the `CAPSULES_PEER_KEYS`
+/// form), so the page checks the records it sealed with them
+/// (`CAPSULES_RECORD_SIGNER`, Mesh-LLM/capsules-plugin#465); `[]` when it
+/// keeps none. A key stays listed after the node goes back to Ed25519, since
+/// its earlier records still need it.
 pub fn ledger_json(source: &EvidenceSource) -> Value {
+    let ml_dsa_keys: Vec<String> = crate::chain_store::ml_dsa_key_on_disk(&source.ledger_dir)
+        .map(|key| hex::encode(key.public_key()))
+        .into_iter()
+        .collect();
     json!({
         "records": read_capsule_records(&source.ledger_dir),
         "node_pub_key_pem": source.node_pub_key_pem,
+        "ml_dsa_keys": ml_dsa_keys,
     })
 }
 
@@ -466,6 +476,49 @@ mod tests {
         let body = ledger_json(&source);
         assert_eq!(body["records"].as_array().unwrap().len(), 1);
         assert_eq!(body["node_pub_key_pem"], json!("PEM"));
+        assert_eq!(body["ml_dsa_keys"], json!([]));
+    }
+
+    /// `ml_dsa_keys` lists the ML-DSA public key a node keeps on disk, as the
+    /// lowercase hex it writes to `node-key.ml-dsa-65.pub.hex`, and stays
+    /// empty for a node that never made one (Mesh-LLM/capsules-plugin#465).
+    #[test]
+    fn the_ledger_route_lists_the_nodes_ml_dsa_keys() {
+        use crate::capsule_evidence::{CapsuleState, RecordAlgorithm};
+        let source = |state: &CapsuleState| EvidenceSource {
+            ledger_dir: state.ledger_dir().into(),
+            node_pub_key_pem: Some(state.public_key_pem()),
+            received_log_dir: None,
+            ready: None,
+        };
+
+        let ed = tempfile::tempdir().unwrap();
+        let ed_node = CapsuleState::open_as(ed.path(), "ed", RecordAlgorithm::Ed25519).unwrap();
+        assert_eq!(ledger_json(&source(&ed_node))["ml_dsa_keys"], json!([]));
+
+        let ml = tempfile::tempdir().unwrap();
+        let ml_node = CapsuleState::open_as(ml.path(), "ml", RecordAlgorithm::MlDsa65).unwrap();
+        let written = std::fs::read_to_string(
+            ml.path()
+                .join("keys")
+                .join(crate::chain_store::ML_DSA_PUBKEY_FILE),
+        )
+        .unwrap();
+        let keys = ledger_json(&source(&ml_node))["ml_dsa_keys"].clone();
+        assert_eq!(keys, json!([written.trim()]));
+        let key = keys[0].as_str().unwrap();
+        assert_eq!(key.len(), 2 * 1952);
+        assert!(key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+
+        // Back on Ed25519, the key is still listed: its records need it.
+        drop(ml_node);
+        let back = CapsuleState::open_as(ml.path(), "ml", RecordAlgorithm::Ed25519).unwrap();
+        assert_eq!(
+            ledger_json(&source(&back))["ml_dsa_keys"],
+            json!([written.trim()])
+        );
     }
 
     #[test]

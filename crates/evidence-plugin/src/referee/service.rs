@@ -101,7 +101,12 @@ pub fn is_adjudicate_request(request: &Value) -> bool {
 /// This node, as the referee's door sees it.
 pub struct Referee<'a> {
     pub ledger_dir: &'a Path,
+    /// The node's Ed25519 key: its identity (refusals, its peer id).
     pub signing_key: &'a SigningKey,
+    /// The key its verdict records are sealed with
+    /// (`capsule_evidence::RecordSigner`): the same Ed25519 key, or its
+    /// ML-DSA-65 record key.
+    pub record_signer: &'a dyn crate::producer::capsule::ProducerSigner,
     /// The raw announced-key registry.
     pub peer_keys: Option<&'a str>,
 }
@@ -148,6 +153,23 @@ fn own_referee_record(
     self_id: &str,
     answer_digest: &str,
 ) -> Option<Value> {
+    // This node's records carry its Ed25519 key, or the thumbprint of its
+    // ML-DSA-65 record key once it seals with that (`CAPSULES_RECORD_SIGNER`).
+    let own_ml_dsa = crate::chain_store::ml_dsa_keys_beside(ledger_dir);
+    let candidates: Vec<_> = own_ml_dsa
+        .iter()
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k.public_key()))
+        .collect();
+    let own: Vec<String> = std::iter::once(own_key.to_string())
+        .chain(own_ml_dsa.iter().map(capsule_evidence_lib::cose::key_id))
+        .collect();
+    let own_signer = |record: &Value| {
+        signer(record).or_else(|| {
+            capsule_evidence_lib::cose::verify_producer_envelope_with_keys(record, &candidates)
+                .ok()
+                .map(|verified| verified.key_id)
+        })
+    };
     crate::evidence_panes::read_capsule_records(ledger_dir)
         .into_iter()
         .rev()
@@ -157,9 +179,12 @@ fn own_referee_record(
                 .and_then(Value::as_str)
                 == Some(answer_digest)
                 && served_by(record) == Some(self_id)
-                && record.get("key_id").and_then(Value::as_str) == Some(own_key)
+                && record
+                    .get("key_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| own.iter().any(|o| o == k))
                 && record_checks(record)
-                && signer(record).as_deref() == Some(own_key)
+                && own_signer(record).is_some_and(|k| own.contains(&k))
         })
 }
 
@@ -468,7 +493,7 @@ pub fn handle_adjudicate_request(
     }
     let block = ruling_block(&outcome, tier, model_hash(&half_a.capsule), extra);
     let Ok(capsule) =
-        crate::producer::capsule::seal_verdict_record(block, &halves[0], node.signing_key)
+        crate::producer::capsule::seal_verdict_record(block, &halves[0], node.record_signer)
     else {
         return Ok(refuse(REASON_NO_VERDICT, None));
     };
@@ -486,4 +511,42 @@ pub fn handle_adjudicate_request(
     });
     crate::record_push_receive::append(node.ledger_dir, ISSUED_ADJUDICATIONS_FILENAME, &held)?;
     Ok(reply(&held))
+}
+
+/// This node's own served record, sealed with ML-DSA-65 or with Ed25519
+/// (`CAPSULES_RECORD_SIGNER`, Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod ml_dsa_tests {
+    use super::*;
+    use crate::capsule_evidence::{CapsuleState, RecordAlgorithm};
+    use crate::lifecycle_channel::DispatchPath;
+
+    /// A node sealing with `algorithm` that served the answer whose digest
+    /// it returns, as `self_id`.
+    fn served(dir: &Path, algorithm: RecordAlgorithm, self_id: &str) -> (CapsuleState, String) {
+        let state = CapsuleState::open_as(dir, "referee-node", algorithm).unwrap();
+        let digest = hex::encode([9u8; 32]);
+        let mut observed =
+            crate::capsule_evidence::tests::observed_with(DispatchPath::RawProxy, Some(self_id));
+        observed.response_digest = Some(&digest);
+        state.emit_for_observed_host_exchange(&observed).unwrap();
+        (state, digest)
+    }
+
+    #[test]
+    fn its_own_served_record_is_found_under_either_signer() {
+        for algorithm in [RecordAlgorithm::Ed25519, RecordAlgorithm::MlDsa65] {
+            let dir = tempfile::tempdir().unwrap();
+            let (state, digest) = served(dir.path(), algorithm, "referee-self");
+            let own_key = hex::encode(state.signing_key().verifying_key().to_bytes());
+            let found = own_referee_record(state.ledger_dir(), &own_key, "referee-self", &digest)
+                .unwrap_or_else(|| panic!("{algorithm:?}: its own record is found"));
+            assert_eq!(
+                found
+                    .pointer("/effect/response_digest")
+                    .and_then(Value::as_str),
+                Some(digest.as_str())
+            );
+        }
+    }
 }
