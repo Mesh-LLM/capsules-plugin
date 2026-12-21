@@ -182,6 +182,15 @@ fn entry_gives(value: &serde_json::Value, key_id: &str) -> bool {
             .any(|key| entry_key_ids(key).iter().any(|id| id == key_id))
 }
 
+/// Whether `key_id` is the thumbprint of an ML-DSA key `registry` names. Only
+/// such a record key may be bound to a checkpoint or card under another key
+/// of the same peer; an Ed25519 record key keeps that key's own.
+pub fn is_ml_dsa_key_id(registry: Option<&str>, key_id: &str) -> bool {
+    ml_dsa_keys_in(registry)
+        .iter()
+        .any(|k| entry_key_ids(&hex::encode(k)).iter().any(|id| id == key_id))
+}
+
 /// Every ML-DSA public key `registry` names (raw bytes), each a candidate a
 /// record's ML-DSA envelope is checked under: its `kid` picks the one it
 /// names, and acceptance ([`accepted_via`]) then binds that key's `key_id`

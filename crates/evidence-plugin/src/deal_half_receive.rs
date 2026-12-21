@@ -575,11 +575,16 @@ pub fn verify(text: &[u8], keys: &Keys<'_>, now: &str) -> Result<Verified, Refus
     // The stapled cards, outside the signed steps: each presented by the
     // steps' key, and the book's card as of this half's checkpoint under the
     // half's checkpoint key, as the Goose node's `verify_half` checks them.
-    // A card's holder is an Ed25519 key: the steps' key, or for steps the
-    // peer signed with its ML-DSA key, an Ed25519 key the operator lists
-    // under the same peer name (its own entry, or `<peer>/checkpoint`).
+    // A card's holder is an Ed25519 key: the steps' key, or only for steps
+    // the peer signed with an ML-DSA key the registry names, an Ed25519 key
+    // the operator lists under the same peer name (its own entry, or
+    // `<peer>/checkpoint`). Ed25519 steps keep their own key as holder.
     let mut holders = vec![key_id.to_string()];
-    for name in [peer.clone(), format!("{peer}{CHECKPOINT_SUFFIX}")] {
+    let ml_dsa_steps = crate::peer_keys::is_ml_dsa_key_id(registry.as_deref(), &key_id);
+    for name in [peer.clone(), format!("{peer}{CHECKPOINT_SUFFIX}")]
+        .into_iter()
+        .filter(|_| ml_dsa_steps)
+    {
         if let Some(listed) = crate::peer_keys::announced_key_in(registry.as_deref(), &name) {
             if !listed.is_empty() && !holders.contains(&listed) {
                 holders.push(listed);

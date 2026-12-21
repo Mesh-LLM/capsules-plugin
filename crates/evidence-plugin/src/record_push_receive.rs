@@ -802,8 +802,10 @@ pub(crate) fn signed_by(half: &Value, key_id: &str, ml_dsa: &[Vec<u8>]) -> Signe
 }
 
 /// The keys a bundle's checkpoint may be signed by for a half signed by
-/// `key`: `key` itself, and when it is an ML-DSA key (checkpoints are
-/// Ed25519), the Ed25519 key the registry gives each peer `accepted` binds
+/// `key`: `key` itself, and only when it is the thumbprint of an ML-DSA key
+/// the registry names (checkpoints are Ed25519;
+/// [`crate::peer_keys::is_ml_dsa_key_id`]), the Ed25519 key the registry
+/// gives each peer `accepted` binds
 /// `key` to. A peer's two keys are one node's only through that binding,
 /// which the operator's map makes by listing both under one peer.
 fn checkpoint_keys_for(
@@ -812,6 +814,9 @@ fn checkpoint_keys_for(
     registry: Option<&str>,
 ) -> Vec<String> {
     let mut keys = vec![key.to_string()];
+    if !crate::peer_keys::is_ml_dsa_key_id(registry, key) {
+        return keys;
+    }
     for peer in &accepted.peers {
         if let Some(ed25519) = crate::peer_keys::announced_key_in(registry, peer) {
             if crate::peer_keys::peers_for_key_in(registry, key).contains(peer)
@@ -2194,6 +2199,41 @@ mod ml_dsa_push {
             let reply = push(&receiver, Some(&configured), &BTreeMap::new(), &body);
             assert_eq!(reply["status"], "received", "{key_id}: {reply}");
         }
+    }
+
+    /// Another checkpoint key of the same peer binds an ML-DSA record key
+    /// only: an Ed25519 half keeps its own key's checkpoint.
+    #[test]
+    fn only_an_ml_dsa_record_key_takes_its_peers_ed25519_checkpoint() {
+        let ml = key();
+        let ml_hex = hex::encode(ml.public_key());
+        let thumb = capsule_evidence_lib::cose::key_id(&ml);
+        let (ed_a, ed_b) = ("aa".repeat(32), "bb".repeat(32));
+        let registry = json!({"p": [ed_a.clone(), ml_hex]}).to_string();
+        let accepted = |key: &str| crate::peer_keys::Accepted {
+            peers: vec!["p".into()],
+            ..crate::peer_keys::accepted_via(
+                Some(&registry),
+                &BTreeMap::new(),
+                key,
+                "00",
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        assert!(crate::peer_keys::is_ml_dsa_key_id(Some(&registry), &thumb));
+        assert!(!crate::peer_keys::is_ml_dsa_key_id(Some(&registry), &ed_a));
+        assert_eq!(
+            checkpoint_keys_for(&thumb, &accepted(&thumb), Some(&registry)),
+            [thumb.clone(), ed_a.clone()]
+        );
+        // Two Ed25519 keys under one name: each half keeps its own key's.
+        let two = json!({"p": [ed_a.clone(), ed_b.clone()]}).to_string();
+        let accepted_b =
+            crate::peer_keys::accepted_via(Some(&two), &BTreeMap::new(), &ed_b, "00", None, None)
+                .unwrap();
+        assert_eq!(checkpoint_keys_for(&ed_b, &accepted_b, Some(&two)), [ed_b]);
     }
 
     fn lines_with(dir: &Path, name: &str) -> bool {
