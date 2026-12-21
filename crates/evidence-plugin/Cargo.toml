@@ -156,15 +156,15 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-evidence-artifact 0.0.4.
-capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.18" }
+capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.19" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-evidence.
-checkpointed-local-log = { version = "0.8.0", features = ["sqlite"] }
+checkpointed-local-log = { version = "0.9.0", features = ["sqlite"] }
 # The chain's records: capsule-evidence's artifact store (SQLite backend), the
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
 # shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
 # and the shelf both use, so they pass records through one crate.
-capsule-evidence-artifact = { version = "0.0.6", features = ["sqlite"] }
+capsule-evidence-artifact = { version = "0.0.7", features = ["sqlite"] }
 # The shelf's host table beside CLL's and the artifact store's tables (the
 # chain's checkpoint history, `chain_store::ChainLog`) and the readers'
 # connections: the rusqlite both of those build, with its bundled SQLite.
@@ -190,16 +190,21 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # and evidence-request lines as above.
 # The node's shelf (`shelf`, evidencebook#254 §7): the chain is one host log
 # on it. 0.0.12 is the first release with it, on checkpointed-local-log 0.4.0.
-# Pinned exactly: the shelf's file is a cross-language contract. 0.0.27 is the
-# crate's last release (deprecated, evidencebook#2060): it carries the subject
-# convention (evidencebook#1012) and re-exports the published
-# capsule-evidence-store 0.0.2, whose `policy_check` (evidencebook#1138, the
-# check of a signed refusal, `peer_commitments`) reads a `policy_declined` as
-# policy only with the pinned checkpoint the asker held (evidencebook#1529,
-# #1559). The store's own crate is where its changes are made.
+# Pinned exactly: the shelf's file is a cross-language contract. It is
+# `capsule-evidence-store` itself now (the deprecated `evidencebook` 0.0.27 only
+# re-exported it), named `evidencebook` here so the code's paths stay; 0.0.4
+# takes capsule-evidence-artifact ^0.0.7 and checkpointed-local-log 0.9, the
+# lines the ledger uses, so the shelf and the ledger share one artifact store
+# (#464). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
+# `peer_commitments`) reads a `policy_declined` as policy only with the pinned
+# checkpoint the asker held (evidencebook#1529, #1559). 0.0.4 drops the
+# `standard_history/1` derivation and the built-in staple card check
+# (capsule-evidence#1050), which this plugin does not call.
 # The x-deal profiles are their own crate there (`evidencebook-deal`), still
-# taken at 3590761f (it is not published, #464).
-evidencebook = { version = "=0.0.27", features = ["shelf"] }
+# taken at 3590761f (it is not published, #464). It keeps its own older store
+# line: the plugin passes it bytes, strings and its own deal types, so no
+# store type crosses between the two.
+evidencebook = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
 evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "3590761f5814477c7f5b0427bff7c4351715a4fc", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
@@ -296,18 +301,12 @@ opt-level = 3
 # moves to that release.
 [patch.crates-io]
 mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f11863b1cacf05dd0713887ba08344bbd3033" }
-# `evidencebook-deal` (git, 3590761f) takes its store, and with it its artifact
-# store, from capsule-evidence at this revision; the published store behind
-# `evidencebook` takes the registry artifact. These rows make capsule-evidence
-# and capsule-evidence-artifact come from this revision for both, so records
-# pass through one artifact `Store` trait. It also carries the SCRAPI dispatch
-# (Mesh-LLM/capsules-plugin#458). Until `evidencebook-deal` is published (#464);
-# then drop these two lines and raise the version requirements.
-capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
-capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "6475700bb18cb16e80e1fab7335d4b3ad6184c2a" }
-# receipt_audit_counts (action-state-group/agent-action-capsule#990, PR 991):
-# the audit API is in the release tagged `crates/agent-action-capsule-v0.20.0`
-# (it contains d2dfce8f), which crates.io does not carry yet (max 0.19.0). Pin
-# the tag's commit until it is published, then drop this line and raise the
-# version requirement to 0.20.0 (Mesh-LLM/capsules-plugin#613).
-agent-action-capsule = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d05299a643c032dbe37a8ac3b6424772b38fa624" }
+# capsule-evidence 0.0.19 and capsule-evidence-artifact 0.0.7 from the
+# capsule-evidence commit that adds ML-DSA producer signing and -8/-49/-50
+# verification (action-state-group/capsule-evidence PR 1064), which no release
+# carries yet. The shelf (`capsule-evidence-store` 0.0.4) takes artifact ^0.0.7,
+# so the ledger and the shelf share one artifact `Store` trait. It also carries
+# the SCRAPI dispatch (Mesh-LLM/capsules-plugin#458). Drop these two lines and
+# raise the version requirements once a release carries this commit.
+capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "271d4062de0e5fcc69fdc9b1795892550e443bb5" }
+capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "271d4062de0e5fcc69fdc9b1795892550e443bb5" }
