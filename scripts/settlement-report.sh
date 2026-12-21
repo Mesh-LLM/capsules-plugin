@@ -304,7 +304,30 @@ if [ "$WITH_RECEIPTS" = 1 ]; then
 fi
 bash "$SKILLS/scripts/report.sh" --spec "$SPEC" --profile "$PROFILE" --date "$DATE" \
   --out "$WORK/settlement.html" --capsulectl "$CAPSULECTL" --work "$WORK/report" --seal ${extra[@]+"${extra[@]}"} \
-  || fail "report.sh did not hand over a checked page (its output above says why)"
+  >"$WORK/report.out" || { cat "$WORK/report.out"; fail "report.sh did not hand over a checked page (its output above says why)"; }
+cat "$WORK/report.out"
+# A receipt the page builder could not pair with a deal is dropped without an
+# error, and its deal then says "Receipt not carried with this page". A receipt
+# for a deal outside the report window is ignored on purpose, so this only
+# says so; the run does not fail (#96).
+if [ "$WITH_RECEIPTS" = 1 ]; then
+  ignored=$(python3 -c '
+import json, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+n = 0
+dec = json.JSONDecoder()
+i = 0
+while (i := text.find("{", i)) != -1:
+    try:
+        doc, end = dec.raw_decode(text, i)
+    except ValueError:
+        i += 1
+        continue
+    n = max(n, len(doc.get("ignored_receipts", [])) if isinstance(doc, dict) else 0)
+    i = end
+print(n)' "$WORK/report.out") || ignored=0
+  [ "$ignored" = 0 ] || echo "settlement-report: $ignored receipts were not paired with a deal on the page (report.out above lists their ids); a deal of the page may say \"Receipt not carried\"" >&2
+fi
 "$CAPSULECTL" book report check --profile "$PROFILE" --page "$WORK/settlement.html" >"$WORK/check.json" \
   || fail "book report check did not pass on the new page"
 python3 - "$WORK/check.json" "$DATE" "$WORK/settlement.json" <<'EOF'

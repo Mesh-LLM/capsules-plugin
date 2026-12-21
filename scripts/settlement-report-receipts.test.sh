@@ -14,6 +14,8 @@
 #     exchange capsule id, the held one with no bundle;
 #   - with it and no deal line, report.sh is given no file;
 #   - a failing `capsules deal-receipts` fails the run and leaves no page;
+#   - receipts the page builder ignored are counted in the run log, and the run
+#     still succeeds (#96);
 #   - a second run with the same --report-dir over a chain that ends in padding
 #     records succeeds and publishes nothing again (#471).
 set -euo pipefail
@@ -68,6 +70,7 @@ while [ "\$#" -gt 0 ]; do
   case "\$1" in --out) out=\$2; shift 2 ;; --receipts) receipts=\$2; shift 2 ;; *) shift ;; esac
 done
 [ -z "\$receipts" ] || cp "\$receipts" "$work/report.receipts"
+[ ! -e "$work/report.ignored" ] || [ -z "\$receipts" ] || echo '{"ignored_receipts": ["aa", "bb"], "page": "written"}'
 echo '<html></html>' >"\$out"
 EOF
 chmod +x "$work/bin/capsulectl" "$work/bin/capsules" "$work/skills/scripts/report.sh"
@@ -136,4 +139,17 @@ run || { cat "$work/run.log"; fail "the first run over a chain ending in padding
 [ "$(wc -l <"$work/publish.calls" | tr -d ' ')" = 3 ] || fail "the first run did not publish the three capsules"
 run_again || { cat "$work/run.log"; fail "a second run over a chain ending in padding was refused"; }
 [ ! -e "$work/publish.calls" ] || fail "a second run with nothing new published a record again"
+# 6. A receipt the page builder could not pair with a deal is named in the run
+# log and does not fail the run (one for a deal outside the window is ignored on
+# purpose); without any, nothing is said (#96).
+touch "$work/report.ignored"
+python3 - "$work/deal-receipts.out" "$held" <<'EOF7'
+import json, sys
+open(sys.argv[1], "w").write(json.dumps({"exchange_capsule_id": sys.argv[2], "held": True}) + "\n")
+EOF7
+run --with-receipts || { cat "$work/run.log"; fail "a run whose build ignored receipts was refused"; }
+grep -q "2 receipts were not paired with a deal" "$work/run.log" || fail "the ignored receipts are not named in the run log"
+rm "$work/report.ignored"
+run --with-receipts || { cat "$work/run.log"; fail "the run without ignored receipts did not seal a page"; }
+! grep -q "were not paired" "$work/run.log" || fail "a run with no ignored receipt reports one"
 echo "settlement-report-receipts.test: ok"
