@@ -59,6 +59,7 @@ describe('askForRecord', () => {
       verification: { state: 'refusal', reason: 'no_such_subject' },
       requestDigest: DIGEST,
       announcedKeyId: 'ab'.repeat(32),
+      mlDsaKeys: [],
       // The tool didn't say what it saved: nothing.
       held: []
     })
@@ -76,6 +77,7 @@ describe('askForRecord', () => {
       verification: { state: 'artifact', records: [3, 4], checkpoints: 0 },
       requestDigest: DIGEST,
       announcedKeyId: null,
+      mlDsaKeys: [],
       held: ['theirs-1']
     })
   })
@@ -234,7 +236,7 @@ describe('askForRecord', () => {
     stubRoutes({ answer, request_digest: DIGEST, verification: { state: 'artifact', records: [7] } }, 'ab'.repeat(32))
     const outcome = await judgeAskReply(await askForRecord(PEER, BY_NONCE), 'e'.repeat(64), '2026-09-28T23:00:00Z', {
       recomputeIdMatch: async () => true,
-      producerSignatureVerifies: () => true
+      producerSignature: async () => 'verified'
     })
     expect(outcome).toMatchObject({ kind: 'record', evidence: { status: 'found', peerRecord: theirs } })
   })

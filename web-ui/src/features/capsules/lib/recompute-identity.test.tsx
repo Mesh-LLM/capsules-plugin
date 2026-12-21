@@ -4,7 +4,7 @@
 import { ed25519 } from '@noble/curves/ed25519'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { announcedKeyFor } from '@/features/capsules/api/evidenceRequestClient'
+import { peerKeysFor } from '@/features/capsules/api/evidenceRequestClient'
 import { pluginHost } from '@/plugin-host/host'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { recomputeCapsuleId } from '@/features/capsules/lib/canonical'
@@ -13,7 +13,7 @@ import { recordVerdict } from '@/features/capsules/lib/exchange-row-state'
 import { fixtureHalfBody } from '@/features/capsules/lib/pushed-half-fixtures'
 import { usePeerLedgerRecompute } from '@/features/capsules/lib/recompute-identity'
 
-vi.mock('@/features/capsules/api/evidenceRequestClient', () => ({ announcedKeyFor: vi.fn() }))
+vi.mock('@/features/capsules/api/evidenceRequestClient', () => ({ peerKeysFor: vi.fn() }))
 vi.mock('@/plugin-host/host', () => ({ pluginHost: vi.fn() }))
 
 const PEER = ed25519.utils.randomSecretKey()
@@ -51,7 +51,7 @@ async function fetched(record: Record<string, unknown>, askedId = String(record.
 
 describe('a fetched record is judged under the peer’s announced key (#414)', () => {
   beforeEach(() => {
-    vi.mocked(announcedKeyFor).mockResolvedValue(PEER_KEY)
+    vi.mocked(peerKeysFor).mockResolvedValue({ ed25519: PEER_KEY, mlDsa: [] })
   })
 
   it('verifies when the announced key signed it, and confirms', async () => {
@@ -83,7 +83,7 @@ describe('a fetched record is judged under the peer’s announced key (#414)', (
   })
 
   it('leaves the signature unchecked when no key is announced', async () => {
-    vi.mocked(announcedKeyFor).mockResolvedValue(null)
+    vi.mocked(peerKeysFor).mockResolvedValue({ ed25519: null, mlDsa: [] })
     const record = await theirRecord(PEER)
     const result = await fetched(record)
     expect(result.signatureOk).toBeNull()

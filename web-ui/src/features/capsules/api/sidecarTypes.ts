@@ -515,6 +515,11 @@ export type PaneCRow = {
      *  (`evidence_panes.rs::attach_requester_keys`). `null` when it announced
      *  none; absent on other cells. */
     requester_key_id?: string | null
+    /** On the same cell: the ML-DSA public keys (raw, hex) the requester's
+     *  node is known by, under the same announce binding as `requester_key_id`
+     *  (`evidence_panes.rs::attach_requester_keys`). Absent or empty when it
+     *  has none. */
+    requester_ml_dsa_keys?: string[]
   }
   theirs: {
     state: string
@@ -542,6 +547,12 @@ export type PaneCRow = {
      *  citing record; a self-sealed / provenance-less sibling never carries
      *  it, so it never closes. */
     signature_ok?: boolean
+    /** On an exchange this node SERVED: the producer signature of `record`
+     *  checked IN THIS BROWSER under the requester's keys (`mine.requester_key_id`
+     *  and `mine.requester_ml_dsa_keys`), by `attachPushedHalfRecompute` before
+     *  the pane query resolves (never sent by the host). Absent when there is
+     *  no held record or no requester key. */
+    requester_signature?: 'verified' | 'invalid' | 'unchecked'
     /** The TDX quote in their held record, as this node checked it. */
     tee?: TeeFact
     received_from?: string

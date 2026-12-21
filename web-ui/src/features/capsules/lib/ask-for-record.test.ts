@@ -21,7 +21,6 @@ import {
   type RowAskInput,
   HOST_SERVED_NO_NONCE,
   judgeAskReply,
-  producerSignatureVerifies,
   refusalSigningBody,
   settleRowAsk,
   type AskOutcome,
@@ -31,6 +30,7 @@ import {
 import { judgeRow } from './row-evidence'
 import { servedBinding } from './exchange-row-state'
 import { coseSign1, hex, signedBy } from './cose-test-signing'
+import { checkProducerSignature } from './producer-signature'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 
 const ASKED_AT = '2026-09-28T21:00:00Z'
@@ -141,7 +141,7 @@ function signedRecord(secret: Uint8Array): Record<string, unknown> {
 
 const trustingJudges: AskJudges = {
   recomputeIdMatch: async () => true,
-  producerSignatureVerifies: () => true
+  producerSignature: async () => 'verified'
 }
 
 describe('askTarget — a failed exchange', () => {
@@ -449,7 +449,7 @@ describe('judgeAskReply', () => {
     const judged = (judges: AskJudges) =>
       judgeAskReply(witnessedAnswer(artifact([theirs]), 1), FIXTURE_REQUEST_DIGEST, ASKED_AT, judges)
     expect(askReplyNote(await judged(trustingJudges))?.verified).toBe(true)
-    expect(askReplyNote(await judged({ ...trustingJudges, producerSignatureVerifies: () => false }))).toEqual({
+    expect(askReplyNote(await judged({ ...trustingJudges, producerSignature: async () => 'invalid' }))).toEqual({
       verified: false,
       text: 'Their record is in their log, but it is not verified: it is not signed with the key this node has for them'
     })
@@ -548,7 +548,7 @@ describe('judgeAskReply', () => {
       answer(artifact([theirs])),
       FIXTURE_REQUEST_DIGEST,
       ASKED_AT,
-      { ...trustingJudges, producerSignatureVerifies: () => false }
+      { ...trustingJudges, producerSignature: async () => 'invalid' }
     )
     expect(stateAfterAsk(waitingRow(), outcome, ourRequestedRecord() as never).kind).not.toBe('closed')
   })
@@ -570,7 +570,7 @@ describe('judgeAskReply', () => {
 })
 
 describe('judgeAskReply: their record under the announced key', () => {
-  const realSignature: AskJudges = { recomputeIdMatch: async () => true, producerSignatureVerifies }
+  const realSignature: AskJudges = { recomputeIdMatch: async () => true, producerSignature: checkProducerSignature }
 
   it('counts a fetched record as signed only under the key they announced', async () => {
     for (const [secret, expected] of [
@@ -590,20 +590,22 @@ describe('judgeAskReply: their record under the announced key', () => {
   })
 })
 
-describe('producerSignatureVerifies', () => {
-  it('holds for a record signed with their announced key', () => {
-    expect(producerSignatureVerifies(signedRecord(PEER_SECRET), ANNOUNCED)).toBe(true)
+describe('checkProducerSignature', () => {
+  const keys = { ed25519: ANNOUNCED, mlDsa: [] }
+
+  it('holds for a record signed with their announced key', async () => {
+    expect(await checkProducerSignature(signedRecord(PEER_SECRET), keys)).toBe('verified')
   })
 
-  it('fails for a record validly signed with any other key, or with no announced key', () => {
+  it('fails for a record validly signed with any other key, or with no key held', async () => {
     const throwaway = signedRecord(ed25519.utils.randomSecretKey())
-    expect(producerSignatureVerifies(throwaway, ANNOUNCED)).toBe(false)
-    expect(producerSignatureVerifies(signedRecord(PEER_SECRET), null)).toBe(false)
+    expect(await checkProducerSignature(throwaway, keys)).toBe('invalid')
+    expect(await checkProducerSignature(signedRecord(PEER_SECRET), { ed25519: null, mlDsa: [] })).toBe('invalid')
   })
 
-  it('fails when the envelope does not sign the record’s own id', () => {
+  it('fails when the envelope does not sign the record’s own id', async () => {
     const record = signedRecord(PEER_SECRET)
-    expect(producerSignatureVerifies({ ...record, capsule_id: '08'.repeat(32) }, ANNOUNCED)).toBe(false)
+    expect(await checkProducerSignature({ ...record, capsule_id: '08'.repeat(32) }, keys)).toBe('invalid')
   })
 })
 
@@ -614,24 +616,26 @@ describe('settleRowAsk — a SERVED row keeps only a record the requester signed
   const OTHER_NODE = ed25519.utils.randomSecretKey()
   const served = { requesterKeyId: hex(ed25519.getPublicKey(REQUESTER)) }
   const ours = fixtureHalfBody({ capsuleId: 'mine-1' })
-  const asked = (signer: Uint8Array): AskOutcome => ({
-    kind: 'record',
-    at: '2026-11-27T12:00:00Z',
-    evidence: {
-      status: 'found',
-      idMatch: true,
-      signatureOk: true,
-      peerRecord: signedBy(fixtureHalfBody({ capsuleId: 'f'.repeat(64) }), signer),
-      fetch: () => {}
+  // The ask settles the requester check before the outcome reaches the row.
+  const asked = async (signer: Uint8Array, requesterKey: string | null = served.requesterKeyId): Promise<AskOutcome> => {
+    const peerRecord = signedBy(fixtureHalfBody({ capsuleId: 'f'.repeat(64) }), signer)
+    const servedSignature = requesterKey
+      ? await checkProducerSignature(peerRecord, { ed25519: requesterKey, mlDsa: [] })
+      : undefined
+    return {
+      kind: 'record',
+      at: '2026-11-27T12:00:00Z',
+      evidence: { status: 'found', idMatch: true, signatureOk: true, servedSignature, peerRecord, fetch: () => {} }
     }
+  }
+
+  it('keeps one signed by the requester', async () => {
+    expect(settleRowAsk(null, await asked(REQUESTER), ours as never, served).record).not.toBeNull()
   })
 
-  it('keeps one signed by the requester', () => {
-    expect(settleRowAsk(null, asked(REQUESTER), ours as never, served).record).not.toBeNull()
-  })
-
-  it('does not keep one signed by another node, or any with no requester key', () => {
-    expect(settleRowAsk(null, asked(OTHER_NODE), ours as never, served).record).toBeNull()
-    expect(settleRowAsk(null, asked(REQUESTER), ours as never, { requesterKeyId: null }).record).toBeNull()
+  it('does not keep one signed by another node, or any with no requester key', async () => {
+    expect(settleRowAsk(null, await asked(OTHER_NODE), ours as never, served).record).toBeNull()
+    expect(settleRowAsk(null, await asked(REQUESTER, null), ours as never, { requesterKeyId: null }).record).toBeNull()
   })
 })
+

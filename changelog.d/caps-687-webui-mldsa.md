@@ -1,0 +1,3 @@
+### Fixed
+
+- **The Evidence page checks ML-DSA producer signatures (Mesh-LLM/capsules-plugin#687).** A peer record signed with ML-DSA-65 or ML-DSA-87 is now verified in the browser, beside Ed25519, under the ML-DSA keys this node holds for that peer, matched by the record's `key_id` thumbprint (RFC 9679); it no longer reads as "not signed with the key this node has for them". The `peer-key` route lists a peer's `ml_dsa_keys`, and a row for an exchange this node served carries its requester's. A browser with no ML-DSA in WebCrypto says the signature could not be checked here, never that it failed. The web UI now needs Node 24.7 or later to build and test.

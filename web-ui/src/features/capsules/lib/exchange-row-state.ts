@@ -9,7 +9,7 @@ import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
-import { producerSignatureVerifies } from '@/features/capsules/lib/producer-signature'
+import type { NodeKeys } from '@/features/capsules/lib/producer-signature'
 import {
   CLOSED_CELL_TOOLTIPS,
   confirmedWords,
@@ -229,14 +229,22 @@ function providerMatches(
  *  (`requesting_party`, from the connection's authenticated node id), from
  *  the host's announcements (`peer_keys::key_bound_to`), on the `mine` cell.
  *  `null` binding: the row is not a served one. */
-export type ServedBinding = { requesterKeyId: string | null }
+export type ServedBinding = { requesterKeyId: string | null; mlDsaKeys?: readonly string[] }
 
 /** The binding THE gate needs for a row whose `mine` cell is this node's
  *  served record, or `null` when this node did not serve the exchange. */
 export function servedBinding(mine: PaneCRow['mine'] | null | undefined): ServedBinding | null {
   if (mine?.role !== 'served') return null
   const key = mine.requester_key_id
-  return { requesterKeyId: typeof key === 'string' && key.length > 0 ? key.toLowerCase() : null }
+  const mlDsaKeys = Array.isArray(mine.requester_ml_dsa_keys)
+    ? mine.requester_ml_dsa_keys.filter((k): k is string => typeof k === 'string' && k.length > 0)
+    : []
+  return { requesterKeyId: typeof key === 'string' && key.length > 0 ? key.toLowerCase() : null, mlDsaKeys }
+}
+
+/** The keys a served row's requester is known by, for a producer-signature check. */
+export function servedNodeKeys(served: ServedBinding): NodeKeys {
+  return { ed25519: served.requesterKeyId, mlDsa: served.mlDsaKeys ?? [] }
 }
 
 /** On a SERVED row, the record is from the node this node served only when it
@@ -247,11 +255,13 @@ export function servedBinding(mine: PaneCRow['mine'] | null | undefined): Served
  *  No key announced: never from them. */
 function fromServedRequester(
   localRecord: CapsuleRecord | null | undefined,
-  peerRecord: Record<string, unknown> | null,
-  served: ServedBinding
+  evidence: PeerRecomputeState
 ): boolean {
-  if (!peerRecord || !served.requesterKeyId) return false
-  return providerMatches(localRecord, peerRecord) && producerSignatureVerifies(peerRecord, served.requesterKeyId)
+  // `servedSignature` was settled before this ran, wherever the record came
+  // in (`pushed-half-recompute.ts`, a live fetch, an ask): it is `verified`
+  // only for a signature under the requester's key. Missing: never from them.
+  if (!evidence.peerRecord || evidence.servedSignature !== 'verified') return false
+  return providerMatches(localRecord, evidence.peerRecord)
 }
 
 /** Which side names model weights, for a record `modelSwapped` let through.
@@ -305,6 +315,7 @@ export function pushedHalfRecompute(row: PaneCRow): PeerRecomputeState | null {
     status: 'found',
     idMatch: theirs.id_match ?? null,
     signatureOk: theirs.signature_ok === true,
+    servedSignature: theirs.requester_signature,
     peerRecord: theirs.record,
     fetch: () => {}
   }
@@ -357,7 +368,7 @@ export function recordVerdict(
 ): RecordVerdict {
   if (evidence.idMatch === null) return { kind: 'no_verdict', why: 'not_verified' }
   const fromProvider = served
-    ? fromServedRequester(localRecord, evidence.peerRecord, served)
+    ? fromServedRequester(localRecord, evidence)
     : providerMatches(localRecord, evidence.peerRecord)
   if (source === 'pushed' && !fromProvider) return { kind: 'no_verdict', why: 'other_provider' }
   if (evidence.idMatch === false) return { kind: 'contradicted', why: 'altered' }

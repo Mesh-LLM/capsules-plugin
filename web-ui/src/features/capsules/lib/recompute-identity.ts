@@ -11,9 +11,15 @@ import { useEffect, useState } from 'react'
 import { fetchSignedStatement } from '@/features/capsules/api/client'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { CapsuleRecord } from '@/features/capsules/api/types'
-import { announcedKeyFor } from '@/features/capsules/api/evidenceRequestClient'
+import { peerKeysFor } from '@/features/capsules/api/evidenceRequestClient'
 import { fetchPeerLedgerCapsule } from '@/features/capsules/api/peerLedgerFetchClient'
-import { producerSignatureVerifies } from '@/features/capsules/lib/producer-signature'
+import {
+  checkProducerSignature,
+  outcomeOk,
+  type NodeKeys,
+  type SignatureOutcome
+} from '@/features/capsules/lib/producer-signature'
+import { servedBinding, servedNodeKeys } from '@/features/capsules/lib/exchange-row-state'
 import { isDigestShaped, recomputeCapsuleId } from '@/features/capsules/lib/canonical'
 import { ed25519PublicKeyFromSpkiPem, verifyCoseSign1 } from '@/features/capsules/lib/cose'
 
@@ -44,20 +50,28 @@ export async function recomputeIdMatch(
  * Judges a record fetched from a peer (`fetchPeerLedgerCapsule`): its
  * `capsule_id` recomputed here, and its producer signature over that id
  * checked under the key this node was told the peer signs with -- never under
- * a key the reply supplies (Mesh-LLM/capsules-plugin#414). With no announced
- * key the signature is not checked.
+ * a key the reply supplies (Mesh-LLM/capsules-plugin#414). With no key held for
+ * the peer the signature is not checked; a signature this browser cannot check
+ * (no ML-DSA verifier) is `null` too, never a pass or a failure. `served`, on a
+ * row this node served, is the requester's keys: the same record's signature
+ * is also checked under them (`servedSignature`).
  */
 export async function recomputeFromFetchedRecord(
   record: Record<string, unknown>,
   claimedCapsuleId: string | null,
-  announcedKeyId: string | null
-): Promise<RecomputedIdentity> {
+  keys: NodeKeys,
+  served: NodeKeys | null = null
+): Promise<RecomputedIdentity & { servedSignature?: SignatureOutcome }> {
   const idMatch = await recomputeIdMatch(record, claimedCapsuleId)
-  if (!announcedKeyId) return { idMatch, signatureOk: null }
   // The signature covers the record's own `capsule_id`: it must be the id asked
   // for, or a signature over another id would count beside a match for this one.
   const namesAskedId = claimedCapsuleId === null || record.capsule_id === claimedCapsuleId
-  return { idMatch, signatureOk: namesAskedId && producerSignatureVerifies(record, announcedKeyId) }
+  const check = (under: NodeKeys): Promise<SignatureOutcome> =>
+    namesAskedId ? checkProducerSignature(record, under) : Promise.resolve('invalid')
+  const held = (under: NodeKeys) => under.ed25519 !== null || under.mlDsa.length > 0
+  const servedSignature = served && held(served) ? await check(served) : undefined
+  if (!held(keys)) return { idMatch, signatureOk: null, servedSignature }
+  return { idMatch, signatureOk: outcomeOk(await check(keys)), servedSignature }
 }
 
 async function recompute(record: CapsuleRecord, nodePubKeyPem: string | null): Promise<RecomputedIdentity> {
@@ -140,6 +154,10 @@ export type PeerRecomputeState = {
   status: PeerRecomputeStatus
   idMatch: boolean | null
   signatureOk: boolean | null
+  /** On a row this node served: the record's signature under the keys the
+   *  REQUESTER is known by (`recordVerdict`'s `fromServedRequester`), settled
+   *  before the verdict is read. Absent on any other row. */
+  servedSignature?: SignatureOutcome
   errorMessage?: string
   /** The peer's actual capsule record, present only once `status ===
    *  'found'` -- carried through (never re-derived) so a caller can compare
@@ -201,10 +219,12 @@ export function usePeerLedgerRecompute(row: PaneCRow): PeerRecomputeState {
         })
         return
       }
+      const served = servedBinding(row.mine)
       const identity = await recomputeFromFetchedRecord(
         outcome.capsule,
         joinKey.capsuleId,
-        await announcedKeyFor(joinKey.peerId)
+        await peerKeysFor(joinKey.peerId),
+        served ? servedNodeKeys(served) : null
       )
       setResolved({
         key,
@@ -212,6 +232,7 @@ export function usePeerLedgerRecompute(row: PaneCRow): PeerRecomputeState {
           status: 'found',
           idMatch: identity.idMatch,
           signatureOk: identity.signatureOk,
+          servedSignature: identity.servedSignature,
           peerRecord: outcome.capsule
         }
       })

@@ -8,7 +8,7 @@
 // view-model functions rather than only through component snapshots.
 import { ed25519 } from '@noble/curves/ed25519'
 import { describe, expect, it } from 'vitest'
-import { hex, signedBy } from '@/features/capsules/lib/cose-test-signing'
+import { hex, signedBy, withRequesterSignature } from '@/features/capsules/lib/cose-test-signing'
 import type { PaneBConfirmedSibling, PaneBRow, PaneCRow, TwinRowFacts } from '@/features/capsules/api/sidecarTypes'
 import { LatencySource } from '@/lib/api/types'
 import type { PeerMeshStatus } from '@/features/capsules/lib/peer-mesh-status'
@@ -83,25 +83,25 @@ describe('confirmedByOtherSide — a served exchange needs the requester’s sig
   const OTHER_NODE = ed25519.utils.randomSecretKey()
   const REQUESTER_KEY = hex(ed25519.getPublicKey(REQUESTER))
 
-  function servedSibling(signer: Uint8Array, requesterKeyId: string | null): PaneBConfirmedSibling {
+  function servedSibling(signer: Uint8Array, requesterKeyId: string | null): Promise<PaneBConfirmedSibling> {
     const sibling = confirmedSibling()
     const record = signedBy(sibling.theirs.record ?? {}, signer)
-    return {
+    return withRequesterSignature({
       ...sibling,
       mine: { ...fixtureMineCell(), role: 'served', requester_key_id: requesterKeyId },
       theirs: { ...sibling.theirs, role: 'requested', record }
-    }
+    })
   }
 
-  it('counts one signed by the requester’s announced key', () => {
-    const row = baseRow({ exchange_count: 1, confirmed_siblings: [servedSibling(REQUESTER, REQUESTER_KEY)] })
+  it('counts one signed by the requester’s announced key', async () => {
+    const row = baseRow({ exchange_count: 1, confirmed_siblings: [await servedSibling(REQUESTER, REQUESTER_KEY)] })
     expect(confirmedByOtherSide(row).confirmed).toBe(1)
   })
 
-  it('does not count one signed by another node’s key, nor any when the requester announced none', () => {
+  it('does not count one signed by another node’s key, nor any when the requester announced none', async () => {
     const row = baseRow({
       exchange_count: 2,
-      confirmed_siblings: [servedSibling(OTHER_NODE, REQUESTER_KEY), servedSibling(REQUESTER, null)]
+      confirmed_siblings: [await servedSibling(OTHER_NODE, REQUESTER_KEY), await servedSibling(REQUESTER, null)]
     })
     expect(confirmedByOtherSide(row)).toEqual({ confirmed: 0, total: 2, note: 'none confirmed yet' })
   })

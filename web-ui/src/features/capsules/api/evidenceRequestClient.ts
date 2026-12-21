@@ -10,6 +10,7 @@
 //
 // Ported from the fork console, which reached the same tool through a host
 // route (`POST /api/evidence-requests`) that also looked up the key.
+import { NO_NODE_KEYS, type NodeKeys } from '@/features/capsules/lib/producer-signature'
 import { getPluginJson, pluginHost } from '@/plugin-host/host'
 
 export const EVIDENCE_REQUEST_ROUTE = 'tools/mesh_evidence_request'
@@ -47,6 +48,8 @@ export type EvidenceAskReply =
       verification: EvidenceVerification
       requestDigest: string
       announcedKeyId: string | null
+      /** The ML-DSA public keys (raw, hex) this node holds for them. */
+      mlDsaKeys?: readonly string[]
       /** The card form a history ask was made in (`askForHistory`): a
        *  `history_card/2` lists a sample of the log, not all of it. */
       derivation?: string
@@ -157,11 +160,23 @@ function heldIds(value: unknown): string[] {
  *  `plugin_keys.v1`) and the operator's `CAPSULES_PEER_KEYS`; off such a
  *  host it answers from the operator's map alone, or `null`. */
 export async function announcedKeyFor(peerId: string): Promise<string | null> {
+  return (await peerKeysFor(peerId)).ed25519
+}
+
+/** Every key this node holds for `peerId`: the announced Ed25519 key id and
+ *  the ML-DSA public keys (raw, hex) the same route lists beside it
+ *  (`ml_dsa_keys`). Nothing held, or a route that can't say, is no keys. */
+export async function peerKeysFor(peerId: string): Promise<NodeKeys> {
   try {
-    const body = await getPluginJson<{ announced_key_id?: unknown }>(peerKeyRoute(peerId))
-    return typeof body.announced_key_id === 'string' ? body.announced_key_id.toLowerCase() : null
+    const body = await getPluginJson<{ announced_key_id?: unknown; ml_dsa_keys?: unknown }>(peerKeyRoute(peerId))
+    return {
+      ed25519: typeof body.announced_key_id === 'string' ? body.announced_key_id.toLowerCase() : null,
+      mlDsa: Array.isArray(body.ml_dsa_keys)
+        ? body.ml_dsa_keys.filter((k): k is string => typeof k === 'string' && k.length > 0)
+        : []
+    }
   } catch {
-    return null
+    return NO_NODE_KEYS
   }
 }
 
@@ -233,12 +248,14 @@ async function ask(peerId: string, request: Record<string, unknown>): Promise<Ev
   const requestDigest = typeof reply?.request_digest === 'string' ? reply.request_digest.toLowerCase() : null
   if (!answer || !requestDigest || !/^[0-9a-f]{64}$/.test(requestDigest))
     return { kind: 'no_answer', message: 'the reply carried no answer' }
+  const keys = await peerKeysFor(peerId)
   return {
     kind: 'answer',
     answer,
     verification: parseVerification(reply?.verification),
     requestDigest,
-    announcedKeyId: await announcedKeyFor(peerId),
+    announcedKeyId: keys.ed25519,
+    mlDsaKeys: keys.mlDsa,
     held: heldIds(reply?.held)
   }
 }
