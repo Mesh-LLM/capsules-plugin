@@ -9,8 +9,9 @@ says what it is for; `INSTALL.md` installs it; `CONTRIBUTING.md` is the rule set
 
 Use the skill in `skills/capsules-evidence/SKILL.md`; it is the one copy of those
 commands (`capsules list`, `summary`, `show`, `receipt`, `doctor`, `ops`). Run
-`capsules --help` for the shipped text. `capsules` reads files and does nothing
-when run as a server: mesh-llm starts it.
+`capsules --help` for the shipped text. The terminal commands only read the node's
+files (`doctor` asks the running node); mesh-llm starts the plugin itself as the
+server, so never start it by hand.
 
 Operations that change records (`evidence_delete_stored_text`,
 `evidence_rebuild_index`, `evidence_start_new_history`) run only with
@@ -38,7 +39,8 @@ scripts/check.sh                  # every CI step, e2e included (fixed ports)
 
 ## Failures
 
-A failed terminal command exits non-zero (1 failed, 2 wrong usage, 3 no such request);
-with `--json` the error is `{"error": {"code", "message"}}` on stderr. The structured
+A failed terminal command exits non-zero (1 failed, 2 wrong usage, 3 no such request or an
+id that names more than one); with `--json` an error from a listed command is
+`{"error": {"code", "message"}}` on stderr (an unknown command prints plain text, exit 2). The structured
 failure object for every product surface is tracked in
 [capsule-evidence#1039](https://github.com/action-state-group/capsule-evidence/issues/1039).

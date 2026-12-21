@@ -15,7 +15,7 @@ A row is a "payment" only when the wallet moved money; otherwise it is a "reques
 
 ## Commands
 
-Run `capsules --help` for the full text. Add `--json` for stable JSON. Add `--data-dir DIR` to read another data directory (default: the plugin's own); without a ledger there, a command exits 1 and says to pass `--data-dir`.
+Run `capsules --help` for the full text. Add `--json` for stable JSON. `list`, `summary`, `show` and `receipt` take `--data-dir DIR` to read another data directory (default: the plugin's own); with no ledger there they exit 1 and say to pass `--data-dir`.
 
 - `capsules list` paid requests: time, counterparty (short id), model, tokens, amount, whether both sides agree (`yes`, `no`, or `not checked` where this command cannot judge, such as a request this node served or one with no record from the other side yet), over-cap flag.
 - `capsules summary [--since YYYY-MM-DD]` paid and received, and each agreement's spend against its cap, those over it flagged, and "not judged yet" where a payment's amount is missing (the figure is the agreement's running total, not limited to `--since`; this plugin does not enforce the cap).
@@ -24,7 +24,7 @@ Run `capsules --help` for the full text. Add `--json` for stable JSON. Add `--da
 - `capsules doctor [--port N]` what is in place and what is not (asks the running node through `mesh-llm plugins call`; `--port` is the node's API port, default 3131). With no `mesh-llm` on `PATH` it exits 1 and says so.
 - `capsules ops` the operations the node exposes.
 
-Exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request. With `--json` an error is `{"error": {"code": ..., "message": ...}}` on stderr, `code` one of `failed`, `usage`, `not_found`, `ambiguous`.
+Exit codes: 0 done, 1 failed, 2 wrong usage, 3 no such request or an id that names more than one. With `--json` an error from a command listed here is `{"error": {"code": ..., "message": ...}}` on stderr, `code` one of `failed`, `usage`, `not_found`, `ambiguous`.
 
 ## Operations that change records
 
