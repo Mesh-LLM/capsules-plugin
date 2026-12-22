@@ -33,6 +33,19 @@ pub mod names {
     pub const DIGEST_ALG: &str = "sha-256";
     /// The binding's domain tag, ended by one 0x00 byte in REPORT_DATA's preimage.
     pub const TAG: &str = "x-mesh-poc-v1/tee-binding/v1";
+    /// The binding's domain tag when the record is signed with ML-DSA
+    /// (Mesh-LLM/capsules-plugin#698, Steven's go-ahead on the u229 door): the
+    /// last input is the key's RFC 9679 thumbprint, the record's `key_id`,
+    /// which commits to the ML-DSA public key by SHA-256.
+    pub const TAG_ML_DSA: &str = "x-mesh-poc-v1/tee-binding/v2-ml-dsa";
+    /// REPORT_DATA's inputs under [`TAG_ML_DSA`]: the Ed25519 binding's, the
+    /// producer key replaced by its thumbprint.
+    pub const INPUTS_ML_DSA: [&str; 4] = [
+        "agent_input_digest",
+        "agent_output_digest",
+        "client_nonce_sha256",
+        "producer_key_thumbprint",
+    ];
     /// REPORT_DATA's inputs, in order, each 32 bytes (u229, nonce per u230).
     pub const INPUTS: [&str; 4] = [
         "agent_input_digest",
@@ -67,10 +80,6 @@ pub mod names {
     pub const LEFT_TO_READER: &str = "Not checked by the producer or by capsules: revocation (PCK CRLs), TCB status and collateral recency (TCB info, QE identity), and MRTD and RTMRs against reference values. capsules checks the quote's signatures and its PCK chain to the pinned root when it shows this record.";
     /// The empty slot's context on a host that took no quote at all.
     pub const NO_TEE: &str = "no TEE quote measured (no TDX hardware on this host, or the producer leg has not run here); recorded absent, never fabricated";
-    /// The empty slot's context when this node seals with ML-DSA-65
-    /// (`CAPSULES_RECORD_SIGNER`): the binding's REPORT_DATA hashes a 32-byte
-    /// Ed25519 producer key, so no quote is taken (Mesh-LLM/capsules-plugin#465).
-    pub const ML_DSA_SIGNER: &str = "no TEE quote taken: this node signs its records with ML-DSA-65, and the x-mesh-poc-v1 binding covers an Ed25519 producer key only; recorded absent, never fabricated";
 }
 
 /// A record's client nonce and where it came from (`client_nonce`,
@@ -107,6 +116,53 @@ pub fn report_data(
     client_nonce: Option<ClientNonce<'_>>,
     producer_public_key: &[u8; 32],
 ) -> Result<[u8; 64], &'static str> {
+    report_data_for(
+        agent_input_digest,
+        agent_output_digest,
+        client_nonce,
+        ProducerKey::Ed25519(producer_public_key),
+    )
+}
+
+/// The key a record's quote is bound to, and so the binding version: an
+/// Ed25519 record's 32-byte public key under [`names::TAG`], or an ML-DSA
+/// record's 32-byte RFC 9679 thumbprint (its `key_id`) under
+/// [`names::TAG_ML_DSA`].
+#[derive(Clone, Copy, Debug)]
+pub enum ProducerKey<'a> {
+    Ed25519(&'a [u8; 32]),
+    MlDsa(&'a [u8; 32]),
+}
+
+impl ProducerKey<'_> {
+    fn tag(&self) -> &'static str {
+        match self {
+            Self::Ed25519(_) => names::TAG,
+            Self::MlDsa(_) => names::TAG_ML_DSA,
+        }
+    }
+
+    fn inputs(&self) -> [&'static str; 4] {
+        match self {
+            Self::Ed25519(_) => names::INPUTS,
+            Self::MlDsa(_) => names::INPUTS_ML_DSA,
+        }
+    }
+
+    fn bytes(&self) -> &[u8; 32] {
+        match self {
+            Self::Ed25519(key) | Self::MlDsa(key) => key,
+        }
+    }
+}
+
+/// [`report_data`] under `key`'s binding version.
+pub fn report_data_for(
+    agent_input_digest: Option<&str>,
+    agent_output_digest: Option<&str>,
+    client_nonce: Option<ClientNonce<'_>>,
+    key: ProducerKey<'_>,
+) -> Result<[u8; 64], &'static str> {
     let input = agent_input_digest.and_then(hex32).ok_or(names::INPUTS[0])?;
     let output = agent_output_digest
         .and_then(hex32)
@@ -115,9 +171,9 @@ pub fn report_data(
         .and_then(|n| n.bytes())
         .ok_or(names::INPUTS[2])?;
     let mut hasher = Sha512::new();
-    hasher.update(names::TAG.as_bytes());
+    hasher.update(key.tag().as_bytes());
     hasher.update([0u8]);
-    for value in [&input, &output, &nonce, producer_public_key] {
+    for value in [&input, &output, &nonce, key.bytes()] {
         hasher.update(value);
     }
     Ok(hasher.finalize().into())
@@ -518,7 +574,12 @@ pub fn empty(context: &str) -> Value {
     })
 }
 
-fn filled(quote: &[u8], report_data: &[u8; 64], client_chose_nonce: bool) -> Value {
+fn filled(
+    quote: &[u8],
+    report_data: &[u8; 64],
+    client_chose_nonce: bool,
+    key: ProducerKey<'_>,
+) -> Value {
     let fresh = if client_chose_nonce {
         " The client supplied the nonce, so the quote is fresh against the client's challenge."
     } else {
@@ -532,7 +593,7 @@ fn filled(quote: &[u8], report_data: &[u8; 64], client_chose_nonce: bool) -> Val
         "digest": hex::encode(Sha256::digest(quote)),
         "quote": hex::encode(quote),
         "report_data": hex::encode(report_data),
-        "binding": {"tag": names::TAG, "inputs": names::INPUTS},
+        "binding": {"tag": key.tag(), "inputs": key.inputs()},
         "context": format!(
             "tee_measured, the producer's claim: a TDX quote taken for this record, its REPORT_DATA binding the request and answer digests, the key that signs this record, and bound to this exchange's nonce.{fresh} {}",
             names::LEFT_TO_READER
@@ -551,16 +612,16 @@ pub fn slot_for(
     agent_input_digest: Option<&str>,
     agent_output_digest: Option<&str>,
     client_nonce: Option<ClientNonce<'_>>,
-    producer_public_key: &[u8; 32],
+    producer_key: ProducerKey<'_>,
 ) -> Value {
     if !source.available() {
         return empty(names::NO_TEE);
     }
-    let wanted = match report_data(
+    let wanted = match report_data_for(
         agent_input_digest,
         agent_output_digest,
         client_nonce,
-        producer_public_key,
+        producer_key,
     ) {
         Ok(wanted) => wanted,
         Err(input) if input == names::INPUTS[2] => return empty(names::NO_CLIENT_NONCE),
@@ -585,6 +646,7 @@ pub fn slot_for(
             &quote,
             &wanted,
             client_nonce.is_some_and(|n| n.client_chose()),
+            producer_key,
         ),
         Ok(_) => empty(
             "a TEE quote was taken but did not carry this record's REPORT_DATA; recorded absent",
@@ -637,11 +699,17 @@ pub enum CheckFailure {
 /// (with the slot's own `context`), `bound`, or `failed` (with the failed
 /// check). The page holds the words; this is the outcome of [`check`].
 pub fn page_fact(record: &Value) -> Value {
-    page_fact_pinned(record, &PINNED_ROOT_CA_SHA256)
+    page_fact_with_keys(record, &[])
 }
 
-fn page_fact_pinned(record: &Value, pinned_root: &[u8; 32]) -> Value {
-    match check_pinned(record, pinned_root) {
+/// [`page_fact`] for a reader that holds ML-DSA public keys (raw bytes): a
+/// record bound under [`names::TAG_ML_DSA`] is checked against them.
+pub fn page_fact_with_keys(record: &Value, ml_dsa: &[Vec<u8>]) -> Value {
+    page_fact_pinned(record, &PINNED_ROOT_CA_SHA256, ml_dsa)
+}
+
+fn page_fact_pinned(record: &Value, pinned_root: &[u8; 32], ml_dsa: &[Vec<u8>]) -> Value {
+    match check_pinned(record, pinned_root, ml_dsa) {
         Checked::NotFilled => json!({
             "state": "absent",
             "context": poc(record)
@@ -674,23 +742,35 @@ fn poc(record: &Value) -> Option<&Value> {
 /// Run every check (1 to 8) on `record`'s `tee_attestation` slot, the PCK
 /// chain against [`PINNED_ROOT_CA_SHA256`].
 pub fn check(record: &Value) -> Checked {
-    check_pinned(record, &PINNED_ROOT_CA_SHA256)
+    check_with_keys(record, &[])
 }
 
-fn check_pinned(record: &Value, pinned_root: &[u8; 32]) -> Checked {
+/// [`check`] for a reader that holds ML-DSA public keys: the key a record's
+/// ML-DSA envelope verifies under is one of `ml_dsa`, picked by its `kid`
+/// (capsule-evidence `verify_producer_envelope_with_keys`).
+pub fn check_with_keys(record: &Value, ml_dsa: &[Vec<u8>]) -> Checked {
+    check_pinned(record, &PINNED_ROOT_CA_SHA256, ml_dsa)
+}
+
+fn check_pinned(record: &Value, pinned_root: &[u8; 32], ml_dsa: &[Vec<u8>]) -> Checked {
     let Some(slot) = poc(record).and_then(|p| p.pointer("/evidence_refs/tee_attestation")) else {
         return Checked::NotFilled;
     };
     if slot.get("quote").is_none() && slot.get("measurement_class").is_none_or(Value::is_null) {
         return Checked::NotFilled;
     }
-    match run_checks(record, slot, pinned_root) {
+    match run_checks(record, slot, pinned_root, ml_dsa) {
         Ok(()) => Checked::Bound,
         Err(failure) => Checked::Failed(failure),
     }
 }
 
-fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<(), CheckFailure> {
+fn run_checks(
+    record: &Value,
+    slot: &Value,
+    pinned_root: &[u8; 32],
+    ml_dsa: &[Vec<u8>],
+) -> Result<(), CheckFailure> {
     let members = slot
         .as_object()
         .ok_or(CheckFailure::Shape("not an object"))?;
@@ -702,11 +782,20 @@ fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<()
         ));
     }
     let text = |key: &str| slot.get(key).and_then(Value::as_str);
+    // The binding version the slot names: both are ruled; which key it binds
+    // is decided below, where the record's own signature is checked.
+    let ml_dsa_bound =
+        slot.pointer("/binding/tag").and_then(Value::as_str) == Some(names::TAG_ML_DSA);
+    let expected_binding = if ml_dsa_bound {
+        json!({"tag": names::TAG_ML_DSA, "inputs": names::INPUTS_ML_DSA})
+    } else {
+        json!({"tag": names::TAG, "inputs": names::INPUTS})
+    };
     if text("type") != Some(names::TYPE)
         || text("measurement_class") != Some(names::MEASUREMENT_CLASS)
         || text("quote_format") != Some(names::QUOTE_FORMAT)
         || text("digest_alg") != Some(names::DIGEST_ALG)
-        || slot["binding"] != json!({"tag": names::TAG, "inputs": names::INPUTS})
+        || slot["binding"] != expected_binding
     {
         return Err(CheckFailure::Shape("a fixed member has another value"));
     }
@@ -724,7 +813,24 @@ fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<()
     let parsed = TdxQuote::parse(&quote).map_err(CheckFailure::Parse)?;
     // 4: the key the record is signed with, which is the key bound below.
     let key_id = record.get("key_id").and_then(Value::as_str);
-    let signer = capsule_evidence_lib::cose::verify_producer_envelope(record).ok();
+    let signer = if ml_dsa_bound {
+        // An ML-DSA record: the bound input is its RFC 9679 thumbprint, the
+        // `key_id` of the candidate key its envelope verifies under.
+        let candidates: Vec<_> = ml_dsa
+            .iter()
+            .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+            .collect();
+        // Never an Ed25519 envelope: that key is bound under the first version.
+        if capsule_evidence_lib::cose::verify_producer_envelope(record).is_ok() {
+            None
+        } else {
+            capsule_evidence_lib::cose::verify_producer_envelope_with_keys(record, &candidates)
+                .ok()
+                .map(|verified| verified.key_id)
+        }
+    } else {
+        capsule_evidence_lib::cose::verify_producer_envelope(record).ok()
+    };
     let producer_key = match (key_id.and_then(hex32), signer) {
         (Some(key), Some(signer)) if Some(signer.as_str()) == key_id => key,
         _ => return Err(CheckFailure::ProducerKey),
@@ -743,11 +849,16 @@ fn run_checks(record: &Value, slot: &Value, pinned_root: &[u8; 32]) -> Result<()
     let nonce = field("client_nonce")
         .zip(field("client_nonce_source"))
         .map(|(value, source)| ClientNonce { value, source });
-    let recomputed = report_data(
+    let bound_key = if ml_dsa_bound {
+        ProducerKey::MlDsa(&producer_key)
+    } else {
+        ProducerKey::Ed25519(&producer_key)
+    };
+    let recomputed = report_data_for(
         digest("agent_input_digest"),
         digest("agent_output_digest"),
         nonce,
-        &producer_key,
+        bound_key,
     )
     .map_err(|_| CheckFailure::ReportData)?;
     let carried = hex::encode(recomputed);
@@ -945,7 +1056,7 @@ mod tests {
 
     /// Every check, the chain pinned to [`test_chain`]'s root.
     fn checked(record: &Value) -> Checked {
-        check_pinned(record, &test_chain().root_sha256)
+        check_pinned(record, &test_chain().root_sha256, &[])
     }
 
     fn unix(time: &str) -> u64 {
@@ -1251,7 +1362,7 @@ mod tests {
             Some(&hex64("11")),
             Some(&hex64("22")),
             forwarded(UUID),
-            &KEY,
+            ProducerKey::Ed25519(&KEY),
         );
         let keys: Vec<&str> = slot
             .as_object()
@@ -1289,7 +1400,13 @@ mod tests {
             }),
         ];
         for nonce in placeholders {
-            let slot = slot_for(&tee, Some(&hex64("11")), Some(&hex64("22")), nonce, &KEY);
+            let slot = slot_for(
+                &tee,
+                Some(&hex64("11")),
+                Some(&hex64("22")),
+                nonce,
+                ProducerKey::Ed25519(&KEY),
+            );
             assert_eq!(slot, empty(names::NO_CLIENT_NONCE), "{nonce:?}");
             assert!(slot["context"]
                 .as_str()
@@ -1306,7 +1423,7 @@ mod tests {
             Some(&hex64("11")),
             Some(&hex64("22")),
             forwarded(UUID),
-            &KEY,
+            ProducerKey::Ed25519(&KEY),
         );
         assert_eq!(slot, empty(names::NO_TEE));
         let wrong = FakeTee {
@@ -1318,7 +1435,7 @@ mod tests {
             Some(&hex64("11")),
             Some(&hex64("22")),
             forwarded(UUID),
-            &KEY,
+            ProducerKey::Ed25519(&KEY),
         );
         assert!(
             slot["measurement_class"].is_null(),
@@ -1342,7 +1459,7 @@ mod tests {
             Some(&hex64("11")),
             Some(&hex64("22")),
             forwarded(UUID),
-            &KEY,
+            ProducerKey::Ed25519(&KEY),
         );
         assert_eq!(
             slot,
@@ -1373,7 +1490,7 @@ mod tests {
                     value: UUID,
                     source,
                 }),
-                &KEY,
+                ProducerKey::Ed25519(&KEY),
             )["context"]
                 .as_str()
                 .unwrap()
@@ -1529,20 +1646,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (record, key) = sealed(dir.path(), "hi");
         assert_eq!(
-            page_fact_pinned(&record, &test_chain().root_sha256),
+            page_fact_pinned(&record, &test_chain().root_sha256, &[]),
             json!({"state": "bound"})
         );
         let mut broken = record.clone();
         slot_mut(&mut broken)["report_data"] = json!("00".repeat(64));
         reseal(&mut broken, &key);
         assert_eq!(
-            page_fact_pinned(&broken, &test_chain().root_sha256),
+            page_fact_pinned(&broken, &test_chain().root_sha256, &[]),
             json!({"state": "failed", "check": "report_data"})
         );
         let mut empty_slot = record.clone();
         *slot_mut(&mut empty_slot) = empty(names::NO_CLIENT_NONCE);
         assert_eq!(
-            page_fact_pinned(&empty_slot, &test_chain().root_sha256),
+            page_fact_pinned(&empty_slot, &test_chain().root_sha256, &[]),
             json!({"state": "absent", "context": names::NO_CLIENT_NONCE})
         );
     }
@@ -1559,9 +1676,9 @@ mod tests {
         ));
     }
 
-    /// A record signed with ML-DSA has no Ed25519 key for the quote to bind
-    /// until a build defines that binding (Mesh-LLM/capsules-plugin#465): its
-    /// check fails, never passes.
+    /// A record signed with ML-DSA has no Ed25519 key for the first binding
+    /// to bind: a slot under it fails, never passes (the ML-DSA binding is
+    /// [`names::TAG_ML_DSA`]).
     #[test]
     fn check_4_a_record_signed_with_ml_dsa_fails_its_binding() {
         let dir = tempfile::tempdir().unwrap();
@@ -1576,5 +1693,118 @@ mod tests {
         fields.remove("key_id");
         capsule_evidence_lib::capsule::attach_producer_envelope(&mut record, &key).unwrap();
         assert_eq!(checked(&record), Checked::Failed(CheckFailure::ProducerKey));
+    }
+
+    /// One record sealed by an ML-DSA-65 node on a TEE host, and that
+    /// node's raw ML-DSA public key.
+    fn sealed_ml_dsa(dir: &Path) -> (Value, Vec<u8>) {
+        let mut state = CapsuleState::open_as(
+            dir,
+            "tee-node",
+            crate::capsule_evidence::RecordAlgorithm::MlDsa65,
+        )
+        .unwrap();
+        state.set_quote_source(Box::new(FakeTee::default()));
+        let record = state
+            .emit_for_exchange(&ExchangeRecord {
+                model: "m",
+                client_nonce: Some(NONCE),
+                request_bytes: br#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#,
+                response_bytes:
+                    br#"{"id":"x","choices":[{"message":{"role":"assistant","content":"y"}}]}"#,
+                latency_ms: 1.0,
+                exchange_id: Some("e-1"),
+                requesting_party: Some("party-1"),
+                host_provenance: None,
+            })
+            .unwrap()
+            .capsule;
+        let public = crate::chain_store::node_ml_dsa_key(&dir.join("keys"))
+            .unwrap()
+            .unwrap()
+            .public_key()
+            .to_vec();
+        (record, public)
+    }
+
+    fn checked_with(record: &Value, ml_dsa: &[Vec<u8>]) -> Checked {
+        check_pinned(record, &test_chain().root_sha256, ml_dsa)
+    }
+
+    #[test]
+    fn a_record_sealed_with_ml_dsa_carries_a_quote_bound_to_its_key_thumbprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let (record, public) = sealed_ml_dsa(dir.path());
+        let slot = &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+            ["evidence_refs"]["tee_attestation"];
+        assert_eq!(
+            slot["binding"],
+            json!({"tag": names::TAG_ML_DSA, "inputs": names::INPUTS_ML_DSA})
+        );
+        // The committed key is the record's key_id (the RFC 9679 thumbprint).
+        let thumbprint: [u8; 32] = hex::decode(record["key_id"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let wanted = report_data_for(
+            record
+                .pointer("/model_attestation/compute_attestation/agent_input_digest")
+                .and_then(Value::as_str),
+            record
+                .pointer("/model_attestation/compute_attestation/agent_output_digest")
+                .and_then(Value::as_str),
+            Some(ClientNonce {
+                value: NONCE,
+                source: "client_supplied",
+            }),
+            ProducerKey::MlDsa(&thumbprint),
+        )
+        .unwrap();
+        assert_eq!(slot["report_data"], json!(hex::encode(wanted)));
+        assert_eq!(checked_with(&record, &[public]), Checked::Bound);
+    }
+
+    #[test]
+    fn an_ml_dsa_binding_needs_the_key_that_signed_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let (record, public) = sealed_ml_dsa(dir.path());
+        assert_eq!(
+            checked_with(&record, &[]),
+            Checked::Failed(CheckFailure::ProducerKey)
+        );
+        let other = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[9; 32],
+        )
+        .unwrap();
+        assert_eq!(
+            checked_with(&record, &[other.public_key().to_vec()]),
+            Checked::Failed(CheckFailure::ProducerKey)
+        );
+        assert_eq!(checked_with(&record, &[public]), Checked::Bound);
+    }
+
+    #[test]
+    fn the_two_bindings_never_stand_in_for_each_other() {
+        let key = [5u8; 32];
+        let at = |key| {
+            report_data_for(Some(&hex64("11")), Some(&hex64("22")), forwarded(UUID), key).unwrap()
+        };
+        assert_ne!(at(ProducerKey::Ed25519(&key)), at(ProducerKey::MlDsa(&key)));
+
+        // An ML-DSA record whose slot names the first binding, and an Ed25519
+        // record whose slot names the ML-DSA one, both fail.
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ml, public) = sealed_ml_dsa(dir.path());
+        slot_mut(&mut ml)["binding"] = json!({"tag": names::TAG, "inputs": names::INPUTS});
+        assert_eq!(
+            checked_with(&ml, &[public]),
+            Checked::Failed(CheckFailure::ProducerKey)
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ed, _) = sealed(dir.path(), "hi");
+        slot_mut(&mut ed)["binding"] =
+            json!({"tag": names::TAG_ML_DSA, "inputs": names::INPUTS_ML_DSA});
+        assert!(matches!(checked(&ed), Checked::Failed(_)));
     }
 }

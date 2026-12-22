@@ -720,11 +720,6 @@ impl CapsuleState {
                 crate::chain_store::load_or_create_ml_dsa_key(&data_dir.join("keys"))?,
             ),
         };
-        if matches!(record_signer, RecordSigner::MlDsa65(_)) {
-            tracing::info!(
-                "records are signed with ML-DSA-65 ({ENV_RECORD_SIGNER}); no TEE quote is taken for them"
-            );
-        }
         let sequence_counters = SequenceCounterStore::open(data_dir.join("sequence_counters.json"));
         let learned_self_node_id =
             LearnedSelfNodeId::open(data_dir.join("learned_self_node_id.json"));
@@ -919,11 +914,26 @@ impl CapsuleState {
         client_nonce: Option<&str>,
         client_nonce_source: &str,
     ) -> serde_json::Value {
-        if let RecordSigner::MlDsa65(_) = self.record_signer {
-            return crate::producer::tee_attest::empty(
-                crate::producer::tee_attest::names::ML_DSA_SIGNER,
-            );
-        }
+        // The quote binds the key that signs the record: an Ed25519 key's
+        // bytes, or an ML-DSA key's RFC 9679 thumbprint (its `key_id`).
+        let ed25519 = self.keys.signing_key.verifying_key().to_bytes();
+        let thumbprint: [u8; 32];
+        let producer_key = match &self.record_signer {
+            RecordSigner::MlDsa65(_) => {
+                match <[u8; 32]>::try_from(self.record_signer.signer().kid().as_slice()) {
+                    Ok(kid) => {
+                        thumbprint = kid;
+                        crate::producer::tee_attest::ProducerKey::MlDsa(&thumbprint)
+                    }
+                    Err(_) => {
+                        return crate::producer::tee_attest::empty(
+                            "no TEE quote taken: this node's ML-DSA key id is not a 32-byte thumbprint; recorded absent, never fabricated",
+                        )
+                    }
+                }
+            }
+            _ => crate::producer::tee_attest::ProducerKey::Ed25519(&ed25519),
+        };
         crate::producer::tee_attest::slot_for(
             self.quote_source.as_ref(),
             agent_input_digest,
@@ -932,7 +942,7 @@ impl CapsuleState {
                 value,
                 source: client_nonce_source,
             }),
-            &self.keys.signing_key.verifying_key().to_bytes(),
+            producer_key,
         )
     }
 
@@ -6883,8 +6893,9 @@ mod record_signer_tests {
                 "/model_attestation/compute_attestation/x-mesh-poc-v1/evidence_refs/tee_attestation"
             ),
             Some(&crate::producer::tee_attest::empty(
-                crate::producer::tee_attest::names::ML_DSA_SIGNER
-            ))
+                crate::producer::tee_attest::names::NO_TEE
+            )),
+            "no quote source here, so the slot is empty as on any host without a TEE"
         );
         drop(state);
 
