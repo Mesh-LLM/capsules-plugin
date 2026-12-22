@@ -23,6 +23,11 @@
 # E2E_MESH_LLM (an absolute path to a mesh-llm binary, with whatever native
 # runtime it needs in the environment) is run instead of the pinned release,
 # which is then fetched only for the Ollama leg's baseline.
+# E2E_HOST_SEALS_BOTH_HALVES=1 says the mesh-llm under test is a main build that
+# seals both halves of an exchange alike (Mesh-LLM/mesh-llm#3449), so the
+# request-type declarations drop the stock release's host gaps; set it with
+# E2E_MESH_LLM or E2E_OLLAMA_MESH_LLM when that binary is a main build. The
+# Ollama leg's stock baseline always runs with it 0.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -116,10 +121,10 @@ if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
   plugin_bin=$root/crates/evidence-plugin/target/debug/capsules
   ollama_env=(E2E_OLLAMA_ONLY=1 E2E_OLLAMA_MODEL="$OLLAMA_MODEL" E2E_OLLAMA_ARCHIVE="$inputs/$adapter")
   echo "e2e: Ollama leg, mesh-llm $E2E_OLLAMA_MESH_LLM (must pass)"
-  env "${ollama_env[@]}" E2E_HOST_SEALS_BOTH_HALVES=1 ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
+  env "${ollama_env[@]}" ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
     scripts/e2e-two-node.sh "$E2E_OLLAMA_MESH_LLM" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-branch"
   echo "e2e: Ollama leg, stock mesh-llm $MESH_LLM_VERSION (must fail on the provider's missing record)"
-  if stock_text=$(env "${ollama_env[@]}" scripts/e2e-two-node.sh "$stock" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
+  if stock_text=$(env "${ollama_env[@]}" E2E_HOST_SEALS_BOTH_HALVES=0 scripts/e2e-two-node.sh "$stock" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
     echo "$stock_text"
     echo "::error::the Ollama leg passed on stock mesh-llm $MESH_LLM_VERSION, which does not name the serving plugin"
     exit 1
@@ -131,11 +136,11 @@ fi
 
 # Two nodes, three exchanges, a third node corroborates, then the scenario
 # checks; the History pages the nodes served are opened by web-ui's runner.
-# E2E_MESH_LLM is a mesh-llm main build (the stock release has no such variable
-# set), which seals both halves of an exchange the same way
-# (Mesh-LLM/mesh-llm#3449); the stock release keeps its declared host gaps.
-${E2E_MESH_LLM:+env E2E_HOST_SEALS_BOTH_HALVES=1} \
-  scripts/e2e-two-node.sh "$mesh_llm" crates/evidence-plugin/target/debug/capsules \
+# Without E2E_MESH_LLM this runs the stock release, whatever the flag says (a
+# local run with only E2E_OLLAMA_MESH_LLM set reaches here with it 1).
+[ -n "${E2E_MESH_LLM:-}" ] || E2E_HOST_SEALS_BOTH_HALVES=0
+export E2E_HOST_SEALS_BOTH_HALVES
+scripts/e2e-two-node.sh "$mesh_llm" crates/evidence-plugin/target/debug/capsules \
   "$inputs/$MODEL_FILE" "$out"
 
 cd crates/evidence-plugin

@@ -399,9 +399,11 @@ exchange_cases() { local n=0 c; for c in "$@"; do case "$c" in *" none:"* | *" f
 # them on mesh-llm v0.79.0 answered, and responses-compact as on v0.81.0. Chat,
 # completions, responses, messages, its token count, System One and decisions
 # are served by a chat model and sealed, streamed and not where they stream.
-# Anthropic messages are sealed on both sides under different request digests
-# (Mesh-LLM/capsules-plugin#625); a streamed completion and a streamed message
-# lack a response digest on a side (Mesh-LLM/capsules-plugin#626).
+# On the stock release, Anthropic messages are sealed on both sides under
+# different request digests (Mesh-LLM/capsules-plugin#625); a streamed completion
+# and a streamed message lack a response digest on a side
+# (Mesh-LLM/capsules-plugin#626). The tags below are those stock gaps; a mesh-llm
+# main build closed them (see E2E_HOST_SEALS_BOTH_HALVES below).
 # v0.81.0 serves /v1/responses/compact, so it is sealed like the others (v0.79.0
 # had no such route and answered 404). The task paths below need a served
 # model advertising their workload (embedding, rerank, speech,
@@ -440,8 +442,9 @@ OWN_ENGINE_CASES=(
 # every path that needs another workload (embeddings, rerank, speech, audio
 # to text, OCR, images, the typed System One paths); a chat endpoint is
 # dispatched the chat family: Ollama answers /v1/responses/compact, and refuses
-# /v1/messages/count_tokens with 503, a failed exchange. The same host gaps as
-# the own-engine run (#625, #626) show on its messages and streamed cases. These expectations come from reading mesh-llm e437163
+# /v1/messages/count_tokens with 503, a failed exchange. The tags are the stock
+# host gaps of the own-engine run (#625, #626); a main build has none of them
+# (E2E_HOST_SEALS_BOTH_HALVES below). These expectations come from reading mesh-llm e437163
 # (plugin/inference_routing.rs, network/openai/workload_routing.rs) and are
 # confirmed or corrected by the leg's own failure list.
 OLLAMA_CASES=(
@@ -472,10 +475,11 @@ OLLAMA_CASES=(
 # A mesh-llm main build no longer has the three host gaps above: since
 # Mesh-LLM/mesh-llm#3449 (bbf5aa69b) both halves of /v1/messages bind one
 # request digest, and both halves of a streamed completion or message carry a
-# response digest. scripts/e2e.sh sets E2E_HOST_SEALS_BOTH_HALVES=1 only on the
-# runs of such a build, and every `sealed:TAG[,TAG]` case is then `sealed`; the
-# stock release (the baseline of the Ollama leg included) still has the gaps
-# and keeps its tags.
+# response digest. CI sets E2E_HOST_SEALS_BOTH_HALVES=1 on the steps that run
+# such a build (and a person running one by hand sets it too), and every
+# `sealed:TAG[,TAG]` case is then `sealed`; unset, as for the stock release (the
+# baseline of the Ollama leg included, which scripts/e2e.sh forces to 0), the
+# tags stay.
 if [ "${E2E_HOST_SEALS_BOTH_HALVES:-}" = 1 ]; then
   for i in "${!OWN_ENGINE_CASES[@]}"; do OWN_ENGINE_CASES[i]=${OWN_ENGINE_CASES[i]/ sealed:*/ sealed}; done
   for i in "${!OLLAMA_CASES[@]}"; do OLLAMA_CASES[i]=${OLLAMA_CASES[i]/ sealed:*/ sealed}; done
