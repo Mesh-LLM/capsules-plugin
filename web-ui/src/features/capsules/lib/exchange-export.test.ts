@@ -147,6 +147,25 @@ describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file a
     }
   })
 
+  it('leaves record_keys out, and keeps the keys, when no id can be computed for an Ed25519-only file', async () => {
+    const v = vector('mldsa65-kid-sha256-keyid-sha256-signer')
+    const spy = vi.spyOn(globalThis.crypto.subtle, 'digest').mockRejectedValue(new Error('no digest'))
+    try {
+      const file = await buildIntegrityEvidenceFile(
+        [sealed(signedBy({ capsule_id: 'ab'.repeat(32) }, ed25519.utils.randomSecretKey()))],
+        null,
+        { status: 'ready', mlDsaKeys: rawKeys(v) }
+      )
+      expect(file.ok).toBe(true)
+      if (!file.ok) return
+      const body = JSON.parse(file.text) as Record<string, unknown>
+      expect(body.ml_dsa_keys).toEqual(rawKeys(v))
+      expect(body).not.toHaveProperty('record_keys')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('treats a failing digest as no digest: no file with ML-DSA rows, a file without them', async () => {
     const v = vector('mldsa65-kid-sha256-keyid-sha256-signer')
     const spy = vi.spyOn(globalThis.crypto.subtle, 'digest').mockRejectedValue(new Error('no digest'))
@@ -173,8 +192,14 @@ describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file a
       if (!file.ok) continue
       const body = JSON.parse(file.text) as ExportedFile
       expect(body.sealed).toHaveLength(1)
-      expect(body.ml_dsa_keys).toEqual([])
-      expect(body.record_keys).toEqual([])
+      // Keys the node gave and reported empty are written as []; keys not known are left out, never [].
+      if (keys.status === 'ready') {
+        expect(body.ml_dsa_keys).toEqual([])
+        expect(body.record_keys).toEqual([])
+      } else {
+        expect(body).not.toHaveProperty('ml_dsa_keys')
+        expect(body).not.toHaveProperty('record_keys')
+      }
     }
   })
 

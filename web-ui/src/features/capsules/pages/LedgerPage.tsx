@@ -1443,9 +1443,9 @@ function useEvidenceKeys(): {
     ? { status: 'ready', mlDsaKeys }
     : { status: ledger.isError ? 'error' : 'pending' }
   const problem = ledger.isError
-    ? 'This node’s ML-DSA keys could not be read.'
+    ? 'Could not check whether this node has ML-DSA keys.'
     : ledger.isPending || (mlDsaKeys !== undefined && described.isPending)
-      ? 'Reading this node’s ML-DSA keys…'
+      ? 'Checking for ML-DSA keys…'
       : mlDsaKeys && mlDsaKeys.length > 0 && described.isFetched && !described.data?.length
       ? 'This node holds ML-DSA keys, but this browser could not work out their ids.'
       : null

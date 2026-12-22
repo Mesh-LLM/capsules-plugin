@@ -53,7 +53,8 @@ export function exchangeRowsToCsv(
 export function integrityEvidenceBundle(
   sealedRows: PaneAJson['rows'],
   card: PaneAJson['card'],
-  keys: { mlDsaKeys: readonly string[]; recordKeys: readonly RecordKey[] } = { mlDsaKeys: [], recordKeys: [] }
+  /** A field left out says "not known", never "none": `[]` is written only for keys the node gave and reported empty. */
+  keys: { mlDsaKeys?: readonly string[]; recordKeys?: readonly RecordKey[] } = {}
 ): string {
   return `${JSON.stringify(
     {
@@ -63,8 +64,8 @@ export function integrityEvidenceBundle(
       // This node's ML-DSA public keys (the `/ledger` `ml_dsa_keys` array, hex)
       // and, per key, the thumbprints a record's `key_id` names it by, so an
       // ML-DSA row in this file checks without this app.
-      ml_dsa_keys: keys.mlDsaKeys,
-      record_keys: keys.recordKeys
+      ...(keys.mlDsaKeys ? { ml_dsa_keys: keys.mlDsaKeys } : {}),
+      ...(keys.recordKeys ? { record_keys: keys.recordKeys } : {})
     },
     null,
     2
@@ -99,7 +100,7 @@ export async function buildIntegrityEvidenceFile(
   // A digest that fails (no WebCrypto, a rejected call) is the same as no digest here.
   const recordKeys = await describeRecordKeys(keys.mlDsaKeys).catch(() => undefined)
   if (recordKeys === undefined) {
-    if (!hasMlDsaRows) return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys: [] }) }
+    if (!hasMlDsaRows) return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys }) }
     return { ok: false, message: 'The evidence file was not saved: this browser could not work out the key ids.' }
   }
   const missing = await mlDsaRowsWithoutKey(
@@ -112,7 +113,7 @@ export async function buildIntegrityEvidenceFile(
   if (missing > 0) {
     return {
       ok: false,
-      message: `The evidence file was not saved: ${missing} ML-DSA signed record${missing === 1 ? '' : 's'} could not be tied to one key this node holds, so the file could not check ${missing === 1 ? 'it' : 'them'}.`
+      message: `The evidence file was not saved: ${missing} ML-DSA signed record${missing === 1 ? '' : 's'} could not be tied to one key this node holds, so the file would not be enough to check ${missing === 1 ? 'it' : 'them'}.`
     }
   }
   return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys }) }

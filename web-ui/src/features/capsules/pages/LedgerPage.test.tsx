@@ -1923,7 +1923,7 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
       const user = userEvent.setup()
       render(<LedgerPageContent />, { wrapper: makeWrapper() })
       await user.click(await screen.findByTestId('hero-your-records'))
-      expect(await screen.findByTestId('your-records-record-keys-problem')).toHaveTextContent(/reading/i)
+      expect(await screen.findByTestId('your-records-record-keys-problem')).toHaveTextContent(/checking for ML-DSA keys/i)
     })
 
     it('"Your records" lists the record key and its Export button refuses the same way', async () => {

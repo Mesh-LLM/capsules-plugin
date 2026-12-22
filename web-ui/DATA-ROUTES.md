@@ -58,7 +58,7 @@ exactly the keys the row carries now (`exchange-row-state.ts` `servedBinding`, `
 `ml_dsa_keys` is the `ledger` route's list unchanged; `record_keys` names each key the way a record does: `key_ids` are its
 RFC 9679 COSE key thumbprints (SHA-256, and for ML-DSA-87 SHA-384 too), the values a record's `key_id` carries. An ML-DSA row
 in the file checks from the file alone (`signature` under a key of `ml_dsa_keys`, `key_id` one of that key's `key_ids`). No file
-is written while `ledger` is loading or failed, when no thumbprint can be computed here, or when an ML-DSA row's `kid` points at no held key or its `key_id` is not a thumbprint of that key (`lib/exchange-export.ts` `buildIntegrityEvidenceFile`); a file with no ML-DSA rows is written either way. A key in the file shows the rows were signed with that key,
+is written while `ledger` is loading or failed, when no thumbprint can be computed here, or when an ML-DSA row's `kid` points at no held key or its `key_id` is not a thumbprint of that key (`lib/exchange-export.ts` `buildIntegrityEvidenceFile`); a file with no ML-DSA rows is written either way, but while the keys are loading or unreadable `ml_dsa_keys` and `record_keys` are left out (not `[]`, which says the node has none), and `record_keys` is left out when no id can be computed here. A key in the file shows the rows were signed with that key,
 not whose key it is: the file does not prove which node signed, and a reader gets the node's key another way.
 
 **Payments.** This node's sealed payment-lifecycle records (`x-mesh-settlement-v1`, one per

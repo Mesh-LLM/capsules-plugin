@@ -37,15 +37,15 @@ describe('YourRecordsDialog keys', () => {
 
   it('names the Ed25519 identity key and the ML-DSA-65 record key by its id', () => {
     open({ status: status('5f51dfeada3e'), recordKeys: [key65] })
-    expect(screen.getByText('Identity key')).toBeInTheDocument()
-    expect(screen.getByText('Record key')).toBeInTheDocument()
+    expect(screen.getByText('Ed25519 key')).toBeInTheDocument()
+    expect(screen.getByText('ML-DSA key')).toBeInTheDocument()
     expect(screen.getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
     expect(screen.getByTestId('your-records-record-keys')).toHaveTextContent(`ML-DSA-65 ${id65}`)
   })
 
   it('lists every key it holds, an ML-DSA-87 key by both ids a record may carry', () => {
     open({ status: status('5f51dfeada3e'), recordKeys: [key65, key87] })
-    expect(screen.getByText('Record keys')).toBeInTheDocument()
+    expect(screen.getByText('ML-DSA keys')).toBeInTheDocument()
     const keys = screen.getByTestId('your-records-record-keys')
     expect(keys).toHaveTextContent(`ML-DSA-65 ${id65}`)
     expect(keys).toHaveTextContent(`ML-DSA-87 ${id87} or ${'d'.repeat(96)}`)
@@ -63,15 +63,17 @@ describe('YourRecordsDialog keys', () => {
   })
 
   it('says why the keys are not listed rather than showing only the Ed25519 key', () => {
-    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'This node’s ML-DSA keys could not be read.' })
-    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('could not be read')
+    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'Could not check whether this node has ML-DSA keys.' })
+    // A failed read does not say the node has ML-DSA keys: an Ed25519-only node keeps its label.
+    expect(screen.getByText('Signing key')).toBeInTheDocument()
+    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('Could not check')
     expect(screen.queryByTestId('your-records-record-keys')).not.toBeInTheDocument()
   })
 
-  it('says the keys are being read, not only the Ed25519 key, while they load', () => {
-    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'Reading this node’s ML-DSA keys…' })
-    expect(screen.getByText('Identity key')).toBeInTheDocument()
-    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('Reading')
+  it('says the keys are being checked while they load, and keeps the Signing key label', () => {
+    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'Checking for ML-DSA keys…' })
+    expect(screen.getByText('Signing key')).toBeInTheDocument()
+    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('Checking for ML-DSA keys')
   })
 
   it('says why an export wrote no file', () => {

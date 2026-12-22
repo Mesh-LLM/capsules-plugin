@@ -98,7 +98,7 @@ export function YourRecordsDialog({
               {recordCount} record{recordCount === 1 ? '' : 's'}
             </Fact>
             {signingKeyFact(status) ? (
-              <Fact term={recordKeys.length > 0 || recordKeysProblem ? 'Identity key' : 'Signing key'}>
+              <Fact term={recordKeys.length > 0 ? 'Ed25519 key' : 'Signing key'}>
                 <span className="font-mono text-xs" data-testid="your-records-signing-key">
                   {signingKeyFact(status)}
                 </span>{' '}
@@ -106,7 +106,7 @@ export function YourRecordsDialog({
               </Fact>
             ) : null}
             {recordKeys.length > 0 ? (
-              <Fact term={recordKeys.length === 1 ? 'Record key' : 'Record keys'}>
+              <Fact term={recordKeys.length === 1 ? 'ML-DSA key' : 'ML-DSA keys'}>
                 <span className="flex flex-col gap-1" data-testid="your-records-record-keys">
                   {recordKeyFacts(recordKeys).map((fact) => (
                     <span className="font-mono text-xs" key={fact}>
@@ -115,12 +115,12 @@ export function YourRecordsDialog({
                   ))}
                 </span>{' '}
                 <span className="text-fg-dim">
-                  The ML-DSA keys this node holds. A record signed with one carries this id as its key id; peers list its public key to check those records.
+                  Records signed with an ML-DSA key carry its id. A peer needs the public key to check them.
                 </span>
               </Fact>
             ) : null}
             {recordKeysProblem ? (
-              <Fact term="Record keys">
+              <Fact term="ML-DSA keys">
                 <span className="text-fg-dim" data-testid="your-records-record-keys-problem">
                   {recordKeysProblem}
                 </span>
