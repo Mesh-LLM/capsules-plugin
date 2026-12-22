@@ -2569,7 +2569,12 @@ pub(crate) fn build_pane_c_list(
     records: &[Value],
     received_provenance: &HashMap<String, ReceivedProvenance>,
 ) -> Value {
-    build_pane_c_list_with_settlements(records, received_provenance, &SettlementIndex::default())
+    build_pane_c_list_with_settlements(
+        records,
+        received_provenance,
+        &SettlementIndex::default(),
+        &[],
+    )
 }
 
 /// [`build_pane_c_list`], with each row carrying the payer-book summary of
@@ -2579,6 +2584,7 @@ fn build_pane_c_list_with_settlements(
     records: &[Value],
     received_provenance: &HashMap<String, ReceivedProvenance>,
     settlements: &SettlementIndex,
+    ml_dsa_keys: &[Vec<u8>],
 ) -> Value {
     // One pass, ledger order preserved: the first record of each exchange_key
     // seeds a row in encounter order; later halves of the same exchange fold
@@ -2634,7 +2640,8 @@ fn build_pane_c_list_with_settlements(
         };
 
         if let Some(record) = mine {
-            mine_cell["tee"] = crate::producer::tee_attest::page_fact(record);
+            mine_cell["tee"] =
+                crate::producer::tee_attest::page_fact_with_keys(record, ml_dsa_keys);
         }
 
         // `theirs`: a provenance-carrying local sibling fills it (the
@@ -2648,7 +2655,8 @@ fn build_pane_c_list_with_settlements(
                     .and_then(Value::as_str)
                     .expect("received sibling always carries a capsule_id")];
                 let mut cell = theirs_sibling_cell(sibling, provenance);
-                cell["tee"] = crate::producer::tee_attest::page_fact(sibling);
+                cell["tee"] =
+                    crate::producer::tee_attest::page_fact_with_keys(sibling, ml_dsa_keys);
                 (cell, false)
             }
             None => (theirs_cell(anchor), true),
@@ -3176,6 +3184,18 @@ fn attach_requester_keys_now(pane: &mut Value, our_records: &[Value]) {
     attach_requester_keys(pane, our_records, configured.as_deref(), &announced);
 }
 
+/// The ML-DSA public keys a record's TEE binding is checked under: this
+/// node's own, then the registry's (Mesh-LLM/capsules-plugin#698).
+fn tee_ml_dsa_keys(ledger_dir: &Path, registry: Option<&str>) -> Vec<Vec<u8>> {
+    let mut keys = crate::chain_store::ml_dsa_publics_beside(ledger_dir);
+    for key in crate::peer_keys::ml_dsa_keys_in(registry) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 pub(crate) fn build_pane_json(
     pane: &str,
     ledger_dir: &Path,
@@ -3222,11 +3242,16 @@ pub(crate) fn build_pane_json(
                 Some(id) if !id.is_empty() => {
                     build_pane_c_drilldown(&pane_bc_records, &received_provenance, id)
                 }
-                _ => build_pane_c_list_with_settlements(
-                    &pane_bc_records,
-                    &received_provenance,
-                    &settlements,
-                ),
+                _ => {
+                    let ml_dsa_keys =
+                        tee_ml_dsa_keys(ledger_dir, crate::peer_keys::registry().as_deref());
+                    build_pane_c_list_with_settlements(
+                        &pane_bc_records,
+                        &received_provenance,
+                        &settlements,
+                        &ml_dsa_keys,
+                    )
+                }
             };
             mark_claims_refused(&mut pane, &our_records, &read_claim_refusals(ledger_dir));
             attach_requester_keys_now(&mut pane, &our_records);
@@ -3260,6 +3285,39 @@ pub(crate) fn build_pane_json(
 
 #[cfg(test)]
 mod tests {
+    /// The keys a TEE binding is checked under are this node's own ML-DSA
+    /// key and the registry's, each once.
+    #[test]
+    fn the_tee_check_is_given_this_nodes_and_the_registrys_ml_dsa_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger");
+        std::fs::create_dir_all(&ledger).unwrap();
+        // Test builds always add the fixed test key beside the node's own.
+        let fixed = crate::chain_store::test_ml_dsa_key().public_key().to_vec();
+        // A node's keys are found beside its `node-key.pem`.
+        std::fs::create_dir_all(dir.path().join("keys")).unwrap();
+        std::fs::write(dir.path().join("keys").join("node-key.pem"), b"").unwrap();
+        let own = crate::chain_store::load_or_create_ml_dsa_key(&dir.path().join("keys")).unwrap();
+        let own = own.public_key().to_vec();
+        let peer = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[4; 32],
+        )
+        .unwrap()
+        .public_key()
+        .to_vec();
+        let has = |keys: &[Vec<u8>], key: &Vec<u8>| keys.iter().filter(|k| *k == key).count();
+        let none = tee_ml_dsa_keys(&ledger, None);
+        assert_eq!((has(&none, &own), has(&none, &peer)), (1, 0));
+        let registry = json!({"peer": hex::encode(&peer), "me": hex::encode(&own)}).to_string();
+        let with = tee_ml_dsa_keys(&ledger, Some(&registry));
+        assert_eq!(
+            (has(&with, &own), has(&with, &peer), has(&with, &fixed)),
+            (1, 1, 1),
+            "each key once"
+        );
+    }
+
     use super::*;
 
     /// Dev tool, not a check: regenerate the Evidence tab's fixture pane JSON
@@ -7802,7 +7860,7 @@ mod tests {
             None,
             None,
         ));
-        let pane_c = build_pane_c_list_with_settlements(&records, &provenance, &settlements);
+        let pane_c = build_pane_c_list_with_settlements(&records, &provenance, &settlements, &[]);
         let row = &pane_c["rows"][0];
         assert!(
             row["settlement"].is_null(),
