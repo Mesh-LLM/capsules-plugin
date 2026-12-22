@@ -74,7 +74,9 @@ jobs:
 
       - name: Name the AAC registry the tests read
         run: |
-          echo "agent-action-capsule main $(git -C .aac rev-parse HEAD)"
+          sha=$(git --git-dir=.aac/.git rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-action-capsule: no commit in .aac"; exit 1; }
+          echo "agent-action-capsule main at $sha"
           echo "AAC_REGISTRY_MD=$GITHUB_WORKSPACE/.aac/spec/REGISTRY.md" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12 (the action publishes no release tags)
@@ -263,9 +265,9 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          repository: action-state-group/capsule-cli
+          repository: action-state-group/capsule-evidence
           ref: main
-          path: .deps/capsule-cli
+          path: .deps/capsule-evidence
           persist-credentials: false
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -282,11 +284,16 @@ jobs:
 
       - name: Build capsulectl and the capsulectl-book plugin
         run: |
-          echo "capsule-cli main at $(git -C .deps/capsule-cli rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "evidencebook main at $(git -C .deps/evidencebook rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A checkout with no commit fails the step (--git-dir: never fall back to this
+          # repository's own .git); an empty SHA is never recorded.
+          for repo in capsule-evidence evidencebook; do
+            sha=$(git --git-dir=".deps/$repo/.git" rev-parse HEAD)
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "$repo: no commit in .deps/$repo"; exit 1; }
+            echo "action-state-group/$repo main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
           chmod 755 "$RUNNER_TEMP/plugins"
-          (cd .deps/capsule-cli && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
+          (cd .deps/capsule-evidence/capsulectl && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
           (cd .deps/evidencebook/report/go && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
 
       - name: The report, end to end
