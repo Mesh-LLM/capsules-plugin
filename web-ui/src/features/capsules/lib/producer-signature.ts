@@ -9,6 +9,7 @@
 // protected-`kid` rules of draft-mih-scitt-agent-action-capsule-07). It does not
 // know which keys this node holds for the producer, so this module adds the
 // binding: the record's `key_id` must name the key that actually verified it.
+import { coseSign1KeyId } from '@/features/capsules/lib/cose'
 import {
   coseKeyThumbprint,
   probeMlDsa,
@@ -232,4 +233,66 @@ export function recordAlgorithmLabel(record: Record<string, unknown> | null | un
   const envelope = hexBytes(str(record?.signature) ?? '')
   const alg = envelope ? protectedAlg(envelope) : undefined
   return alg === undefined ? null : (ALGORITHM_LABEL[alg] ?? null)
+}
+
+/** One ML-DSA key this node holds, named the way a record names it: `key_ids`
+ *  are the RFC 9679 thumbprints (hex) a record's `key_id` can carry for it,
+ *  under SHA-256 and, for ML-DSA-87, SHA-384 too. Shown in "Your records" and
+ *  written into the evidence file so an ML-DSA row there checks offline. */
+export type RecordKey = { alg: 'ML-DSA-65' | 'ML-DSA-87'; public_key: string; key_ids: string[] }
+
+const toHex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+
+/** The node's ML-DSA keys as `RecordKey`s, labelled by their real size (an
+ *  entry that is not hex or not an ML-DSA key size is dropped, as the checks
+ *  above do). `undefined` when this runtime has no digest to compute a
+ *  thumbprint with: never a partial mapping. */
+export async function describeRecordKeys(keys: readonly string[]): Promise<RecordKey[] | undefined> {
+  const out: RecordKey[] = []
+  for (const key of mlDsaCoseKeys(keys)) {
+    const hashes: Array<'SHA-256' | 'SHA-384'> = key.alg === ALG_MLDSA87 ? ['SHA-256', 'SHA-384'] : ['SHA-256']
+    const ids: string[] = []
+    for (const hash of hashes) {
+      const print = await coseKeyThumbprint(key, hash)
+      if (print === undefined) return undefined
+      ids.push(toHex(print))
+    }
+    out.push({ alg: key.alg === ALG_MLDSA87 ? 'ML-DSA-87' : 'ML-DSA-65', public_key: toHex(key.pub), key_ids: ids })
+  }
+  return out
+}
+
+/** How many of these records are ML-DSA signed and cannot be tied to one of
+ *  `keys` by what they name: the key their envelope's protected `kid` points at
+ *  must be held, and the record's `key_id` must be a thumbprint of that same
+ *  key. Those cannot be checked from a file holding only `keys`. `undefined`
+ *  when this runtime has no digest to tell. */
+export async function mlDsaRowsWithoutKey(
+  records: ReadonlyArray<Record<string, unknown>>,
+  keys: readonly string[]
+): Promise<number | undefined> {
+  const held = mlDsaCoseKeys(keys)
+  let missing = 0
+  for (const record of records) {
+    if (!recordAlgorithmLabel(record)?.startsWith('ML-DSA')) continue
+    const envelope = hexBytes(str(record.signature) ?? '')
+    const keyId = hexBytes(str(record.key_id) ?? '')
+    const kid = envelope ? coseSign1KeyId(envelope) : undefined
+    const alg = envelope ? protectedAlg(envelope) : undefined
+    if (!kid || !keyId || alg === undefined) {
+      missing += 1
+      continue
+    }
+    const signer = await heldKeyForKid(kid, held)
+    if (signer === undefined) return undefined
+    // The held key must be of the algorithm the envelope declares, and `key_id` a thumbprint of it.
+    if (!signer || signer.alg !== alg) {
+      missing += 1
+      continue
+    }
+    const names = await keyIdNamesSigner(keyId, alg, signer.pub)
+    if (names === undefined) return undefined
+    if (!names) missing += 1
+  }
+  return missing
 }

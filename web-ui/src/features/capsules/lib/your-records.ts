@@ -2,6 +2,7 @@
 // `lib/your-records.ts` (`heroStatusLine` + `plural`, unchanged), and the
 // `Clean up records` dialog's words (below, unchanged). The `Your records`
 // panel is not here; see VENDORED.md.
+import type { RecordKey } from '@/features/capsules/lib/producer-signature'
 import type {
   CleanupAction,
   CleanupResult,
@@ -415,4 +416,13 @@ export function exchangeTextNotice(status: RecordsStatus | null | undefined): Ex
     return { text: exchangeTextStillHeldNotice(status.stored_text_count, text.retention_days), offerDelete: true }
   }
   return null
+}
+
+/** One line per ML-DSA key this node holds: its algorithm and the ids its records
+ *  carry as `key_id` (the SHA-256 thumbprint, and for ML-DSA-87 the SHA-384 one
+ *  too, joined by "or"). Says which keys are held, never
+ *  which one signs new records: a node that switched back to Ed25519 keeps its
+ *  ML-DSA key on disk. */
+export function recordKeyFacts(keys: readonly RecordKey[]): string[] {
+  return keys.map((key) => `${key.alg} ${key.key_ids.join(' or ')}`.trim())
 }

@@ -34,6 +34,10 @@ import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { GRADING_WORDS, STANDING_WORD } from '@/features/capsules/lib/banned-terms'
 import { HERO_BY_ROLE, HERO_DESCRIPTION } from '@/features/capsules/lib/tooltip-copy'
 import { HISTORY_MEMORY_KEY } from '@/features/capsules/lib/history-memory'
+import { parseCoseKey } from '@action-state-group/agent-action-capsule'
+import { hex } from '@/features/capsules/lib/cose-test-signing'
+import { checkProducerSignature, hexBytes } from '@/features/capsules/lib/producer-signature'
+import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
 
 // ---------------------------------------------------------------------------
 // Mock all network fetchers — tests must never hit the real network.
@@ -1837,6 +1841,123 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
     await user.click(screen.getByRole('tab', { name: /integrity/i }))
 
     expect(await screen.findByRole('button', { name: /save evidence file/i })).toBeInTheDocument()
+  })
+
+  describe('evidence file with ML-DSA keys (#695, #696)', () => {
+    const vectorCase = recordVectors.cases.find((c) => c.name === 'mldsa65-kid-sha256-keyid-sha256-signer') as unknown as {
+      record: Record<string, unknown>
+      keys: string[]
+    }
+    const signerKeys = vectorCase.keys.map((k) => hex(parseCoseKey(hexBytes(k) as Uint8Array).pub))
+    const otherKeys = (
+      recordVectors.cases.find((c) => c.name === 'mldsa87-kid-sha256-keyid-sha256-signer') as unknown as { keys: string[] }
+    ).keys.map((k) => hex(parseCoseKey(hexBytes(k) as Uint8Array).pub))
+    const mlDsaRow = { capsule_id: String(vectorCase.record.capsule_id), record: vectorCase.record, timestamp: null, rungs: {} }
+    const saved: Blob[] = []
+
+    beforeEach(() => {
+      saved.length = 0
+      URL.createObjectURL = vi.fn((blob: Blob) => (saved.push(blob), 'blob:evidence'))
+      URL.revokeObjectURL = vi.fn()
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    async function openIntegrityWithMlDsaRow(ledger: () => Promise<unknown>) {
+      const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      vi.mocked(fetchPaneA).mockResolvedValue({ rows: [mlDsaRow] as never, operator: null, witness_checkpoint_supplied: false, card: null })
+      vi.mocked(fetchCapsuleLedger).mockImplementation(ledger as never)
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(screen.getByRole('tab', { name: /integrity/i }))
+      return user
+    }
+
+    it('writes the node’s ML-DSA keys into the file, and the row checks from the file alone', async () => {
+      const user = await openIntegrityWithMlDsaRow(async () => ({ records: [], nodePubKeyPem: null, mlDsaKeys: signerKeys }))
+      await user.click(await screen.findByRole('button', { name: /save evidence file/i }))
+      await waitFor(() => expect(saved).toHaveLength(1))
+      const body = JSON.parse(await saved[0].text()) as { ml_dsa_keys: string[]; sealed: Array<{ record: Record<string, unknown> }> }
+      expect(body.ml_dsa_keys).toEqual(signerKeys)
+      expect(await checkProducerSignature(body.sealed[0].record, { ed25519: null, mlDsa: body.ml_dsa_keys })).toBe('verified')
+    })
+
+    it.each([
+      ['an empty key list', async () => ({ records: [], nodePubKeyPem: null, mlDsaKeys: [] })],
+      ['keys the row does not name', async () => ({ records: [], nodePubKeyPem: null, mlDsaKeys: otherKeys })],
+      ['a ledger that failed', async () => { throw new Error('ledger down') }],
+      ['a ledger that never answers', () => new Promise(() => {})]
+    ])('saves no file and says why with %s', async (_name, ledger) => {
+      const user = await openIntegrityWithMlDsaRow(ledger)
+      await user.click(await screen.findByRole('button', { name: /save evidence file/i }))
+      expect(await screen.findByTestId('evidence-export-notice')).toHaveTextContent(/not saved/i)
+      expect(saved).toHaveLength(0)
+    })
+
+    it('leaves the key fields out of an Ed25519-only file when the node sent unreadable keys', async () => {
+      const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      vi.mocked(fetchPaneA).mockResolvedValue({ rows: [{ capsule_id: 'ab'.repeat(32), record: { capsule_id: 'ab'.repeat(32) }, timestamp: null, rungs: {} }] as never, operator: null, witness_checkpoint_supplied: false, card: null })
+      vi.mocked(fetchCapsuleLedger).mockResolvedValue({ records: [], nodePubKeyPem: null, mlDsaKeys: [], mlDsaKeysUnreadable: true })
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(screen.getByRole('tab', { name: /integrity/i }))
+      await user.click(await screen.findByRole('button', { name: /save evidence file/i }))
+      await waitFor(() => expect(saved).toHaveLength(1))
+      const body = JSON.parse(await saved[0].text()) as Record<string, unknown>
+      expect(body).not.toHaveProperty('ml_dsa_keys')
+      expect(body).not.toHaveProperty('record_keys')
+    })
+
+    it('saves no file once a refresh of the keys fails, even with an earlier answer in the cache', async () => {
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      let calls = 0
+      const user = await openIntegrityWithMlDsaRow(async () => {
+        calls += 1
+        if (calls > 1) throw new Error('ledger down')
+        return { records: [], nodePubKeyPem: null, mlDsaKeys: signerKeys }
+      })
+      const button = await screen.findByRole('button', { name: /save evidence file/i })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        await vi.advanceTimersByTimeAsync(16_000)
+      } finally {
+        vi.useRealTimers()
+      }
+      await waitFor(() => expect(calls).toBeGreaterThan(1))
+      expect(vi.mocked(fetchCapsuleLedger)).toHaveBeenCalled()
+      await user.click(button)
+      expect(await screen.findByTestId('evidence-export-notice')).toHaveTextContent(/not saved/i)
+      expect(saved).toHaveLength(0)
+    })
+
+    it('"Your records" says the keys are being read while /ledger has not answered', async () => {
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      vi.mocked(fetchCapsuleLedger).mockImplementation(() => new Promise(() => {}))
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(await screen.findByTestId('hero-your-records'))
+      expect(await screen.findByTestId('your-records-record-keys-problem')).toHaveTextContent(/checking for ML-DSA keys/i)
+    })
+
+    it('"Your records" lists the record key and its Export button refuses the same way', async () => {
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+      vi.mocked(fetchPaneA).mockResolvedValue({ rows: [mlDsaRow] as never, operator: null, witness_checkpoint_supplied: false, card: null })
+      vi.mocked(fetchCapsuleLedger).mockResolvedValue({ records: [], nodePubKeyPem: null, mlDsaKeys: otherKeys } as never)
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(await screen.findByTestId('hero-your-records'))
+      const keys = await screen.findByTestId('your-records-record-keys')
+      expect(keys).toHaveTextContent(/ML-DSA-87 [0-9a-f]{64}/)
+      expect(keys.children).toHaveLength(otherKeys.length)
+      // The Ed25519 identity key stays, now named as the identity key.
+      expect(screen.getByTestId('your-records-signing-key')).toHaveTextContent('5f51dfeada3e')
+      await user.click(screen.getByRole('button', { name: /export evidence file/i }))
+      expect(await screen.findByTestId('your-records-export-notice')).toHaveTextContent(/not saved/i)
+      expect(saved).toHaveLength(0)
+    })
   })
 
   it('never renders "timestamped", "registered" or an ISO time anywhere on the Integrity section', async () => {

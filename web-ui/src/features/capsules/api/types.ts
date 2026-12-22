@@ -85,6 +85,8 @@ export type CapsuleLedger = {
   nodePubKeyPem: string | null
   /** This node's ML-DSA public keys, lowercase hex (`/ledger` `ml_dsa_keys`); `[]` when none. */
   mlDsaKeys: string[]
+  /** `ml_dsa_keys` was sent but is not a list of non-empty strings: the keys are unknown, not none. */
+  mlDsaKeysUnreadable?: boolean
 }
 
 // The OPTIONAL local disclosure preimage a producer may write to

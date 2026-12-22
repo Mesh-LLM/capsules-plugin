@@ -29,6 +29,18 @@ function isRecord(value: unknown): value is CapsuleRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** This node's ML-DSA public keys (hex): `[]` from a node that sends no field (an older
+ *  one has none). Entries that are not non-empty strings are skipped, as malformed
+ *  records are; but a list that lost an entry, or a field that is not a list, is
+ *  flagged unreadable: the keys are then unknown, not none, so a file written from
+ *  them leaves its key fields out. */
+export function mlDsaKeysFrom(value: unknown): Pick<CapsuleLedger, 'mlDsaKeys' | 'mlDsaKeysUnreadable'> {
+  if (value === undefined) return { mlDsaKeys: [] }
+  if (!Array.isArray(value)) return { mlDsaKeys: [], mlDsaKeysUnreadable: true }
+  const keys = value.filter((k): k is string => typeof k === 'string' && k.length > 0)
+  return keys.length === value.length ? { mlDsaKeys: keys } : { mlDsaKeys: keys, mlDsaKeysUnreadable: true }
+}
+
 export async function fetchCapsuleLedger(): Promise<CapsuleLedger> {
   let body: LedgerBody
   try {
@@ -41,11 +53,7 @@ export async function fetchCapsuleLedger(): Promise<CapsuleLedger> {
   // Skip a malformed entry rather than failing the whole ledger view.
   const records = Array.isArray(body.records) ? body.records.filter(isRecord) : []
   const nodePubKeyPem = typeof body.node_pub_key_pem === 'string' ? body.node_pub_key_pem : null
-  // This node's ML-DSA public keys (hex), `[]` from a node that serves none.
-  const mlDsaKeys = Array.isArray(body.ml_dsa_keys)
-    ? body.ml_dsa_keys.filter((k): k is string => typeof k === 'string' && k.length > 0)
-    : []
-  return { records, nodePubKeyPem, mlDsaKeys }
+  return { records, nodePubKeyPem, ...mlDsaKeysFrom(body.ml_dsa_keys) }
 }
 
 /** Fetches capsule_id's detached COSE_Sign1 signed statement, or null if none exists. */
