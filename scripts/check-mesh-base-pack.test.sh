@@ -3,6 +3,11 @@
 # scripts/check-mesh-base-pack.sh against a local stand-in for actionstate:
 # no network.
 set -euo pipefail
+# The fixtures write commits: neither a caller's repository settings (a git hook
+# sets GIT_DIR) nor its config may reach them.
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mesh-base-pack-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -62,4 +67,9 @@ expect "a commit without the file" 1 "has no $path"
 reset; echo main > "$node/policies/admission/mesh-base/actionstate.sha"
 expect "a branch name for a pin" 1 "holds no full commit SHA"
 reset; expect "an unreachable repository" 3 "nothing was compared" "file://$tmp/none"
+# Run as from a git hook: GIT_DIR names the caller's repository.
+git init -q "$tmp/caller"
+export GIT_DIR=$tmp/caller/.git
+reset; expect "under a caller's GIT_DIR" 0 "check-mesh-base-pack: ok"
+unset GIT_DIR
 exit "$failed"

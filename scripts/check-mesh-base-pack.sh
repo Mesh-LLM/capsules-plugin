@@ -12,6 +12,10 @@
 # PACK_HOME_URL and PACK_ROOT stand in for the repository and this checkout in
 # scripts/check-mesh-base-pack.test.sh.
 set -euo pipefail
+# A caller's repository settings (a git hook sets GIT_DIR) must not redirect
+# the git calls below.
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars)
 root=${PACK_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 url=${PACK_HOME_URL:-https://github.com/action-state-group/actionstate.git}
 pinned_file=$root/policies/admission/mesh-base/actionstate.sha
