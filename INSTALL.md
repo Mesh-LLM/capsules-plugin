@@ -487,9 +487,11 @@ keeps it, and the node needs it to reopen a ledger with ML-DSA records, so
 a seed file that is there but does not read stops the plugin the same way.
 The node's identity stays its Ed25519 key: its checkpoints, the key it announces, its
 History responder id and its controller binding. While it signs with
-ML-DSA-65 it takes no TEE quote for its records (the TEE binding covers an
-Ed25519 key only), and each record's TEE slot says so
-(Mesh-LLM/capsules-plugin#465). Its receipt pages and the evidence bundles it
+ML-DSA-65 a TEE host takes a quote for its records as for Ed25519 ones, bound
+under a second binding version (`x-mesh-poc-v1/tee-binding/v2-ml-dsa`) that commits to the record
+key's RFC 9679 thumbprint, the record's `key_id`; a reader checks such a quote
+against the ML-DSA public keys it holds, this node's and the registry's
+(Mesh-LLM/capsules-plugin#698). Its receipt pages and the evidence bundles it
 sends carry no ML-DSA key: a bundle never does, and the verifier supplies it
 (agent-action-capsule#842). So a receipt page opened offline reports those
 records' producer signatures as not checked and reads Incomplete; the
