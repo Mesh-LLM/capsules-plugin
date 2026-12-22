@@ -934,7 +934,7 @@ pub(crate) fn append_line(path: &Path, line: &Value) -> std::io::Result<()> {
 /// An amount as the receipt page writes `terms.price_minor` (msat): whole
 /// sats as "N sat", anything else as "N msat", so one receipt keeps one rule.
 fn amount_text(msat: u64) -> String {
-    if msat % 1000 == 0 {
+    if msat.is_multiple_of(1000) {
         format!("{} sat", msat / 1000)
     } else {
         format!("{msat} msat")
