@@ -1793,18 +1793,28 @@ mod tests {
         assert_ne!(at(ProducerKey::Ed25519(&key)), at(ProducerKey::MlDsa(&key)));
 
         // An ML-DSA record whose slot names the first binding, and an Ed25519
-        // record whose slot names the ML-DSA one, both fail.
+        // record whose slot names the ML-DSA one, each signed again after the
+        // change so the binding alone is what is wrong: both fail.
         let dir = tempfile::tempdir().unwrap();
         let (mut ml, public) = sealed_ml_dsa(dir.path());
         slot_mut(&mut ml)["binding"] = json!({"tag": names::TAG, "inputs": names::INPUTS});
+        let ml_key = crate::chain_store::node_ml_dsa_key(&dir.path().join("keys"))
+            .unwrap()
+            .unwrap();
+        let fields = ml.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        ml["capsule_id"] = json!(capsule_evidence_lib::jcs::compute_capsule_id(&ml).unwrap());
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut ml, &ml_key).unwrap();
         assert_eq!(
             checked_with(&ml, &[public]),
             Checked::Failed(CheckFailure::ProducerKey)
         );
         let dir = tempfile::tempdir().unwrap();
-        let (mut ed, _) = sealed(dir.path(), "hi");
+        let (mut ed, ed_key) = sealed(dir.path(), "hi");
         slot_mut(&mut ed)["binding"] =
             json!({"tag": names::TAG_ML_DSA, "inputs": names::INPUTS_ML_DSA});
-        assert!(matches!(checked(&ed), Checked::Failed(_)));
+        reseal(&mut ed, &ed_key);
+        assert_eq!(checked(&ed), Checked::Failed(CheckFailure::ProducerKey));
     }
 }
