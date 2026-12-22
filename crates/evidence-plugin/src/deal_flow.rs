@@ -1063,7 +1063,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|d| d["text"] == "Paid 1 sat.");
-        assert!(paid, "{body}");
+        assert!(paid, "{body:?}");
     }
 
     fn open(dir: &Path) -> CapsuleState {
