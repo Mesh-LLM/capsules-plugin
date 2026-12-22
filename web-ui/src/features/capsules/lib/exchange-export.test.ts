@@ -116,7 +116,7 @@ describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file a
   })
 
   it('refuses a row whose key_id names a held key that is not the one that signed it', async () => {
-    // Signed by the first key; `key_id` names the vector's other key: holding only that one cannot check the row.
+    // `key_id` names one key of the vector but a different one signed: holding only the named key cannot check the row.
     const v = vector('mldsa87-kid-sha256-keyid-sha384-other')
     const rows = [sealed(v.record)]
     const all = await describeRecordKeys(rawKeys(v))
