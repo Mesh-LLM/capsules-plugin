@@ -1056,6 +1056,14 @@ mod tests {
             .collect();
         assert!(texts.contains(&"Invoiced 1 sat."), "{texts:?}");
         assert!(texts.contains(&"Paid 1500 msat."), "{texts:?}");
+        entry.paid_msat = 1000;
+        let body = report_body(&entry, &hex64('e'), false, 1_790_000_002);
+        let paid = body["did"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["text"] == "Paid 1 sat.");
+        assert!(paid, "{body}");
     }
 
     fn open(dir: &Path) -> CapsuleState {
