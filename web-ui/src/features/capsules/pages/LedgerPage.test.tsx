@@ -1895,6 +1895,21 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
       expect(saved).toHaveLength(0)
     })
 
+    it('leaves the key fields out of an Ed25519-only file when the node sent unreadable keys', async () => {
+      const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      vi.mocked(fetchPaneA).mockResolvedValue({ rows: [{ capsule_id: 'ab'.repeat(32), record: { capsule_id: 'ab'.repeat(32) }, timestamp: null, rungs: {} }] as never, operator: null, witness_checkpoint_supplied: false, card: null })
+      vi.mocked(fetchCapsuleLedger).mockResolvedValue({ records: [], nodePubKeyPem: null, mlDsaKeys: [], mlDsaKeysUnreadable: true })
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(screen.getByRole('tab', { name: /integrity/i }))
+      await user.click(await screen.findByRole('button', { name: /save evidence file/i }))
+      await waitFor(() => expect(saved).toHaveLength(1))
+      const body = JSON.parse(await saved[0].text()) as Record<string, unknown>
+      expect(body).not.toHaveProperty('ml_dsa_keys')
+      expect(body).not.toHaveProperty('record_keys')
+    })
+
     it('saves no file once a refresh of the keys fails, even with an earlier answer in the cache', async () => {
       const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
       let calls = 0

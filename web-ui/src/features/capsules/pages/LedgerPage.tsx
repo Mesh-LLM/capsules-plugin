@@ -1432,7 +1432,8 @@ function useEvidenceKeys(): {
   const ledger = useQuery({ queryKey: ['capsules', 'ledger'], queryFn: fetchCapsuleLedger, refetchInterval: 15_000 })
   // A failed refresh counts as failed even with an earlier answer in the cache:
   // a file is never written from keys the node did not just give.
-  const mlDsaKeys = ledger.isError ? undefined : ledger.data?.mlDsaKeys
+  const unreadable = ledger.isError || ledger.data?.mlDsaKeysUnreadable === true
+  const mlDsaKeys = unreadable ? undefined : ledger.data?.mlDsaKeys
   const described = useQuery({
     queryKey: ['capsules', 'record-keys', mlDsaKeys?.join(',') ?? ''],
     queryFn: () => describeRecordKeys(mlDsaKeys ?? []),
@@ -1441,8 +1442,8 @@ function useEvidenceKeys(): {
   })
   const state: EvidenceKeysState = mlDsaKeys
     ? { status: 'ready', mlDsaKeys }
-    : { status: ledger.isError ? 'error' : 'pending' }
-  const problem = ledger.isError
+    : { status: unreadable ? 'error' : 'pending' }
+  const problem = unreadable
     ? 'Could not check whether this node has ML-DSA keys.'
     : ledger.isPending || (mlDsaKeys !== undefined && described.isPending)
       ? 'Checking for ML-DSA keys…'

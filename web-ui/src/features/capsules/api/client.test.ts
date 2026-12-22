@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { servedHistoryFrom } from '@/features/capsules/api/client'
+import { mlDsaKeysFrom, servedHistoryFrom } from '@/features/capsules/api/client'
 
 const KEY = 'a'.repeat(64)
 const SHARING = {
@@ -72,5 +72,21 @@ describe('servedHistoryFrom', () => {
     for (const body of [null, 'text', {}, { outcome: 'answered', reply: 7 }, { outcome: 'maybe', reply: '{}' }]) {
       expect(() => servedHistoryFrom(body)).toThrow('this node did not give its history')
     }
+  })
+})
+
+describe('mlDsaKeysFrom', () => {
+  it('reads a list, and an absent field as none (an older node)', () => {
+    expect(mlDsaKeysFrom(['ab', 'cd'])).toEqual({ mlDsaKeys: ['ab', 'cd'] })
+    expect(mlDsaKeysFrom([])).toEqual({ mlDsaKeys: [] })
+    expect(mlDsaKeysFrom(undefined)).toEqual({ mlDsaKeys: [] })
+  })
+
+  it('calls anything else unknown, never none', () => {
+    for (const bad of [null, [null], [1], 'ab', {}, 7]) {
+      expect(mlDsaKeysFrom(bad)).toEqual({ mlDsaKeys: [], mlDsaKeysUnreadable: true })
+    }
+    // A list that lost an entry keeps the keys it could read, flagged.
+    expect(mlDsaKeysFrom(['ab', '', 7, 'cd'])).toEqual({ mlDsaKeys: ['ab', 'cd'], mlDsaKeysUnreadable: true })
   })
 })

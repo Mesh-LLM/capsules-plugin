@@ -38,14 +38,16 @@ describe('ledger client', () => {
     const spy = stubFetch({ records: [{ capsule_id: 'a' }, 'not-a-record', null, { capsule_id: 'b' }], node_pub_key_pem: 'PEM', ml_dsa_keys: ['ab12', 7, '', 'cd34'] })
     const ledger = await fetchCapsuleLedger()
     expect(requestedUrls(spy)).toEqual(['/api/plugins/capsules/http/ledger'])
-    expect(ledger).toEqual({ records: [{ capsule_id: 'a' }, { capsule_id: 'b' }], nodePubKeyPem: 'PEM', mlDsaKeys: ['ab12', 'cd34'] })
+    expect(ledger).toEqual({ records: [{ capsule_id: 'a' }, { capsule_id: 'b' }], nodePubKeyPem: 'PEM', mlDsaKeys: ['ab12', 'cd34'], mlDsaKeysUnreadable: true })
   })
 
   it('reads a node that serves no ml_dsa_keys (an older node) as holding none', async () => {
     stubFetch({ records: [], node_pub_key_pem: 'PEM' })
     await expect(fetchCapsuleLedger()).resolves.toEqual({ records: [], nodePubKeyPem: 'PEM', mlDsaKeys: [] })
     stubFetch({ records: [], ml_dsa_keys: 'not-a-list' })
-    expect((await fetchCapsuleLedger()).mlDsaKeys).toEqual([])
+    const bad = await fetchCapsuleLedger()
+    expect(bad.mlDsaKeys).toEqual([])
+    expect(bad.mlDsaKeysUnreadable).toBe(true)
   })
 
   it('reads a 404 (nothing sealed yet) as an empty ledger, and throws on any other failure', async () => {
