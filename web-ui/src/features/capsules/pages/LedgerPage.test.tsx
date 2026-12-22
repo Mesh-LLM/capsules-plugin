@@ -1917,6 +1917,15 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
       expect(saved).toHaveLength(0)
     })
 
+    it('"Your records" says the keys are being read while /ledger has not answered', async () => {
+      const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
+      vi.mocked(fetchCapsuleLedger).mockImplementation(() => new Promise(() => {}))
+      const user = userEvent.setup()
+      render(<LedgerPageContent />, { wrapper: makeWrapper() })
+      await user.click(await screen.findByTestId('hero-your-records'))
+      expect(await screen.findByTestId('your-records-record-keys-problem')).toHaveTextContent(/reading/i)
+    })
+
     it('"Your records" lists the record key and its Export button refuses the same way', async () => {
       const { fetchCapsuleLedger } = await import('@/features/capsules/api/client')
       const { fetchPaneA } = await import('@/features/capsules/api/sidecarClient')

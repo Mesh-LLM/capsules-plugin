@@ -285,7 +285,8 @@ export async function mlDsaRowsWithoutKey(
     }
     const signer = await heldKeyForKid(kid, held)
     if (signer === undefined) return undefined
-    if (!signer) {
+    // The held key must be of the algorithm the envelope declares, and `key_id` a thumbprint of it.
+    if (!signer || signer.alg !== alg) {
       missing += 1
       continue
     }

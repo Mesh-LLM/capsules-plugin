@@ -68,6 +68,12 @@ describe('YourRecordsDialog keys', () => {
     expect(screen.queryByTestId('your-records-record-keys')).not.toBeInTheDocument()
   })
 
+  it('says the keys are being read, not only the Ed25519 key, while they load', () => {
+    open({ status: status('5f51dfeada3e'), recordKeysProblem: 'Reading this node’s ML-DSA keys…' })
+    expect(screen.getByText('Identity key')).toBeInTheDocument()
+    expect(screen.getByTestId('your-records-record-keys-problem')).toHaveTextContent('Reading')
+  })
+
   it('says why an export wrote no file', () => {
     open({ status: status('5f51dfeada3e'), exportNotice: 'The evidence file was not saved: reason.' })
     expect(screen.getByTestId('your-records-export-notice')).toHaveTextContent('not saved')

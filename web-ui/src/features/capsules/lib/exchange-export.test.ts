@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ed25519 } from '@noble/curves/ed25519'
-import { parseCoseKey } from '@action-state-group/agent-action-capsule'
+import { coseKeyThumbprint, parseCoseKey } from '@action-state-group/agent-action-capsule'
 import { buildIntegrityEvidenceFile, exchangeRowsToCsv } from '@/features/capsules/lib/exchange-export'
 import { hex, signedBy } from '@/features/capsules/lib/cose-test-signing'
-import { checkProducerSignature, hexBytes, type RecordKey } from '@/features/capsules/lib/producer-signature'
+import { checkProducerSignature, describeRecordKeys, hexBytes, type RecordKey } from '@/features/capsules/lib/producer-signature'
 import recordVectors from '@/features/capsules/lib/fixtures/pq-mldsa/record.json'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import type { PaneARow, PaneCRow } from '@/features/capsules/api/sidecarTypes'
@@ -119,10 +119,32 @@ describe('buildIntegrityEvidenceFile (#696: an ML-DSA row checks from the file a
     // Signed by the first key; `key_id` names the vector's other key: holding only that one cannot check the row.
     const v = vector('mldsa87-kid-sha256-keyid-sha384-other')
     const rows = [sealed(v.record)]
-    const file = await buildIntegrityEvidenceFile(rows, null, { status: 'ready', mlDsaKeys: rawKeys(v).slice(1) })
-    expect(file.ok).toBe(false)
+    const all = await describeRecordKeys(rawKeys(v))
+    const named = all!.find((k) => k.key_ids.includes(v.record.key_id as string))!
+    expect(named).toBeDefined()
+    // Only the key `key_id` names is held: it did not sign, so the row cannot be checked from the file.
+    const onlyNamed = await buildIntegrityEvidenceFile(rows, null, { status: 'ready', mlDsaKeys: [named.public_key] })
+    expect(onlyNamed.ok).toBe(false)
+    if (!onlyNamed.ok) expect(onlyNamed.message).toMatch(/could not be tied to one key/)
     const both = await buildIntegrityEvidenceFile(rows, null, { status: 'ready', mlDsaKeys: rawKeys(v) })
     expect(both.ok).toBe(false)
+  })
+
+  it('refuses a row whose declared algorithm differs from the held key’s', async () => {
+    // A held ML-DSA-65 key whose thumbprint, computed as if ML-DSA-87, is named by a (forged) record.
+    const v = vector('mldsa65-kid-sha256-keyid-sha256-signer')
+    // The envelope's declared alg flipped from -49 to -50 and `key_id` set to a key's thumbprint under -50: for
+    // whichever held key signed it, only the algorithm check can refuse the row.
+    for (const raw of rawKeys(v)) {
+      const asAlg87 = await coseKeyThumbprint({ kty: 7, alg: -50, crv: 0, pub: hexBytes(raw) as Uint8Array }, 'SHA-256')
+      const record = {
+        ...v.record,
+        signature: String(v.record.signature).replace('a301383003', 'a301383103'),
+        key_id: hex(asAlg87 as Uint8Array)
+      }
+      const file = await buildIntegrityEvidenceFile([sealed(record)], null, { status: 'ready', mlDsaKeys: rawKeys(v) })
+      expect(file.ok).toBe(false)
+    }
   })
 
   it('treats a failing digest as no digest: no file with ML-DSA rows, a file without them', async () => {

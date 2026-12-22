@@ -112,7 +112,7 @@ export async function buildIntegrityEvidenceFile(
   if (missing > 0) {
     return {
       ok: false,
-      message: `The evidence file was not saved: ${missing} ML-DSA signed record${missing === 1 ? '' : 's'} name${missing === 1 ? 's' : ''} a key this node does not hold, so the file could not check ${missing === 1 ? 'it' : 'them'}.`
+      message: `The evidence file was not saved: ${missing} ML-DSA signed record${missing === 1 ? '' : 's'} could not be tied to one key this node holds, so the file could not check ${missing === 1 ? 'it' : 'them'}.`
     }
   }
   return { ok: true, text: integrityEvidenceBundle(sealedRows, card, { mlDsaKeys: keys.mlDsaKeys, recordKeys }) }
