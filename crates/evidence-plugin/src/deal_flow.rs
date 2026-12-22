@@ -931,12 +931,22 @@ pub(crate) fn append_line(path: &Path, line: &Value) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// An amount as the receipt page writes `terms.price_minor` (msat): whole
+/// sats as "N sat", anything else as "N msat", so one receipt keeps one rule.
+fn amount_text(msat: u64) -> String {
+    if msat.is_multiple_of(1000) {
+        format!("{} sat", msat / 1000)
+    } else {
+        format!("{msat} msat")
+    }
+}
+
 /// The report's lines. `audience`, `did`, `money`, `lifecycle`, `steps`,
 /// `told` and `scope` are the members the receipt reads
 /// (capsule-viewer `receipt/model.py`). `asked_step` names the deal's
 /// baseline, the opening step deal-view requires of a keep report; the
 /// asked words stay closed (no `asked_opening`), so its page says they could
-/// not be checked. Money lines are msat text. A close
+/// not be checked. Money lines follow [`amount_text`]. A close
 /// `open` says what this node saw: payment seen with no delivery, or no
 /// payment seen, never "not delivered".
 fn report_body(
@@ -952,13 +962,13 @@ fn report_body(
     })];
     if !entry.terms_legs.is_empty() {
         did.push(json!({
-            "text": format!("Invoiced {} msat.", entry.billed_msat),
+            "text": format!("Invoiced {}.", amount_text(entry.billed_msat)),
             "steps": entry.terms_legs,
         }));
     }
     if !entry.paid_legs.is_empty() {
         did.push(json!({
-            "text": format!("Paid {} msat.", entry.paid_msat),
+            "text": format!("Paid {}.", amount_text(entry.paid_msat)),
             "steps": entry.paid_legs,
         }));
     }
@@ -1020,6 +1030,40 @@ mod tests {
             request_digest: Box::leak(hex64('d').into_boxed_str()),
             model: "model-x",
         }
+    }
+
+    #[test]
+    fn amounts_read_in_whole_sats_or_msat() {
+        assert_eq!(amount_text(1000), "1 sat");
+        assert_eq!(amount_text(1500), "1500 msat");
+        assert_eq!(amount_text(17), "17 msat");
+        assert_eq!(amount_text(0), "0 sat");
+    }
+
+    #[test]
+    fn the_report_states_money_in_the_receipts_unit_rule() {
+        let mut entry = new_entry(1_790_000_000).unwrap();
+        entry.terms_legs = vec![hex64('1')];
+        entry.billed_msat = 1000;
+        entry.paid_legs = vec![hex64('2')];
+        entry.paid_msat = 1500;
+        let body = report_body(&entry, &hex64('e'), false, 1_790_000_002);
+        let texts: Vec<&str> = body["did"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["text"].as_str().unwrap())
+            .collect();
+        assert!(texts.contains(&"Invoiced 1 sat."), "{texts:?}");
+        assert!(texts.contains(&"Paid 1500 msat."), "{texts:?}");
+        entry.paid_msat = 1000;
+        let body = report_body(&entry, &hex64('e'), false, 1_790_000_002);
+        let paid = body["did"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["text"] == "Paid 1 sat.");
+        assert!(paid, "{body:?}");
     }
 
     fn open(dir: &Path) -> CapsuleState {
