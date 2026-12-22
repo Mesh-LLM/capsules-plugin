@@ -116,7 +116,7 @@ if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
   plugin_bin=$root/crates/evidence-plugin/target/debug/capsules
   ollama_env=(E2E_OLLAMA_ONLY=1 E2E_OLLAMA_MODEL="$OLLAMA_MODEL" E2E_OLLAMA_ARCHIVE="$inputs/$adapter")
   echo "e2e: Ollama leg, mesh-llm $E2E_OLLAMA_MESH_LLM (must pass)"
-  env "${ollama_env[@]}" ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
+  env "${ollama_env[@]}" E2E_HOST_SEALS_BOTH_HALVES=1 ${E2E_OLLAMA_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_OLLAMA_RUNTIME"} \
     scripts/e2e-two-node.sh "$E2E_OLLAMA_MESH_LLM" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-branch"
   echo "e2e: Ollama leg, stock mesh-llm $MESH_LLM_VERSION (must fail on the provider's missing record)"
   if stock_text=$(env "${ollama_env[@]}" scripts/e2e-two-node.sh "$stock" "$plugin_bin" "$inputs/$MODEL_FILE" "$out/ollama-stock" 2>&1); then
@@ -131,7 +131,11 @@ fi
 
 # Two nodes, three exchanges, a third node corroborates, then the scenario
 # checks; the History pages the nodes served are opened by web-ui's runner.
-scripts/e2e-two-node.sh "$mesh_llm" crates/evidence-plugin/target/debug/capsules \
+# E2E_MESH_LLM is a mesh-llm main build (the stock release has no such variable
+# set), which seals both halves of an exchange the same way
+# (Mesh-LLM/mesh-llm#3449); the stock release keeps its declared host gaps.
+${E2E_MESH_LLM:+env E2E_HOST_SEALS_BOTH_HALVES=1} \
+  scripts/e2e-two-node.sh "$mesh_llm" crates/evidence-plugin/target/debug/capsules \
   "$inputs/$MODEL_FILE" "$out"
 
 cd crates/evidence-plugin

@@ -469,6 +469,18 @@ OLLAMA_CASES=(
   "images-classify /skippy/v1/images/classify false none:422"
 )
 
+# A mesh-llm main build no longer has the three host gaps above: since
+# Mesh-LLM/mesh-llm#3449 (bbf5aa69b) both halves of /v1/messages bind one
+# request digest, and both halves of a streamed completion or message carry a
+# response digest. scripts/e2e.sh sets E2E_HOST_SEALS_BOTH_HALVES=1 only on the
+# runs of such a build, and every `sealed:TAG[,TAG]` case is then `sealed`; the
+# stock release (the baseline of the Ollama leg included) still has the gaps
+# and keeps its tags.
+if [ "${E2E_HOST_SEALS_BOTH_HALVES:-}" = 1 ]; then
+  for i in "${!OWN_ENGINE_CASES[@]}"; do OWN_ENGINE_CASES[i]=${OWN_ENGINE_CASES[i]/ sealed:*/ sealed}; done
+  for i in "${!OLLAMA_CASES[@]}"; do OLLAMA_CASES[i]=${OLLAMA_CASES[i]/ sealed:*/ sealed}; done
+fi
+
 # --- the Ollama leg (E2E_OLLAMA_ONLY=1) -------------------------------------
 # A node that serves its model through the openai-endpoint adapter, from a real
 # Ollama server, and a requester that asks it every request type of
