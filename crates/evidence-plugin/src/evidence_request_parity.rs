@@ -1711,6 +1711,20 @@ fn the_resolution_vectors_resolve_against_the_log_view() {
             let mut text = case["request_json"].as_str().unwrap().to_string();
             for (theirs, mine) in &ours {
                 text = text.replace(theirs, mine);
+                // A case that names only a prefix of a digest names ours.
+                for length in 1..theirs.len() {
+                    let cut = format!("\"{}\"", &theirs[..length]);
+                    text = text.replace(&cut, &format!("\"{}\"", &mine[..length]));
+                }
+            }
+            if id == "res-record-prefix" {
+                let mine = ledger[0]["capsule_id"].as_str().unwrap();
+                let sent: Value = serde_json::from_str(&text).unwrap();
+                let named = sent["subject"]["record"].as_str().unwrap();
+                assert!(
+                    named.len() < mine.len() && mine.starts_with(named),
+                    "{named}"
+                );
             }
             let got = match evidence_request::request::parse_json(text.as_bytes()) {
                 Err(_) => "request_malformed",
