@@ -132,9 +132,7 @@ const NOT_A_ROW: Record<string, readonly string[]> = {
   // A record field, and CSV headers.
   'lib/security-checks-view.ts': ['exchange id'],
   'lib/exchange-export.ts': ['Exchange ID'],
-  'lib/peer-export.ts': ['Exchanges'],
-  // The verb.
-  'components/DeclareBreakDialog.tsx': ['Other nodes you exchange with will be able to see that you declared a break here.']
+  'lib/peer-export.ts': ['Exchanges']
 }
 
 const ROW_WORD = /\b(exchanges?|deals?)\b/i
