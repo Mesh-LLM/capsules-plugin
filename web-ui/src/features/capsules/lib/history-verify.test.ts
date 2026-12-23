@@ -27,6 +27,67 @@ const encodeArtifact = async (artifact: unknown) => {
 
 const failed = (v: Awaited<ReturnType<typeof verifyHistoryReply>>) => v.checks.find((c) => c.status === 'fail')?.id
 
+// A card whose second checkpoint has the first one's size: a log with nothing new
+// (crates/evidence-plugin/tests/fixtures/history_card_1_equal_size.json).
+const equalSize = JSON.parse(
+  readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_1_equal_size.json'), 'utf8')
+) as Record<string, unknown>
+
+describe('a checkpoint of the same size as the one before', () => {
+  const entries = (artifact: Record<string, unknown>) => artifact.history as { consistency_from_previous: string | null }[]
+  const verifyChanged = async (change: (artifact: Record<string, unknown>) => void) => {
+    const artifact = artifactOf(equalSize)
+    change(artifact)
+    return verifyHistoryReply(JSON.stringify({ ...equalSize, ...(await encodeArtifact(artifact)) }))
+  }
+
+  it('verifies the card', async () => {
+    const v = await verifyHistoryReply(JSON.stringify(equalSize))
+    expect(v.checks.filter((c) => c.status === 'fail')).toEqual([])
+    expect(v.verified).toBe(true)
+    expect(v.checkpoints).toHaveLength(3)
+  })
+
+  it('verifies the same entries as a history_card/2', async () => {
+    const card1 = artifactOf(equalSize)
+    const history = entries(card1).map((entry, position) => ({ ...entry, position, receipts: [] }))
+    const artifact = { ...card1, derivation: 'history_card/2', history, window: history.length }
+    const reply = { ...equalSize, derivation: 'history_card/2', ...(await encodeArtifact(artifact)) }
+    const v = await verifyHistoryReply(JSON.stringify(reply))
+    expect(v.checks.filter((c) => c.status === 'fail')).toEqual([])
+    expect(v.verified).toBe(true)
+    expect(v.checkpoints).toHaveLength(3)
+  })
+
+  it('refuses the same size with another root', async () => {
+    // Past a gap in a sampled card nothing names the predecessor, so only the root tells them apart.
+    const artifact = artifactOf(card2) as { history: { position: number; checkpoint: unknown }[] }
+    const at = artifact.history.findIndex((e, i) => i > 1 && e.position !== artifact.history[i - 1].position + 1)
+    artifact.history[at].checkpoint = equalSize.other_root_in_sampled_card
+    const v = await verifyHistoryReply(JSON.stringify({ ...card2, ...(await encodeArtifact(artifact)) }))
+    expect(failed(v)).toBe('chain')
+  })
+
+  it('still needs its consistency proof, readable', async () => {
+    for (const proof of [null, 'ff']) {
+      const v = await verifyChanged((artifact) => {
+        entries(artifact)[1].consistency_from_previous = proof
+      })
+      expect(failed(v)).toBe('consistency')
+    }
+  })
+
+  it('refuses a list that shrinks', async () => {
+    // Between two sampled entries nothing names the predecessor, so only the size says the list shrinks.
+    const artifact = artifactOf(card2) as { history: { position: number; checkpoint: string }[] }
+    const at = artifact.history.findIndex((e, i) => i > 1 && e.position !== artifact.history[i - 1].position + 1)
+    expect(at).toBeGreaterThan(1)
+    artifact.history[at].checkpoint = artifact.history[0].checkpoint
+    const v = await verifyHistoryReply(JSON.stringify({ ...card2, ...(await encodeArtifact(artifact)) }))
+    expect(failed(v)).toBe('chain')
+  })
+})
+
 describe('verifyHistoryReply', () => {
   it('verifies a real history card with more than one checkpoint, and lists what it did not run', async () => {
     const verdict = await verifyHistoryReply(JSON.stringify(card))
