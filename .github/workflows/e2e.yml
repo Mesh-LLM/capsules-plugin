@@ -336,6 +336,8 @@ jobs:
           E2E_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
           MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR: ${{ github.workspace }}/.deps/mesh-llm/target/debug/native-runtimes
           E2E_HOST_SEALS_BOTH_HALVES: "1"
+          # mesh-llm main publishes the virtual-model exchange (mesh-llm#3471).
+          E2E_VIRTUAL_MODEL: "1"
         run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e-main"
 
       - name: Record what was tested

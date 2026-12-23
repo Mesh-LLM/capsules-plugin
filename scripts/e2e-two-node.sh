@@ -569,6 +569,62 @@ if [ "${E2E_OLLAMA_ONLY:-}" = 1 ]; then
   exit 0
 fi
 
+# --- a virtual model (Mesh-LLM/capsules-plugin#619) ---------------------------
+# A plugin's virtual model on the requester answers one request by making one
+# nested model call, which the host routes to the provider. The fixture plugin
+# is examples/e2e_virtual_model.rs (E2E_VIRTUAL_PLUGIN). Only a mesh-llm that
+# publishes the virtual-model exchange (mesh-llm#3471) can run it. The records
+# each node sealed are printed, then checked by two_node_e2e.rs.
+virtual_records() {
+  chain "$1" | jq -c '
+    .model_attestation.compute_attestation["x-mesh-poc-v1"] as $p
+    | select($p != null)
+    | {role: $p.role, model: .model_attestation.model_id} + ($p.serving_provenance
+      | {dispatch_path, exchange_id, parent_exchange_id, virtual_model_answer, usage})'
+}
+virtual_leg() {
+  export CAPSULES_CHECKPOINT_WITNESS_URLS=off
+  NODE_ENV=(CAPSULES_CHECKPOINT_CADENCE_SECONDS=5)
+  start_node provider "$PROVIDER_API" "$PROVIDER_CONSOLE" --gguf "$model" --model "$MODEL_NAME"
+  wait_for 600 "the provider has loaded the model" status_field "$PROVIDER_CONSOLE" '.llama_ready == true'
+  token=$(status_field "$PROVIDER_CONSOLE" '.token')
+  EXTRA_PLUGIN="[[plugin]]
+name = \"e2e-virtual\"
+enabled = true
+command = \"$(realpath "$E2E_VIRTUAL_PLUGIN")\"
+args = []"
+  NODE_ENV=(CAPSULES_CHECKPOINT_CADENCE_SECONDS=5 E2E_VIRTUAL_INNER_MODEL="$MODEL_NAME")
+  start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" --client --join "$token"
+  EXTRA_PLUGIN=
+  wait_for 300 "the requester can route to the provider's model" lists_model "$REQUESTER_API"
+  lists_virtual() { curl -fsS "http://127.0.0.1:$REQUESTER_API/v1/models" | jq -e 'any(.data[]; .id == "e2e-virtual")'; }
+  wait_for 60 "the requester lists the virtual model" lists_virtual
+
+  code=$(curl -sS -o "$out/virtual-response.json" -w '%{http_code}' --max-time 180 \
+    -H 'content-type: application/json' \
+    -d '{"model":"e2e-virtual","messages":[{"role":"user","content":"Reply with the word virtual and nothing else."}],"max_tokens":8,"temperature":0}' \
+    "http://127.0.0.1:$REQUESTER_API/v1/chat/completions") || code=curl-failed
+  [ "$code" = 200 ] || { echo "the virtual-model request answered $code:" >&2; head -c 2000 "$out/virtual-response.json" >&2; exit 1; }
+  echo "virtual model: HTTP 200, usage $(jq -c .usage "$out/virtual-response.json")"
+  nested_sealed() { [ "$(halves requester requested)" -ge 1 ] && [ "$(halves provider served)" -ge 1 ]; }
+  wait_for 120 "each side sealed its half of the nested call" nested_sealed
+  # Time for a record of the outer exchange, which ends after its nested call.
+  sleep 10
+  local node
+  for node in requester provider; do
+    echo "--- records sealed on the $node ---"
+    virtual_records "$node" | tee "$out/virtual-records-$node.jsonl"
+  done
+  stop_nodes
+  mkdir -p "$out/data"
+  cp -a "$(plugin_data requester)" "$out/data/requester"
+  cp -a "$(plugin_data provider)" "$out/data/provider"
+}
+if [ "${E2E_VIRTUAL_ONLY:-}" = 1 ]; then
+  virtual_leg
+  exit 0
+fi
+
 # The referee step's two twins are test keys that both nodes' operators
 # announce (crates/evidence-plugin/src/referee_e2e_setup.rs).
 # setup TEST: run one of the referee step's setup tests.

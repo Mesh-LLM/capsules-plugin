@@ -105,6 +105,17 @@ e2e_cargo() {
   e2e_cargo test --locked --bin capsules --features test-period-policy --no-run
 )
 
+# The virtual-model leg (Mesh-LLM/capsules-plugin#619), when the mesh-llm
+# under test publishes a virtual-model exchange (E2E_VIRTUAL_MODEL=1; a main
+# build from mesh-llm#3471 on).
+if [ "${E2E_VIRTUAL_MODEL:-}" = 1 ]; then
+  (cd crates/evidence-plugin && e2e_cargo build --locked --example e2e_virtual_model)
+  env E2E_VIRTUAL_ONLY=1 \
+    E2E_VIRTUAL_PLUGIN="$root/crates/evidence-plugin/target/debug/examples/e2e_virtual_model" \
+    scripts/e2e-two-node.sh "$mesh_llm" "$root/crates/evidence-plugin/target/debug/capsules" \
+    "$inputs/$MODEL_FILE" "$out/virtual"
+fi
+
 # The Ollama leg, when a mesh-llm that names the serving plugin is given
 # (E2E_OLLAMA_MESH_LLM: its binary; a real Ollama server must be listening at
 # E2E_OLLAMA_URL, default http://127.0.0.1:11434/v1, and list $OLLAMA_MODEL;
