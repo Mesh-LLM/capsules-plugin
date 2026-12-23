@@ -93,7 +93,9 @@ export function verdictRecordFacts(record: VerdictRecordJson): VerdictRecordFact
   const halves = [text('half_a_capsule_id'), text('half_b_capsule_id')].filter((id): id is string => id !== null)
   return {
     verdict: parseVerdict(text('verdict')),
-    ...(text('not_comparable_because') === null ? {} : { notComparableBecause: text('not_comparable_because') }),
+    ...(typeof record.not_comparable_because === 'string'
+      ? { notComparableBecause: record.not_comparable_because }
+      : {}),
     halves,
     refereeCapsuleId: text('referee_capsule_id')
   }

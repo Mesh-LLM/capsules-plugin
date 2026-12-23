@@ -253,6 +253,8 @@ fn verdict_json_with(
         "signed_by_key_id": signature.as_ref().ok(),
         "verify_ok": verified,
         "signature_error": signature.as_ref().err(),
+        // Only from a record whose content still has the id asked for.
+        "not_comparable_because": held_reasons(ledger_dir).get(verdict_capsule_id),
         "recorded_as": recorded,
         "referee_node_id": referee,
         "capsule": capsule,
@@ -619,6 +621,9 @@ mod tests {
             std::fs::write(&held_file, format!("{held}\n")).unwrap();
         };
         hold(&capsule);
+        let served =
+            |id: &str| verdict_json_with(dir.path(), id, None)["not_comparable_because"].clone();
+        assert_eq!(served(&id), json!("weights_differ"));
         let shown =
             |verdict: &str, id: &str| json!({ "verdict": verdict, "verdict_capsule_id": id });
         let rows = || {
@@ -648,5 +653,6 @@ mod tests {
         let mut pane = rows();
         attach_reasons(&mut pane, dir.path());
         assert_eq!(reason(&pane, 0, "adjudication"), Value::Null);
+        assert_eq!(served(&id), Value::Null);
     }
 }
