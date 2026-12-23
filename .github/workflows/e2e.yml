@@ -362,12 +362,11 @@ jobs:
           pip install -q "$RUNNER_TEMP/$ASSET" --extra-index-url https://download.pytorch.org/whl/cpu
           iomp=$(find "$VIRTUAL_ENV" -name libiomp5.so | head -1)
           test -n "$iomp"
-          (LD_PRELOAD="$iomp" VLLM_CPU_OMP_THREADS_BIND=nobind \
+          # Two bounded tries within the 10 minutes one start had (#745).
+          LD_PRELOAD="$iomp" VLLM_CPU_OMP_THREADS_BIND=nobind \
+            scripts/serve-vllm.sh "$RUNNER_TEMP/vllm.log" http://127.0.0.1:8000/v1/models "$MODEL" \
             vllm serve "$MODEL" --revision "$REVISION" --dtype bfloat16 --max-model-len 2048 \
-            --kv-cache-memory-bytes 1G --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/vllm.log" 2>&1 &)
-          for _ in $(seq 600); do curl -fsS http://127.0.0.1:8000/v1/models > /dev/null 2>&1 && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8000/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' \
-            || { tail -n 80 "$RUNNER_TEMP/vllm.log" >&2; exit 1; }
+            --kv-cache-memory-bytes 1G --host 127.0.0.1 --port 8000
 
       - name: The vLLM leg (scripts/e2e.sh)
         if: ${{ !cancelled() && steps.vllm.outcome == 'success' }}
@@ -419,6 +418,7 @@ jobs:
             ${{ runner.temp }}/e2e/ollama-stock/logs/
             ${{ runner.temp }}/e2e-vllm/vllm/logs/
             ${{ runner.temp }}/vllm.log
+            ${{ runner.temp }}/vllm.log.first
             ${{ runner.temp }}/ollama.log
           if-no-files-found: ignore
           retention-days: 7
