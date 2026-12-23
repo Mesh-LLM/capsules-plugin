@@ -238,7 +238,7 @@ fn signed_cut(
     timestamp: &str,
     signer: &SigningKey,
 ) -> Result<(CheckpointRecord, Vec<u8>), String> {
-    let cut = cll::checkpoint::cut_checkpoint(
+    let cut = cll::checkpoint::cut_checkpoint_legacy(
         &tree.nodes,
         tree.size(),
         prev_size,
@@ -822,7 +822,7 @@ mod tests {
         timestamp: &str,
         signer: &SigningKey,
     ) -> (CheckpointRecord, Vec<u8>) {
-        use cll::checkpoint::checkpoint_to_cose;
+        use cll::checkpoint::checkpoint_to_cose_legacy;
         use cll::mmr::consistency_proof;
         let size = tree.size();
         let (prev_size, prev_root) =
@@ -849,7 +849,7 @@ mod tests {
         } else {
             (None, None)
         };
-        let cose = checkpoint_to_cose(
+        let cose = checkpoint_to_cose_legacy(
             &cp,
             signer,
             &tree.peak_hashes(size).unwrap(),
