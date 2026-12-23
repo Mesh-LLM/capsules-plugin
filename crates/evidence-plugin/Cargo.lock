@@ -345,7 +345,8 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "capsule-engine"
 version = "0.1.0"
-source = "git+https://github.com/action-state-group/evidencebook?rev=0ba373f501538a0e65ea6612f7a1f1033e730dca#0ba373f501538a0e65ea6612f7a1f1033e730dca"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef498aab444e793c5f6c3ea22419fa8fc1c608bde4c2d413eadeba0c41368f2"
 dependencies = [
  "hex",
  "serde",
