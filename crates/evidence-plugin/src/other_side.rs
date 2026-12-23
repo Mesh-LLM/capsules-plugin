@@ -16,7 +16,7 @@ use crate::evidence_panes::{
     full_counterparty_node_id, held_pair, label_role, model_swapped, request_digest,
     response_digest, served_by,
 };
-use crate::record_push_receive::{is_lower_hex, record_id, signed_by, Signed};
+use crate::record_push_receive::{is_lower_hex, model_id_digest, record_id, signed_by, Signed};
 
 pub const EXTENSION: &str = "x-mesh-other-side-v1";
 
@@ -30,10 +30,10 @@ pub(crate) enum Holder {
 /// Add the member to `bundle` when the exchange this node recorded as `own_id`
 /// is Confirmed.
 pub(crate) fn attach(bundle: &mut Value, ledger_dir: &Path, own_id: &str, holder: Holder) {
-    let Some((mine, theirs)) = held_pair(ledger_dir, own_id) else {
+    let Some((mine, theirs, saved_key)) = held_pair(ledger_dir, own_id) else {
         return;
     };
-    let Some(their_record_id) = confirmed(&mine, &theirs, holder) else {
+    let Some(their_record_id) = confirmed(&mine, &theirs, saved_key.as_deref(), holder) else {
         return;
     };
     // The role is the holder's, not the other side's.
@@ -48,9 +48,27 @@ pub(crate) fn attach(bundle: &mut Value, ledger_dir: &Path, own_id: &str, holder
     });
 }
 
+/// The page's rule for the model id: the first `sha256-` or `sha256:` that 64
+/// hex digits follow. [`model_id_digest`] prefers `sha256-`, so an id naming
+/// two can read differently.
+fn page_model_id_digest(record: &Value) -> Option<String> {
+    let id = record.pointer("/model_attestation/model_id")?.as_str()?;
+    let low = id.to_lowercase();
+    low.match_indices("sha256").find_map(|(at, marker)| {
+        let rest = low[at + marker.len()..].strip_prefix(['-', ':'])?;
+        let hex: String = rest.chars().take(64).collect();
+        is_lower_hex(&hex, 64).then_some(hex)
+    })
+}
+
 /// The id of `theirs` when it confirms `mine`. The pairing already requires a
 /// citing record of ours saying the door verified its signature.
-fn confirmed<'a>(mine: &Value, theirs: &'a Value, holder: Holder) -> Option<&'a str> {
+fn confirmed<'a>(
+    mine: &Value,
+    theirs: &'a Value,
+    saved_key: Option<&str>,
+    holder: Holder,
+) -> Option<&'a str> {
     let configured = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
     let announced = crate::peer_keys::announced::snapshot();
     let registry = crate::peer_keys::merged(configured.as_deref(), &announced);
@@ -62,9 +80,24 @@ fn confirmed<'a>(mine: &Value, theirs: &'a Value, holder: Holder) -> Option<&'a 
         return None;
     }
     // Both name the same serving node.
-    if served_by(theirs) != Some(served_by(mine)?) {
+    let server = served_by(mine)?;
+    if served_by(theirs) != Some(server) {
         return None;
     }
+    // The record id covers neither key nor signature, so anyone can sign the
+    // same body again: the key must be the node's own announced one, or the one
+    // saved when the record was received.
+    let announced_for = |peer: &str| {
+        crate::peer_keys::key_bound_to(configured.as_deref(), &announced, peer).is_some_and(
+            |bound| {
+                bound.eq_ignore_ascii_case(key)
+                    || crate::peer_keys::ml_dsa_keys_of(registry.as_deref(), peer)
+                        .iter()
+                        .flat_map(|k| crate::peer_keys::entry_key_ids(&hex::encode(k)))
+                        .any(|i| i == key)
+            },
+        )
+    };
     match holder {
         Holder::Payer => {
             // The door holds a record's named server to its signing key only
@@ -76,6 +109,9 @@ fn confirmed<'a>(mine: &Value, theirs: &'a Value, holder: Holder) -> Option<&'a 
             if label_role(mine) != "requested" || !says_served {
                 return None;
             }
+            if saved_key != Some(key) && !announced_for(server) {
+                return None;
+            }
         }
         Holder::Provider => {
             // From the node that was served: signed with a key that node's own
@@ -83,15 +119,7 @@ fn confirmed<'a>(mine: &Value, theirs: &'a Value, holder: Holder) -> Option<&'a 
             if !matches!(label_role(mine), "served" | "failed") {
                 return None;
             }
-            let requester = full_counterparty_node_id(mine)?;
-            let bound =
-                crate::peer_keys::key_bound_to(configured.as_deref(), &announced, &requester)?;
-            let is_theirs = bound.eq_ignore_ascii_case(key)
-                || crate::peer_keys::ml_dsa_keys_of(registry.as_deref(), &requester)
-                    .iter()
-                    .flat_map(|k| crate::peer_keys::entry_key_ids(&hex::encode(k)))
-                    .any(|i| i == key);
-            if !is_theirs {
+            if !announced_for(&full_counterparty_node_id(mine)?) {
                 return None;
             }
         }
@@ -100,7 +128,10 @@ fn confirmed<'a>(mine: &Value, theirs: &'a Value, holder: Holder) -> Option<&'a 
     let cites = |ours: Option<&str>, their: Option<&str>| {
         ours.is_some_and(|d| is_lower_hex(d, 64)) && ours == their
     };
-    (cites(request_digest(mine), request_digest(theirs))
+    let read_alike = |r: &Value| model_id_digest(r) == page_model_id_digest(r);
+    (read_alike(mine)
+        && read_alike(theirs)
+        && cites(request_digest(mine), request_digest(theirs))
         && cites(response_digest(mine), response_digest(theirs))
         && !model_swapped(mine, theirs))
     .then_some(id)
@@ -124,6 +155,8 @@ mod tests {
         requester: &'a str,
         answer: char,
         weights: char,
+        model: &'a str,
+        nonce: Option<&'a str>,
     }
 
     fn seal(state: &CapsuleState, path: DispatchPath, half: &Sealed<'_>) -> Value {
@@ -131,7 +164,7 @@ mod tests {
         let response = half.answer.to_string().repeat(64);
         state
             .emit_for_observed_host_exchange(&ObservedHostExchange {
-                model: "m",
+                model: half.model,
                 exchange_id: Some(HOST_EXCHANGE),
                 request_digest: Some(&request),
                 response_digest: Some(&response),
@@ -147,7 +180,7 @@ mod tests {
                     ..Default::default()
                 },
                 dispatch_path: path,
-                nonce: Some("nonce-755"),
+                nonce: half.nonce,
                 peer_capsule_id: None,
                 peer_capsule_id_provenance: None,
                 twin_bracket_id: None,
@@ -187,6 +220,10 @@ mod tests {
     impl Pair {
         /// `tag` keeps the node ids unique: announced keys are process-wide.
         fn new(holder: Holder, tag: char) -> Self {
+            Self::with(holder, tag, "m", Some("nonce-755"))
+        }
+
+        fn with(holder: Holder, tag: char, model: &str, nonce: Option<&str>) -> Self {
             let theirs_dir = tempfile::tempdir().unwrap();
             let theirs = CapsuleState::open(theirs_dir.path(), "their-node").unwrap();
             let server = format!("{tag}a").repeat(32);
@@ -218,6 +255,8 @@ mod tests {
                     requester: &requester,
                     answer: 'd',
                     weights: '1',
+                    model,
+                    nonce,
                 },
             );
             let own_id = own["capsule_id"].as_str().unwrap().to_string();
@@ -236,6 +275,16 @@ mod tests {
         }
 
         fn their_half(&self, answer: char, weights: char) -> Value {
+            self.their_record(answer, weights, "m", Some("nonce-755"))
+        }
+
+        fn their_record(
+            &self,
+            answer: char,
+            weights: char,
+            model: &str,
+            nonce: Option<&str>,
+        ) -> Value {
             let path = match self.holder {
                 Holder::Payer => DispatchPath::TypedFrontend,
                 Holder::Provider => DispatchPath::RemoteMesh,
@@ -245,6 +294,8 @@ mod tests {
                 requester: &self.requester,
                 answer,
                 weights,
+                model,
+                nonce,
             };
             seal(&self.theirs, path, &half)
         }
@@ -367,6 +418,76 @@ mod tests {
         let bystander = "6c".repeat(32);
         announce(&bystander, &pair.theirs);
         assert!(hold(&pair.mine, &bystander, &theirs).await);
+        assert_eq!(pair.member(), None);
+    }
+
+    /// The id covers neither key nor signature, so the same body signed again
+    /// keeps its id and verifies on its own.
+    #[tokio::test]
+    async fn the_same_record_signed_by_another_key_is_not_confirmed() {
+        for (holder, tag) in [(Holder::Payer, 'c'), (Holder::Provider, 'd')] {
+            let pair = Pair::new(holder, tag);
+            let theirs = pair.their_half('d', '1');
+            assert!(hold(&pair.mine, pair.sender(), &theirs).await);
+            assert!(pair.member().is_some());
+            let other_dir = tempfile::tempdir().unwrap();
+            let other = CapsuleState::open(other_dir.path(), "other").unwrap();
+            let mut resigned = theirs.clone();
+            capsule_evidence_lib::capsule::attach_producer_envelope(
+                &mut resigned,
+                other.signing_key(),
+            )
+            .unwrap();
+            assert_eq!(resigned["capsule_id"], theirs["capsule_id"]);
+            assert_ne!(resigned["key_id"], theirs["key_id"]);
+            assert!(record_id(&resigned).is_some());
+            std::fs::write(pair.store(), format!("{resigned}\n")).unwrap();
+            assert_eq!(pair.member(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn two_of_their_records_that_could_be_ours_confirm_neither() {
+        for (holder, tag) in [(Holder::Payer, 'e'), (Holder::Provider, 'f')] {
+            let pair = Pair::with(holder, tag, "m", None);
+            let first = pair.their_record('d', '1', "m", None);
+            assert!(hold(&pair.mine, pair.sender(), &first).await);
+            assert!(pair.member().is_some(), "one of theirs pairs");
+            let second = pair.their_record('d', '1', "m", None);
+            assert_ne!(first["capsule_id"], second["capsule_id"]);
+            assert!(hold(&pair.mine, pair.sender(), &second).await);
+            assert_eq!(pair.member(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn two_of_our_records_that_could_be_theirs_confirm_neither() {
+        let pair = Pair::with(Holder::Payer, '0', "m", None);
+        let theirs = pair.their_record('d', '1', "m", None);
+        assert!(hold(&pair.mine, pair.sender(), &theirs).await);
+        assert!(pair.member().is_some());
+        let half = Sealed {
+            server: &pair.server,
+            requester: &pair.requester,
+            answer: 'd',
+            weights: '1',
+            model: "m",
+            nonce: None,
+        };
+        seal(&pair.mine, DispatchPath::RemoteMesh, &half);
+        assert_eq!(pair.member(), None);
+    }
+
+    /// The door reads `sha256-` first and the page the first of either, so on
+    /// these two identifiers the page shows a disagreement.
+    #[tokio::test]
+    async fn a_model_id_the_page_reads_differently_is_not_confirmed() {
+        let asked = format!("sha256-{}", "3".repeat(64));
+        let two = format!("sha256:{}/{asked}", "4".repeat(64));
+        let pair = Pair::with(Holder::Provider, 'g', &asked, Some("nonce-755"));
+        let theirs = pair.their_record('d', '1', &two, Some("nonce-755"));
+        assert_eq!(theirs["model_attestation"]["model_id"], json!(two));
+        assert!(hold(&pair.mine, pair.sender(), &theirs).await);
         assert_eq!(pair.member(), None);
     }
 

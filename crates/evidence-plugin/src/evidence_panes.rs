@@ -779,17 +779,59 @@ fn effective_ledger(ledger_dir: &Path) -> EffectiveLedger {
 }
 
 /// This node's record `own_id` and the other side's record held beside it, in
-/// the Exchanges list's own pairing. `None` when no row pairs the two, or when
-/// the held half may be of another of this node's requests.
-pub(crate) fn held_pair(ledger_dir: &Path, own_id: &str) -> Option<(Value, Value)> {
+/// the Exchanges list's own pairing, with the key id saved when theirs was
+/// received. `None` when no row pairs the two, or when the pair is not the
+/// only one either record could make.
+pub(crate) fn held_pair(ledger_dir: &Path, own_id: &str) -> Option<(Value, Value, Option<String>)> {
     let ledger = effective_ledger(ledger_dir);
-    exchange_rows(&ledger.pane_bc_records, &ledger.received_provenance)
+    let (mine, theirs) = exchange_rows(&ledger.pane_bc_records, &ledger.received_provenance)
         .into_iter()
         .find_map(|(ids, mine, theirs)| {
             let (mine, theirs) = (mine?, theirs?);
             (!ids.half_unproven && mine["capsule_id"].as_str() == Some(own_id))
-                .then(|| (mine.clone(), theirs.clone()))
+                .then_some((mine, theirs))
+        })?;
+    // Every record of each side, not only those the pairing kept apart: our
+    // copies of one answer fold into one row there.
+    let provenance = &ledger.received_provenance;
+    let side = |received: bool| {
+        ledger
+            .pane_bc_records
+            .iter()
+            .filter(move |r| is_received_record(r, provenance) == received)
+    };
+    let ours = side(false).filter(|r| label_role(r) == label_role(mine));
+    if !is_sole(side(true), theirs, mine) || !is_sole(ours, mine, theirs) {
+        return None;
+    }
+    let saved_key = ledger.our_records.iter().rev().find_map(|r| {
+        (cited_counterparty_capsule_id(r) == theirs["capsule_id"].as_str()).then_some(())?;
+        r.pointer("/model_attestation/compute_attestation/received_half/sender_key_id")?
+            .as_str()
+    });
+    Some((mine.clone(), theirs.clone(), saved_key.map(str::to_string)))
+}
+
+/// Whether `chosen` is the one record of `side` that could be `other`'s half:
+/// same request and answer, not another request or provider. A shared id both
+/// carry picks among several; anything else that leaves two does not.
+fn is_sole<'a>(side: impl Iterator<Item = &'a Value>, chosen: &Value, other: &Value) -> bool {
+    let could: Vec<&Value> = side
+        .filter(|r| {
+            request_digest(r) == request_digest(other)
+                && response_digest(r) == response_digest(other)
+                && !other_request(r, other)
+                && !other_provider(r, other)
         })
+        .collect();
+    let id = shared_id(other);
+    let tied: Vec<&Value> = could
+        .iter()
+        .copied()
+        .filter(|r| id.is_some() && shared_id(r) == id)
+        .collect();
+    let pick = if tied.is_empty() { could } else { tied };
+    matches!(pick.as_slice(), [one] if one["capsule_id"] == chosen["capsule_id"])
 }
 
 /// The host-minted `exchange_id` a record carries, if any. Settlement records
