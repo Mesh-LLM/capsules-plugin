@@ -1741,3 +1741,68 @@ fn captured_line_child() {
     assert_eq!(out.matches("a captured line").count(), 1, "{out}");
     assert!(out.contains("who=\"own\""), "{out}");
 }
+
+/// The signed member's bytes under every combination of switches, captured
+/// before it started from the pack home's copy (actionstate#1272): the move
+/// changes none of them.
+#[test]
+fn the_member_is_byte_identical_under_every_switch() {
+    let mut all = Sha256::new();
+    for bits in 0u32..1 << 11 {
+        let on = |n: u32| bits & (1 << n) != 0;
+        let policy = Policy {
+            history_card_1: on(0),
+            checkpoints: on(1),
+            service_history: on(2),
+            service_history_revision: if on(3) {
+                crate::service_history::Revision::Three
+            } else {
+                crate::service_history::Revision::One
+            },
+            record_at_completion: on(4),
+            history_segments: if on(5) { "counterparties" } else { "off" },
+            history_segments_narrowed: false,
+            share_standard_history: on(6),
+            share_exchange_corroboration: on(7),
+            share_settlement_count: on(8),
+            advertise_evidence_requests: on(9),
+            adjudications_delivered: on(10),
+        };
+        all.update(jcs(&policy.body()).as_bytes());
+        all.update(b"\n");
+    }
+    assert_eq!(
+        hex::encode(all.finalize()),
+        "6362a336c1c36af9f8baafdbaffc176374e249408619558c6929b3521e6b324f"
+    );
+}
+
+/// The parts of the pinned pack the plugin states elsewhere too.
+#[test]
+fn the_pinned_pack_agrees_with_the_answer_gate() {
+    let pinned: Value = serde_json::from_str(PINNED_PACK).unwrap();
+    // The node enforces no ask limit, so it must sign none: each tier's pinned
+    // budget is a window only.
+    for tier in ["stranger", "identified", "counterparty"] {
+        let budget = &pinned["tiers"][tier]["budget"];
+        assert_eq!(budget["asks"], Value::Null, "{tier}");
+        assert_eq!(budget["placeholder"], json!(true), "{tier}");
+        assert!(budget.get("shared").is_none(), "{tier}");
+    }
+    assert_eq!(pinned["tiers"]["stranger"]["answers"], json!(STRANGER_SAFE));
+    assert_eq!(
+        pinned["max_request_bytes"],
+        json!(evidence_answer::MAX_REQUEST_BYTES)
+    );
+    assert_eq!(
+        pinned["profile"],
+        json!(evidencebook::policy_check::PACK_PROFILE)
+    );
+    assert_eq!(
+        pinned["baseline"],
+        json!(evidencebook::policy_check::PACK_BASELINE)
+    );
+    let mut private: Vec<String> = serde_json::from_value(pinned["private"].clone()).unwrap();
+    private.sort();
+    assert_eq!(private, PRIVATE_CLASSES);
+}

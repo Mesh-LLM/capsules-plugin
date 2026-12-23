@@ -43,10 +43,11 @@ pub const PAYMENT_REF_TYPE: &str = "ln.payment_hash";
 /// The spend unit the terms name.
 pub const UNIT: &str = "msat";
 /// The `pack_source_digest` of the inference-deals pack the judge applies
-/// (evidencebook `packs/inference-deals/compiled/compiled.json`).
+/// (inference-deals 0.1.4, actionstate's `packs/inference-deals/`, vendored in
+/// `policies/agreement/inference-deals/`).
 /// Terms cite it, so both sides name the pack the judge will run (#271).
-/// A pack recompile changes it: bump this in the same release (evidencebook
-/// `compiler/tests/test_inference_deals.py` pins the value it must equal).
+/// To move to another version, change the vendored pack, its pinned commit and
+/// this digest together (`scripts/check-inference-deals-pack.sh`).
 pub const INFERENCE_DEALS_DIGEST: &str =
     "678aac6674049c5ad06a4fafb0c244068d6fbf0c4f30e40f2945da4d17e214d7";
 /// The member that carries it, in the terms document and beside
