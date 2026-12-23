@@ -579,6 +579,42 @@ describe('LedgerPageContent', () => {
     expect(bodyText).not.toMatch(/33%/)
   })
 
+  it('saves the Evidence Result the pane carries, as served', async () => {
+    const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    const evidenceResult = { result_version: 'evidence-result-v0', claims: [{ id: 'h:R-prior' }] }
+    vi.mocked(fetchPaneCList).mockResolvedValue({
+      rows: [
+        {
+          exchange_key: 'exc-1',
+          role_tag: 'responder',
+          header_state: 'ok',
+          properties: null,
+          has_issue: false,
+          mine: { state: 'present', capsule_id: null },
+          theirs: { state: 'absent', capsule_id: null },
+          unilateral: true,
+          timestamp: null
+        }
+      ],
+      row_count: 1,
+      default_sort: '',
+      filters: [],
+      next_after_seq: null,
+      archived_segments: [],
+      evidence_result: evidenceResult
+    })
+    let saved: Blob | undefined
+    vi.stubGlobal('URL', { ...URL, createObjectURL: (b: Blob) => ((saved = b), 'blob:x'), revokeObjectURL: vi.fn() })
+    const user = userEvent.setup()
+    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole('tab', { name: /requests/i }))
+
+    await user.click(await screen.findByRole('button', { name: 'Save Evidence Result' }))
+
+    expect(JSON.parse(await saved!.text())).toEqual(evidenceResult)
+    vi.unstubAllGlobals()
+  })
+
   it('UX §3: ONE Exchanges headline -- count, confirmed, disagreements; registration stays on Integrity', async () => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
     vi.mocked(fetchPaneCList).mockResolvedValue({

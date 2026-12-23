@@ -1000,6 +1000,17 @@ function ExchangesSection({
               Next contradiction ▸
             </Button>
           ) : null}
+          {query.data?.evidence_result ? (
+            <Button
+              className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
+              onClick={() => saveTextFile('evidence-result.json', JSON.stringify(query.data?.evidence_result, null, 2), 'application/json')}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              Save Evidence Result
+            </Button>
+          ) : null}
           {/* Two distinct actions, never collapsed: a CSV of the current
              view vs. the portable evidence bundle (full records). */}
           <Button
