@@ -48,6 +48,25 @@ describe('a checkpoint of the same size as the one before', () => {
     expect(v.checkpoints).toHaveLength(3)
   })
 
+  it('verifies the same entries as a history_card/2', async () => {
+    const card1 = artifactOf(equalSize)
+    const history = entries(card1).map((entry, position) => ({ ...entry, position, receipts: [] }))
+    const artifact = { ...card1, derivation: 'history_card/2', history, window: history.length }
+    const reply = { ...equalSize, derivation: 'history_card/2', ...(await encodeArtifact(artifact)) }
+    const v = await verifyHistoryReply(JSON.stringify(reply))
+    expect(v.checks.filter((c) => c.status === 'fail')).toEqual([])
+    expect(v.verified).toBe(true)
+    expect(v.checkpoints).toHaveLength(3)
+  })
+
+  it('refuses the same size with another root', async () => {
+    const v = await verifyChanged((artifact) => {
+      const [first, heartbeat] = entries(artifact)
+      artifact.history = [first, { ...heartbeat, checkpoint: equalSize.other_root_checkpoint }]
+    })
+    expect(failed(v)).toBe('chain')
+  })
+
   it('still needs its consistency proof, readable', async () => {
     for (const proof of [null, 'ff']) {
       const v = await verifyChanged((artifact) => {
