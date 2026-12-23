@@ -967,7 +967,7 @@ describe('ExchangeStreamRow — the headline amount (#679)', () => {
     }
     const row = { ...base, roleTag: 'ASKED', raw: { ...base.raw, settlement } } as unknown as ExchangeLedgerRow
     render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
-    expect(document.querySelector('[data-row-headline-amount="billed"]')).toHaveTextContent('17 msat billed')
+    expect(document.querySelector('[data-row-headline-amount="billed"]')).toHaveTextContent('17 msat · 0.017 sats billed')
     expect(document.querySelector('[data-row-amount="true"]')).toHaveTextContent('your wallet made this payment: 1,000 msat')
     expect(document.querySelector('[data-row-headline-amount="paid"]')).toBeNull()
   })

@@ -27,7 +27,9 @@ describe('what the Requests tab opens with', () => {
   it('leads with paid totals and a loud cap notice', () => {
     render(<MoneySummary now={new Date('2026-12-10T18:00:00Z')} rows={[paidRow]} />)
     expect(screen.getByText('Paid today:')).toBeInTheDocument()
-    expect(screen.getAllByText('3.1 sats · 3,100 msat').length).toBeGreaterThan(0)
+    // The recorded unit, then the other in grey beside it (#424).
+    expect(document.querySelector('[data-money-total]')).toHaveTextContent('3,100 msat · 3.1 sats')
+    expect(screen.getAllByText('· 3.1 sats')[0]).toHaveClass('text-fg-faint')
     expect(screen.getByRole('alert')).toHaveTextContent('Spent 26,100 msat against a 3,000 msat cap')
   })
 

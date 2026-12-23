@@ -97,17 +97,56 @@ describe('adjudication view -- a referee’s verdict in plain words', () => {
     })
   })
 
+  it('takes the not-comparable reason the node checked, never the served capsule’s own', () => {
+    const facts = (checked: string | null | undefined) =>
+      verdictRecordFacts({
+        capsule: {
+          model_attestation: {
+            compute_attestation: { adjudication: { verdict: 'not_comparable', not_comparable_because: 'sampled' } }
+          }
+        },
+        not_comparable_because: checked,
+        signed_by_key_id: null,
+        verify_ok: false
+      })
+    expect(facts('weights_unknown').notComparableBecause).toBe('weights_unknown')
+    expect(facts(null).notComparableBecause).toBeUndefined()
+    expect(facts(undefined).notComparableBecause).toBeUndefined()
+  })
+
   it('inconclusive and not comparable are said as such, never as a disagreement', () => {
     expect(deliveredVerdictLine(delivered({ verdict: 'inconclusive' }))).toBe(
       'A referee (node a70d3967be…) couldn’t decide between the two answers.'
     )
     expect(deliveredVerdictLine(delivered({ verdict: 'not_comparable' }))).toBe(
-      'A referee (node a70d3967be…) found the two answers can’t be compared: they were sampled.'
+      'A referee (node a70d3967be…) found the two answers can’t be compared.'
     )
     expect(issuedVerdictLine({ verdict: 'not_comparable', verdict_capsule_id: 'v', halves: ['a', 'b'] })).toBe(
-      'You judged the two answers: not comparable, because they were sampled.'
+      'You judged the two answers: not comparable.'
     )
-    expect(verdictSentence({ kind: 'not_comparable' })).toMatch(/never a disagreement/)
+    expect(verdictSentence({ kind: 'not_comparable' })).toBe(
+      'Verdict: not comparable. The answers can’t be compared; this is never a disagreement.'
+    )
+    // Each reason the referee seals, and one this page doesn't know (#724).
+    for (const [because, words] of [
+      ['sampled', 'at least one of them was sampled'],
+      ['weights_differ', 'their records name different model weights'],
+      ['weights_unknown', 'at least one of their records doesn’t say which model weights were used']
+    ]) {
+      const reason = { not_comparable_because: because }
+      expect(deliveredVerdictLine(delivered({ verdict: 'not_comparable', ...reason }))).toBe(
+        `A referee (node a70d3967be…) found the two answers can’t be compared: ${words}.`
+      )
+      expect(issuedVerdictLine({ verdict: 'not_comparable', verdict_capsule_id: 'v', halves: ['a', 'b'], ...reason })).toBe(
+        `You judged the two answers: not comparable, because ${words}.`
+      )
+      expect(verdictSentence({ kind: 'not_comparable' }, because)).toBe(
+        `Verdict: not comparable. The answers can’t be compared because ${words}; this is never a disagreement.`
+      )
+    }
+    expect(deliveredVerdictLine(delivered({ verdict: 'not_comparable', not_comparable_because: 'something_new' }))).toBe(
+      'A referee (node a70d3967be…) found the two answers can’t be compared.'
+    )
     for (const wire of ['inconclusive', 'not_comparable']) {
       expect(deliveredVerdictLine(delivered({ verdict: wire }))).not.toMatch(/contradicted|wrong/)
     }

@@ -328,7 +328,7 @@ export const TWIN_VERDICT_TOOLTIPS = {
   corroborated: 'A referee’s verdict, as this node recorded it: the two answers agree. Open it to see whether the referee’s signature checks here.',
   contradicted: 'A referee’s verdict, as this node recorded it: one answer is wrong. Open it to see whether the referee’s signature checks here.',
   inconclusive: 'A referee compared the two answers and couldn’t decide between them. That is not a disagreement.',
-  not_comparable: 'The two answers were sampled, so a referee can’t compare them. This is never a disagreement.'
+  not_comparable: 'The referee ruled that the two answers can’t be compared. This is never a disagreement.'
 } as const
 
 /** The TWIN bracket's `not adjudicated` badge. */
@@ -429,7 +429,7 @@ export const REFEREE_VERDICTS_ABOUT_THEM = {
     corroborated: 'The referee’s answer matched this peer’s answer.',
     contradicted: 'The referee’s answer matched the other peer’s answer, not this one’s.',
     inconclusive: 'The referee’s answer matched neither answer, so it named no one.',
-    not_comparable: 'The two answers were sampled, not greedy, so they can’t be compared and the referee named no one.'
+    not_comparable: 'The referee ruled that the two answers can’t be compared, so it named no one.'
   }
 } as const
 

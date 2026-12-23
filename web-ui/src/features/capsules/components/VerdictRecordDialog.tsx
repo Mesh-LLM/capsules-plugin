@@ -58,7 +58,7 @@ export function VerdictRecordDialog({ capsuleId, open, onOpenChange }: VerdictRe
           {record.data && facts ? (
             <>
               <p data-testid="verdict-record-verdict">
-                {verdictSentence(facts.verdict)}
+                {verdictSentence(facts.verdict, facts.notComparableBecause)}
               </p>
               {margin ? (
                 <p

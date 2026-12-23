@@ -648,6 +648,8 @@ export type VerdictWire = string
 
 export type DeliveredAdjudication = {
   verdict: VerdictWire
+  /** Why a `not_comparable` verdict was given, as the referee sealed it. */
+  not_comparable_because?: string
   verdict_capsule_id: string
   referee_node_id: string
   received_at: string
@@ -663,6 +665,7 @@ export type DeliveredAdjudication = {
 
 export type IssuedAdjudication = {
   verdict: VerdictWire
+  not_comparable_because?: string
   verdict_capsule_id: string
   bracket_id?: string
   halves: string[]
@@ -681,6 +684,9 @@ export type RefereeMarginJson = {
  *  plugin's own check of its signature. */
 export type VerdictRecordJson = {
   capsule: Record<string, unknown>
+  /** The reason the node read off a record whose content still has its id;
+   *  `capsule` is served as held and is not read for it. */
+  not_comparable_because?: string | null
   signed_by_key_id: string | null
   /** An earlier run of this node recorded this verdict. This node has no
    *  referee now and doesn't check the signer against the referee's

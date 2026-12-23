@@ -122,6 +122,68 @@ fn held_verdict(ledger_dir: &std::path::Path, verdict_capsule_id: &str) -> Optio
     None
 }
 
+/// Give each row's `not_comparable` verdict the reason its referee sealed
+/// (`not_comparable_because`, #724), read from the verdict record held here:
+/// the block this node seals about a delivered verdict does not repeat it.
+/// The row's `verdict_capsule_id` comes from this node's chain, so a held
+/// record is believed only when its content still has that id: a verdict
+/// record not held, altered, or sealing no reason adds nothing.
+pub fn attach_reasons(pane: &mut Value, ledger_dir: &std::path::Path) {
+    let reasons = held_reasons(ledger_dir);
+    let rows = pane.get_mut("rows").and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten() {
+        for member in ["adjudication", "adjudication_issued"] {
+            let Some(shown) = row.get_mut(member).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            if shown.get("verdict").and_then(Value::as_str) != Some("not_comparable") {
+                continue;
+            }
+            let because = shown
+                .get("verdict_capsule_id")
+                .and_then(Value::as_str)
+                .and_then(|id| reasons.get(id));
+            if let Some(because) = because {
+                shown.insert("not_comparable_because".into(), json!(because));
+            }
+        }
+    }
+}
+
+/// The sealed `not_comparable_because` of each held verdict record whose
+/// content has the id it states, by that id, read once for a whole page.
+fn held_reasons(ledger_dir: &std::path::Path) -> std::collections::HashMap<String, String> {
+    let mut reasons = std::collections::HashMap::new();
+    for file in [
+        ISSUED_ADJUDICATIONS_FILENAME,
+        RECEIVED_ADJUDICATIONS_FILENAME,
+    ] {
+        let Ok(text) = std::fs::read_to_string(ledger_dir.join(file)) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Ok(held) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let capsule = &held["verdict_capsule"];
+            let (Some(id), Some(because)) = (
+                capsule["capsule_id"].as_str(),
+                capsule
+                    .pointer(
+                        "/model_attestation/compute_attestation/adjudication/not_comparable_because",
+                    )
+                    .and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if crate::referee::half::record_checks(capsule) {
+                reasons.insert(id.to_string(), because.to_string());
+            }
+        }
+    }
+    reasons
+}
+
 /// `issued` / `received` when this node's chain records the verdict.
 fn recorded_as(ledger_dir: &std::path::Path, verdict_capsule_id: &str) -> Option<&'static str> {
     let text = crate::chain_store::chain_string(ledger_dir);
@@ -191,6 +253,8 @@ fn verdict_json_with(
         "signed_by_key_id": signature.as_ref().ok(),
         "verify_ok": verified,
         "signature_error": signature.as_ref().err(),
+        // Only from a record whose content still has the id asked for.
+        "not_comparable_because": held_reasons(ledger_dir).get(verdict_capsule_id),
         "recorded_as": recorded,
         "referee_node_id": referee,
         "capsule": capsule,
@@ -527,5 +591,68 @@ mod tests {
         assert_eq!(out["verify_ok"], json!(false), "{out}");
         let out = verdict_json_with(dir.path(), &id, Some("{}"));
         assert_eq!(out["verify_ok"], json!(false), "{out}");
+    }
+
+    /// A `not_comparable` row carries the reason its held verdict record
+    /// seals; a ruling of another kind, an unheld record, or a record altered
+    /// since it was sealed, carries none.
+    #[test]
+    fn a_not_comparable_row_carries_the_sealed_reason() {
+        let key = capsule_evidence_lib::mldsa::MlDsaSigningKey::from_seed(
+            agent_action_capsule::cosekey::ALG_MLDSA65,
+            &[13; 32],
+        )
+        .unwrap();
+        let mut capsule = fixture()["verdict_capsule"].clone();
+        let fields = capsule.as_object_mut().unwrap();
+        fields.remove("signature");
+        fields.remove("key_id");
+        fields.remove("capsule_id");
+        capsule["model_attestation"]["compute_attestation"]["adjudication"]
+            ["not_comparable_because"] = json!("weights_differ");
+        capsule["capsule_id"] =
+            json!(capsule_evidence_lib::jcs::compute_capsule_id(&capsule).unwrap());
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut capsule, &key).unwrap();
+        let id = capsule["capsule_id"].as_str().unwrap().to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let held_file = dir.path().join(ISSUED_ADJUDICATIONS_FILENAME);
+        let hold = |capsule: &Value| {
+            let held = json!({ "verdict_capsule_id": id, "verdict_capsule": capsule });
+            std::fs::write(&held_file, format!("{held}\n")).unwrap();
+        };
+        hold(&capsule);
+        let served =
+            |id: &str| verdict_json_with(dir.path(), id, None)["not_comparable_because"].clone();
+        assert_eq!(served(&id), json!("weights_differ"));
+        let shown =
+            |verdict: &str, id: &str| json!({ "verdict": verdict, "verdict_capsule_id": id });
+        let rows = || {
+            json!({ "rows": [
+                { "adjudication": shown("not_comparable", &id),
+                  "adjudication_issued": shown("not_comparable", &id) },
+                { "adjudication": shown("corroborated", &id) },
+                { "adjudication": shown("not_comparable", "unheld") },
+            ] })
+        };
+        let reason = |pane: &Value, row: usize, member: &str| {
+            pane["rows"][row][member]["not_comparable_because"].clone()
+        };
+        let mut pane = rows();
+        attach_reasons(&mut pane, dir.path());
+        assert_eq!(reason(&pane, 0, "adjudication"), json!("weights_differ"));
+        assert_eq!(
+            reason(&pane, 0, "adjudication_issued"),
+            json!("weights_differ")
+        );
+        assert_eq!(reason(&pane, 1, "adjudication"), Value::Null);
+        assert_eq!(reason(&pane, 2, "adjudication"), Value::Null);
+
+        capsule["model_attestation"]["compute_attestation"]["adjudication"]
+            ["not_comparable_because"] = json!("sampled");
+        hold(&capsule);
+        let mut pane = rows();
+        attach_reasons(&mut pane, dir.path());
+        assert_eq!(reason(&pane, 0, "adjudication"), Value::Null);
+        assert_eq!(served(&id), Value::Null);
     }
 }

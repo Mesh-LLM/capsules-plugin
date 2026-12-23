@@ -78,6 +78,7 @@ import { rowCombinationText } from '@/features/capsules/lib/row-combination'
 import { NO_PEER_NAMES, peerName as namePeer, resolveRowPeer, type PeerNamer } from '@/features/capsules/lib/peer-names'
 import { isWaitingForTheirRecord, rowSteps, rowVerdictText, type RowStep } from '@/features/capsules/lib/row-verdict'
 import { rowHeadline } from '@/features/capsules/lib/amounts'
+import { MoneyText } from '@/features/capsules/components/MoneyText'
 import { ROW_DOES_NOT_SHOW, rowAmountText, rowTrust } from '@/features/capsules/lib/row-dealing'
 import {
   CONFIRMED_NOT_KEPT,
@@ -722,7 +723,8 @@ export function ExchangeStreamRow({
                   className="mr-1 text-sm font-semibold tabular-nums"
                   data-row-headline-amount={headline.kind}
                 >
-                  {headline.text}
+                  <MoneyText text={headline.text} />
+                  {headline.kind === 'billed' ? ' billed' : null}
                 </span>
               ) : null}
               <span data-row-verdict-text="true">{faceText}</span>
