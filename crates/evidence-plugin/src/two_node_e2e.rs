@@ -485,7 +485,10 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
 /// script does not read counts from (the halves are not compared).
 fn usage_problem(want: &Value, provider: &Value, buyer: &Value) -> Option<String> {
     if want.as_str() == Some("unexamined") {
-        return None;
+        return provider
+            .get("usage_reported")
+            .is_some()
+            .then(|| format!("the provider says the response gave no usage: {provider}"));
     }
     let buyers = buyer.get("usage").filter(|u| !u.is_null());
     if want.is_null() {
@@ -513,10 +516,18 @@ fn a_halves_usage_is_held_to_what_the_response_reported() {
     assert_eq!(usage_problem(&counts, &counted, &json!({})), None);
     assert_eq!(usage_problem(&Value::Null, &none, &none), None);
     assert_eq!(usage_problem(&json!("unexamined"), &counted, &none), None);
+    assert!(usage_problem(&json!("unexamined"), &none, &counted).is_some());
     assert!(usage_problem(&counts, &none, &counted).is_some());
     assert!(usage_problem(&Value::Null, &counted, &none).is_some());
     assert!(usage_problem(&Value::Null, &none, &counted).is_some());
     assert!(usage_problem(&Value::Null, &json!({}), &none).is_some());
+}
+
+/// Whether a response's counts lack one of the three.
+fn lacks_a_count(usage: &Value) -> bool {
+    ["prompt_tokens", "completion_tokens", "total_tokens"]
+        .iter()
+        .any(|field| usage[field].as_u64().is_none())
 }
 
 /// One line of request-types.tsv: one request type the script asked, what the
@@ -789,16 +800,17 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
         if rr != "-" && sr != "-" && rr != sr {
             problems.push(format!("{at}: the halves bind different response digests"));
         }
-        // The protocols whose counts are compared must have reported them.
-        if row.path == "/v1/chat/completions" || row.path == "/v1/completions" {
-            let counts = ["prompt_tokens", "completion_tokens", "total_tokens"]
-                .map(|field| row.usage[field].as_u64());
-            if counts.iter().any(Option::is_none) {
-                problems.push(format!(
-                    "{at}: the response's token usage lacks a count ({})",
-                    row.usage
-                ));
-            }
+        // Chat must report its counts; a completion may give none, which
+        // `usage_problem` then holds its halves to.
+        let completion_without = row.path == "/v1/completions" && row.usage.is_null();
+        if (row.path == "/v1/chat/completions" || row.path == "/v1/completions")
+            && !completion_without
+            && lacks_a_count(&row.usage)
+        {
+            problems.push(format!(
+                "{at}: the response's token usage lacks a count ({})",
+                row.usage
+            ));
         }
     }
     // The request types every run must ask, so that dropping a case from the

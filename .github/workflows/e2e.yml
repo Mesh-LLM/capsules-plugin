@@ -366,6 +366,8 @@ jobs:
         if: ${{ !cancelled() && steps.vllm.outcome == 'success' }}
         env:
           E2E_VLLM_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
+          # The build under test is main's alone, so no pinned release is fetched.
+          E2E_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
           E2E_VLLM_RUNTIME: ${{ github.workspace }}/.deps/mesh-llm/target/debug/native-runtimes
           E2E_ONLY_VLLM: "1"
           E2E_HOST_SEALS_BOTH_HALVES: "1"
