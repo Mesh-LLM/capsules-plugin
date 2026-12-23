@@ -470,7 +470,7 @@ pub fn bundle(
     // The journal is read with the index lock released: it grows with every
     // deal capsule and other answers wait on that lock.
     let deal = read_deal(ledger_dir, ids)?;
-    evidence_log::with_index(ledger_dir, node_key_id, |index| {
+    let built = evidence_log::with_index(ledger_dir, node_key_id, |index| {
         if linked(index) != deal.ids {
             return Err(Error::Failed(DEAL_CHANGED.into()));
         }
@@ -538,7 +538,17 @@ pub fn bundle(
         }
         unreachable!("the empty set is always tried last when any other was")
     })
-    .map_err(unreadable)?
+    .map_err(unreadable)?;
+    // Read with the index lock released, like the journal.
+    built.map(|mut bundle| {
+        crate::other_side::attach(
+            &mut bundle,
+            ledger_dir,
+            exchange_capsule_id,
+            crate::other_side::Holder::Payer,
+        );
+        bundle
+    })
 }
 
 /// Where a receipt bundle names the payer's billed-usage record, so a reader
