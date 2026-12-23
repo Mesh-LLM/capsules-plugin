@@ -979,7 +979,7 @@ fn price_rule_finding(described: &Value) -> Option<Finding> {
         PRICE_RULE,
         STATE_NOT_CHECKED,
         format!(
-            "inactive: this mesh-llm sends no prices, so no price is checked. {then} A payer's \
+            "inactive: this mesh-llm sends no prices, so this rule cannot check the current price. {then} A payer's \
              price ceiling is set in pay-lightning."
         ),
     ))
