@@ -729,6 +729,14 @@ jq -e '.joined == false' "$out/join-before.json" > /dev/null \
 wait_for 120 "the reporter holds the requester's signed join" holds join
 
 # --- the exchanges: each asked of the provider by id ------------------------
+# A mesh-llm that sets MESH_LLM_CONSOLE_URL lets each plugin read its peers'
+# announced keys (#706). Each reads them every 30 s: two reads pass before the
+# first push, so the provider knows the requester's key by then.
+host_announces=0
+if grep -qa MESH_LLM_CONSOLE_URL "$mesh_llm"; then
+  host_announces=1
+  sleep 65
+fi
 for n in $(seq "$EXCHANGES"); do
   body=$(jq -cn --arg m "$MODEL_NAME" --arg p "Reply with the number $n and nothing else." \
     '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}')
@@ -866,7 +874,7 @@ service_history_announced() {
   service_history_at "$pin" "$out/service-history-announced.json" \
     && jq -e '.verification.state == "artifact"' "$out/service-history-announced.json"
 }
-if grep -qa MESH_LLM_CONSOLE_URL "$mesh_llm"; then
+if [ "$host_announces" = 1 ]; then
   wait_for $((E2E_PERIOD_S + 120)) "the provider answers a Service History to the key the requester announced" service_history_announced
 else
   echo "skipped: this mesh-llm does not set MESH_LLM_CONSOLE_URL, so the provider learns no announced key (mesh-llm#3468)"
@@ -1054,7 +1062,8 @@ cp -a "$(plugin_data corroborator)" "$out/data/corroborator"
 # Built with test-period-policy (CAPSULES_TEST_PERIOD_LENGTH_S is exported
 # above), so the checks know the Service History definition the nodes ran.
 cd "$repo/crates/evidence-plugin"
-E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
+E2E_HOST_ANNOUNCES=$host_announces \
+  E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
   E2E_REQUEST_TYPES=$REQUEST_TYPES E2E_JOIN_DIR=$out E2E_UNANSWERED_PEER=$unanswered_peer E2E_CORROBORATOR_DIR=$out/data/corroborator \
   e2e_cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 two_node_e2e::
 
