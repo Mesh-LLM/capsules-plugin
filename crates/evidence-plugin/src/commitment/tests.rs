@@ -1781,6 +1781,14 @@ fn the_member_is_byte_identical_under_every_switch() {
 #[test]
 fn the_pinned_pack_agrees_with_the_answer_gate() {
     let pinned: Value = serde_json::from_str(PINNED_PACK).unwrap();
+    // The node enforces no ask limit, so it must sign none: each tier's pinned
+    // budget is a window only.
+    for tier in ["stranger", "identified", "counterparty"] {
+        let budget = &pinned["tiers"][tier]["budget"];
+        assert_eq!(budget["asks"], Value::Null, "{tier}");
+        assert_eq!(budget["placeholder"], json!(true), "{tier}");
+        assert!(budget.get("shared").is_none(), "{tier}");
+    }
     assert_eq!(pinned["tiers"]["stranger"]["answers"], json!(STRANGER_SAFE));
     assert_eq!(
         pinned["max_request_bytes"],

@@ -405,17 +405,16 @@ impl Policy {
             .map(String::as_str)
             .filter(|answer| self.names(answer))
             .collect();
-        let per = &pinned.stranger.budget.per;
         // A counterparty is answered each of these under every setting.
         counterparty.push(corroboration);
         if self.service_history {
             counterparty.extend(service_history);
         }
-        let tier = |answers: Vec<&str>| PackTier {
+        let tier = |answers: Vec<&str>, pinned: &PinnedTier| PackTier {
             answers: answers.into_iter().map(str::to_string).collect(),
             budget: Some(PackBudget {
                 asks: None,
-                per: per.clone(),
+                per: pinned.budget.per.clone(),
                 placeholder: true,
                 shared: false,
             }),
@@ -426,9 +425,9 @@ impl Policy {
             baseline: PINNED.baseline.clone(),
             private: PRIVATE_CLASSES.map(str::to_string).to_vec(),
             tiers: PackTiers {
-                stranger: tier(stranger),
-                identified: tier(identified),
-                counterparty: tier(counterparty),
+                stranger: tier(stranger, &pinned.stranger),
+                identified: tier(identified, &pinned.identified),
+                counterparty: tier(counterparty, &pinned.counterparty),
                 under_contract: PackTier {
                     answers: Vec::new(),
                     budget: None,
