@@ -172,7 +172,32 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
         "subject": {"full_history": null},
     }))
     .expect("encode the artifact");
+    // The first checkpoint's size with another root: a list the page must
+    // refuse.
+    let fork_nodes = tree(&["x", "y"]);
+    let fork = cll::checkpoint::cut_checkpoint(
+        &fork_nodes,
+        fork_nodes.size(),
+        fork_nodes.size(),
+        "capsules/abc",
+        "2026-12-01T00:04:00Z",
+        &key(),
+    )
+    .expect("a checkpoint")
+    .record;
+    let fork_peaks: Vec<[u8; 32]> = cut(&fork_nodes, 0, 4).cp.new_peak_hashes;
+    let fork = cll::checkpoint::checkpoint_to_cose(
+        &fork,
+        &key(),
+        &fork_peaks,
+        // At one size the format carries one commitment: these peaks again.
+        Some(&fork_peaks),
+        None,
+        None,
+    )
+    .expect("a signed statement");
     let reply = json!({
+        "other_root_checkpoint": hex::encode(fork),
         "anchor": {"digest": anchor.digest},
         "artifact": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&artifact),
         "artifact_digest": sha256_hex(&artifact),
