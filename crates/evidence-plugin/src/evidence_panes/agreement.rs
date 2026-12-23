@@ -573,22 +573,36 @@ fn envelope_of(
     capsule_evidence_lib::cose::VerifiedEnvelope,
     capsule_evidence_lib::cose::EnvelopeCheckError,
 > {
-    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(ctx.registry)
+    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &envelope_keys(ctx))
+}
+
+/// Every ML-DSA key the reader holds, to resolve an envelope's `kid` among.
+fn envelope_keys(ctx: &Context<'_>) -> Vec<agent_action_capsule_ce::cosekey::Key> {
+    crate::peer_keys::ml_dsa_keys_in(ctx.registry)
         .iter()
         .chain(&ctx.own.ml_dsa)
         .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
-        .collect();
-    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates)
+        .collect()
 }
 
 /// Whether the half's signature was checked and failed. A key the reader does
-/// not hold, a malformed envelope or an id that does not recompute is not that.
+/// not hold, a malformed envelope (a signature of the wrong length included)
+/// or one over another id is not that.
 fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
-    use capsule_evidence_lib::cose::EnvelopeCheckError::Invalid;
-    // The verifier states its cause only in words: its Ed25519 sentence, and
-    // the finding code it quotes for ML-DSA.
-    matches!(envelope_of(half, ctx), Err(Invalid(why))
-        if why == "signature does not verify" || why.contains("(envelope_signature_invalid:"))
+    let (Some(id), Some(envelope)) = (
+        half["capsule_id"].as_str(),
+        half["signature"].as_str().and_then(|s| hex::decode(s).ok()),
+    ) else {
+        return false;
+    };
+    let result =
+        capsule_evidence_lib::cose::verify_envelope_with_keys(id, &envelope, &envelope_keys(ctx));
+    // The code alone also covers a signature of the wrong length, which is
+    // refused before anything is verified.
+    result.findings.first().is_some_and(|f| {
+        f.code == "envelope_signature_invalid"
+            && f.detail.starts_with("signature verification failed")
+    })
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -1729,19 +1743,30 @@ mod tests {
                 },
             )
         };
-        assert!(!failed(&half, &held));
         assert!(!failed(&half, &OwnKeys::default()), "an unknown signer");
-
-        let mut tampered = half.clone();
-        let mut signature = half["signature"].as_str().unwrap().to_string();
-        let last = if signature.pop() == Some('0') {
-            '1'
-        } else {
-            '0'
+        // The COSE_Sign1 ends with its signature: a changed last byte fails
+        // it, and one byte fewer (the length lowered to match) leaves no
+        // signature to check.
+        let with_envelope = |half: &Value, edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = hex::decode(half["signature"].as_str().unwrap()).unwrap();
+            edit(&mut bytes);
+            let mut out = half.clone();
+            out["signature"] = json!(hex::encode(bytes));
+            out
         };
-        signature.push(last);
-        tampered["signature"] = json!(signature);
-        assert!(failed(&tampered, &held), "{tampered:#}");
+        let ed = peer.exchange_record_for_test("node-a");
+        for (record, signature_len) in [(&half, 3_309), (&ed, 64)] {
+            assert!(!failed(record, &held));
+            let changed = with_envelope(record, &|b| *b.last_mut().unwrap() ^= 1);
+            assert!(failed(&changed, &held), "{changed:#}");
+            let truncated = with_envelope(record, &|b| {
+                // The last byte of the signature's head is its length's low byte.
+                let low = b.len() - signature_len - 1;
+                b[low] -= 1;
+                b.pop();
+            });
+            assert!(!failed(&truncated, &held), "{truncated:#}");
+        }
 
         let mut malformed = half.clone();
         malformed["signature"] = json!("00");

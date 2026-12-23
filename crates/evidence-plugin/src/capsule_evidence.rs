@@ -1676,6 +1676,14 @@ impl CapsuleState {
         self.seal_observed_host_exchange_with(observed, None)
     }
 
+    /// This node's record of a sample exchange with `peer`, as it seals it.
+    #[cfg(test)]
+    pub(crate) fn exchange_record_for_test(&self, peer: &str) -> Value {
+        self.emit_for_exchange(&tests::sample_exchange(peer))
+            .unwrap()
+            .capsule
+    }
+
     /// This node's record of a sample exchange with `peer`, enveloped again
     /// under the ML-DSA key `key` (its `capsule_id` unchanged): a peer's
     /// record as a peer that signs with ML-DSA sends it
