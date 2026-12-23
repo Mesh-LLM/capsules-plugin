@@ -730,6 +730,10 @@ export type PaneCListJson = {
   settlement_provider_unjoined?: string[]
   /** The provider books of those ids: money the wallet holds that no request lists. */
   settlement_provider_unlisted?: PayerBook[]
+  /** The judged requirements as one Evidence Result v0 document
+   *  (capsules-plugin#732). Absent when no request was judged under a session.
+   *  The page only saves it. */
+  evidence_result?: Record<string, unknown>
 }
 
 export type PaneCDrilldownJson =

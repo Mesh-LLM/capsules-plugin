@@ -153,14 +153,21 @@ pub(super) fn attach_rows(pane: &mut Value, records: &[Value], ctx: &Context<'_>
     };
     let own: BTreeSet<String> = rows.iter().filter_map(|row| cell_id(row, "mine")).collect();
     let tally = Tally::new(records, &own, ctx);
+    let mut judged = Vec::new();
     for row in rows.iter_mut() {
         let Some(half) = cell_id(row, "mine").and_then(|id| by_id.get(id.as_str()).copied()) else {
             continue;
         };
         let theirs = cell_id(row, "theirs").and_then(|id| by_id.get(id.as_str()).copied());
         if let Some(value) = coverage(half, theirs, &tally, ctx) {
+            if let Some(id) = cell_id(row, "mine") {
+                judged.push((id, value.clone()));
+            }
             row["agreement"] = value;
         }
+    }
+    if let Some(document) = result::document(&judged, agreement::profile_time(ctx.now)) {
+        pane["evidence_result"] = document;
     }
 }
 
@@ -327,6 +334,8 @@ fn amount_msat(amount: &Value) -> Option<u64> {
 /// node (the requester before it arrives), or the evaluation failed.
 const SERVED_HALF_NOT_HELD: &str = "served_half_not_held";
 const EVALUATION_FAILED: &str = "evaluation_failed";
+/// The row member set when the served half's signature was checked and failed.
+const SERVED_SIGNATURE_DID_NOT_VERIFY: &str = "served_signature_did_not_verify";
 
 fn coverage(
     half: &Value,
@@ -420,6 +429,9 @@ fn coverage(
         } else {
             SERVED_HALF_NOT_HELD
         });
+    }
+    if served.is_some_and(|h| signature_did_not_verify(h, ctx)) {
+        out[SERVED_SIGNATURE_DID_NOT_VERIFY] = json!(true);
     }
     let served = served.map(|h| (h, verified_issuer_in(h, ctx).is_some()));
     out["requirements"] = requirements(session, served, finding, &evidence);
@@ -542,13 +554,7 @@ fn verified_issuer_in(half: &Value, ctx: &Context<'_>) -> Option<String> {
     if !agent_action_capsule::verify::verify(half, None).ok {
         return None;
     }
-    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(ctx.registry)
-        .iter()
-        .chain(&ctx.own.ml_dsa)
-        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
-        .collect();
-    let verified =
-        capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates).ok()?;
+    let verified = envelope_of(half, ctx).ok()?;
     let key = ctx.own.session_key(&verified.key_id);
     if key != verified.key_id {
         return Some(key.to_string());
@@ -557,6 +563,31 @@ fn verified_issuer_in(half: &Value, ctx: &Context<'_>) -> Option<String> {
         ctx.registry,
         &verified.key_id,
     ))
+}
+
+/// The half's producer envelope, checked under every key the reader holds.
+fn envelope_of(
+    half: &Value,
+    ctx: &Context<'_>,
+) -> Result<
+    capsule_evidence_lib::cose::VerifiedEnvelope,
+    capsule_evidence_lib::cose::EnvelopeCheckError,
+> {
+    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(ctx.registry)
+        .iter()
+        .chain(&ctx.own.ml_dsa)
+        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .collect();
+    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates)
+}
+
+/// Whether the half's signature was checked and failed; a key the reader does
+/// not hold is not that.
+fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
+    matches!(
+        envelope_of(half, ctx),
+        Err(capsule_evidence_lib::cose::EnvelopeCheckError::Invalid(_))
+    )
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -624,6 +655,8 @@ fn requirements(
         },
     ])
 }
+
+mod result;
 
 #[cfg(test)]
 mod tests {
@@ -1540,6 +1573,17 @@ mod tests {
             }),
             "the payee leg as sealed is read: {pane:#}"
         );
+        // The same judgments, as one Result the gate accepts: a claim for
+        // each requirement, with the row's verdicts.
+        let claims = pane["evidence_result"]["claims"].as_array().unwrap();
+        let verdicts: Vec<&Value> = claims.iter().map(|c| &c["verdict"]).collect();
+        let results: Vec<&Value> = rows[0]["agreement"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["result"])
+            .collect();
+        assert_eq!(verdicts, results, "{pane:#}");
         (session.acceptance_digest, rows[0]["agreement"].clone())
     }
 

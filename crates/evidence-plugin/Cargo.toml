@@ -219,6 +219,9 @@ capsule-engine = "=0.1.0"
 # Mesh-LLM/capsules-plugin#335).
 # The lock holds two lines of this crate: 0.17.0 (the capsule-evidence stores'
 # and the pinned evidencebook-deal's) and this one. No value of this crate's types crosses between them.
+# The Evidence Result v0 type and gate (capsules-plugin#732), from the branch
+# of agent-action-capsule#1099 until the crate is released.
+evidence-result = { git = "https://github.com/action-state-group/agent-action-capsule", rev = "d905148ba88af1b96bdd88ebe8f2d733697b5030" }
 agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
