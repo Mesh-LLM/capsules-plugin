@@ -151,6 +151,12 @@ while IFS= read -r -d '' f; do
   esac
   case "$f" in
     scripts/check-mesh-base-pack*.sh) add script_tests check-mesh-base-pack.test.sh ;;
+    scripts/check-disclosure-pack*.sh) add script_tests check-disclosure-pack.test.sh ;;
+  esac
+  case "$f" in
+    policies/disclosure/mesh-default/* | scripts/check-disclosure-pack.sh)
+      add script_tests check-disclosure-pack.sh
+      ;;
   esac
   case "$f" in
     policies/admission/mesh-base/* | crates/evidence-plugin/src/admission/base.rs | scripts/check-mesh-base-pack.sh)
