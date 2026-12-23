@@ -5,6 +5,7 @@ import { PeerInspector } from '@/features/capsules/components/PeerInspector'
 import { HARNESS_PANE_B_PAYLOAD } from '@/features/capsules/lib/peer-fixtures'
 import { peerFacts } from '@/features/capsules/lib/peer-row-view'
 import { PEER_DRAWER } from '@/features/capsules/lib/tooltip-copy'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const ROW = HARNESS_PANE_B_PAYLOAD.rows[0]
 const NODE_ROW = {
@@ -76,6 +77,20 @@ describe('PeerInspector — three rows and an ids line', () => {
     expect(screen.queryByRole('button', { name: 'Ask a peer for their history' })).not.toBeInTheDocument()
   })
 
+  it('says an ask is in flight, differing histories, and a check that caught no swap', async () => {
+    const user = userEvent.setup()
+    const facts = {
+      ...peerFacts(ROW),
+      leftOut: { text: 'Differs', tone: 'bad' as const, matched: 1, total: 1, differ: 1 },
+      swapped: { text: 'Not contradicted', tone: 'good' as const, checked: 2, caught: 0, tally: '0 caught · 2 checked', otherNode: null, referee: null }
+    }
+    const onAskHistory = vi.fn().mockReturnValue(new Promise(() => {}))
+    render(<PeerInspector facts={facts} meshStatus={null} onAskHistory={onAskHistory} onClose={() => {}} open row={NODE_ROW} />)
+    expect(paneSnapshot(document.body)).toMatchSnapshot('before asking')
+    await user.click(screen.getByRole('button', { name: 'Ask a peer for their history' }))
+    expect(screen.getByText(/Asking for their history/)).toBeInTheDocument()
+  })
+
   it('draws no action button at all when nothing can open Exchanges', () => {
     render(<PeerInspector meshStatus={null} onClose={() => {}} open row={ROW} />)
     expect(screen.queryByRole('button', { name: /Open in Requests|Ask a peer|verdict/ })).not.toBeInTheDocument()
@@ -111,6 +126,7 @@ describe('PeerInspector — three rows and an ids line', () => {
     expect(
       screen.getByText(`Ids they use: ${'ab'.repeat(5)}… signs · node ${'ef'.repeat(5)}… · endpoint ${'cd'.repeat(5)}…`)
     ).toBeInTheDocument()
+    expect(paneSnapshot(document.body)).toMatchSnapshot('all ids')
     unmount()
     render(<PeerInspector meshStatus={null} onClose={() => {}} open row={{ ...ROW, identity: null }} />)
     expect(screen.getByText('Ids they use: not checked')).toBeInTheDocument()
@@ -119,4 +135,4 @@ describe('PeerInspector — three rows and an ids line', () => {
 
 // The facts each case above drew, pinned as markup before the pane moves to a
 // viewer module (#733): the module must reproduce it unchanged.
-afterEach(() => expect(document.body).toMatchSnapshot())
+afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { StageStrip } from '@/features/capsules/components/StageStrip'
 import type { SplitRowJson, StageBlock } from '@/features/capsules/lib/split-stage'
 import { HANDOFF_TOOLTIPS, STAGE_CELL_TOOLTIPS } from '@/features/capsules/lib/tooltip-copy'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const FIXTURES = resolve(__dirname, '../../../../../vectors/split-stage')
 type HopCase = { name: string; own: unknown; receipt: unknown; carried: { capsule_id: string; block: unknown }[] }
@@ -81,6 +82,12 @@ describe('StageStrip', () => {
   })
 })
 
+describe('every shared hop case', () => {
+  it.each(HOPS.map((c) => c.name))('%s', (name) => {
+    render(<StageStrip split={requesterRow(name)} />)
+  })
+})
+
 // The facts each case above drew, pinned as markup before the pane moves to a
 // viewer module (#733): the module must reproduce it unchanged.
-afterEach(() => expect(document.body).toMatchSnapshot())
+afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())

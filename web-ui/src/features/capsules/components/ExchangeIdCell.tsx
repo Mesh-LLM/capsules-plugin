@@ -1,7 +1,5 @@
 // The Ledger's exchange_id column cell: the short id
-// plus an "open in Logs" affordance, split into its own file so the column
-// definitions module (`ExchangeColumns.tsx`) stays a components-only export
-// boundary for fast refresh.
+// plus the "open in Logs" affordance the request rows use (`SeeInLogsLink`).
 import { ArrowUpRight } from 'lucide-react'
 import { navigateHost } from '@/plugin-host/host'
 import { SEE_IN_LOGS_NOT_ON_THIS_PAGE } from '@/features/capsules/lib/tooltip-copy'

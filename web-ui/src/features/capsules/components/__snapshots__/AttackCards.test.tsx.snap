@@ -1,262 +1,437 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`AttackCards > shows the three attacks with their badge and rows, and routes a card action 1`] = `
-<body>
-  <div>
-    <section
-      aria-label="Three ways a stranger could cheat you"
-      class="grid gap-3 md:grid-cols-3"
-    >
-      <div
-        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
-        data-attack="rewrote"
-      >
-        <div
-          class="flex items-center justify-between gap-2"
-        >
-          <h3
-            class="type-panel-title text-foreground"
-          >
-            Rewrote the record
-          </h3>
-          <span
-            class="inline-flex items-center gap-1"
-          >
-            <span
-              class="rounded-full border px-2 py-0.5 text-xs border-good/30 bg-good/10 text-good"
-            >
-              13/13 unchanged
-            </span>
-          </span>
-        </div>
-        <p
-          class="text-sm text-fg-dim"
-        >
-          Someone changes what was said after the fact.
-        </p>
-        <p
-          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
-        >
-          Would show up as
-        </p>
-        <dl
-          class="grid gap-1 text-sm"
-        >
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Sealed when it happened
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              13
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              In a signed checkpoint
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-good"
-            >
-              13/13
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Held by an outside witness
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-warn"
-            >
-              off · only you can check
-            </dd>
-          </div>
-        </dl>
-        <button
-          class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2"
-          type="button"
-        >
-          Turn on a witness
-        </button>
-      </div>
-      <div
-        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
-        data-attack="left_out"
-      >
-        <div
-          class="flex items-center justify-between gap-2"
-        >
-          <h3
-            class="type-panel-title text-foreground"
-          >
-            Left something out
-          </h3>
-          <span
-            class="inline-flex items-center gap-1"
-          >
-            <span
-              class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
-            >
-              no peer record yet
-            </span>
-          </span>
-        </div>
-        <p
-          class="text-sm text-fg-dim"
-        >
-          A peer’s story of a request differs from yours, or skips it.
-        </p>
-        <p
-          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
-        >
-          Would show up as
-        </p>
-        <dl
-          class="grid gap-1 text-sm"
-        >
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Their signed record received
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              0/0
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Confirmed requests
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              0/0
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Confirmed with model weights compared
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              0/0
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Their full history compared
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              not checked
-            </dd>
-          </div>
-        </dl>
-        <button
-          class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2"
-          type="button"
-        >
-          Ask a peer for their history
-        </button>
-      </div>
-      <div
-        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
-        data-attack="swapped"
-      >
-        <div
-          class="flex items-center justify-between gap-2"
-        >
-          <h3
-            class="type-panel-title text-foreground"
-          >
-            Swapped the model
-          </h3>
-          <span
-            class="inline-flex items-center gap-1"
-          >
-            <span
-              class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
-            >
-              your checks: none yet
-            </span>
-          </span>
-        </div>
-        <p
-          class="text-sm text-fg-dim"
-        >
-          A peer serves a cheaper model or quant than it advertised.
-        </p>
-        <p
-          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
-        >
-          Would show up as
-        </p>
-        <dl
-          class="grid gap-1 text-sm"
-        >
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Requests you sent to two machines
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              0 pairs
-            </dd>
-          </div>
-          <div
-            class="flex flex-wrap items-baseline justify-between gap-x-3"
-          >
-            <dt
-              class="inline-flex items-center gap-1 text-foreground"
-            >
-              Referee checks you asked for
-            </dt>
-            <dd
-              class="ml-auto text-right font-mono text-xs text-fg-dim"
-            >
-              not checked
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </section>
-  </div>
-</body>
+"body
+ div
+  section aria-label="Three ways a stranger could cheat you" class="grid gap-3 md:grid-cols-3"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="rewrote"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Rewrote the record"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-good/30 bg-good/10 text-good"
+       "13/13 unchanged"
+    p class="text-sm text-fg-dim"
+     "Someone changes what was said after the fact."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Sealed when it happened"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "In a signed checkpoint"
+      dd class="ml-auto text-right font-mono text-xs text-good"
+       "13/13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Held by an outside witness"
+      dd class="ml-auto text-right font-mono text-xs text-warn"
+       "off · only you can check"
+    button class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2" type="button"
+     "Turn on a witness"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="left_out"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Left something out"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "no peer record yet"
+    p class="text-sm text-fg-dim"
+     "A peer’s story of a request differs from yours, or skips it."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their signed record received"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed requests"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed with model weights compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their full history compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+    button class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2" type="button"
+     "Ask a peer for their history"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="swapped"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Swapped the model"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "your checks: none yet"
+    p class="text-sm text-fg-dim"
+     "A peer serves a cheaper model or quant than it advertised."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Requests you sent to two machines"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0 pairs"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee checks you asked for"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked""
+`;
+
+exports[`AttackCards with verdicts > partly covered, more than the link cap 1`] = `
+"body
+ div data-capsules-ui=""
+ div
+  section aria-label="Three ways a stranger could cheat you" class="grid gap-3 md:grid-cols-3"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="rewrote"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Rewrote the record"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "4 of 13 covered by a checkpoint so far"
+      span class="inline-flex items-center "
+       button aria-describedby="id-1" aria-label="About 4 of 13 covered by a checkpoint so far" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+        svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+         circle cx="12" cy="12" r="10"
+         path d="M12 16v-4"
+         path d="M12 8h.01"
+       span class="sr-only" id="id-1"
+        "The rest wait for the next checkpoint."
+    p class="text-sm text-fg-dim"
+     "Someone changes what was said after the fact."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Sealed when it happened"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "In a signed checkpoint"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "4/13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Held by an outside witness"
+      dd class="ml-auto text-right font-mono text-xs text-warn"
+       "held up to an earlier checkpoint"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="left_out"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Left something out"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "no peer record yet"
+    p class="text-sm text-fg-dim"
+     "A peer’s story of a request differs from yours, or skips it."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their signed record received"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed requests"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed with model weights compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their full history compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+    button class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2" type="button"
+     "Ask a peer for their history"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="swapped"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Swapped the model"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "your checks: none yet"
+    p class="text-sm text-fg-dim"
+     "A peer serves a cheaper model or quant than it advertised."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Requests you sent to two machines"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0 pairs"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee checks you asked for"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee verdicts on your answers"
+       span class="inline-flex items-center "
+        button aria-describedby="id-2" aria-label="About Referee verdicts on your answers" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+         svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+          circle cx="12" cy="12" r="10"
+          path d="M12 16v-4"
+          path d="M12 8h.01"
+        span class="sr-only" id="id-2"
+         "A referee compared this node’s answer with another node’s answer to the same request. Each verdict is about one pair of answers; it doesn’t prove this node swapped its model. A verdict that wasn’t delivered here doesn’t show."
+      dd class="ml-auto text-right font-mono text-xs basis-full text-bad"
+       "1 contradicted · 2 corroborated · 1 inconclusive"
+       div class="mt-0.5 flex flex-wrap justify-end gap-x-2 font-sans"
+        button class="text-accent underline underline-offset-2" type="button"
+         "View verdict 1"
+        button class="text-accent underline underline-offset-2" type="button"
+         "View verdict 2"
+        button class="text-accent underline underline-offset-2" type="button"
+         "View verdict 3"
+      p class="basis-full text-xs text-fg-faint"
+       "Inconclusive: the referee couldn’t decide between the two answers. The others are in this node’s records.""
+`;
+
+exports[`AttackCards with verdicts > partly covered, none received 1`] = `
+"body
+ div data-capsules-ui=""
+ div
+  section aria-label="Three ways a stranger could cheat you" class="grid gap-3 md:grid-cols-3"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="rewrote"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Rewrote the record"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "4 of 13 covered by a checkpoint so far"
+      span class="inline-flex items-center "
+       button aria-describedby="id-1" aria-label="About 4 of 13 covered by a checkpoint so far" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+        svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+         circle cx="12" cy="12" r="10"
+         path d="M12 16v-4"
+         path d="M12 8h.01"
+       span class="sr-only" id="id-1"
+        "The rest wait for the next checkpoint."
+    p class="text-sm text-fg-dim"
+     "Someone changes what was said after the fact."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Sealed when it happened"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "In a signed checkpoint"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "4/13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Held by an outside witness"
+      dd class="ml-auto text-right font-mono text-xs text-warn"
+       "held up to an earlier checkpoint"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="left_out"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Left something out"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "no peer record yet"
+    p class="text-sm text-fg-dim"
+     "A peer’s story of a request differs from yours, or skips it."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their signed record received"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed requests"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed with model weights compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their full history compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+    button class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2" type="button"
+     "Ask a peer for their history"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="swapped"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Swapped the model"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "your checks: none yet"
+    p class="text-sm text-fg-dim"
+     "A peer serves a cheaper model or quant than it advertised."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Requests you sent to two machines"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0 pairs"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee checks you asked for"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee verdicts on your answers"
+       span class="inline-flex items-center "
+        button aria-describedby="id-2" aria-label="About Referee verdicts on your answers" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+         svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+          circle cx="12" cy="12" r="10"
+          path d="M12 16v-4"
+          path d="M12 8h.01"
+        span class="sr-only" id="id-2"
+         "A referee compared this node’s answer with another node’s answer to the same request. Each verdict is about one pair of answers; it doesn’t prove this node swapped its model. A verdict that wasn’t delivered here doesn’t show."
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "none received""
+`;
+
+exports[`AttackCards with verdicts > partly covered, one verdict 1`] = `
+"body
+ div
+  section aria-label="Three ways a stranger could cheat you" class="grid gap-3 md:grid-cols-3"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="rewrote"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Rewrote the record"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "4 of 13 covered by a checkpoint so far"
+      span class="inline-flex items-center "
+       button aria-describedby="id-1" aria-label="About 4 of 13 covered by a checkpoint so far" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+        svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+         circle cx="12" cy="12" r="10"
+         path d="M12 16v-4"
+         path d="M12 8h.01"
+       span class="sr-only" id="id-1"
+        "The rest wait for the next checkpoint."
+    p class="text-sm text-fg-dim"
+     "Someone changes what was said after the fact."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Sealed when it happened"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "In a signed checkpoint"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "4/13"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Held by an outside witness"
+      dd class="ml-auto text-right font-mono text-xs text-warn"
+       "held up to an earlier checkpoint"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="left_out"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Left something out"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "no peer record yet"
+    p class="text-sm text-fg-dim"
+     "A peer’s story of a request differs from yours, or skips it."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their signed record received"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed requests"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Confirmed with model weights compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0/0"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Their full history compared"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+    button class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2" type="button"
+     "Ask a peer for their history"
+   div class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none" data-attack="swapped"
+    div class="flex items-center justify-between gap-2"
+     h3 class="type-panel-title text-foreground"
+      "Swapped the model"
+     span class="inline-flex items-center gap-1"
+      span class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+       "your checks: none yet"
+    p class="text-sm text-fg-dim"
+     "A peer serves a cheaper model or quant than it advertised."
+    p class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+     "Would show up as"
+    dl class="grid gap-1 text-sm"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Requests you sent to two machines"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "0 pairs"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee checks you asked for"
+      dd class="ml-auto text-right font-mono text-xs text-fg-dim"
+       "not checked"
+     div class="flex flex-wrap items-baseline justify-between gap-x-3"
+      dt class="inline-flex items-center gap-1 text-foreground"
+       "Referee verdicts on your answers"
+       span class="inline-flex items-center "
+        button aria-describedby="id-2" aria-label="About Referee verdicts on your answers" class="ui-control inline-flex cursor-help appearance-none items-center rounded-full border-0 bg-transparent p-0 align-middle text-fg-faint outline-none hover:text-fg-dim focus-visible:ring-2 focus-visible:ring-accent" data-state="closed" type="button"
+         svg aria-hidden="true" class="lucide lucide-info size-3.5" fill="none" height="24" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"
+          circle cx="12" cy="12" r="10"
+          path d="M12 16v-4"
+          path d="M12 8h.01"
+        span class="sr-only" id="id-2"
+         "A referee compared this node’s answer with another node’s answer to the same request. Each verdict is about one pair of answers; it doesn’t prove this node swapped its model. A verdict that wasn’t delivered here doesn’t show."
+      dd class="ml-auto text-right font-mono text-xs basis-full text-bad"
+       "1 contradicted"
+       div class="mt-0.5 flex flex-wrap justify-end gap-x-2 font-sans"
+        button class="text-accent underline underline-offset-2" type="button"
+         "View the verdict"
+ div data-capsules-ui="""
 `;

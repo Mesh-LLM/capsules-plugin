@@ -1,74 +1,69 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`what else the summary says > a cap notice with no total in the period 1`] = `
+"body
+ div
+  div class="flex flex-col gap-1" data-testid="money-summary"
+   p class="rounded-[var(--radius)] border border-destructive px-2 py-1 text-xs font-semibold text-destructive" data-over-cap-notice="true" role="alert"
+    "Spent 26,100 msat against a 3,000 msat cap (the cap of agreement A, not this node's overall spending limit). This plugin does not stop spending at the cap.""
+`;
+
+exports[`what else the summary says > received money, with what no request lists 1`] = `
+"body
+ div
+  div class="flex flex-col gap-1" data-testid="money-summary"
+   p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground"
+    span class="tabular-nums" data-money-total="Received today"
+     span class="text-fg-dim"
+      "Received today"
+      ": "
+     span class="font-semibold"
+      "500 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "0.5 sats"
+    span class="tabular-nums" data-money-total="Received this week"
+     span class="text-fg-dim"
+      "Received this week"
+      ": "
+     span class="font-semibold"
+      "500 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "0.5 sats"
+   p class="text-xs text-fg-dim" data-money-unlisted="true"
+    "Includes "
+    "500 msat received that no request lists.""
+`;
+
 exports[`what the Requests tab opens with > draws nothing for a node with no payment 1`] = `
-<body>
-  <div />
-</body>
+"body
+ div"
 `;
 
 exports[`what the Requests tab opens with > leads with paid totals and a loud cap notice 1`] = `
-<body>
-  <div>
-    <div
-      class="flex flex-col gap-1"
-      data-testid="money-summary"
-    >
-      <p
-        class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground"
-      >
-        <span
-          class="tabular-nums"
-          data-money-total="Paid today"
-        >
-          <span
-            class="text-fg-dim"
-          >
-            Paid today
-            : 
-          </span>
-          <span
-            class="font-semibold"
-          >
-            3,100 msat
-            <span
-              class="font-normal text-fg-faint"
-            >
-               · 
-              3.1 sats
-            </span>
-          </span>
-        </span>
-        <span
-          class="tabular-nums"
-          data-money-total="Paid this week"
-        >
-          <span
-            class="text-fg-dim"
-          >
-            Paid this week
-            : 
-          </span>
-          <span
-            class="font-semibold"
-          >
-            3,100 msat
-            <span
-              class="font-normal text-fg-faint"
-            >
-               · 
-              3.1 sats
-            </span>
-          </span>
-        </span>
-      </p>
-      <p
-        class="rounded-[var(--radius)] border border-destructive px-2 py-1 text-xs font-semibold text-destructive"
-        data-over-cap-notice="true"
-        role="alert"
-      >
-        Spent 26,100 msat against a 3,000 msat cap (the cap of agreement A, not this node's overall spending limit). This plugin does not stop spending at the cap.
-      </p>
-    </div>
-  </div>
-</body>
+"body
+ div
+  div class="flex flex-col gap-1" data-testid="money-summary"
+   p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground"
+    span class="tabular-nums" data-money-total="Paid today"
+     span class="text-fg-dim"
+      "Paid today"
+      ": "
+     span class="font-semibold"
+      "3,100 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "3.1 sats"
+    span class="tabular-nums" data-money-total="Paid this week"
+     span class="text-fg-dim"
+      "Paid this week"
+      ": "
+     span class="font-semibold"
+      "3,100 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "3.1 sats"
+   p class="rounded-[var(--radius)] border border-destructive px-2 py-1 text-xs font-semibold text-destructive" data-over-cap-notice="true" role="alert"
+    "Spent 26,100 msat against a 3,000 msat cap (the cap of agreement A, not this node's overall spending limit). This plugin does not stop spending at the cap.""
 `;

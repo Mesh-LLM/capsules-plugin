@@ -1,173 +1,92 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`RowVerdictLine -- a verdict on the exchange it is about > on a judged node: says the referee found your answer contradicted, and opens the signed verdict 1`] = `
-<body
-  data-scroll-locked="1"
-  style="pointer-events: none;"
->
-  <span
-    aria-hidden="true"
-    data-aria-hidden="true"
-    data-radix-focus-guard=""
-    style="outline: none; opacity: 0; position: fixed; pointer-events: none;"
-    tabindex="0"
-  />
-  <div
-    aria-hidden="true"
-    data-aria-hidden="true"
-  >
-    <p
-      class="flex flex-wrap items-center gap-x-2 text-xs text-bad"
-      data-row-verdict="delivered"
-    >
-      <span>
-        A referee (node a70d3967be…) found your answer contradicted.
-      </span>
-      <button
-        class="underline underline-offset-2 hover:text-foreground"
-        type="button"
-      >
-        View the verdict
-      </button>
-    </p>
-  </div>
-  <div
-    data-capsules-ui=""
-  >
-    <div
-      aria-hidden="true"
-      class="surface-scrim fixed inset-0 z-50 data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
-      data-aria-hidden="true"
-      data-state="open"
-      style="pointer-events: auto;"
-    />
-    <div
-      aria-describedby="verdict-record-description"
-      aria-labelledby="radix-_r_1_"
-      class="shadow-surface-modal fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel text-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 w-[min(560px,calc(100vw-2rem))]"
-      data-state="open"
-      id="radix-_r_0_"
-      role="dialog"
-      style="pointer-events: auto;"
-      tabindex="-1"
-    >
-      <div
-        class="border-b border-border-soft px-5 pb-4 pt-4.5"
-      >
-        <h2
-          class="text-[length:var(--density-type-headline)] font-semibold leading-5 tracking-[-0.02em] text-fg"
-          id="radix-_r_1_"
-        >
-          The referee’s verdict
-        </h2>
-        <p
-          class="mt-2 text-[length:var(--density-type-control)] leading-[1.5] text-fg-dim"
-          id="verdict-record-description"
-        >
-          A referee’s signed record of its judgment, as it was sealed. Record 
-          vvvvvvvvvv…
-          .
-        </p>
-      </div>
-      <div
-        class="px-5 py-4 flex flex-col gap-2 text-sm"
-      >
-        <p
-          data-testid="verdict-record-verdict"
-        >
-          Verdict: corroborated. The referee found the answers agree.
-        </p>
-        <p
-          data-testid="verdict-record-signature"
-        >
-          The referee’s signature checks on this node, and this node’s log records it.
-        </p>
-        <p
-          class="text-fg-dim"
-        >
-          Signed by key 
-          kkkkkkkkkk…
-          .
-        </p>
-        <p
-          class="text-fg-dim"
-        >
-          The answers it judged: 
-          aaaaaaaaaa… and bbbbbbbbbb…
-          .
-        </p>
-      </div>
-      <div
-        class="flex flex-col gap-2.5 border-t border-border-soft bg-panel-strong/70 px-5 py-3 sm:flex-row sm:justify-end"
-      >
-        <button
-          class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground h-8 rounded-md px-3 text-xs ui-control"
-          type="button"
-        >
-          Close
-        </button>
-      </div>
-    </div>
-  </div>
-  <span
-    aria-hidden="true"
-    data-aria-hidden="true"
-    data-radix-focus-guard=""
-    style="outline: none; opacity: 0; position: fixed; pointer-events: none;"
-    tabindex="0"
-  />
-</body>
+"body data-scroll-locked="1" style="pointer-events: none;"
+ span aria-hidden="true" data-aria-hidden="true" data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0"
+ div aria-hidden="true" data-aria-hidden="true"
+  p class="flex flex-wrap items-center gap-x-2 text-xs text-bad" data-row-verdict="delivered"
+   span
+    "A referee (node a70d3967be…) found your answer contradicted."
+   button class="underline underline-offset-2 hover:text-foreground" type="button"
+    "View the verdict"
+ div data-capsules-ui=""
+  div aria-hidden="true" class="surface-scrim fixed inset-0 z-50 data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" data-aria-hidden="true" data-state="open" style="pointer-events: auto;"
+  div aria-describedby="verdict-record-description" aria-labelledby="id-2" class="shadow-surface-modal fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel text-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 w-[min(560px,calc(100vw-2rem))]" data-state="open" id="id-1" role="dialog" style="pointer-events: auto;" tabindex="-1"
+   div class="border-b border-border-soft px-5 pb-4 pt-4.5"
+    h2 class="text-[length:var(--density-type-headline)] font-semibold leading-5 tracking-[-0.02em] text-fg" id="id-2"
+     "The referee’s verdict"
+    p class="mt-2 text-[length:var(--density-type-control)] leading-[1.5] text-fg-dim" id="verdict-record-description"
+     "A referee’s signed record of its judgment, as it was sealed. Record "
+     "vvvvvvvvvv…"
+     "."
+   div class="px-5 py-4 flex flex-col gap-2 text-sm"
+    p data-testid="verdict-record-verdict"
+     "Verdict: corroborated. The referee found the answers agree."
+    p data-testid="verdict-record-signature"
+     "The referee’s signature checks on this node, and this node’s log records it."
+    p class="text-fg-dim"
+     "Signed by key "
+     "kkkkkkkkkk…"
+     "."
+    p class="text-fg-dim"
+     "The answers it judged: "
+     "aaaaaaaaaa… and bbbbbbbbbb…"
+     "."
+   div class="flex flex-col gap-2.5 border-t border-border-soft bg-panel-strong/70 px-5 py-3 sm:flex-row sm:justify-end"
+    button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground h-8 rounded-md px-3 text-xs ui-control" type="button"
+     "Close"
+ span aria-hidden="true" data-aria-hidden="true" data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0""
 `;
 
 exports[`RowVerdictLine -- a verdict on the exchange it is about > on the referee node: the verdict it issued 1`] = `
-<body
-  style=""
->
-  <div
-    data-capsules-ui=""
-  />
-  <div>
-    <p
-      class="flex flex-wrap items-center gap-x-2 text-xs text-fg-dim"
-      data-row-verdict="issued"
-    >
-      <span>
-        You judged the two answers: corroborated.
-      </span>
-      <button
-        class="underline underline-offset-2 hover:text-foreground"
-        type="button"
-      >
-        View the verdict
-      </button>
-    </p>
-  </div>
-</body>
+"body style=""
+ div data-capsules-ui=""
+ div
+  p class="flex flex-wrap items-center gap-x-2 text-xs text-fg-dim" data-row-verdict="issued"
+   span
+    "You judged the two answers: corroborated."
+   button class="underline underline-offset-2 hover:text-foreground" type="button"
+    "View the verdict""
 `;
 
 exports[`RowVerdictLine -- a verdict on the exchange it is about > renders nothing when the row carries no verdict 1`] = `
-<body>
-  <div />
-</body>
+"body
+ div"
+`;
+
+exports[`RowVerdictLine -- a verdict on the exchange it is about > says how many verdicts count when a half has more than one, and nothing when it has one > three, split 1`] = `
+"body
+ div
+  p class="flex flex-wrap items-center gap-x-2 text-xs text-bad" data-row-verdict="delivered"
+   span
+    "A referee (node a70d3967be…) found your answer contradicted."
+   span data-row-verdict-count="true"
+    "3"
+    " verdicts in all"
+    ": 1 contradicted · 2 corroborated"
+   button class="underline underline-offset-2 hover:text-foreground" type="button"
+    "View the verdict""
+`;
+
+exports[`RowVerdictLine -- a verdict on the exchange it is about > says how many verdicts count when a half has more than one, and nothing when it has one > two, no split 1`] = `
+"body
+ div
+  p class="flex flex-wrap items-center gap-x-2 text-xs text-bad" data-row-verdict="delivered"
+   span
+    "A referee (node a70d3967be…) found your answer contradicted."
+   span data-row-verdict-count="true"
+    "2"
+    " verdicts in all"
+   button class="underline underline-offset-2 hover:text-foreground" type="button"
+    "View the verdict""
 `;
 
 exports[`RowVerdictLine -- a verdict on the exchange it is about > says how many verdicts count when a half has more than one, and nothing when it has one 1`] = `
-<body>
-  <div>
-    <p
-      class="flex flex-wrap items-center gap-x-2 text-xs text-bad"
-      data-row-verdict="delivered"
-    >
-      <span>
-        A referee (node a70d3967be…) found your answer contradicted.
-      </span>
-      <button
-        class="underline underline-offset-2 hover:text-foreground"
-        type="button"
-      >
-        View the verdict
-      </button>
-    </p>
-  </div>
-</body>
+"body
+ div
+  p class="flex flex-wrap items-center gap-x-2 text-xs text-bad" data-row-verdict="delivered"
+   span
+    "A referee (node a70d3967be…) found your answer contradicted."
+   button class="underline underline-offset-2 hover:text-foreground" type="button"
+    "View the verdict""
 `;

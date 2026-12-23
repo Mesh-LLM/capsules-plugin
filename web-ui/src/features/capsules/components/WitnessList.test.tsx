@@ -3,6 +3,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { WitnessList } from '@/features/capsules/components/WitnessList'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const row = (tone: 'good' | 'pending' | 'bad' | 'muted', extra: Record<string, unknown> = {}) => ({
   name: `witness ${tone}`,
@@ -16,7 +17,11 @@ const row = (tone: 'good' | 'pending' | 'bad' | 'muted', extra: Record<string, u
 
 describe('WitnessList draws', () => {
   it('nothing with nothing to say', () => {
-    expect(render(<WitnessList rows={[]} />).container).toMatchSnapshot()
+    expect(paneSnapshot(render(<WitnessList rows={[]} />).container)).toMatchSnapshot()
+  })
+
+  it('a note or a problem with no witness', () => {
+    expect(paneSnapshot(render(<WitnessList note="a restart note" problems={['a key problem']} rows={[]} />).container)).toMatchSnapshot()
   })
 
   it('each tone, detail, key, note and problem', () => {
@@ -27,6 +32,6 @@ describe('WitnessList draws', () => {
         rows={[row('good', { detail: 'why', key: 'a key' }), row('pending'), row('bad'), row('muted')]}
       />
     )
-    expect(container).toMatchSnapshot()
+    expect(paneSnapshot(container)).toMatchSnapshot()
   })
 })

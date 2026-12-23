@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AttackCards } from '@/features/capsules/components/AttackCards'
 import { buildAttackCards } from '@/features/capsules/lib/attack-cards'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 describe('AttackCards', () => {
   it('shows the three attacks with their badge and rows, and routes a card action', async () => {
@@ -23,6 +24,20 @@ describe('AttackCards', () => {
   })
 })
 
+describe('AttackCards with verdicts', () => {
+  const bucket = (ids: string[]) => ({ count: ids.length, verdict_capsule_ids: ids })
+  const none = bucket([])
+
+  it.each([
+    ['one verdict', { contradicted: bucket(['a'.repeat(64)]), corroborated: none, inconclusive: none, not_comparable: none }],
+    ['more than the link cap', { contradicted: bucket(['a'.repeat(64)]), corroborated: bucket(['b'.repeat(64), 'c'.repeat(64)]), inconclusive: bucket(['d'.repeat(64)]), not_comparable: none }],
+    ['none received', { contradicted: none, corroborated: none, inconclusive: none, not_comparable: none }]
+  ])('partly covered, %s', (_, aboutThisNode) => {
+    render(<AttackCards cards={buildAttackCards({ records: 13, covered: 4, witness: 'earlier', rows: [], aboutThisNode })} onAction={() => {}} />)
+    expect(screen.getByText('4 of 13 covered by a checkpoint so far')).toBeInTheDocument()
+  })
+})
+
 // The facts each case above drew, pinned as markup before the pane moves to a
 // viewer module (#733): the module must reproduce it unchanged.
-afterEach(() => expect(document.body).toMatchSnapshot())
+afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())

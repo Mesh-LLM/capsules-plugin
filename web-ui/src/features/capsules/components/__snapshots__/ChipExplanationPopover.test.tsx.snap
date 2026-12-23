@@ -1,80 +1,51 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`ChipExplanationPopover draws > opens on a mouse click too 1`] = `
-<div
-  class="surface-menu-panel z-50 max-w-[240px] rounded-[var(--radius)] px-2.5 py-1.5 font-mono text-[length:var(--density-type-annotation)] leading-snug text-fg outline-none "
-  data-align="center"
-  data-side="top"
-  data-state="delayed-open"
-  id="radix-_r_5_"
-  role="tooltip"
-  style="--radix-tooltip-content-transform-origin: var(--radix-popper-transform-origin); --radix-tooltip-content-available-width: var(--radix-popper-available-width); --radix-tooltip-content-available-height: var(--radix-popper-available-height); --radix-tooltip-trigger-width: var(--radix-popper-anchor-width); --radix-tooltip-trigger-height: var(--radix-popper-anchor-height);"
->
-  Whether that owner identity is bound to a person.
-  <span
-    style="position: absolute; bottom: 0px; transform: translateY(100%); left: 0px;"
-  >
-    <svg
-      class="fill-panel-strong stroke-border"
-      height="5"
-      preserveAspectRatio="none"
-      style="display: block;"
-      viewBox="0 0 30 10"
-      width="9"
-    >
-      <polygon
-        points="0,0 30,0 15,10"
-      />
-    </svg>
-  </span>
-</div>
+"div class="surface-menu-panel z-50 max-w-[240px] rounded-[var(--radius)] px-2.5 py-1.5 font-mono text-[length:var(--density-type-annotation)] leading-snug text-fg outline-none " data-align="center" data-side="top" data-state="delayed-open" id="id-1" role="tooltip" style="--radix-tooltip-content-transform-origin: var(--radix-popper-transform-origin); --radix-tooltip-content-available-width: var(--radix-popper-available-width); --radix-tooltip-content-available-height: var(--radix-popper-available-height); --radix-tooltip-trigger-width: var(--radix-popper-anchor-width); --radix-tooltip-trigger-height: var(--radix-popper-anchor-height);"
+ "Whether that owner identity is bound to a person."
+ span style="position: absolute; bottom: 0px; transform: translateY(100%); left: 0px;"
+  svg class="fill-panel-strong stroke-border" height="5" preserveAspectRatio="none" style="display: block;" viewBox="0 0 30 10" width="9"
+   polygon points="0,0 30,0 15,10""
 `;
 
 exports[`ChipExplanationPopover draws > opens on a mouse click too 2`] = `
-<div
-  class="z-50 w-80 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none flex flex-col gap-2 text-xs"
-  data-align="center"
-  data-chip-explanation="identity_authority"
-  data-side="bottom"
-  data-state="open"
-  id="radix-_r_4_"
-  role="dialog"
-  style="--radix-popover-content-transform-origin: var(--radix-popper-transform-origin); --radix-popover-content-available-width: var(--radix-popper-available-width); --radix-popover-content-available-height: var(--radix-popper-available-height); --radix-popover-trigger-width: var(--radix-popper-anchor-width); --radix-popover-trigger-height: var(--radix-popper-anchor-height);"
-  tabindex="-1"
->
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What this means: 
-    </span>
-    Whether a real person or organisation stands behind this node’s identity.
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What this view found: 
-    </span>
-    what was found
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What it does not establish: 
-    </span>
-    Anything about this specific record -- this is a standing fact about the node.
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      How to change it: 
-    </span>
-    Nothing to do — this is a fact about the record, not a problem.
-  </p>
-</div>
+"div class="z-50 w-80 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none flex flex-col gap-2 text-xs" data-align="center" data-chip-explanation="identity_authority" data-side="bottom" data-state="open" id="id-1" role="dialog" style="--radix-popover-content-transform-origin: var(--radix-popper-transform-origin); --radix-popover-content-available-width: var(--radix-popper-available-width); --radix-popover-content-available-height: var(--radix-popper-available-height); --radix-popover-trigger-width: var(--radix-popper-anchor-width); --radix-popover-trigger-height: var(--radix-popper-anchor-height);" tabindex="-1"
+ p
+  span class="font-medium text-fg-faint"
+   "What this means: "
+  "Whether a real person or organisation stands behind this node’s identity."
+ p
+  span class="font-medium text-fg-faint"
+   "What this view found: "
+  "what was found"
+ p
+  span class="font-medium text-fg-faint"
+   "What it does not establish: "
+  "Anything about this specific record -- this is a standing fact about the node."
+ p
+  span class="font-medium text-fg-faint"
+   "How to change it: "
+  "Nothing to do — this is a fact about the record, not a problem.""
+`;
+
+exports[`ChipExplanationPopover draws > says how to change a result that did not pass 1`] = `
+"div class="z-50 w-80 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none flex flex-col gap-2 text-xs" data-align="center" data-chip-explanation="identity_authority" data-side="bottom" data-state="open" id="id-1" role="dialog" style="--radix-popover-content-transform-origin: var(--radix-popper-transform-origin); --radix-popover-content-available-width: var(--radix-popper-available-width); --radix-popover-content-available-height: var(--radix-popper-available-height); --radix-popover-trigger-width: var(--radix-popper-anchor-width); --radix-popover-trigger-height: var(--radix-popper-anchor-height);" tabindex="-1"
+ p
+  span class="font-medium text-fg-faint"
+   "What this means: "
+  "A key is bound to this node’s identity for this record."
+ p
+  span class="font-medium text-fg-faint"
+   "What this view found: "
+  "what was found"
+ p
+  span class="font-medium text-fg-faint"
+   "What it does not establish: "
+  "That the key belongs to a specific accountable person (see authority, below)."
+ p
+  span class="font-medium text-fg-faint"
+   "How to change it: "
+  "Bind an owner identity to this node (see Integrity).""
 `;
 
 exports[`ChipExplanationPopover draws > the chip, its hover line, and the four-part explanation on click and keyboard > closed 1`] = `
@@ -111,83 +82,31 @@ exports[`ChipExplanationPopover draws > the chip, its hover line, and the four-p
 `;
 
 exports[`ChipExplanationPopover draws > the chip, its hover line, and the four-part explanation on click and keyboard > focus 1`] = `
-<div
-  class="surface-menu-panel z-50 max-w-[240px] rounded-[var(--radius)] px-2.5 py-1.5 font-mono text-[length:var(--density-type-annotation)] leading-snug text-fg outline-none "
-  data-align="center"
-  data-side="top"
-  data-state="instant-open"
-  id="radix-_r_2_"
-  role="tooltip"
-  style="--radix-tooltip-content-transform-origin: var(--radix-popper-transform-origin); --radix-tooltip-content-available-width: var(--radix-popper-available-width); --radix-tooltip-content-available-height: var(--radix-popper-available-height); --radix-tooltip-trigger-width: var(--radix-popper-anchor-width); --radix-tooltip-trigger-height: var(--radix-popper-anchor-height);"
->
-  Whether the signing key is bound to an owner identity.
-  <span
-    class="mt-1 block text-fg-dim"
-  >
-    a second line
-  </span>
-  <span
-    style="position: absolute; bottom: 0px; transform: translateY(100%); left: 0px;"
-  >
-    <svg
-      class="fill-panel-strong stroke-border"
-      height="5"
-      preserveAspectRatio="none"
-      style="display: block;"
-      viewBox="0 0 30 10"
-      width="9"
-    >
-      <polygon
-        points="0,0 30,0 15,10"
-      />
-    </svg>
-  </span>
-</div>
+"div class="surface-menu-panel z-50 max-w-[240px] rounded-[var(--radius)] px-2.5 py-1.5 font-mono text-[length:var(--density-type-annotation)] leading-snug text-fg outline-none " data-align="center" data-side="top" data-state="instant-open" id="id-1" role="tooltip" style="--radix-tooltip-content-transform-origin: var(--radix-popper-transform-origin); --radix-tooltip-content-available-width: var(--radix-popper-available-width); --radix-tooltip-content-available-height: var(--radix-popper-available-height); --radix-tooltip-trigger-width: var(--radix-popper-anchor-width); --radix-tooltip-trigger-height: var(--radix-popper-anchor-height);"
+ "Whether the signing key is bound to an owner identity."
+ span class="mt-1 block text-fg-dim"
+  "a second line"
+ span style="position: absolute; bottom: 0px; transform: translateY(100%); left: 0px;"
+  svg class="fill-panel-strong stroke-border" height="5" preserveAspectRatio="none" style="display: block;" viewBox="0 0 30 10" width="9"
+   polygon points="0,0 30,0 15,10""
 `;
 
 exports[`ChipExplanationPopover draws > the chip, its hover line, and the four-part explanation on click and keyboard > open 1`] = `
-<div
-  class="z-50 w-80 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none flex flex-col gap-2 text-xs"
-  data-align="center"
-  data-chip-explanation="identity_authority"
-  data-side="bottom"
-  data-state="open"
-  id="radix-_r_1_"
-  role="dialog"
-  style="--radix-popover-content-transform-origin: var(--radix-popper-transform-origin); --radix-popover-content-available-width: var(--radix-popper-available-width); --radix-popover-content-available-height: var(--radix-popper-available-height); --radix-popover-trigger-width: var(--radix-popper-anchor-width); --radix-popover-trigger-height: var(--radix-popper-anchor-height);"
-  tabindex="-1"
->
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What this means: 
-    </span>
-    A key is bound to this node’s identity for this record.
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What this view found: 
-    </span>
-    what was found
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      What it does not establish: 
-    </span>
-    That the key belongs to a specific accountable person (see authority, below).
-  </p>
-  <p>
-    <span
-      class="font-medium text-fg-faint"
-    >
-      How to change it: 
-    </span>
-    Nothing to do — this is a fact about the record, not a problem.
-  </p>
-</div>
+"div class="z-50 w-80 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none flex flex-col gap-2 text-xs" data-align="center" data-chip-explanation="identity_authority" data-side="bottom" data-state="open" id="id-1" role="dialog" style="--radix-popover-content-transform-origin: var(--radix-popper-transform-origin); --radix-popover-content-available-width: var(--radix-popper-available-width); --radix-popover-content-available-height: var(--radix-popper-available-height); --radix-popover-trigger-width: var(--radix-popper-anchor-width); --radix-popover-trigger-height: var(--radix-popper-anchor-height);" tabindex="-1"
+ p
+  span class="font-medium text-fg-faint"
+   "What this means: "
+  "A key is bound to this node’s identity for this record."
+ p
+  span class="font-medium text-fg-faint"
+   "What this view found: "
+  "what was found"
+ p
+  span class="font-medium text-fg-faint"
+   "What it does not establish: "
+  "That the key belongs to a specific accountable person (see authority, below)."
+ p
+  span class="font-medium text-fg-faint"
+   "How to change it: "
+  "Nothing to do — this is a fact about the record, not a problem.""
 `;

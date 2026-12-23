@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { ChipExplanationPopover } from '@/features/capsules/components/ChipExplanationPopover'
 import type { ChecksSideCell } from '@/features/capsules/lib/security-checks-view'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const cell = { state: 'PASS', label: 'established', detail: 'what was found' } as ChecksSideCell
 
@@ -20,9 +21,20 @@ describe('ChipExplanationPopover draws', () => {
     expect(document.body).toMatchSnapshot('closed')
     await user.tab()
     expect(button).toHaveFocus()
-    expect(await screen.findByRole('tooltip')).toMatchSnapshot('focus')
+    expect(paneSnapshot(await screen.findByRole('tooltip'))).toMatchSnapshot('focus')
     await user.keyboard('{Enter}')
-    expect(document.querySelector('[data-chip-explanation]')).toMatchSnapshot('open')
+    expect(paneSnapshot(document.querySelector('[data-chip-explanation]')!)).toMatchSnapshot('open')
+  })
+
+  it('says how to change a result that did not pass', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChipExplanationPopover cell={{ ...cell, state: 'FAIL' }} factKey="binding" propertyKey="identity_authority">
+        <span>failed</span>
+      </ChipExplanationPopover>
+    )
+    await user.click(screen.getByRole('button'))
+    expect(paneSnapshot(document.querySelector('[data-chip-explanation]')!)).toMatchSnapshot()
   })
 
   it('opens on a mouse click too', async () => {
@@ -33,8 +45,8 @@ describe('ChipExplanationPopover draws', () => {
       </ChipExplanationPopover>
     )
     await user.hover(screen.getByRole('button'))
-    expect(await screen.findByRole('tooltip')).toMatchSnapshot()
+    expect(paneSnapshot(await screen.findByRole('tooltip'))).toMatchSnapshot()
     await user.click(screen.getByRole('button'))
-    expect(document.querySelector('[data-chip-explanation]')).toMatchSnapshot()
+    expect(paneSnapshot(document.querySelector('[data-chip-explanation]')!)).toMatchSnapshot()
   })
 })

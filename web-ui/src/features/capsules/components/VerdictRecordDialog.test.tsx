@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { VerdictRecordDialog } from '@/features/capsules/components/VerdictRecordDialog'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const fetchVerdictRecord = vi.hoisted(() => vi.fn())
 vi.mock('@/features/capsules/api/verdictClient', () => ({ fetchVerdictRecord }))
@@ -17,7 +18,7 @@ const capsule = {
         half_a_capsule_id: 'a'.repeat(64),
         half_b_capsule_id: 'b'.repeat(64),
         referee_capsule_id: 'r'.repeat(64),
-        split_margin: { threshold_nats: '1.5' }
+        split_margin: { threshold: '1.5' }
       }
     }
   }
@@ -41,15 +42,32 @@ describe('VerdictRecordDialog draws', () => {
     fetchVerdictRecord.mockResolvedValue(record)
     const onOpenChange = open()
     await screen.findByTestId('verdict-record-signature')
-    expect(screen.getByRole('dialog')).toMatchSnapshot()
+    expect(paneSnapshot(screen.getByRole('dialog'))).toMatchSnapshot()
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('the default margin', async () => {
+    const block = capsule.model_attestation.compute_attestation.adjudication
+    fetchVerdictRecord.mockResolvedValue({
+      capsule: { model_attestation: { compute_attestation: { adjudication: { ...block, split_margin: { threshold: '4.41' } } } } },
+      verify_ok: true
+    })
+    open()
+    expect(await screen.findByTestId('verdict-record-margin')).toBeInTheDocument()
+    expect(paneSnapshot(screen.getByRole('dialog'))).toMatchSnapshot()
+  })
+
+  it('the record still loading', () => {
+    fetchVerdictRecord.mockReturnValue(new Promise(() => {}))
+    open()
+    expect(paneSnapshot(screen.getByRole('dialog'))).toMatchSnapshot()
   })
 
   it('a load failure', async () => {
     fetchVerdictRecord.mockRejectedValue(new Error('no'))
     open()
     await screen.findByRole('status')
-    expect(screen.getByRole('dialog')).toMatchSnapshot()
+    expect(paneSnapshot(screen.getByRole('dialog'))).toMatchSnapshot()
   })
 })

@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MoneySummary } from '@/features/capsules/components/MoneySummary'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 afterEach(cleanup)
 
@@ -39,6 +40,24 @@ describe('what the Requests tab opens with', () => {
   })
 })
 
+describe('what else the summary says', () => {
+  const received = {
+    state: 'settled',
+    terms_digests: [],
+    entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 500, segment: 0, timestamp: '2026-12-10T15:00:00Z' }]
+  }
+
+  it('received money, with what no request lists', () => {
+    render(<MoneySummary now={new Date('2026-12-10T18:00:00Z')} rows={[]} unlisted={[received as never]} />)
+    expect(screen.getByText(/^Includes /)).toBeInTheDocument()
+  })
+
+  it('a cap notice with no total in the period', () => {
+    render(<MoneySummary now={new Date('2027-03-10T18:00:00Z')} rows={[paidRow]} />)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+})
+
 // The facts each case above drew, pinned as markup before the pane moves to a
 // viewer module (#733): the module must reproduce it unchanged.
-afterEach(() => expect(document.body).toMatchSnapshot())
+afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())
