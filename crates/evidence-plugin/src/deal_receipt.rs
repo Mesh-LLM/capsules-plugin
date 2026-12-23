@@ -1035,6 +1035,14 @@ fn refused(exchange: &str, why: &str) -> Value {
     json!({"exchange_capsule_id": exchange, "refused": why})
 }
 
+/// The exchanges that already have a deal line.
+fn with_a_line(deals: &[Value]) -> std::collections::HashSet<String> {
+    deals
+        .iter()
+        .filter_map(|line| line["exchange_capsule_id"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// What the command prints: without `--unsealed`, only the lines a reader from
 /// before evidencebook#2481 takes, since it refuses the whole file otherwise.
 fn printed(mut deals: Vec<Value>, undealt: Vec<Value>, unsealed: bool) -> Vec<Value> {
@@ -1192,7 +1200,14 @@ fn sealed_by(record: &Value) -> Option<(u64, u64, u64)> {
     let version = record["developer"]
         .as_str()?
         .strip_prefix("capsule-emit-mesh/")?;
-    let release = version.split(['-', '+']).next()?;
+    let (release, suffix) = match version.split_once(['-', '+']) {
+        Some((release, suffix)) => (release, Some(suffix)),
+        None => (version, None),
+    };
+    let tag = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+    if suffix.is_some_and(|s| s.is_empty() || !s.chars().all(tag)) {
+        return None;
+    }
     match release
         .split('.')
         .map(|n| n.parse::<u64>().ok())
@@ -1311,15 +1326,6 @@ pub fn cli(args: &[String]) -> i32 {
         }
     };
     let hold = crate::share_policy::settlement_receipts_hold_reason();
-    // Read before the deal lines: the ledger only gains deals, so one sealed
-    // in between gets both lines, and its receipt wins, never neither.
-    let dealt = evidence_log::with_index(&data_dir.join("ledger"), &key_id, |index| {
-        index
-            .deal_exchanges()
-            .into_iter()
-            .map(str::to_string)
-            .collect()
-    });
     let lines = match receipt_lines(
         &data_dir.join("ledger"),
         &key_id,
@@ -1334,10 +1340,15 @@ pub fn cli(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let undealt = dealt.and_then(|dealt| {
-        no_deal_lines(&records, &dealt, through.as_deref(), &mut std::io::stderr())
-    });
-    let undealt = match undealt {
+    // Excluded by the lines just written, not by a second read of the ledger: a
+    // deal sealed in between would otherwise give its exchange two lines,
+    // which the reader refuses.
+    let undealt = match no_deal_lines(
+        &records,
+        &with_a_line(&lines),
+        through.as_deref(),
+        &mut std::io::stderr(),
+    ) {
         Ok(undealt) => undealt,
         Err(e) => {
             eprintln!("deal-receipts: {e}");
@@ -2797,7 +2808,15 @@ pub(crate) mod tests {
             lines,
             [json!({"exchange_capsule_id": "x", "no_deal": true})]
         );
-        for version in ["0.1", "0.1.27.invalid", "0.x.27", ""] {
+        for version in [
+            "0.1",
+            "0.1.27.invalid",
+            "0.x.27",
+            "",
+            "0.1.27-",
+            "0.1.27+",
+            "0.1.27- x",
+        ] {
             assert_eq!(
                 sealed_by(&exchange_record("x", "requested", version, AT)),
                 None,
@@ -2807,6 +2826,21 @@ pub(crate) mod tests {
         assert_eq!(
             sealed_by(&exchange_record("x", "requested", "0.1.27-rc1", AT)),
             Some((0, 1, 27))
+        );
+    }
+
+    /// An exchange gets one line: a deal line, whatever it says, or no_deal.
+    #[test]
+    fn an_exchange_with_a_deal_line_gets_no_no_deal_line() {
+        let chain = [
+            exchange_record("a", "requested", "0.1.28", AT),
+            exchange_record("b", "requested", "0.1.28", AT),
+        ];
+        let deals = [refused("a", "padding")];
+        let lines = no_deal_lines(&chain, &with_a_line(&deals), None, &mut Vec::new()).unwrap();
+        assert_eq!(
+            lines,
+            [json!({"exchange_capsule_id": "b", "no_deal": true, "reason": "no_invoice"})]
         );
     }
 }
