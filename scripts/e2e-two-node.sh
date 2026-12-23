@@ -161,7 +161,8 @@ EOF
   # Another plugin for this node (the Ollama leg's adapter), after the
   # capsules plugin's settings table.
   if [ -n "${EXTRA_PLUGIN:-}" ]; then printf '\n%s\n' "$EXTRA_PLUGIN" >> "$home/config.toml"; fi
-  env ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
+  # The caller's own console URL would hide whether the host's is used.
+  env -u CAPSULES_HOST_CONSOLE_URL ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
@@ -728,6 +729,14 @@ jq -e '.joined == false' "$out/join-before.json" > /dev/null \
 wait_for 120 "the reporter holds the requester's signed join" holds join
 
 # --- the exchanges: each asked of the provider by id ------------------------
+# A mesh-llm that sets MESH_LLM_CONSOLE_URL lets each plugin read its peers'
+# announced keys (#706). Each reads them every 30 s: two reads pass before the
+# first push, so the provider knows the requester's key by then.
+host_announces=0
+if grep -qa MESH_LLM_CONSOLE_URL "$mesh_llm"; then
+  host_announces=1
+  sleep 65
+fi
 for n in $(seq "$EXCHANGES"); do
   body=$(jq -cn --arg m "$MODEL_NAME" --arg p "Reply with the number $n and nothing else." \
     '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}')
@@ -855,7 +864,22 @@ service_history_unbound() {
     && jq -e '.verification.state == "refusal" and .verification.reason == "request_unauthenticated"' \
       "$out/service-history-unbound.json"
 }
-wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
+# A mesh-llm that sets MESH_LLM_CONSOLE_URL (mesh-llm#3468, after v0.81.0)
+# lets each plugin read its peers' announced keys, on any console port and with
+# no override: the provider names the requester without a pin (#706).
+# Only a period-boundary checkpoint is answered with the history.
+service_history_announced() {
+  local pin at
+  read -r pin at < <(checkpoint_pin boundary) || return 1
+  service_history_at "$pin" "$out/service-history-announced.json" \
+    && jq -e '.verification.state == "artifact"' "$out/service-history-announced.json"
+}
+if [ "$host_announces" = 1 ]; then
+  wait_for $((E2E_PERIOD_S + 120)) "the provider answers a Service History to the key the requester announced" service_history_announced
+else
+  echo "skipped: this mesh-llm does not set MESH_LLM_CONSOLE_URL, so the provider learns no announced key (mesh-llm#3468)"
+  wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
+fi
 wait_for 120 "the requester's plugin has written its key" has_key requester
 requester_key=$(node_key requester)
 provider_keys=$(jq -cn --argjson keys "$CAPSULES_PEER_KEYS" --arg r "$requester_id" \
@@ -1038,7 +1062,8 @@ cp -a "$(plugin_data corroborator)" "$out/data/corroborator"
 # Built with test-period-policy (CAPSULES_TEST_PERIOD_LENGTH_S is exported
 # above), so the checks know the Service History definition the nodes ran.
 cd "$repo/crates/evidence-plugin"
-E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
+E2E_HOST_ANNOUNCES=$host_announces \
+  E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider E2E_EXCHANGES=$EXCHANGES_TOTAL \
   E2E_REQUEST_TYPES=$REQUEST_TYPES E2E_JOIN_DIR=$out E2E_UNANSWERED_PEER=$unanswered_peer E2E_CORROBORATOR_DIR=$out/data/corroborator \
   e2e_cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 two_node_e2e::
 

@@ -422,14 +422,18 @@ a key from any of three places:
 - **The host,** when mesh-llm announces plugin keys (it lists the
   `plugin_keys.v1` capability): each directly-connected peer's key for this
   plugin, bound to that peer by its node key, read from the host's
-  `GET /api/plugin-keys` (`CAPSULES_HOST_CONSOLE_URL`, default
-  `http://127.0.0.1:3131`). This plugin announces its own key there at start,
-  on a host that lists `plugin_keys.v1`. If mesh-llm's console is on another
-  port (`--console`), set `CAPSULES_HOST_CONSOLE_URL` to it: the host does not
-  say where its console is, and without it a record a peer pushes is refused
-  `signature_unverified` unless `CAPSULES_PEER_KEYS` names its key (the plugin logs
-  a warning naming the URL it could not read, or that answered without this
-  node's key).
+  `GET /api/plugin-keys` on the console: `CAPSULES_HOST_CONSOLE_URL`, else
+  `MESH_LLM_CONSOLE_URL`, else `http://127.0.0.1:3131`. This plugin announces
+  its own key there at start, on a host that lists `plugin_keys.v1`. mesh-llm
+  sets `MESH_LLM_CONSOLE_URL` from the first release after v0.81.0. With
+  `--console 0` the port is chosen after the plugin has started, so neither
+  variable can name it and the plugin asks port 3131, where another node's
+  console may answer: give such a node a fixed `--console` port. On v0.81.0
+  and earlier, with the console on another port (`--console`), set
+  `CAPSULES_HOST_CONSOLE_URL` to it: otherwise a record a peer pushes is
+  refused `signature_unverified` unless `CAPSULES_PEER_KEYS` names its key (the
+  plugin logs a warning naming the URL it could not read, or that answered
+  without this node's key).
 - **You:** set `CAPSULES_PEER_KEYS` in the node's environment to a JSON object
   mapping a name to a raw Ed25519 public key in hex. The name is a peer's id,
   or any label for a node with no stable id. A node writes its own id to
