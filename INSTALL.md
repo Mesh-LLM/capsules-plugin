@@ -425,7 +425,9 @@ a key from any of three places:
   `GET /api/plugin-keys` on the console: `CAPSULES_HOST_CONSOLE_URL`, else
   `MESH_LLM_CONSOLE_URL`, else `http://127.0.0.1:3131`. This plugin announces
   its own key there at start, on a host that lists `plugin_keys.v1`. mesh-llm
-  sets `MESH_LLM_CONSOLE_URL` from the first release after v0.81.0. On v0.81.0
+  sets `MESH_LLM_CONSOLE_URL` from the first release after v0.81.0. With
+  `--console 0` it sets none and the plugin asks port 3131, where another node's
+  console may answer: set `CAPSULES_HOST_CONSOLE_URL` on such a node. On v0.81.0
   and earlier, with the console on another port (`--console`), set
   `CAPSULES_HOST_CONSOLE_URL` to it: otherwise a record a peer pushes is
   refused `signature_unverified` unless `CAPSULES_PEER_KEYS` names its key (the
