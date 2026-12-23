@@ -29,6 +29,7 @@ mod evidence_artifact;
 #[cfg(test)]
 mod evidence_key_acceptance;
 mod evidence_log;
+mod evidence_manifest;
 mod evidence_panes;
 #[cfg(test)]
 mod evidence_request_parity;
@@ -2773,6 +2774,7 @@ async fn main() -> anyhow::Result<()> {
         capsules_for_routing_choice.clone(),
         self_peer.clone(),
     );
+    let plugin = evidence_manifest::with_route(plugin, capsules_for_routing_choice.clone());
     let plugin = settlement_report::with_route(plugin);
     let plugin = deal_receipt::with_route(
         plugin,
