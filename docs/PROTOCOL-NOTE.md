@@ -141,7 +141,10 @@ already observes on the mesh channel. So the closure is *seal-on-observe*:
    weights, hardware or `usage`. No model ran in that exchange, and the model
    calls made for it are exchanges of their own, whose records carry their token
    counts and `serving_provenance.parent_exchange_id`, the virtual exchange's
-   `exchange_id` as the host named it. Delivery is best effort, so a nested
+   `exchange_id`. That id is the host's statement, and its record may be
+   missing. Both members are left out where they do not apply. The virtual
+   answer is not counted in `exchanges_served`
+   ([SERVICE-HISTORY.md](SERVICE-HISTORY.md)). Delivery is best effort, so a nested
    record can name a parent this node never saw. A failed virtual exchange names
    no mesh asker and is not sealed.
 3. **Request-bytes binding.** The capsule's `agent_input_digest` must bind the

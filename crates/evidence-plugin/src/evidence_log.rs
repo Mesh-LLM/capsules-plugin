@@ -1528,31 +1528,40 @@ pub fn leaf_facts(record: &Value) -> LeafFacts {
     if crate::producer::padding::is_padding(record) {
         return LeafFacts::default();
     }
-    let served = (crate::evidence_panes::label_role(record) == "served").then(|| {
-        let poc = record.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1");
-        let provenance = poc.and_then(|p| p.get("serving_provenance"));
-        let text_or_unknown = |key: &str| {
-            provenance
-                .and_then(|sp| sp.get(key))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("unknown")
-                .to_string()
-        };
-        ServedFacts {
-            group: text_or_unknown("model_canonical_ref"),
-            variant: text_or_unknown("quantization"),
-            outcome: match record.pointer("/effect/status").and_then(Value::as_str) {
-                Some("confirmed") => Outcome::Completed,
-                Some("failed" | "reverted") => Outcome::Failed,
-                _ => Outcome::Unknown,
-            },
-            latency_ms: poc.and_then(|p| p.get("latency_ms")).and_then(latency),
-            digest_present: provenance
-                .and_then(|sp| sp.get("weights_digest"))
-                .is_some_and(|w| !w.is_null()),
-        }
-    });
+    // A virtual model's answer is left out as a failed record is: no model ran
+    // in it, and the model calls made for it are records of their own.
+    let virtual_answer = record
+        .pointer(
+            "/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/virtual_model_answer",
+        )
+        .and_then(Value::as_bool)
+        == Some(true);
+    let served =
+        (crate::evidence_panes::label_role(record) == "served" && !virtual_answer).then(|| {
+            let poc = record.pointer("/model_attestation/compute_attestation/x-mesh-poc-v1");
+            let provenance = poc.and_then(|p| p.get("serving_provenance"));
+            let text_or_unknown = |key: &str| {
+                provenance
+                    .and_then(|sp| sp.get(key))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("unknown")
+                    .to_string()
+            };
+            ServedFacts {
+                group: text_or_unknown("model_canonical_ref"),
+                variant: text_or_unknown("quantization"),
+                outcome: match record.pointer("/effect/status").and_then(Value::as_str) {
+                    Some("confirmed") => Outcome::Completed,
+                    Some("failed" | "reverted") => Outcome::Failed,
+                    _ => Outcome::Unknown,
+                },
+                latency_ms: poc.and_then(|p| p.get("latency_ms")).and_then(latency),
+                digest_present: provenance
+                    .and_then(|sp| sp.get("weights_digest"))
+                    .is_some_and(|w| !w.is_null()),
+            }
+        });
     let adjudicated_halves = crate::producer::capsule::is_adjudication(record)
         .then(|| record.pointer("/model_attestation/compute_attestation/adjudication"))
         .flatten()

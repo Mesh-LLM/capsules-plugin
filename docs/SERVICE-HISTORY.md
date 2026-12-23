@@ -116,6 +116,9 @@ document is unchanged, and so is its digest: the node leaves such a record out w
 records (`evidence_log::leaf_facts`), the one place the counts read them. The definition document
 does not express that exclusion: a count recomputed from the records by that document alone would
 run a failed provider record (role `served`) as served and differ from the node's.
+A plugin's virtual-model answer (`serving_provenance.virtual_model_answer: true`) is left out the
+same way, for the same reason: no model ran in it, and the model calls made for it are records of
+their own.
 
 ## What is answered
 

@@ -5081,6 +5081,34 @@ mod virtual_model_tests {
     }
 
     #[test]
+    fn a_virtual_request_with_two_nested_calls_served_here_counts_two_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let mut records =
+            vec![
+                seal_observed_host_exchange(&capsules, None, &virtual_terminal("outer-4", None))
+                    .expect("sealed"),
+            ];
+        for (exchange_id, digest) in [("nested-3", "3"), ("nested-4", "4")] {
+            let nested = envelope(json!({
+                "exchange_id": exchange_id, "dispatch_path": "remote_mesh", "phase": "terminal",
+                "model": "m", "status": 200, "parent_exchange_id": "outer-4",
+                "request_digest": digest.repeat(64),
+            }));
+            let mut record = seal_observed_host_exchange(&capsules, None, &nested).expect("sealed");
+            // As the node's own engine records a call it served.
+            record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]["role"] =
+                json!("served");
+            records.push(record);
+        }
+        let served = records
+            .iter()
+            .filter(|r| evidence_log::leaf_facts(r).served.is_some())
+            .count();
+        assert_eq!(served, 2);
+    }
+
+    #[test]
     fn a_failed_virtual_exchange_names_no_asker_and_is_not_sealed() {
         for terminal in [
             virtual_terminal("outer-2", Some("upstream_error")),
