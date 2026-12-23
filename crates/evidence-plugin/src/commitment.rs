@@ -45,9 +45,7 @@ use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use evidence_request::registry::is_digest;
 use evidence_request::registry::{SubjectForm, DERIVATION_HISTORY_CARD};
-use evidencebook::policy_check::{
-    DisclosurePack, PackBudget, PackTier, PackTiers, PACK_BASELINE, PACK_PROFILE,
-};
+use evidencebook::policy_check::{DisclosurePack, PackBudget, PackTier, PackTiers};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -211,9 +209,42 @@ const PRIVATE_CLASSES: [&str; 7] = [
     "reasoning",
 ];
 
-/// The window of every tier's budget. This node sets no limit (`asks: null`),
-/// so the window bounds nothing; the profile requires one (§4).
-const BUDGET_PER: &str = "P7D";
+/// The Mesh default disclosure pack, the pack home's `compiled/compiled.json`
+/// (actionstate `packs/mesh-default-disclosure`): what each tier lists before
+/// the switches, and each tier's budget window. No tier has a limit
+/// (`asks: null`), so a window bounds nothing; the profile requires one (§4).
+const PINNED_PACK: &str = include_str!("../../../policies/disclosure/mesh-default/compiled.json");
+
+/// What this plugin reads of [`PINNED_PACK`]; the crate's member type only
+/// serializes.
+#[derive(serde::Deserialize)]
+struct PinnedPack {
+    profile: String,
+    baseline: String,
+    tiers: PinnedTiers,
+}
+
+#[derive(serde::Deserialize)]
+struct PinnedTiers {
+    stranger: PinnedTier,
+    identified: PinnedTier,
+    counterparty: PinnedTier,
+}
+
+#[derive(serde::Deserialize)]
+struct PinnedTier {
+    answers: Vec<String>,
+    budget: PinnedBudget,
+}
+
+#[derive(serde::Deserialize)]
+struct PinnedBudget {
+    per: String,
+}
+
+static PINNED: std::sync::LazyLock<PinnedPack> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(PINNED_PACK).expect("the pinned pack is a disclosure-pack/0 member")
+});
 
 /// DER SubjectPublicKeyInfo prefix of an Ed25519 key (RFC 8410).
 const ED25519_SPKI_PREFIX: [u8; 12] = [
@@ -334,7 +365,13 @@ impl Policy {
         let corroboration = crate::exchange_corroboration::DEFINITION_DIGEST;
         let service_history =
             crate::service_history::definition_digests(self.service_history_revision);
-        let mut identified = Vec::new();
+        let pinned = &PINNED.tiers;
+        let mut identified: Vec<&str> = pinned
+            .identified
+            .answers
+            .iter()
+            .map(String::as_str)
+            .collect();
         if self.share_exchange_corroboration {
             identified.push(corroboration);
         }
@@ -349,16 +386,26 @@ impl Policy {
         if self.share_settlement_count {
             identified.push(crate::evidence_artifact::settlement_count::DEFINITION_DIGEST);
         }
-        let mut counterparty = Vec::new();
-        if self.history_segments != "off" {
-            counterparty.extend(["record", "exchange", "correlation"]);
-        }
-        if self.record_at_completion {
-            counterparty.push("deal_half");
-        }
-        if self.adjudications_delivered {
-            counterparty.push("adjudication");
-        }
+        let mut counterparty: Vec<&str> = pinned
+            .counterparty
+            .answers
+            .iter()
+            .map(String::as_str)
+            .filter(|answer| match *answer {
+                "record" | "exchange" | "correlation" => self.history_segments != "off",
+                "deal_half" => self.record_at_completion,
+                "adjudication" => self.adjudications_delivered,
+                _ => true,
+            })
+            .collect();
+        let stranger: Vec<&str> = pinned
+            .stranger
+            .answers
+            .iter()
+            .map(String::as_str)
+            .filter(|answer| self.names(answer))
+            .collect();
+        let per = &pinned.stranger.budget.per;
         // A counterparty is answered each of these under every setting.
         counterparty.push(corroboration);
         if self.service_history {
@@ -368,18 +415,18 @@ impl Policy {
             answers: answers.into_iter().map(str::to_string).collect(),
             budget: Some(PackBudget {
                 asks: None,
-                per: BUDGET_PER.to_string(),
+                per: per.clone(),
                 placeholder: true,
                 shared: false,
             }),
         };
         let on_off = |on: bool| if on { "on" } else { "off" };
         DisclosurePack {
-            profile: PACK_PROFILE.to_string(),
-            baseline: PACK_BASELINE.to_string(),
+            profile: PINNED.profile.clone(),
+            baseline: PINNED.baseline.clone(),
             private: PRIVATE_CLASSES.map(str::to_string).to_vec(),
             tiers: PackTiers {
-                stranger: tier(self.stranger_answers()),
+                stranger: tier(stranger),
                 identified: tier(identified),
                 counterparty: tier(counterparty),
                 under_contract: PackTier {
