@@ -38,7 +38,7 @@ fn reply(answer: &Value) -> Vec<u8> {
 
 /// The book's records, as `(record id, header)`, in ledger order.
 fn records(capsules: &CapsuleState) -> Vec<(String, Map<String, Value>)> {
-    AskBook::open(capsules, ASKED_AT).records
+    AskBook::open(capsules, ASKED_AT).unwrap().records
 }
 
 fn header_of(capsules: &CapsuleState, id: &str) -> Map<String, Value> {
@@ -555,6 +555,7 @@ fn requests_sealed_in_the_old_shape_still_verify_and_read() {
         assert!(frozen["statement"].get("composed_elsewhere").is_none());
         let committed_at = frozen["committed_at"].as_str().unwrap();
         let sealed = AskBook::open(&capsules, committed_at)
+            .unwrap()
             .seal(&Entry {
                 record_type: record_types::REQUEST.into(),
                 epistemic_type: EpistemicType::ObservedEvent,
@@ -717,6 +718,7 @@ fn a_response_sealed_before_replies_were_kept_is_refused_by_name() {
     let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
     // The statement `record_response` sealed before it kept replies.
     let old = AskBook::open(&capsules, "2026-10-29T12:00:02Z")
+        .unwrap()
         .seal(&Entry {
             record_type: record_types::RESPONSE.into(),
             epistemic_type: EpistemicType::ObservedEvent,
@@ -1471,4 +1473,104 @@ fn a_reply_the_crate_judges_otherwise_keeps_this_nodes_outcome() {
     assert_eq!(statement["outcome"], "refusal_nonconformant");
     assert!(statement.get("key_id").is_none(), "{statement}");
     assert!(statement.get("reason").is_none(), "{statement}");
+}
+
+/// A ledger that cannot be read hides whether a request already has an
+/// outcome: nothing is asked, answered or closed over it, and each refusal
+/// says why (#762).
+#[test]
+fn an_unreadable_ledger_refuses_every_ask_and_outcome() {
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    let shelf = rusqlite::Connection::open(capsules.ledger_dir().join("shelf.db")).unwrap();
+    shelf
+        .execute("ALTER TABLE cll_entries RENAME TO cll_entries_gone", [])
+        .unwrap();
+
+    let refused = |result: Result<(), AskError>| match result {
+        Err(AskError::Corrupt(why)) => assert!(why.contains("could not be read"), "{why}"),
+        other => panic!("{other:?}"),
+    };
+    let mut again = request(None);
+    again["nonce"] = json!("n-2");
+    refused(record_request(&capsules, &again, PEER, None, ASKED_AT).map(|_| ()));
+    refused(
+        record_response(
+            &capsules,
+            &asked.record_id,
+            &digest_of(&sent),
+            &reply(&json!({"artifact": "AAAA"})),
+            &json!({"state": "artifact"}),
+            "2026-10-29T12:00:02Z",
+            None,
+            None,
+        )
+        .map(|_| ()),
+    );
+    refused(
+        record_absence(
+            &capsules,
+            &asked.record_id,
+            &asked.window_closes,
+            "2026-10-29T12:05:00Z",
+        )
+        .map(|_| ()),
+    );
+    assert_eq!(
+        resume_asks(&capsules, "2026-10-29T12:05:00Z"),
+        (0, Vec::new())
+    );
+}
+
+/// A line that does not parse could be the outcome: the read is refused.
+#[test]
+fn a_ledger_line_that_does_not_parse_refuses_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("capsules.jsonl"),
+        "{\"capsule_id\":\"a\"}\nnot a record\n",
+    )
+    .unwrap();
+    let why = read_entries(dir.path(), None).unwrap_err();
+    assert!(why.contains("line 2"), "{why}");
+    // So could a line that is JSON and no record.
+    std::fs::write(dir.path().join("capsules.jsonl"), "{}\n").unwrap();
+    assert!(read_entries(dir.path(), None)
+        .unwrap_err()
+        .contains("line 1"));
+    // A torn last line is no record yet.
+    let record = "{\"capsule_id\":\"a\"}\n{\"half";
+    std::fs::write(dir.path().join("capsules.jsonl"), record).unwrap();
+    assert!(read_entries(dir.path(), None).unwrap().is_empty());
+}
+
+/// An entry or a record gone from a chain already read, at its end or inside
+/// it, is a ledger that is not whole: nothing is asked over it.
+#[test]
+fn a_chain_that_lost_an_entry_refuses_the_ask() {
+    let entry =
+        |seq: &str| format!("DELETE FROM cll_entries WHERE seq = (SELECT {seq} FROM cll_entries)");
+    let body = "DELETE FROM capsule_store_capsules WHERE capsule_id = \
+                (SELECT lower(hex(value)) FROM cll_entries ORDER BY seq LIMIT 1 OFFSET 1)";
+    for lost in [entry("MAX(seq)"), entry("MIN(seq) + 1"), body.to_string()] {
+        let (capsules, _dir) = state();
+        for nonce in ["n-1", "n-2", "n-3"] {
+            let mut sent = request(None);
+            sent["nonce"] = json!(nonce);
+            // Each ask reads the chain, which is then held in memory.
+            record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+        }
+        let shelf = rusqlite::Connection::open(capsules.ledger_dir().join("shelf.db")).unwrap();
+        shelf.pragma_update(None, "foreign_keys", false).unwrap();
+        let deleted = shelf.execute(&lost, []).unwrap();
+        assert_eq!(deleted, 1, "{lost}");
+        let mut again = request(None);
+        again["nonce"] = json!("n-4");
+        let refused = record_request(&capsules, &again, PEER, None, ASKED_AT);
+        assert!(
+            matches!(refused, Err(AskError::Corrupt(_))),
+            "{lost}: {refused:?}"
+        );
+    }
 }
