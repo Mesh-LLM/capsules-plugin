@@ -1,0 +1,3 @@
+### Added
+
+- **x-deal-v1 records for a paid exchange, built and proven, not yet used (Mesh-LLM/capsules-plugin#450).** Builders for both roles and a two-node in-process test through the deal crate: offer, admission, agreements, intent, the payer's authorization with its maximum, the first-act gate on the other side's stamp proof, the acts, and each side holding the other's half. The running plugin seals no new record. Two changes reach the chain's store: the chain is found by name when its shelf holds other logs, and books on that shelf carry no index records. A settlement leg cannot carry its amount yet (action-state-group/actionstate#857).
