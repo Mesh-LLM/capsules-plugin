@@ -75,17 +75,6 @@ pub fn loaded_description() -> Value {
     let mut described = LOADED.get().cloned().unwrap_or_else(
         || json!({"state": "unreadable_or_not_loaded", "profile_setting": PROFILE_SETTING}),
     );
-    let deprecated: Vec<&str> = [
-        super::ALLOW_SETTING,
-        super::DENY_SETTING,
-        super::DEFAULT_SETTING,
-    ]
-    .into_iter()
-    .filter(|name| crate::settings::set_in_env(name))
-    .collect();
-    if !deprecated.is_empty() {
-        described["deprecated_env_set"] = json!(deprecated);
-    }
     let host_prices = HOST_PRICES.load(std::sync::atomic::Ordering::Relaxed);
     described["host_sends_prices"] = json!(host_prices);
     if !host_prices {

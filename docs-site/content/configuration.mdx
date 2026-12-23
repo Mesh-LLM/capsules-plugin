@@ -28,8 +28,11 @@ share_record_at_completion = "off"
 Save it in the console, or set the environment variable of the same name in
 upper snake case with the `CAPSULES_` prefix
 (`CAPSULES_SHARE_RECORD_AT_COMPLETION=off`); settings in the environment win
-over the console. The witness is the one exception to the naming rule (see
-[below](#every-setting-and-its-default)).
+over the console. The exceptions are the witness, which has its own names (see
+[below](#every-setting-and-its-default)), and `admission_allow` and
+`admission_default`, which are console settings only: the plugin refuses to start
+while `CAPSULES_ADMISSION_ALLOW`, `CAPSULES_ADMISSION_DEFAULT` or
+`CAPSULES_ADMISSION_DENY` is set.
 
 ## Where settings are read from
 
@@ -142,4 +145,7 @@ Environment variables are the same names in upper snake case with the
 witness: `witness` is `CAPSULES_CHECKPOINT_WITNESS_URLS` (a comma-separated
 list of witness URLs, or `off`), with `CAPSULES_CHECKPOINT_WITNESS_KEYS` (a
 JSON object from witness URL to its public key in hex). Restart the node
-after changing either.
+after changing either. `admission_allow` and `admission_default` have no
+environment variable: unset `CAPSULES_ADMISSION_ALLOW`,
+`CAPSULES_ADMISSION_DEFAULT` and `CAPSULES_ADMISSION_DENY`, or the plugin
+refuses to start.

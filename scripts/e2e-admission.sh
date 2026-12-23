@@ -9,8 +9,9 @@
 #   2. its first attempt to the provider is GO (the default, the rows decide
 #      nothing), cites that card by commitment, and reads identity `pass` and
 #      key age `fail` (the provider's key is minutes old);
-#   3. restarted with the provider on its deny list, the requester refuses
-#      the attempt (403) and seals a NO from the deny list, with its rows;
+#   3. restarted with `admission_default = "no"` and nothing to admit, the
+#      requester refuses the attempt (403) and seals a NO from the default,
+#      with its rows;
 #      corroboration reads `pass`, from the provider's pushed half, which
 #      the requester holds under the provider's key.
 #
@@ -82,12 +83,13 @@ command = "$plugin"
 args = []
 $grant
 [plugin.settings]
+${SETTINGS:-}
 EOF
   env ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
-    --disable-iroh-relays --log-format json "$@" \
+    --disable-iroh-relays --bind-ip 127.0.0.1 --log-format json "$@" \
     > "$logs/$name.log" 2>&1 &
   pids+=("$!")
 }
@@ -210,8 +212,8 @@ chain requester | jq -s -e --arg peer "$provider_id" '
   and any(.[]; entry | select(.record_type == "evidence_response" and .statement.outcome == "artifact")
       | any(.links[]?; .type == "cites" and (.target as $t | $asks | index($t) != null)))' > /dev/null \
   || { echo "the history card ask was not sealed with its response" >&2; exit 1; }
-# --- 3. the provider on the deny list: NO, with its rows ---------------------
-# The settings are read at start, so the requester restarts with the list.
+# --- 3. nobody admitted: NO from the default, with its rows ------------------
+# The settings are read at start, so the requester restarts with the setting.
 held_half() { [ "$(chain requester | jq -c 'select(.model_attestation.compute_attestation.received_half.signature_ok == true)' | wc -l)" -gt 0 ]; }
 wait_for 60 "the requester holds the provider's half" held_half
 requester_pid=${pids[${#pids[@]}-1]}
@@ -220,7 +222,7 @@ for _ in $(seq 60); do kill -0 "$requester_pid" 2>/dev/null || break; sleep 0.5;
 kill -KILL "$requester_pid" 2>/dev/null || true
 unset 'pids[${#pids[@]}-1]'
 mv "$logs/requester.log" "$logs/requester-1.log"
-NODE_ENV+=(CAPSULES_ADMISSION_DENY="$provider_id")
+SETTINGS='admission_default = "no"'
 start_node requester "$REQUESTER_API" "$REQUESTER_CONSOLE" "$grant" --client --join "$token"
 wait_for 300 "the restarted requester can route to the provider's model" lists_model "$REQUESTER_API"
 # The restarted requester asks for the card at join again (its cache is gone).
@@ -230,10 +232,10 @@ code=$(chat "$REQUESTER_API" 3)
 [ "$code" = 403 ] || { echo "the denied request was not refused: HTTP $code $(cat "$out/chat-3.json")" >&2; exit 1; }
 third=$(decisions | sed -n "$((before + 1))p")
 echo "third decision: $third"
-echo "$third" | jq -e '.verdict == "NO" and .source == "deny_list"
+echo "$third" | jq -e '.verdict == "NO" and .source == "default"
   and (.rows | length) == 8 and .reads[1].kind == "history_card"
   and (.rows[4] | {row, result}) == {"row": "corroboration", "result": "pass"}' > /dev/null \
-  || { echo "the third decision is not a deny-list NO with its rows" >&2; exit 1; }
+  || { echo "the third decision is not a default NO with its rows" >&2; exit 1; }
 
 # The provider's id never appears in clear in the requester's admission records.
 # grep -c reads to the end: a grep -q that stops early would fail chain-lines'
@@ -242,4 +244,4 @@ if [ "$(decisions | grep -c -- "$provider_id")" -gt 0 ]; then
   echo "an admission record names the provider in clear" >&2
   exit 1
 fi
-echo "PASS: card read at join, GO citing it twice, then a deny-list NO with its rows, between two real nodes"
+echo "PASS: card read at join, GO citing it twice, then a default NO with its rows, between two real nodes"

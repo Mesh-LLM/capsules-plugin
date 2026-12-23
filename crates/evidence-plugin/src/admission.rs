@@ -14,10 +14,11 @@
 //! and the request gets a 403 (`plugin_policy_denied`) only when every
 //! candidate says no.
 //!
-//! The policy is local state only, read once at start: `CAPSULES_ADMISSION_ALLOW`
-//! and `CAPSULES_ADMISSION_DENY` (comma-separated 64-hex mesh node ids) and
-//! `CAPSULES_ADMISSION_DEFAULT` (`go`, the default, or `no`) for a peer on
-//! neither list. Deny wins over allow.
+//! The policy is local state only, read once at start from the console
+//! settings `admission_allow` (comma-separated 64-hex mesh node ids) and
+//! `admission_default` (`go`, the default, or `no`) for a peer not on it.
+//! The `CAPSULES_ADMISSION_ALLOW`, `_DENY` and `_DEFAULT` environment
+//! variables are refused at startup ([`refuse_deprecated_env`]).
 //! Nothing is fetched while a request waits. A setting that does not read or parse fails closed: the plugin keeps
 //! running and every peer gets NO (`unreadable_policy`) until the operator
 //! fixes it and restarts, so a typo never admits a peer the operator meant to
@@ -83,27 +84,32 @@ pub fn console_key_of(setting: &str) -> String {
     crate::settings::console_key(setting).expect("an admission setting carries the prefix")
 }
 
-/// Log, once at start, each deprecated `CAPSULES_ADMISSION_*` environment
-/// variable that is set, naming the console setting that replaces it (#107).
-/// The variables are still read this release, and still win over the console;
-/// a later release refuses to start while one is set.
-pub fn warn_deprecated_env() {
-    for name in [ALLOW_SETTING, DEFAULT_SETTING] {
-        if crate::settings::set_in_env(name) {
-            let key = console_key_of(name);
-            tracing::warn!(
-                setting = name,
-                replacement = %key,
-                "{name} is deprecated and will be removed: set `{key}` in the console (Configuration > Plugins) instead, and unset the variable"
-            );
-        }
-    }
-    if crate::settings::set_in_env(DENY_SETTING) {
-        tracing::warn!(
-            setting = DENY_SETTING,
-            "{DENY_SETTING} is deprecated and will be removed: block the peer in mesh-llm's peer blocks instead (a denied peer is configured in one place), and unset the variable"
-        );
-    }
+/// Refuse to start while one of the removed `CAPSULES_ADMISSION_*` environment
+/// variables is set (#426), naming each one and what replaces it. Starting
+/// without them would silently drop the operator's lists.
+pub fn refuse_deprecated_env() -> anyhow::Result<()> {
+    refused(crate::settings::set_in_env)
+}
+
+/// [`refuse_deprecated_env`] over what `set` says is set, so the tests never
+/// set a process variable.
+fn refused(set: impl Fn(&str) -> bool) -> anyhow::Result<()> {
+    let found: Vec<String> = [ALLOW_SETTING, DENY_SETTING, DEFAULT_SETTING]
+        .into_iter()
+        .filter(|name| set(name))
+        .map(|name| match name {
+            DENY_SETTING => format!(
+                "{name} is no longer read: unset it and block the peer in mesh-llm's peer blocks"
+            ),
+            _ => format!(
+                "{name} is no longer read: unset it and set `{}` in the console \
+                 (Configuration > Plugins)",
+                console_key_of(name)
+            ),
+        })
+        .collect();
+    anyhow::ensure!(found.is_empty(), "not starting. {}", found.join("; "));
+    Ok(())
 }
 
 /// The lifecycle service the host invokes for each decision.
@@ -1267,6 +1273,24 @@ mod tests {
         assert!(error.to_string().contains(DENY_SETTING), "{error}");
         let unset = Policy::from_reader(|_| Err(VarError::NotPresent)).expect("all unset");
         assert_eq!(unset.decide(STRANGER), (Verdict::Go, Source::Default));
+    }
+
+    #[test]
+    fn each_removed_variable_refuses_the_start_and_names_its_replacement() {
+        for (name, replacement) in [
+            (ALLOW_SETTING, "`admission_allow`"),
+            (DENY_SETTING, "peer blocks"),
+            (DEFAULT_SETTING, "`admission_default`"),
+        ] {
+            let error = refused(|n| n == name).expect_err(name).to_string();
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains(replacement), "{error}");
+        }
+        let all = refused(|_| true).expect_err("all three").to_string();
+        for name in [ALLOW_SETTING, DENY_SETTING, DEFAULT_SETTING] {
+            assert!(all.contains(name), "{all}");
+        }
+        refused(|_| false).expect("none set");
     }
 
     #[test]
