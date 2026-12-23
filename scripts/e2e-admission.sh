@@ -89,7 +89,7 @@ EOF
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
-    --disable-iroh-relays --log-format json "$@" \
+    --disable-iroh-relays --bind-ip 127.0.0.1 --log-format json "$@" \
     > "$logs/$name.log" 2>&1 &
   pids+=("$!")
 }
