@@ -1233,7 +1233,8 @@ pub(crate) fn read_node_key_id(data_dir: &Path) -> Result<String, String> {
 /// a2eadf09: the help names its job, and that the owner's own copy is not
 /// gated). There is no flag that carries a receipt against the setting.
 const HELP: &str = "Feeds the settlement report (scripts/settlement-report.sh --with-receipts): \
-prints one JSON line per deal on the chain snapshot FILE, either its receipt \
+prints one JSON line per deal on the chain snapshot FILE (with --through \
+YYYY-MM-DD, only deals on or before that day), either its receipt \
 bundle, {\"held\": true}, or {\"not_closed\": true} for a deal with no report \
 yet (nothing to carry or hold back, whatever the setting). With --unsealed it \
 also prints {\"refused\": why} for a deal the node gives no receipt for, and one \
@@ -1244,7 +1245,7 @@ read those lines. A paid exchange that should have a deal and has none is named 
 on stderr either way. A receipt is carried only when this node's \
 share_settlement_receipts setting is on (and share_record_at_completion is not \
 off); otherwise every deal with a report is held and each says why on stderr. There is no \
-flag to override that. A deal on or before --through (a day, YYYY-MM-DD) whose \
+flag to override that. A deal on the page whose \
 receipt is not ready yet (no signed checkpoint covers it) fails the command \
 and is named; run again later. It reads without the node's lock.\n\n\
 A receipt also carries the token counts the seller billed for the exchange, with its host id. \
