@@ -200,12 +200,11 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # checkpoint the asker held (evidencebook#1529, #1559). 0.0.4 drops the
 # `standard_history/1` derivation and the built-in staple card check
 # (capsule-evidence#1050), which this plugin does not call.
-# The x-deal profiles are their own crate there (`evidencebook-deal`), still
-# taken at 3590761f (it is not published, #464). It keeps its own older store
-# line: the plugin passes it bytes, strings and its own deal types, so no
-# store type crosses between the two.
+# The x-deal profiles are their own crate (`actionstate-deal`), named
+# `evidencebook-deal` here so the code's paths stay. It takes the same
+# `capsule-evidence-store` line.
 evidencebook = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
-evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook", rev = "3590761f5814477c7f5b0427bff7c4351715a4fc", features = ["shelf"] }
+evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
 # with, so the plugin runs no second one. Its admission evaluator
