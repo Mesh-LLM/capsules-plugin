@@ -373,6 +373,7 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
     // The usage each sealed request's response reported, in the order asked
     // (the script keeps it in request-types.tsv; null where a protocol is not
     // compared). The two chat cases must have reported theirs.
+    let server = std::env::var("E2E_BACKEND").unwrap_or_else(|_| "ollama".to_string());
     let sealed_rows: Vec<RequestRow> = request_rows()
         .into_iter()
         .filter(|row| row.expect.starts_with("sealed"))
@@ -381,7 +382,7 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         if row.path == "/v1/chat/completions" {
             assert!(
                 !row.usage.is_null(),
-                "Ollama reported no usage for {}",
+                "{server} reported no usage for {}",
                 row.id
             );
         }
@@ -472,22 +473,90 @@ fn an_exchange_served_by_an_openai_endpoint_backend_is_sealed_once_by_each_side(
         assert!(p["model"]["weights_digest"].is_null(), "request {at}");
         assert!(p["model"]["identity_hash"].is_null(), "request {at}");
         assert!(p["hardware"]["gpu"].is_null(), "request {at}");
-        assert!(p.get("usage_reported").is_none(), "request {at}");
-        // A protocol the script does not read counts from (want is null) is
-        // checked for its two halves only.
-        if !want.is_null() {
-            assert_eq!(
-                p["usage"], *want,
-                "request {at}: the provider's token counts are the ones the response reported"
-            );
-            if let Some(buyer) = provenance(requested[at])
-                .get("usage")
-                .filter(|u| !u.is_null())
-            {
-                assert_eq!(buyer, want, "request {at}: the buyer's counts differ");
-            }
+        if let Some(problem) = usage_problem(want, &p, &provenance(requested[at])) {
+            panic!("request {at}: {problem}");
         }
     }
+}
+
+/// How a sealed request's two halves disagree with what its response reported:
+/// `want` is the counts, `null` when the response gave none (no half carries
+/// any, and the provider's says so), or `"unexamined"` for a protocol the
+/// script does not read counts from (the halves are not compared).
+fn usage_problem(want: &Value, provider: &Value, buyer: &Value) -> Option<String> {
+    if want.as_str() == Some("unexamined") {
+        return provider
+            .get("usage_reported")
+            .is_some()
+            .then(|| format!("the provider says the response gave no usage: {provider}"));
+    }
+    let buyers = buyer.get("usage").filter(|u| !u.is_null());
+    if want.is_null() {
+        let stated = provider["usage"].is_null() && provider["usage_reported"] == json!(false);
+        return (!stated || buyers.is_some()).then(|| {
+            format!("the response gave no usage, and the halves do not say so: {provider} {buyer}")
+        });
+    }
+    if provider["usage"] != *want || provider.get("usage_reported").is_some() {
+        return Some(format!(
+            "the provider's token counts are not the ones the response reported: {provider}"
+        ));
+    }
+    buyers
+        .is_some_and(|u| u != want)
+        .then(|| format!("the buyer's counts differ: {buyer}"))
+}
+
+#[test]
+fn a_halves_usage_is_held_to_what_the_response_reported() {
+    let counts = json!({"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3});
+    let counted = json!({"usage": counts});
+    let none = json!({"usage": null, "usage_reported": false});
+    assert_eq!(usage_problem(&counts, &counted, &counted), None);
+    assert_eq!(usage_problem(&counts, &counted, &json!({})), None);
+    assert_eq!(usage_problem(&Value::Null, &none, &none), None);
+    assert_eq!(usage_problem(&json!("unexamined"), &counted, &none), None);
+    assert!(usage_problem(&json!("unexamined"), &none, &counted).is_some());
+    assert!(usage_problem(&counts, &none, &counted).is_some());
+    assert!(usage_problem(&Value::Null, &counted, &none).is_some());
+    assert!(usage_problem(&Value::Null, &none, &counted).is_some());
+    assert!(usage_problem(&Value::Null, &json!({}), &none).is_some());
+}
+
+/// Whether a response that had to report its token counts did not: chat and
+/// completions on mesh-llm's own engine; chat behind the adapter, where a
+/// completion with none is held to by [`usage_problem`] instead.
+fn counts_missing(path: &str, usage: &Value, adapter_run: bool) -> bool {
+    let required = path == "/v1/chat/completions"
+        || (path == "/v1/completions" && !(adapter_run && usage.is_null()));
+    required && lacks_a_count(usage)
+}
+
+#[test]
+fn only_a_completion_behind_the_adapter_may_report_no_counts() {
+    let counts = json!({"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3});
+    for adapter_run in [false, true] {
+        assert!(counts_missing(
+            "/v1/chat/completions",
+            &Value::Null,
+            adapter_run
+        ));
+        assert!(!counts_missing("/v1/completions", &counts, adapter_run));
+        assert!(!counts_missing(
+            "/v1/responses",
+            &json!("unexamined"),
+            adapter_run
+        ));
+    }
+    assert!(counts_missing("/v1/completions", &Value::Null, false));
+    assert!(!counts_missing("/v1/completions", &Value::Null, true));
+}
+
+/// Whether a response's counts lack one of the three.
+fn lacks_a_count(usage: &Value) -> bool {
+    ["prompt_tokens", "completion_tokens", "total_tokens"]
+        .iter()
+        .any(|field| usage[field].as_u64().is_none())
 }
 
 /// One line of request-types.tsv: one request type the script asked, what the
@@ -605,6 +674,8 @@ fn request_types_file_is_read_field_by_field() {
 #[test]
 #[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
 fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
+    // Set by a backend leg, where the provider serves through the adapter.
+    let adapter_run = std::env::var_os("E2E_OLLAMA_DIR").is_some();
     let rows = request_rows();
     let requester = Node::from_env("E2E_REQUESTER_DIR");
     let server = Node::from_env(if std::env::var_os("E2E_PROVIDER_DIR").is_some() {
@@ -760,16 +831,11 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
         if rr != "-" && sr != "-" && rr != sr {
             problems.push(format!("{at}: the halves bind different response digests"));
         }
-        // The protocols whose counts are compared must have reported them.
-        if row.path == "/v1/chat/completions" || row.path == "/v1/completions" {
-            let counts = ["prompt_tokens", "completion_tokens", "total_tokens"]
-                .map(|field| row.usage[field].as_u64());
-            if counts.iter().any(Option::is_none) {
-                problems.push(format!(
-                    "{at}: the response's token usage lacks a count ({})",
-                    row.usage
-                ));
-            }
+        if counts_missing(&row.path, &row.usage, adapter_run) {
+            problems.push(format!(
+                "{at}: the response's token usage lacks a count ({})",
+                row.usage
+            ));
         }
     }
     // The request types every run must ask, so that dropping a case from the

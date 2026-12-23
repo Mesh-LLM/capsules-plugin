@@ -2012,8 +2012,12 @@ fn a_flat_chain_with_ml_dsa_records_opens_and_imports_with_its_key_file() {
         &gone.join("ledger").join("signed-statements"),
     );
     fs::write(gone.join("ledger").join(FLAT_CAPSULES_FILE), &text).unwrap();
-    // The import onto the stores, at the node's start.
+    // The import onto the stores, at the node's start. This checks the key,
+    // not the budget: a slow disk (CI's Windows runners) can take longer than
+    // one start's and leave the import pending.
+    import_faults::BUDGET.with(|b| b.set(Some(std::time::Duration::from_secs(600))));
     let state = CapsuleState::open(&dir, "node-under-test").unwrap();
+    import_faults::BUDGET.with(|b| b.set(None));
     assert!(is_store_layout(state.ledger_dir()));
     assert!(state.lookup(&id).unwrap().is_some());
     drop(state);

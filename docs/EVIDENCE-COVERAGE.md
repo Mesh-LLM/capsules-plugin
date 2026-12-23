@@ -66,7 +66,11 @@ Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/34
 
 | Request type | Mode | Buyer | Provider | Proof or gap |
 |---|---|---|---|---|
-| Any | any | no, not proven | no, not proven | Only Ollama is exercised. The host's signal and the plugin's sealing path are the same for any plugin that serves a request ([`lifecycle_channel.rs:936-940`](../crates/evidence-plugin/src/lifecycle_channel.rs)), but no run shows it. Gap [#627](https://github.com/Mesh-LLM/capsules-plugin/issues/627): one run for each as it becomes available to CI. |
+| vLLM: chat, completions, responses, messages (each streamed and not), `/v1/responses/compact`, free | streamed and not | **yes** | **yes**, with mesh-llm#3406 (not released) | vLLM 0.35.0 (CPU) behind the openai-endpoint adapter, on the Ollama leg's cases and checks (`E2E_BACKEND=vllm` in [`scripts/e2e-two-node.sh`](../scripts/e2e-two-node.sh)): each side's half once, the provider's token counts equal to vLLM's for chat and completions. `/v1/messages/count_tokens` ends as a failed exchange (503), sealed by each side. CI: job "two nodes, mesh-llm main" in [run 51274065919](https://github.com/Mesh-LLM/capsules-plugin/actions/runs/51274065919). |
+| LM Studio | any | no, not proven | no, not proven | LM Studio: not tested in CI (its terms bind on download). |
+| Flash-MoE, Slotstream | any | no, not proven | no, not proven | Not tested in CI: both run only on Apple Silicon ([Flash-MoE's build](https://github.com/danveloper/flash-moe/blob/main/metal_infer/Makefile), [Slotstream's requirements](https://github.com/carloslfu/slotstream#requirements)). |
+
+The host's signal and the plugin's sealing path are the same for any plugin that serves a request ([`lifecycle_channel.rs:936-940`](../crates/evidence-plugin/src/lifecycle_channel.rs)), but only a run shows it. Gap: [#627](https://github.com/Mesh-LLM/capsules-plugin/issues/627).
 
 ## 5. Virtual models
 

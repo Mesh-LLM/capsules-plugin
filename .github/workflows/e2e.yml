@@ -226,6 +226,11 @@ jobs:
             echo "ollama-version=$OLLAMA_VERSION"
             echo "ollama-model=$OLLAMA_MODEL"
             echo "ollama-manifest-sha=$OLLAMA_MODEL_MANIFEST_SHA256"
+            echo "vllm-version=$VLLM_VERSION"
+            echo "vllm-asset=$VLLM_ASSET_LINUX_X86_64"
+            echo "vllm-sha=$VLLM_SHA256_LINUX_X86_64"
+            echo "vllm-model=$VLLM_MODEL"
+            echo "vllm-revision=$VLLM_MODEL_REVISION"
           } >> "$GITHUB_OUTPUT"
 
       - id: main
@@ -328,6 +333,50 @@ jobs:
           E2E_HOST_SEALS_BOTH_HALVES: "1"
         run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e"
 
+      # The vLLM leg (#627): vLLM's CPU wheel serving a small model, behind the
+      # same adapter. Runs even when the Ollama steps failed.
+      - name: Install the pinned vLLM and serve the model
+        id: vllm
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          VERSION: ${{ steps.pins.outputs.vllm-version }}
+          ASSET: ${{ steps.pins.outputs.vllm-asset }}
+          SHA: ${{ steps.pins.outputs.vllm-sha }}
+          MODEL: ${{ steps.pins.outputs.vllm-model }}
+          REVISION: ${{ steps.pins.outputs.vllm-revision }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ASSET" \
+            "https://github.com/vllm-project/vllm/releases/download/v$VERSION/${ASSET/+/%2B}"
+          echo "$SHA  $RUNNER_TEMP/$ASSET" | sha256sum -c -
+          python3 -m venv "$RUNNER_TEMP/vllm-venv"
+          . "$RUNNER_TEMP/vllm-venv/bin/activate"
+          pip install -q "$RUNNER_TEMP/$ASSET" --extra-index-url https://download.pytorch.org/whl/cpu
+          iomp=$(find "$VIRTUAL_ENV" -name libiomp5.so | head -1)
+          test -n "$iomp"
+          (LD_PRELOAD="$iomp" VLLM_CPU_OMP_THREADS_BIND=nobind \
+            vllm serve "$MODEL" --revision "$REVISION" --dtype bfloat16 --max-model-len 2048 \
+            --kv-cache-memory-bytes 1G --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/vllm.log" 2>&1 &)
+          for _ in $(seq 600); do curl -fsS http://127.0.0.1:8000/v1/models > /dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' \
+            || { tail -n 80 "$RUNNER_TEMP/vllm.log" >&2; exit 1; }
+
+      - name: The vLLM leg (scripts/e2e.sh)
+        if: ${{ !cancelled() && steps.vllm.outcome == 'success' }}
+        env:
+          E2E_VLLM_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
+          # The build under test is main's alone, so no pinned release is fetched.
+          E2E_MESH_LLM: ${{ github.workspace }}/.deps/mesh-llm/target/debug/mesh-llm
+          E2E_VLLM_RUNTIME: ${{ github.workspace }}/.deps/mesh-llm/target/debug/native-runtimes
+          E2E_ONLY_VLLM: "1"
+          E2E_HOST_SEALS_BOTH_HALVES: "1"
+        run: scripts/e2e.sh ~/e2e-inputs "$RUNNER_TEMP/e2e-vllm"
+
+      # Stops the server, so the two-node run below has the machine's memory.
+      - if: ${{ !cancelled() }}
+        run: pkill -f "vllm serve" || true
+
       # Runs even when the Ollama steps failed: it needs only the build and
       # web-ui.
       - name: The two-node run on mesh-llm main (scripts/e2e.sh)
@@ -349,6 +398,7 @@ jobs:
             echo "mesh-llm (Ollama leg's red baseline): stock v$MESH_LLM_VERSION release, sha256 $MESH_LLM_SHA256_LINUX_X86_64"
             echo "Ollama: v$OLLAMA_VERSION (sha256 $OLLAMA_SHA256_LINUX_X86_64), model $OLLAMA_MODEL"
             echo "openai-endpoint adapter: v$ADAPTER_VERSION (sha256 $ADAPTER_SHA256_LINUX_X86_64)"
+            echo "vLLM: v$VLLM_VERSION CPU wheel (sha256 $VLLM_SHA256_LINUX_X86_64), model $VLLM_MODEL@$VLLM_MODEL_REVISION"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the node logs
@@ -360,5 +410,7 @@ jobs:
             ${{ runner.temp }}/e2e-main/logs/
             ${{ runner.temp }}/e2e/ollama-branch/logs/
             ${{ runner.temp }}/e2e/ollama-stock/logs/
+            ${{ runner.temp }}/e2e-vllm/vllm/logs/
+            ${{ runner.temp }}/vllm.log
           if-no-files-found: ignore
           retention-days: 7
