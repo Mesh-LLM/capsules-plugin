@@ -37,6 +37,29 @@ describe('a row mixing passed and reported (#424)', () => {
   })
 })
 
+describe('a line is passed only when every part was recomputed here (#424)', () => {
+  const cell = (state: string, recomputed: boolean) => ({ state, label: '', detail: '', recomputed })
+  const markFor = (theirs: ReturnType<typeof cell> | null) => {
+    const [group] = buildCheckGroups({
+      row: { properties: null, mine: {}, theirs: {} } as never,
+      checks: [{ key: 'producer_signature', label: '', group: '', yours: cell('PASS', true), theirs }],
+      commits: []
+    })
+    return group.lines.find((l) => l.id === 'producer_signature')?.mark
+  }
+
+  it.each([
+    ['theirs not checked', cell('NOT_CHECKED', false), 'none'],
+    ['theirs absent from the record', cell('NOT_PRESENT', false), 'not_set_up'],
+    ['theirs reported', cell('PASS', false), 'node'],
+    ['theirs failed', cell('FAIL', false), 'failed'],
+    ['both recomputed here', cell('PASS', true), 'here'],
+    ['no column for theirs', null, 'here']
+  ])('ours passed, %s', (_, theirs, mark) => {
+    expect(markFor(theirs)).toBe(mark)
+  })
+})
+
 describe('markOfCell', () => {
   const cell = (state: string, recomputed: boolean) => ({ state, label: state, detail: '', recomputed })
   it('separates passed from reported, and never turns an unchecked cell into a pass', () => {

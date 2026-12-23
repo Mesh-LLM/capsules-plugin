@@ -55,10 +55,19 @@ export function markOfCell(cell: ChecksSideCell | null): CheckMark {
   return 'none'
 }
 
-function worst(...marks: CheckMark[]): CheckMark {
+/** The one rule for a line made of parts (#424): it is passed only when every
+ *  part was recomputed here. Any failure fails it; short of that, a part this
+ *  node reported makes it reported, and any other part leaves it unchecked. */
+function combine(...marks: CheckMark[]): CheckMark {
   if (marks.includes('failed')) return 'failed'
-  for (const mark of ['node', 'here', 'not_set_up'] as const) if (marks.includes(mark)) return mark
+  if (marks.length > 0 && marks.every((mark) => mark === 'here')) return 'here'
+  for (const mark of ['node', 'not_set_up'] as const) if (marks.includes(mark)) return mark
   return 'none'
+}
+
+/** The line's mark from the sides it has; a column it lacks is not a part. */
+function lineMark(...sides: (LineSide | null)[]): CheckMark {
+  return combine(...sides.filter((side): side is LineSide => side !== null).map(sideMark))
 }
 
 function sideMark(side: LineSide | null): CheckMark {
@@ -73,7 +82,7 @@ function propertyLine(rows: readonly ChecksRow[], key: string, name: string): Ch
   if (!row) return null
   const yours: LineSide | null = row.yours ? { kind: 'cell', cell: row.yours, propertyKey: key } : null
   const theirs: LineSide | null = row.theirs ? { kind: 'cell', cell: row.theirs, propertyKey: key } : null
-  return { propertyKey: key, id: key, name, mark: worst(sideMark(yours), sideMark(theirs)), yours, theirs }
+  return { propertyKey: key, id: key, name, mark: lineMark(yours, theirs), yours, theirs }
 }
 
 const SAME_NOTE = '✓ same'
@@ -235,7 +244,7 @@ export function buildCheckGroups(input: {
     propertyKey: null,
     id: 'hardware_attestation',
     name: 'Hardware attestation',
-    mark: tee ? worst(sideMark(teeYours), sideMark(teeTheirs)) : 'none',
+    mark: tee ? lineMark(teeYours, teeTheirs) : 'none',
     yours: tee ? teeYours : { kind: 'text', text: 'not checked here', mark: 'none' },
     theirs: teeTheirs
   }

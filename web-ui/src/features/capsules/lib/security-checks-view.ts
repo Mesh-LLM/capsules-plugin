@@ -578,6 +578,15 @@ function gateOutcomeCell(gateKind: RightCellStateKind | undefined): { state: str
   return null
 }
 
+/** The capture line's sentence. Only a `PASS` may read as captured. */
+function captureCoverageText(cell: { state: string; text?: unknown } | null): string {
+  if (!cell || cell.state === 'NOT_PRESENT') return `${labelForState('NOT_PRESENT')}: no capture record`
+  if (typeof cell.text === 'string') return cell.text
+  if (cell.state === 'PASS') return 'captured by the plugin at this node’s serving boundary (rule: every served request)'
+  if (cell.state === 'INCONCLUSIVE') return `${labelForState(cell.state)}: the result was inconclusive`
+  return labelForState(cell.state)
+}
+
 /** Facts from outside the Pane C row that the checks need, so every surface
  *  derives them the same way. */
 export type ChecksContext = {
@@ -610,7 +619,10 @@ export function buildChecksRows(
   // this node's door, not here.
   const fromDoor = row.theirs.signature_ok !== undefined && theirsRecompute?.peerRecord === row.theirs.record
   const verifiedHere =
-    !fromDoor && theirsActuallyRecomputed(theirsRecompute) && theirsRecompute?.signatureOk === true
+    !fromDoor &&
+    theirsActuallyRecomputed(theirsRecompute) &&
+    theirsRecompute?.idMatch === true &&
+    theirsRecompute.signatureOk === true
 
   return Object.keys(NINE_PROPERTY_LABELS).map((key) => {
     const label = NINE_PROPERTY_LABELS[key]
@@ -618,13 +630,7 @@ export function buildChecksRows(
 
     if (key === 'capture_coverage') {
       const cell = row.properties?.[key] ?? null
-      const singleLine = !cell || cell.state === 'NOT_PRESENT'
-        ? `${labelForState('NOT_PRESENT')}: no capture record`
-        : (cell.text ??
-          (cell.state === 'FAIL'
-            ? labelForState('FAIL')
-            : 'captured by the plugin at this node’s serving boundary (rule: every served request)'))
-      return { key, label, group, yours: null, theirs: null, singleLine }
+      return { key, label, group, yours: null, theirs: null, singleLine: captureCoverageText(cell) }
     }
 
     if (key === 'identity_authority') {
@@ -685,20 +691,23 @@ export function buildChecksRows(
     if (held) {
       // A pushed record the badge already judged (CLOSED / CONTRADICTED)
       // fills THEIRS too, from the same evidence the gate reads
-      // (`pushedHalfRecompute`): its id was redone in this browser (checked
-      // here); its signature was checked by this node's door when it arrived
-      // (node says).
+      // (`pushedHalfRecompute`): its id was redone in this browser, where it
+      // could be; its signature was checked by this node's door when it
+      // arrived, so it is never checked here.
       const pushed = !fromDoor && theirsActuallyRecomputed(theirsRecompute) ? null : pushedHalfRecompute(row)
-      if (recomputable && pushed && pushed.status === 'found' && pushed.idMatch !== null) {
+      if (recomputable && pushed && pushed.status === 'found') {
         const pushedState = boolToWireState(key === 'content_binding' ? pushed.idMatch : pushed.signatureOk)
+        const redone = key === 'content_binding' && pushed.idMatch !== null
         theirs = {
           state: pushedState,
-          label: labelForState(pushedState, key === 'content_binding'),
+          label: labelForState(pushedState, redone),
           detail:
-            key === 'content_binding'
-              ? 'their record, redone in this browser'
-              : 'their record, checked by this node when it arrived',
-          recomputed: key === 'content_binding'
+            key === 'producer_signature'
+              ? 'their record, checked by this node when it arrived'
+              : redone
+                ? 'their record, redone in this browser'
+                : 'not checked here',
+          recomputed: redone
         }
       } else if (recomputable && theirsActuallyRecomputed(theirsRecompute)) {
         const result = key === 'content_binding' ? (theirsRecompute?.idMatch ?? null) : (theirsRecompute?.signatureOk ?? null)

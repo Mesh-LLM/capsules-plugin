@@ -1048,6 +1048,39 @@ describe('buildChecksRows — only what ran here reads passed (#424)', () => {
   })
 })
 
+describe('nothing nobody recomputed reads as passed (#424)', () => {
+  it('a pushed record whose id could not be recomputed: neither column of theirs reads passed', () => {
+    const theirs = { ...fixtureTheirsCell('agrees'), id_match: null, signature_ok: true }
+    const r = paneCRow({ theirs })
+    for (const evidence of [undefined, { ...pushedHalfRecompute(r)!, fetch: () => {} }]) {
+      const rows = buildChecksRows(r, { idMatch: null, signatureOk: null }, evidence, { gateKind: 'closed' })
+      expect(rows.find((x) => x.key === 'content_binding')?.theirs).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
+      expect(rows.find((x) => x.key === 'producer_signature')?.theirs).toMatchObject({
+        label: 'reported, not checked here',
+        recomputed: false
+      })
+    }
+  })
+
+  it.each([
+    ['NOT_CHECKED', 'not checked here'],
+    ['INCONCLUSIVE', 'not checked here: the result was inconclusive'],
+    ['SOME_NEW_STATE', 'not checked here']
+  ])('a capture cell in state %s without text never reads as captured', (state, text) => {
+    const rows = buildChecksRows(paneCRow({ properties: { capture_coverage: { state } } }), NOT_RECOMPUTED)
+    expect(rows.find((x) => x.key === 'capture_coverage')?.singleLine).toBe(text)
+  })
+
+  it('a row the node reports all PASS, with nothing recomputed, holds no passed cell', () => {
+    const properties = Object.fromEntries(
+      Object.keys(NINE_PROPERTY_LABELS).map((key) => [key, { state: 'PASS' }])
+    )
+    const rows = buildChecksRows(paneCRow({ properties }), NOT_RECOMPUTED, undefined, { gateKind: 'closed' })
+    const cells = rows.flatMap((x) => [x.yours, x.theirs, ...(x.facts ?? []).map((f) => f.cell)])
+    expect(cells.filter((c) => c && (c.recomputed || c.label === 'passed'))).toEqual([])
+  })
+})
+
 describe('buildHeaderRows — sealed at (#424)', () => {
   it('prints both records’ times in the named zone, never the raw stamp', () => {
     const row = paneCRow({
