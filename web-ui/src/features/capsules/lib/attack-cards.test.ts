@@ -32,7 +32,7 @@ describe('buildAttackCards', () => {
     expect(rewrote.action).toEqual({ label: 'Turn on a witness', target: 'integrity' })
     expect(leftOut.badge).toBe('no peer record yet')
     expect(leftOut.rows.at(-1)).toMatchObject({ label: 'Their full history compared', value: 'not checked' })
-    expect(swapped).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+    expect(swapped).toMatchObject({ badge: 'your checks: none yet', tone: 'muted', action: null })
   })
 
   it('says nothing is sealed yet for an empty node and reports missing coverage as "not reported"', () => {
@@ -45,7 +45,15 @@ describe('buildAttackCards', () => {
 
   const adjudicated = (verdict: string) => ({ state: 'adjudicated', verdict, referee: 'r', tier: 1 })
   const half = (bracket: string, referee_row: unknown, extra: Record<string, unknown> = {}) =>
-    row({ twin: { bracket_id: bracket, same_answer: false, other_row: 'x', referee_row, ...extra } })
+    row({ role_tag: 'ASKED', twin: { bracket_id: bracket, same_answer: false, other_row: 'x', referee_row, ...extra } })
+
+  it('does not count a pair this node only served as one it sent', () => {
+    const served = row({ role_tag: 'SERVED', twin: { bracket_id: 'b9', same_answer: null, other_row: null, referee_row: null } })
+    const [, , selling] = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [served] })
+    expect(selling.rows[0].value).toBe('0 pairs')
+    const [, , mixed] = buildAttackCards({ records: 2, covered: 2, witness: 'off', rows: [served, half('b1', null)] })
+    expect(mixed.rows[0].value).toBe('1 pair')
+  })
 
   it('counts a pair once and always shows how many were checked', () => {
     const [, , swapped] = buildAttackCards({
@@ -59,7 +67,7 @@ describe('buildAttackCards', () => {
         half('b3', adjudicated('inconclusive'))
       ]
     })
-    expect(swapped).toMatchObject({ badge: '1 caught · 3 checked', tone: 'bad' })
+    expect(swapped).toMatchObject({ badge: 'your checks: 1 caught · 3 checked', tone: 'bad' })
     expect(swapped.rows.map((r) => r.value)).toEqual(['3 pairs', '1 caught · 3 checked'])
     expect(swapped.action).toEqual({ label: 'Open the verdict', target: 'exchanges' })
   })
@@ -75,7 +83,7 @@ describe('buildAttackCards', () => {
         half('b3', null)
       ]
     })
-    expect(swapped).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+    expect(swapped).toMatchObject({ badge: 'your checks: none yet', tone: 'muted', action: null })
     expect(swapped.rows[1].value).toBe('not checked')
   })
 
@@ -91,7 +99,7 @@ describe('buildAttackCards', () => {
         half('b1', null, { same_answer: false })
       ]
     })
-    expect(swapped.badge).toBe('not checked')
+    expect(swapped.badge).toBe('your checks: none yet')
   })
 
   it('a half the door refused counts as a disagreement and as a counterparty, even with no record received', () => {
@@ -168,16 +176,16 @@ describe('the page speaks for its role (#388)', () => {
       buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode })[2].rows
 
     it('shows no row when the plugin does not report them, never a guessed "none"', () => {
-      expect(swappedRows().map((r) => r.label)).toEqual(['Same request to two machines', 'Referee re-answered'])
+      expect(swappedRows().map((r) => r.label)).toEqual(['Requests you sent to two machines', 'Referee checks you asked for'])
       expect(swappedRows(null).length).toBe(2)
     })
 
     it('reads "none received" when none are held, with the tip, and leaves the badge alone', () => {
       const cards = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode: counts() })
       const row = cards[2].rows.at(-1)
-      expect(row).toMatchObject({ label: 'Referee verdicts about this node', value: 'none received', tone: 'muted' })
+      expect(row).toMatchObject({ label: 'Referee verdicts on your answers', value: 'none received', tone: 'muted' })
       expect(row?.tip).toMatch(/doesn’t prove this node swapped its model/)
-      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      expect(cards[2]).toMatchObject({ badge: 'your checks: none yet', tone: 'muted', action: null })
     })
 
     it('shows the non-zero counts and the records they are made of', () => {
@@ -192,6 +200,11 @@ describe('the page speaks for its role (#388)', () => {
       expect(row?.note).toBeUndefined()
     })
 
+    it('says both what inconclusive means and where the rest are', () => {
+      const row = swappedRows(counts({ inconclusive: { count: 4, verdict_capsule_ids: ['v1', 'v2', 'v3', 'v4'] } })).at(-1)
+      expect(row?.note).toBe('Inconclusive: the referee couldn’t decide between the two answers. The others are in this node’s records.')
+    })
+
     it('keeps the badge unchanged with a contradicted verdict held, and caps the links at three', () => {
       const cards = buildAttackCards({
         records: 1,
@@ -203,7 +216,7 @@ describe('the page speaks for its role (#388)', () => {
           corroborated: { count: 3, verdict_capsule_ids: ['v2', 'v3', 'v4'] }
         })
       })
-      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      expect(cards[2]).toMatchObject({ badge: 'your checks: none yet', tone: 'muted', action: null })
       const row = cards[2].rows.at(-1)
       expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
       expect(row?.note).toBe('The others are in this node’s records.')

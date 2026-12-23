@@ -54,7 +54,14 @@ export function AttackCards({
                   {row.label}
                   {row.tip ? <InfoHover describes={row.label} label={row.tip} /> : null}
                 </dt>
-                <dd className={cn('ml-auto text-right font-mono text-xs', TONE_TEXT[row.tone ?? 'muted'])}>
+                <dd
+                  className={cn(
+                    'ml-auto text-right font-mono text-xs',
+                    // A count with links under it takes its own line, so the two never wrap apart.
+                    row.recordIds && row.recordIds.length > 0 && 'basis-full',
+                    TONE_TEXT[row.tone ?? 'muted']
+                  )}
+                >
                   {row.value}
                   {row.recordIds && row.recordIds.length > 0 ? <VerdictLinks ids={row.recordIds} /> : null}
                 </dd>

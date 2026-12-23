@@ -52,7 +52,8 @@ export type AttackCardInputs = {
 // Sherlock2's wording and limits (Buzz, 2026-12-15: buzz://message?channel=0d760ea3-529d-4dec-b309-24184967f8e0&id=eead37ae122f10609600a1f62d704a474a8108dd4b2265369988cf5f654019f2 for the row, id=d9bff64ada11d7ad9602578e85f96212127d5e7485a5f25f128db121097c674c for the link cap).
 const ABOUT_THIS_NODE_LINK_CAP = 3
 const ABOUT_THIS_NODE_MORE = 'The others are in this node’s records.'
-const ABOUT_THIS_NODE_LABEL = 'Referee verdicts about this node'
+const ABOUT_THIS_NODE_LABEL = 'Referee verdicts on your answers'
+const ABOUT_THIS_NODE_INCONCLUSIVE = 'Inconclusive: the referee couldn’t decide between the two answers.'
 const ABOUT_THIS_NODE_NONE = 'none received'
 const ABOUT_THIS_NODE_TIP =
   'A referee compared this node’s answer with another node’s answer to the same request. Each verdict is about one pair of answers; it doesn’t prove this node swapped its model. A verdict that wasn’t delivered here doesn’t show.'
@@ -77,7 +78,13 @@ function aboutThisNodeRow(counts: RefereeVerdictCounts | null | undefined): Atta
     tip: ABOUT_THIS_NODE_TIP,
     // At most three links, contradicted first; the rest are counted from this node's own records (a Requests row keeps only the last verdict per half).
     recordIds: ids.slice(0, ABOUT_THIS_NODE_LINK_CAP),
-    note: ids.length > ABOUT_THIS_NODE_LINK_CAP ? ABOUT_THIS_NODE_MORE : undefined
+    note:
+      [
+        (counts.inconclusive?.count ?? 0) > 0 ? ABOUT_THIS_NODE_INCONCLUSIVE : null,
+        ids.length > ABOUT_THIS_NODE_LINK_CAP ? ABOUT_THIS_NODE_MORE : null
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined
   }
 }
 
@@ -106,7 +113,8 @@ function askedVerdicts(rows: readonly PaneCRow[]): ReadonlyMap<string, string | 
   const pairs = new Map<string, string | null>()
   for (const row of rows) {
     const bracket = row.twin?.bracket_id
-    if (!bracket) continue
+    // The pair id travels with the request, so a half this node served carries it too: not one it sent.
+    if (!bracket || row.role_tag !== 'ASKED') continue
     const recorded = row.twin?.referee_row
     const verdict = recorded?.state === 'adjudicated' ? recorded.verdict : null
     if (!pairs.has(bracket) || (pairs.get(bracket) === null && verdict !== null)) pairs.set(bracket, verdict)
@@ -132,6 +140,8 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   const checked = verdicts.filter((verdict) => verdict && verdict.kind !== 'not_comparable').length
   const caught = verdicts.filter((verdict) => verdict?.kind === 'contradicted').length
   const checkedLine = checked === 0 ? 'not checked' : `${caught} caught · ${checked} checked`
+  // The badge and the first two rows count only what this node asked for; say so beside the third row, which does not.
+  const checkedBadge = `your checks: ${checked === 0 ? 'none yet' : checkedLine}`
 
   const witnessRow = witnessValue(witness)
   const rewrote: AttackCard = {
@@ -204,11 +214,11 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
       role === 'selling'
         ? 'A buyer’s referee checks whether your answers came from the model you advertised.'
         : 'A peer serves a cheaper model or quant than it advertised.',
-    badge: checked === 0 ? 'not checked' : `${caught} caught · ${checked} checked`,
+    badge: checkedBadge,
     tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good',
     rows: [
-      { label: 'Same request to two machines', value: plural(pairs.size, 'pair'), tone: pairs.size > 0 ? undefined : 'muted' },
-      { label: 'Referee re-answered', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' },
+      { label: 'Requests you sent to two machines', value: plural(pairs.size, 'pair'), tone: pairs.size > 0 ? undefined : 'muted' },
+      { label: 'Referee checks you asked for', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' },
       ...(aboutRow ? [aboutRow] : [])
     ],
     action: caught > 0 ? { label: 'Open the verdict', target: 'exchanges' } : null
