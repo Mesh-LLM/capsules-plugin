@@ -38,9 +38,10 @@ import {
 import { ChipExplanationPopover } from '@/features/capsules/components/ChipExplanationPopover'
 import { RECEIPT_PAGE_SENTENCE, SaveReceiptPage } from '@/features/capsules/components/SaveReceiptPage'
 
-/** Colour only for what was recomputed here (#424): anything else is neutral. */
+/** A pass is coloured only when it was recomputed here (#424); a failure keeps
+ *  its colour whoever found it. */
 function badgeToneFor({ state, recomputed }: ChecksSideCell): StatusBadgeTone {
-  if (!recomputed) return 'muted'
+  if (!recomputed && state !== 'FAIL') return 'muted'
   const tone = toneForState(state)
   return tone === 'neutral' ? 'muted' : (tone as StatusBadgeTone)
 }
