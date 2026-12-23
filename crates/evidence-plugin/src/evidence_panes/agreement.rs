@@ -1660,7 +1660,7 @@ mod tests {
     }
 
     /// A received half is verified again on every read, and since
-    /// agent-action-capsule 0.22 a `decision_id` that is not a string fails it
+    /// agent-action-capsule 0.21 a `decision_id` that is not a string fails it
     /// (§5.1): such a half, sealed and signed, no longer counts as verified.
     #[test]
     fn a_half_with_a_decision_id_that_is_not_a_string_is_not_verified() {
