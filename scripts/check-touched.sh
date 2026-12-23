@@ -149,6 +149,14 @@ while IFS= read -r -d '' f; do
   case "$f" in
     scripts/check.sh | scripts/check-touched.sh | scripts/check-touched.test.sh | .asg-local-check) add script_tests check-touched.test.sh ;;
   esac
+  case "$f" in
+    scripts/check-mesh-base-pack*.sh) add script_tests check-mesh-base-pack.test.sh ;;
+  esac
+  case "$f" in
+    policies/admission/mesh-base/* | crates/evidence-plugin/src/admission/base.rs | scripts/check-mesh-base-pack.sh)
+      add script_tests check-mesh-base-pack.sh
+      ;;
+  esac
 done < "$list"
 
 # A test file that reads files from disk has inputs the import graph does not

@@ -80,12 +80,13 @@ const JOIN_KEY_STEP: Duration = Duration::from_secs(2);
 
 /// The base pack this plugin ships, as a decision cites it.
 pub const PACK_ID: &str = "asg/mesh_admission_base/1.0.0";
-/// The SHA-256 of [`DEFINITION`]. Recompiling the pack changes it, and the
-/// pinned load then fails until this is updated with it
+/// The SHA-256 of [`DEFINITION`]. A new definition changes it, and the pinned
+/// load then fails until this is updated with it
 /// (`policies/admission/mesh-base/README.md`).
 pub const DEFINITION_DIGEST: &str =
     "37c67c3c2a973f81b6ac270502fbd85ebb7a689d5cf066329068beab512d84b3";
-/// The pack's compiled `pack-definition.json`, embedded as committed.
+/// The pack's compiled `pack-definition.json`, embedded as committed: a copy of
+/// the pack home's, at the commit `actionstate.sha` beside it names.
 pub const DEFINITION: &[u8] =
     include_bytes!("../../../../policies/admission/mesh-base/pack-definition.json");
 

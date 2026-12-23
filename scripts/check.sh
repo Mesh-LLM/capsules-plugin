@@ -18,7 +18,8 @@
 #                 directory cloned from the main one
 #   web-ui        typecheck, unit tests, the bundle build
 #   repo          no keys, the toolchain pins, vector checksums, the scanner's
-#                 and the scripts' own tests
+#                 and the scripts' own tests; the Mesh base pack against the
+#                 pack home (network)
 #   pins          the workflows' toolchain pins match rust-toolchain.toml
 #   vectors       the pinned vectors match their checksums
 #   package       the reproducible package, .tar.gz and .zip, each built twice
@@ -151,6 +152,9 @@ step_repo() {
   bash scripts/e2e-scope.test.sh
   bash scripts/package-cleanup.test.sh
   bash scripts/check-touched.test.sh
+  bash scripts/check-mesh-base-pack.test.sh
+  # Reads actionstate over the network; exit 3 is that read failing.
+  bash scripts/check-mesh-base-pack.sh
 }
 
 # The folder the package step builds in, and who removes it. Set once the

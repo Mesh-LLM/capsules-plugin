@@ -681,7 +681,9 @@ A row that fails stays a record; to refuse such a peer, block it in mesh-llm's p
 are placeholders, fixed in this version.
 
 The lists and these rows are decided by capsule-engine's admission evaluator under the base pack
-the plugin ships, `asg/mesh_admission_base/1.0.0` (`policies/admission/mesh-base/`): your deny
+the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by
+[actionstate's pack home](https://github.com/action-state-group/actionstate/tree/main/packs/mesh-admission-base)
+(the plugin embeds a pinned copy, `policies/admission/mesh-base/`): your deny
 and allow lists are its only rows that can give NO, and the six rows are recorded. With
 `CAPSULES_ADMISSION_DEFAULT=no` the allow row refuses a peer on neither list; otherwise no allow
 list refuses anyone. The decisions are the ones the lists gave before.

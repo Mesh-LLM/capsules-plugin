@@ -110,6 +110,13 @@ echo x > .github/workflows/ci.yml
 echo x > scripts/e2e.sh
 expect "a workflow and a script" no-keys "toolchain pins" "script: e2e-cleanup.test.sh"
 
+mkdir -p policies/admission/mesh-base
+echo x > policies/admission/mesh-base/actionstate.sha
+expect "the pack pin" no-keys "rust: all" "script: check-mesh-base-pack.sh"
+
+echo x > scripts/check-mesh-base-pack.sh
+expect "the pack check" no-keys "script: check-mesh-base-pack.test.sh" "script: check-mesh-base-pack.sh"
+
 # ASG_CHECK_BASE narrows the change to what came after it.
 echo more >> crates/evidence-plugin/src/a/b.rs
 git commit -qam rust
