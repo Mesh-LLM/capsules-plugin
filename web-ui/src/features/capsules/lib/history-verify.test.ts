@@ -58,10 +58,12 @@ describe('a checkpoint of the same size as the one before', () => {
   })
 
   it('refuses a list that shrinks', async () => {
-    const v = await verifyChanged((artifact) => {
-      const list = entries(artifact)
-      artifact.history = [list[0], list[2], list[1]]
-    })
+    // Between two sampled entries nothing names the predecessor, so only the size says the list shrinks.
+    const artifact = artifactOf(card2) as { history: { position: number; checkpoint: string }[] }
+    const at = artifact.history.findIndex((e, i) => i > 1 && e.position !== artifact.history[i - 1].position + 1)
+    expect(at).toBeGreaterThan(1)
+    artifact.history[at].checkpoint = artifact.history[0].checkpoint
+    const v = await verifyHistoryReply(JSON.stringify({ ...card2, ...(await encodeArtifact(artifact)) }))
     expect(failed(v)).toBe('chain')
   })
 })
