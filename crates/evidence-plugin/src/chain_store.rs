@@ -367,51 +367,53 @@ fn connect(path: &Path, create: bool) -> io::Result<Connection> {
     Ok(conn)
 }
 
-/// The id of the chain's CLL log on the shelf, `None` when it holds no log
-/// yet. A shelf holding only the chain has one log. Beside x-deal-v1's
-/// journal, deal books and cadence log (Mesh-LLM/capsules-plugin#450), the
-/// chain is the one the shelf records as its host log (§7.1).
+/// The id of the chain's CLL log on the shelf, `None` when it holds none
+/// yet. The chain is the log the shelf records as its host log (§7.1); beside
+/// it may be x-deal-v1's journal, deal books and cadence log
+/// (Mesh-LLM/capsules-plugin#450). A shelf older than that record holds the
+/// chain alone. A recorded host log the file no longer holds is refused, so
+/// it is never started again as an empty chain.
 fn chain_log_id(conn: &Connection) -> io::Result<Option<String>> {
-    let has_meta: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cll_meta'",
-            [],
+    let has_table = |name: &str| -> io::Result<bool> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?",
+            [name],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(other)?
-        > 0;
-    if !has_meta {
-        return Ok(None);
-    }
-    let mut statement = conn
-        .prepare("SELECT log_id FROM cll_meta ORDER BY log_id")
-        .map_err(other)?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(other)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(other)?;
-    match ids.as_slice() {
-        [] => Ok(None),
-        [id] => Ok(Some(id.clone())),
-        _ => {
-            let mut hosts = conn
-                .prepare("SELECT log_id FROM shelf_logs WHERE kind = 'host'")
-                .map_err(other)?;
-            let hosts = hosts
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(other)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(other)?;
-            match hosts.as_slice() {
-                [id] => Ok(Some(id.clone())),
-                _ => Err(other(format!(
-                    "the shelf holds {} logs ({}) and not one chain among them",
-                    ids.len(),
-                    ids.join(", ")
-                ))),
-            }
-        }
+        .map(|n| n > 0)
+        .map_err(other)
+    };
+    let column = |sql: &str| -> io::Result<Vec<String>> {
+        let mut statement = conn.prepare(sql).map_err(other)?;
+        let values = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(other)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(other)?;
+        Ok(values)
+    };
+    let ids = if has_table("cll_meta")? {
+        column("SELECT log_id FROM cll_meta ORDER BY log_id")?
+    } else {
+        Vec::new()
+    };
+    let (hosts, others) = if has_table("shelf_logs")? {
+        (
+            column("SELECT log_id FROM shelf_logs WHERE kind = 'host'")?,
+            column("SELECT log_id FROM shelf_logs WHERE kind != 'host'")?,
+        )
+    } else {
+        Default::default()
+    };
+    match (hosts.as_slice(), ids.as_slice()) {
+        ([host], _) if ids.contains(host) => Ok(Some(host.clone())),
+        ([], []) => Ok(None),
+        ([], [id]) if !others.contains(id) => Ok(Some(id.clone())),
+        _ => Err(other(format!(
+            "the shelf's chain cannot be told: it records the host log(s) [{}] and holds [{}]",
+            hosts.join(", "),
+            ids.join(", ")
+        ))),
     }
 }
 
@@ -813,11 +815,16 @@ impl ChainStores {
                 checkpoint_key: key,
                 originals: artifacts.clone(),
                 now: None,
-                // The chain is a host log, so this reaches x-deal-v1's deal
-                // books only: the other side recomputes a book's checkpoint
-                // from the records it receives, so the book's log holds no
-                // index record besides them.
-                authenticated_indexes: Some(Arc::new(|_| evidencebook::shelf::Indexes::None)),
+                // The other side recomputes a deal book's checkpoint from
+                // the records it receives, so that log holds no index
+                // record besides them. Every other book keeps the defaults.
+                authenticated_indexes: Some(Arc::new(|log_id| {
+                    if log_id.starts_with(crate::deal_v1::BOOK_LOG_PREFIX) {
+                        evidencebook::shelf::Indexes::None
+                    } else {
+                        evidencebook::shelf::Indexes::Defaults
+                    }
+                })),
                 // A host log carries no book headers to correlate.
                 correlation_members: Vec::new(),
                 // Nothing is received into the host log; a deal's pushed
