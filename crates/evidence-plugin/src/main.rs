@@ -691,19 +691,23 @@ fn seal_observed(
     split: Option<&split_stage::SplitPlan>,
 ) -> Option<Value> {
     let failed = ObservedLifecycleEvents::is_sealable_failed(envelope);
+    // No model ran in a virtual model's answer, so no model or hardware fact an
+    // event might carry is taken for one.
+    let virtual_model_answer =
+        envelope.dispatch_path == lifecycle_channel::DispatchPath::VirtualModel;
     let mut host_provenance = envelope
         .serving_provenance
         .clone()
+        .filter(|_| !virtual_model_answer)
         .map(host_provenance_from)
         .unwrap_or_default();
     // A failed exchange names its asker at the top of the event (the host
     // puts `serving_provenance` on a served 2xx only). So does a success served
     // by another plugin's endpoint, which has no provenance block: the model is
     // the provider's word, not checked.
-    let provider_stated = ObservedLifecycleEvents::is_plugin_served_success(envelope);
+    let provider_stated =
+        !virtual_model_answer && ObservedLifecycleEvents::is_plugin_served_success(envelope);
     host_provenance.provider_stated = provider_stated;
-    let virtual_model_answer =
-        envelope.dispatch_path == lifecycle_channel::DispatchPath::VirtualModel;
     host_provenance.virtual_model_answer = virtual_model_answer;
     host_provenance.parent_exchange_id = envelope.parent_exchange_id.clone();
     if (failed || provider_stated) && host_provenance.requested_by_node_id.is_none() {
@@ -5064,6 +5068,26 @@ mod virtual_model_tests {
         assert!(ObservedLifecycleEvents::is_sealable_host_served(&terminal));
         assert_eq!(push_counterparty(&terminal), None);
 
+        let mut with_facts = virtual_terminal("outer-0", None);
+        with_facts.serving_provenance = Some(
+            serde_json::from_value(json!({
+                "architecture": "llama", "weights_digest": "ab".repeat(32), "gpu": "g",
+                "requested_by_node_id": "peer-a",
+            }))
+            .expect("a provenance block"),
+        );
+        with_facts.served_by_plugin = Some("agent-plugin".to_string());
+        assert_eq!(push_counterparty(&with_facts), None);
+        let factless = seal_observed_host_exchange(&capsules, None, &with_facts).expect("sealed");
+        let provenance = &poc(&factless)["serving_provenance"];
+        assert!(
+            provenance["model"]["weights_digest"].is_null(),
+            "{provenance}"
+        );
+        assert!(provenance["hardware"]["gpu"].is_null(), "{provenance}");
+        assert!(provenance.get("model_stated_by_provider").is_none());
+        assert_ne!(provenance["requesting_party"], "peer-a");
+
         let record = seal_observed_host_exchange(&capsules, None, &terminal).expect("sealed");
         assert_eq!(poc(&record)["role"], "served");
         let provenance = &poc(&record)["serving_provenance"];
@@ -5089,16 +5113,21 @@ mod virtual_model_tests {
                 seal_observed_host_exchange(&capsules, None, &virtual_terminal("outer-4", None))
                     .expect("sealed"),
             ];
+        // Calls this node's own engine served.
         for (exchange_id, digest) in [("nested-3", "3"), ("nested-4", "4")] {
             let nested = envelope(json!({
-                "exchange_id": exchange_id, "dispatch_path": "remote_mesh", "phase": "terminal",
+                "exchange_id": exchange_id, "dispatch_path": "typed_frontend", "phase": "terminal",
                 "model": "m", "status": 200, "parent_exchange_id": "outer-4",
                 "request_digest": digest.repeat(64),
+                "serving_provenance": {"architecture": "llama"},
             }));
-            let mut record = seal_observed_host_exchange(&capsules, None, &nested).expect("sealed");
-            // As the node's own engine records a call it served.
-            record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]["role"] =
-                json!("served");
+            assert!(ObservedLifecycleEvents::is_sealable_host_served(&nested));
+            let record = seal_observed_host_exchange(&capsules, None, &nested).expect("sealed");
+            assert_eq!(poc(&record)["role"], "served");
+            assert_eq!(
+                poc(&record)["serving_provenance"]["parent_exchange_id"],
+                "outer-4"
+            );
             records.push(record);
         }
         let served = records
@@ -5110,10 +5139,9 @@ mod virtual_model_tests {
 
     #[test]
     fn a_failed_virtual_exchange_names_no_asker_and_is_not_sealed() {
-        for terminal in [
-            virtual_terminal("outer-2", Some("upstream_error")),
-            virtual_terminal("outer-3", Some("dropped")),
-        ] {
+        let mut asked = virtual_terminal("outer-3", Some("dropped"));
+        asked.requested_by_node_id = Some("peer-a".to_string());
+        for terminal in [virtual_terminal("outer-2", Some("upstream_error")), asked] {
             assert!(!ObservedLifecycleEvents::is_sealable_failed(&terminal));
             assert!(!ObservedLifecycleEvents::is_sealable_host_served(&terminal));
         }

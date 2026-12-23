@@ -564,10 +564,10 @@ impl ObservedLifecycleEvents {
         }
         match envelope.dispatch_path {
             DispatchPath::RemoteMesh => true,
-            DispatchPath::TypedFrontend | DispatchPath::RawProxy | DispatchPath::VirtualModel => {
+            DispatchPath::TypedFrontend | DispatchPath::RawProxy => {
                 Self::failed_asker(envelope).is_some()
             }
-            DispatchPath::Unknown => false,
+            DispatchPath::VirtualModel | DispatchPath::Unknown => false,
         }
     }
 
@@ -576,6 +576,11 @@ impl ObservedLifecycleEvents {
     /// another plugin's endpoint served (no provenance block), at the top of the
     /// event. `None` when the host named none.
     pub fn served_asker(envelope: &OpenAiExchangeEnvelope) -> Option<&str> {
+        // A virtual model's answer is pushed to and settled with no peer: no
+        // model ran in it, and its nested calls are exchanges of their own.
+        if envelope.dispatch_path == DispatchPath::VirtualModel {
+            return None;
+        }
         match envelope.serving_provenance.as_ref() {
             Some(provenance) => provenance.requested_by_node_id.as_deref(),
             None if Self::is_plugin_served_success(envelope) => Self::failed_asker(envelope),
