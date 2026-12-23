@@ -154,9 +154,11 @@ step_repo() {
   bash scripts/check-touched.test.sh
   bash scripts/check-mesh-base-pack.test.sh
   bash scripts/check-disclosure-pack.test.sh
+  bash scripts/check-inference-deals-pack.test.sh
   # Reads actionstate over the network; exit 3 is that read failing.
   bash scripts/check-mesh-base-pack.sh
   bash scripts/check-disclosure-pack.sh
+  bash scripts/check-inference-deals-pack.sh
 }
 
 # The folder the package step builds in, and who removes it. Set once the
