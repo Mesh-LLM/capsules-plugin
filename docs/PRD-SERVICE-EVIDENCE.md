@@ -321,11 +321,11 @@ settlement legs, verdict bodies and any TEE quote sidecar.
   per-exchange ids in discovery.
 - **R-23 Wire alignment.** An answer is the interop profile's flat reply
   (agent-action-capsule `spec/interop-profile-v0.md` §6.2, `evidence-interop/0`;
-  `evidence_answer.rs` module doc), but the `evidence-request/1` frames that
-  carry it are still JSON, whereas draft -00's peer-to-peer binding uses the
-  same identifier with deterministic CBOR frames. Decided: Mesh keeps the
-  identifier and conforms by moving its frames to deterministic CBOR in a later
-  change; until then its JSON frames do not match draft -00's binding.
+  `evidence_answer.rs` module doc). Draft -00's peer-to-peer binding uses the
+  `evidence-request/1` identifier with deterministic CBOR frames: a node
+  answers a CBOR request in CBOR (without `witness_receipts`), but still asks
+  in JSON and still answers JSON with JSON, for deployed nodes; those JSON
+  frames do not match draft -00's binding.
 - **R-24** A2A binding: **planned** (no A2A code in this repository).
 
 ### 5.7 Cross-node corroboration
@@ -573,8 +573,8 @@ interoperability (M1–M5).
 5. **Name and registration** of the Service History projection in a -01
    derivation registry. (The question of registering `served_summary/1` is
    moot: Mesh-LLM/capsules-plugin#106 retired it.)
-6. **Wire encoding** of `evidence-request/1`: plugin-internal JSON vs -00's
-   deterministic CBOR peer binding under the same identifier (R-23).
+6. **Wire encoding** of `evidence-request/1`: when a node stops asking in JSON
+   and moves to -00's deterministic CBOR frames (R-23).
 7. **Minimal-disclosure corroboration.** A derivation returning only a half's
    digest, its bound client nonce and an inclusion proof, so that historical
    reference (§5.7a) can work without releasing record bodies to a

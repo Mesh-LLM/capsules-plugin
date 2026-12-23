@@ -400,10 +400,12 @@ pub(crate) async fn answer_in_process(
     let for_rule = capsules.clone();
     let answered = tokio::task::spawn_blocking(move || {
         let now = crate::evidence_answer::now_utc();
-        let parsed = serde_json::from_slice::<serde_json::Value>(&request_bytes).ok();
+        let parsed = crate::request_binding::members(&request_bytes);
         // A verdict this node issues lands on its own counts: the opt-in
         // stop-routing rule looks again (it does nothing while off).
         let adjudicate = !strangers_only
+            && crate::request_binding::binding_of(&request_bytes)
+                == evidence_request::envelope::Binding::Json
             && parsed
                 .as_ref()
                 .is_some_and(crate::referee::service::is_adjudicate_request);
@@ -466,7 +468,11 @@ pub(crate) async fn answer_in_process(
         if let crate::evidence_answer::Outcome::Unanswerable(why) = &outcome {
             tracing::warn!(%why, "an evidence request was not answered");
         }
-        (outcome.wire_bytes(), adjudicate)
+        // In the request's encoding (profile §11.4.1 rule 3).
+        let reply = outcome
+            .wire_bytes()
+            .and_then(|reply| crate::request_binding::reply_octets(&request_bytes, reply));
+        (reply, adjudicate)
     })
     .await;
     let Ok((answered, adjudicate)) = answered else {
@@ -1876,6 +1882,35 @@ mod tests {
             .try_acquire_with(|| unreachable!("classified with both pools full"))
             .is_err());
         drop(held);
+    }
+
+    /// What the stream's responder sends back, in the request's encoding: a
+    /// deployed node's JSON ask gets JSON, a CBOR ask gets CBOR.
+    #[tokio::test]
+    async fn the_stream_replies_in_the_requests_encoding() {
+        use evidence_request::envelope::{self, Binding, Reply};
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = std::sync::Arc::new(
+            crate::capsule_evidence::CapsuleState::open(dir.path(), "node-under-test").unwrap(),
+        );
+        let json: &[u8] = br#"{"subject":{"checkpoints":null},"coverage":{"min_freshness":1}}"#;
+        let cbor: &[u8] =
+            b"\xa2\x67subject\xa1\x6bcheckpoints\xf6\x68coverage\xa1\x6dmin_freshness\x01";
+        for (request, binding) in [(json, Binding::Json), (cbor, Binding::Cbor)] {
+            let reply = super::answer_in_process(capsules.clone(), request.to_vec(), None, false)
+                .await
+                .expect("a signed reply");
+            let Ok(Reply::Refusal(refusal)) = envelope::parse_reply(&reply, binding) else {
+                panic!("{binding:?}: a node with no checkpoint refuses");
+            };
+            assert_eq!(
+                refusal["request_digest"],
+                evidence_request::digest::request_digest(request)
+            );
+        }
+        // What a responder of an earlier release does with CBOR: it reads
+        // JSON only, so it cannot read the ask.
+        assert!(evidence_request::request::parse_json(cbor).is_err());
     }
 
     /// The stream's referee door is the one that checks who asks: a signed
