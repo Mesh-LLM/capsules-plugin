@@ -944,7 +944,12 @@ pub(crate) fn receipt_lines(
         index
             .deal_exchanges()
             .into_iter()
-            .filter(|id| exchanges.contains_key(*id))
+            // A deal after `through` is not on the report's page.
+            .filter(|id| {
+                exchanges.get(*id).is_some_and(|at| {
+                    through.is_none_or(|through| at.get(..10).unwrap_or("") <= through)
+                })
+            })
             .map(|id| (id.to_string(), index.deal_has_report(id)))
             .collect()
     })?;
@@ -954,14 +959,8 @@ pub(crate) fn receipt_lines(
         if !closed {
             // No report: the deal had not closed when this was read, so there
             // is no receipt to carry and none to hold back. The page says so
-            // (capsule-viewer#358; evidencebook#786), not "held by policy". A
-            // deal after `through` is not on the page: not asked about, so a
-            // capsulectl without `not_closed` is never handed one for today's
-            // still-open deals.
-            let day = exchanges[&exchange].get(..10).unwrap_or("");
-            if through.is_none_or(|through| day <= through) {
-                lines.push(json!({"exchange_capsule_id": exchange, "not_closed": true}));
-            }
+            // (capsule-viewer#358; evidencebook#786), not "held by policy".
+            lines.push(json!({"exchange_capsule_id": exchange, "not_closed": true}));
             continue;
         }
         if let Some(why) = hold {
@@ -993,12 +992,7 @@ pub(crate) fn receipt_lines(
                     &format!("the payload of deal record {id} is not kept"),
                 ));
             }
-            Err(Error::Refused(Refusal::NotCheckpointed)) => {
-                let day = exchanges[&exchange].get(..10).unwrap_or("");
-                if through.is_none_or(|through| day <= through) {
-                    not_ready.push(exchange);
-                }
-            }
+            Err(Error::Refused(Refusal::NotCheckpointed)) => not_ready.push(exchange),
             Err(Error::Refused(other)) => {
                 writeln!(
                     diagnostics,
@@ -1656,6 +1650,16 @@ pub(crate) mod tests {
         assert!(ask(&state, &exchange_capsule(), Some("2026-10-31"), None)
             .unwrap()
             .is_empty());
+        // Checkpointed, it has a receipt: still no line the day before it,
+        // held or not.
+        cut(&state);
+        for hold in [None, HELD] {
+            assert!(ask(&state, &exchange_capsule(), Some("2026-10-31"), hold)
+                .unwrap()
+                .is_empty());
+            let on_the_day = ask(&state, &exchange_capsule(), Some("2026-11-01"), hold).unwrap();
+            assert_eq!(on_the_day.len(), 1, "{on_the_day:?}");
+        }
         // A deal that has not closed has no report and may never get one, so it
         // must not block every later report: it is a `not_closed` entry (the
         // page says "No receipt: this deal had not closed", capsule-viewer#358),
