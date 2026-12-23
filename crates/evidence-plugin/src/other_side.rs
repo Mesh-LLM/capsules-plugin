@@ -36,10 +36,10 @@ pub(crate) fn attach(bundle: &mut Value, ledger_dir: &Path, own_id: &str, holder
     let Some(their_record_id) = confirmed(&mine, &theirs, holder) else {
         return;
     };
-    // The role is the other side's.
+    // The role is the holder's, not the other side's.
     let role = match holder {
-        Holder::Payer => "provider",
-        Holder::Provider => "payer",
+        Holder::Payer => "payer",
+        Holder::Provider => "provider",
     };
     bundle["extensions"][EXTENSION] = json!({
         "statement": "confirmed",
@@ -324,12 +324,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_confirmed_exchange_names_the_providers_record_on_the_payers_receipt() {
-        confirmed_is_named_and_nothing_else_of_theirs(Holder::Payer, '1', "provider").await;
+        confirmed_is_named_and_nothing_else_of_theirs(Holder::Payer, '1', "payer").await;
     }
 
     #[tokio::test]
     async fn a_confirmed_exchange_names_the_payers_record_on_the_providers_receipt() {
-        confirmed_is_named_and_nothing_else_of_theirs(Holder::Provider, '2', "payer").await;
+        confirmed_is_named_and_nothing_else_of_theirs(Holder::Provider, '2', "provider").await;
     }
 
     #[tokio::test]
