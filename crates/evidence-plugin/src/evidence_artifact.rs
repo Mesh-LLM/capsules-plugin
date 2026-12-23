@@ -485,8 +485,8 @@ fn service_history_envelope(
 /// checked it before building (`evidence_answer`), so it is one this node
 /// implements, and the envelope is signed under it.
 pub(crate) fn profile_of(sent: &[u8]) -> String {
-    match serde_json::from_slice::<Value>(sent) {
-        Ok(Value::Object(map)) => requested_profile(&map)
+    match crate::request_binding::members(sent) {
+        Some(Value::Object(map)) => requested_profile(&map)
             .unwrap_or(envelope::PROFILE)
             .to_string(),
         _ => envelope::PROFILE.to_string(),
