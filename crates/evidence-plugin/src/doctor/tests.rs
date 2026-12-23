@@ -880,7 +880,7 @@ fn an_inactive_price_rule_is_the_first_finding_in_plain_words() {
         ),
         (
             json!({"host_sends_prices": false, "state": "unreadable_or_not_loaded"}),
-            "could not be read, so every mesh peer gets NO",
+            "every mesh peer gets NO until you fix it and restart mesh-llm",
         ),
     ] {
         let findings = price_rule_first(other(), &described);

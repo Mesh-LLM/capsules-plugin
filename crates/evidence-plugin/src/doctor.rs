@@ -969,7 +969,7 @@ fn price_rule_finding(described: &Value) -> Option<Finding> {
         return None;
     }
     let then = if described["state"] == "unreadable_or_not_loaded" {
-        "The price profile could not be read, so every mesh peer gets NO until it is fixed."
+        "The price profile could not be read, so every mesh peer gets NO until you fix it and restart mesh-llm."
     } else if described["operator_profile"].as_bool() == Some(true) {
         "With a price profile of your own set, every mesh peer gets NO."
     } else {
