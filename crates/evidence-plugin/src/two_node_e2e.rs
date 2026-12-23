@@ -1127,27 +1127,52 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
         assert_eq!(sibling["digest_match"]["state"], json!(want), "{sibling}");
     }
 
-    assert!(
-        read_jsonl(&run.provider.ledger_dir().join("received-capsules.jsonl")).is_empty(),
-        "the provider holds nothing from a client node"
-    );
+    // A host that sets MESH_LLM_CONSOLE_URL (mesh-llm#3468) lets the provider
+    // read the key the requester announced, so it takes the client's pushes
+    // (Mesh-LLM/capsules-plugin#706). On an older host it knows no key for the
+    // client and refuses every one; that expectation goes when the oldest
+    // supported mesh-llm sets the variable.
+    let received = read_jsonl(&run.provider.ledger_dir().join("received-capsules.jsonl"));
     let refused = read_jsonl(
         &run.provider
             .ledger_dir()
             .join(crate::record_push_receive::REJECTED_PUSHES_FILENAME),
     );
-    assert_eq!(
-        refused.len(),
-        exchanges,
-        "every push from the requester was refused"
-    );
-    for line in &refused {
-        assert_eq!(line["reason"], json!(REASON_SIGNATURE_UNVERIFIED), "{line}");
+    if std::env::var("E2E_HOST_ANNOUNCES").as_deref() == Ok("1") {
         assert_eq!(
-            line["claimed_sender_peer_id"],
-            json!(requester_id),
-            "{line}"
+            received.len(),
+            exchanges,
+            "the provider holds the requester's record of each exchange; refused: {refused:?}"
         );
+        let sent: std::collections::BTreeSet<String> = run
+            .requester
+            .halves("requested")
+            .iter()
+            .filter_map(|half| half["capsule_id"].as_str().map(str::to_string))
+            .collect();
+        for record in &received {
+            let id = record["capsule_id"].as_str().unwrap_or_default();
+            assert!(sent.contains(id), "not the requester's half: {record}");
+        }
+        assert!(refused.is_empty(), "no push was refused: {refused:?}");
+    } else {
+        assert!(
+            received.is_empty(),
+            "the provider holds nothing from a client node"
+        );
+        assert_eq!(
+            refused.len(),
+            exchanges,
+            "every push from the requester was refused"
+        );
+        for line in &refused {
+            assert_eq!(line["reason"], json!(REASON_SIGNATURE_UNVERIFIED), "{line}");
+            assert_eq!(
+                line["claimed_sender_peer_id"],
+                json!(requester_id),
+                "{line}"
+            );
+        }
     }
 
     // The host names the weights in the requester's own half (mesh-llm 0.79),
