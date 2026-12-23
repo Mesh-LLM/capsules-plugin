@@ -54,6 +54,8 @@ pub const JOIN_OPERATION: &str = "join";
 const LONG_LOG_ISSUE: &str = "Mesh-LLM/capsules-plugin#76";
 
 // Check names, in the order doctor reports them (evidencebook `doctor.go`).
+/// The admission price rule, reported only when it is off.
+pub const PRICE_RULE: &str = "price_rule";
 pub const SELF_ATTESTED: &str = "self_attested";
 pub const CONTROLLER_BINDING: &str = "controller_binding";
 pub const CHECKPOINT: &str = "checkpoint";
@@ -958,6 +960,39 @@ pub fn exchange_grant(view: &crate::settings::GrantView) -> Option<Finding> {
     ))
 }
 
+/// The price rule is off because this host sends no prices
+/// (Mesh-LLM/capsules-plugin#392): `doctor`'s first finding, from the same
+/// description as `admission_price` (`price::loaded_description`). `None` when
+/// the host sends prices.
+fn price_rule_finding(described: &Value) -> Option<Finding> {
+    if described["host_sends_prices"].as_bool() != Some(false) {
+        return None;
+    }
+    let then = if described["state"] == "unreadable_or_not_loaded" {
+        "The price profile could not be read, so every mesh peer gets NO until it is fixed."
+    } else if described["operator_profile"].as_bool() == Some(true) {
+        "With a price profile of your own set, every mesh peer gets NO."
+    } else {
+        "A rate cap here stops no payment."
+    };
+    Some(Finding::new(
+        PRICE_RULE,
+        STATE_NOT_CHECKED,
+        format!(
+            "inactive: this mesh-llm sends no prices, so no price is checked. {then} A payer's \
+             price ceiling is set in pay-lightning."
+        ),
+    ))
+}
+
+/// `doctor`'s findings with the price rule first when it is off.
+fn price_rule_first(mut findings: Vec<Finding>, described: &Value) -> Vec<Finding> {
+    if let Some(price) = price_rule_finding(described) {
+        findings.insert(0, price);
+    }
+    findings
+}
+
 /// `doctor`: `{"findings": [...]}`.
 pub async fn handle_doctor(
     args: DoctorArgs,
@@ -979,11 +1014,12 @@ pub async fn handle_doctor(
                 args.probe,
             )
             .map(|f| {
+                // Admission's price rule (#105): the pack, its digest, the
+                // operator's profile digest and values.
+                let price = crate::admission::price::loaded_description();
                 json!({
-                    "findings": f,
-                    // Admission's price rule (#105): the pack, its digest,
-                    // the operator's profile digest and values.
-                    "admission_price": crate::admission::price::loaded_description(),
+                    "findings": price_rule_first(f, &price),
+                    "admission_price": price,
                 })
             })
         })

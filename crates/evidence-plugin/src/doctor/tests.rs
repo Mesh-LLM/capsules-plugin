@@ -863,3 +863,37 @@ fn a_grant_that_replaces_the_installs_must_carry_the_join() {
         found.detail
     );
 }
+
+/// Mesh-LLM/capsules-plugin#392: on a host that sends no prices the price rule
+/// is `doctor`'s first finding, worded for what the node then does.
+#[test]
+fn an_inactive_price_rule_is_the_first_finding_in_plain_words() {
+    let other = || vec![Finding::new(SELF_ATTESTED, STATE_SELF_ATTESTED, "x")];
+    for (described, words) in [
+        (
+            json!({"host_sends_prices": false, "operator_profile": false}),
+            "A rate cap here stops no payment.",
+        ),
+        (
+            json!({"host_sends_prices": false, "operator_profile": true}),
+            "With a price profile of your own set, every mesh peer gets NO.",
+        ),
+        (
+            json!({"host_sends_prices": false, "state": "unreadable_or_not_loaded"}),
+            "could not be read, so every mesh peer gets NO",
+        ),
+    ] {
+        let findings = price_rule_first(other(), &described);
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].check, PRICE_RULE);
+        assert_eq!(findings[0].state, STATE_NOT_CHECKED);
+        let line = crate::terminal::finding_text(&serde_json::to_value(&findings[0]).unwrap());
+        assert!(
+            line.starts_with("price rule: not checked - inactive: "),
+            "{line}"
+        );
+        assert!(line.contains(words), "{line}");
+    }
+    let priced = json!({"host_sends_prices": true, "operator_profile": true});
+    assert_eq!(price_rule_first(other(), &priced), other());
+}
