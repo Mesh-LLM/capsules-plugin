@@ -145,6 +145,25 @@ if [ -n "${E2E_OLLAMA_MESH_LLM:-}" ]; then
   if [ "${E2E_ONLY_OLLAMA:-}" = 1 ]; then echo "e2e: ok (Ollama leg only)"; exit 0; fi
 fi
 
+# The vLLM leg (#627), when E2E_VLLM_MESH_LLM names a mesh-llm that names the
+# serving plugin: the same checks against a vLLM server already listening at
+# E2E_VLLM_URL (default http://127.0.0.1:8000/v1) and serving $VLLM_MODEL.
+# E2E_ONLY_OLLAMA=1 stops before it; E2E_ONLY_VLLM=1 stops after it.
+if [ -n "${E2E_VLLM_MESH_LLM:-}" ]; then
+  case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64) adapter=$ADAPTER_ASSET_LINUX_X86_64 adapter_sha=$ADAPTER_SHA256_LINUX_X86_64 ;;
+    Darwin/arm64) adapter=$ADAPTER_ASSET_DARWIN_ARM64 adapter_sha=$ADAPTER_SHA256_DARWIN_ARM64 ;;
+  esac
+  fetch "$adapter" "https://github.com/Mesh-LLM/openai-endpoint-plugin/releases/download/v$ADAPTER_VERSION/$adapter" "$adapter_sha"
+  echo "e2e: vLLM leg, mesh-llm $E2E_VLLM_MESH_LLM (must pass)"
+  env E2E_OLLAMA_ONLY=1 E2E_BACKEND=vllm E2E_OLLAMA_MODEL="$VLLM_MODEL" \
+    E2E_OLLAMA_URL="${E2E_VLLM_URL:-http://127.0.0.1:8000/v1}" E2E_OLLAMA_ARCHIVE="$inputs/$adapter" \
+    ${E2E_VLLM_RUNTIME:+MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$E2E_VLLM_RUNTIME"} \
+    scripts/e2e-two-node.sh "$E2E_VLLM_MESH_LLM" "$root/crates/evidence-plugin/target/debug/capsules" \
+    "$inputs/$MODEL_FILE" "$out/vllm"
+  if [ "${E2E_ONLY_VLLM:-}" = 1 ]; then echo "e2e: ok (vLLM leg only)"; exit 0; fi
+fi
+
 # Two nodes, three exchanges, a third node corroborates, then the scenario
 # checks; the History pages the nodes served are opened by web-ui's runner.
 # Without E2E_MESH_LLM this runs the stock release, whatever the flag says (a

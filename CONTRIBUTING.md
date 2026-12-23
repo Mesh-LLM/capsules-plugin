@@ -208,7 +208,9 @@ wants exactly one `served` record per sealed request on the provider, paired
 with the requester's, naming the requester, carrying the token counts Ollama reported
 and marked as the provider's own statement of the model. `main` must pass it,
 and the pinned release, which lacks the host change that names the serving
-plugin, must fail it for the provider's missing record. It then runs the whole
+plugin, must fail it for the provider's missing record. It then runs the vLLM leg
+(`E2E_VLLM_MESH_LLM`): the same checks on a pinned vLLM CPU wheel serving a
+pinned small model through the same adapter (`VLLM_CASES`). It then runs the whole
 two-node run above on the same build (`E2E_MESH_LLM`). A failure here can come
 from mesh-llm: the job summary names the commit.
 
