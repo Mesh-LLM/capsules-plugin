@@ -615,12 +615,13 @@ profile holds each peer as a salted fingerprint (`sha256-install-salt-v1`), neve
 each decision cites the profile's digest (for a profile in a file, by a salted commitment to its
 digest, as below). `doctor` shows the profile, its digest and its values.
 
-The environment variables `CAPSULES_ADMISSION_ALLOW` and `CAPSULES_ADMISSION_DEFAULT` (the same
-values) are **deprecated**: they are still read, and win over the console, but each logs a warning at
-start naming its console setting. `CAPSULES_ADMISSION_DENY` (peers to refuse; a peer on both lists is
-refused) is deprecated too and has no console setting: it is still read this release, with a warning
-that points to mesh-llm's peer blocks. A later release refuses to start while any of the three is
-set, so move them off and unset them.
+The environment variables `CAPSULES_ADMISSION_ALLOW`, `CAPSULES_ADMISSION_DENY` and
+`CAPSULES_ADMISSION_DEFAULT` are **removed**: the plugin refuses to start while any of them is set,
+and names what replaces it. Set **Peers to admit** and **Peers on neither list** in the console;
+`CAPSULES_ADMISSION_DENY` has no console setting, so block those peers in mesh-llm's peer blocks.
+Do this before you upgrade: a plugin that is not running refuses no one under the default
+`best_effort` grant (mesh-llm routes to every peer, the ones you denied included), and under a
+`required` grant mesh-llm refuses every request until the plugin is back.
 
 A peer your lists admit then meets the price rule, decided by capsule-engine's `asg/inference`
 terms pack, which compares the input and output rates the peer advertised for the model, in msat
@@ -642,8 +643,7 @@ above instead.
   The file may set the pack's `counterparty_list`. With a file set, the plugin folds the console's
   peers-to-admit list and default into the file's profile, as the pack's `counterparty_list`
   (fingerprints, never node ids), and a sealed decision cites that combined profile's digest, by a salted commitment as for any file.
-  If your file sets its own `counterparty_list` while the console default is no (or the deprecated
-  `CAPSULES_ADMISSION_DENY` names peers), the plugin
+  If your file sets its own `counterparty_list` while the console default is no, the plugin
   cannot merge two lists: the profile is refused (every peer gets NO, and the log says why)
   until you remove one of them and restart mesh-llm. A rate over a cap, a rate the peer did not
   state, or a peer that list refuses gets NO, naming the rule. On a host that sends rates, a request that names a model and carries no price is a free route, checked at a zero rate.
@@ -685,7 +685,7 @@ the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by
 [actionstate's pack home](https://github.com/action-state-group/actionstate/tree/main/packs/mesh-admission-base)
 (the plugin embeds a pinned copy, `policies/admission/mesh-base/`): your deny
 and allow lists are its only rows that can give NO, and the six rows are recorded. With
-`CAPSULES_ADMISSION_DEFAULT=no` the allow row refuses a peer on neither list; otherwise no allow
+`admission_default = "no"` the allow row refuses a peer on neither list; otherwise no allow
 list refuses anyone. The decisions are the ones the lists gave before.
 
 The settings are read once at start; restart mesh-llm after changing them. Nothing is fetched

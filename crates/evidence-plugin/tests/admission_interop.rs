@@ -218,6 +218,39 @@ fn remote(id: &str) -> String {
     format!("Remote(PublicKey({id}))")
 }
 
+/// A host config that grants this plugin admission and holds `settings` as
+/// its console settings, one `key = "value"` line each.
+fn host_config(settings: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("capsules-settings-{}.toml", rand_tag()));
+    std::fs::write(
+        &path,
+        format!(
+            r#"
+[[plugin]]
+name = "capsules"
+enabled = true
+
+[plugin.openai_exchange_grant]
+endpoints = ["chat_completions"]
+phases = ["request_received", "backend_selected"]
+admission = true
+metadata = true
+headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
+
+[plugin.settings]
+{settings}
+"#
+        ),
+    )
+    .expect("write the host config");
+    path
+}
+
+/// The console settings admitting [`ALLOWED`] alone.
+fn allow_only() -> String {
+    format!("admission_allow = \"{ALLOWED}\"\nadmission_default = \"no\"")
+}
+
 /// The node's chain as `capsules chain-lines` prints it: one record per
 /// line, in the `capsules.jsonl` line format, read from the chain's stores.
 fn chain_lines(data_dir: &std::path::Path) -> String {
@@ -276,13 +309,9 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 }
 
 #[tokio::test]
-async fn a_denied_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_protocol() {
-    let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_ALLOW", ALLOWED),
-        ("CAPSULES_ADMISSION_DENY", DENIED),
-        ("CAPSULES_ADMISSION_DEFAULT", "no"),
-    ])
-    .await;
+async fn a_refused_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_protocol() {
+    let config = host_config(&allow_only());
+    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path"))]).await;
     let init = host.initialize().await;
     let hook = init
         .manifest
@@ -325,7 +354,7 @@ async fn a_denied_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_prot
         .collect();
     assert_eq!(
         seen,
-        [("NO", "deny_list"), ("GO", "allow_list"), ("NO", "default")]
+        [("NO", "default"), ("GO", "allow_list"), ("NO", "default")]
             .map(|(v, s)| (v.to_string(), s.to_string())),
         "one sealed decision per peer attempt, none for the local one"
     );
@@ -348,11 +377,8 @@ async fn a_denied_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_prot
 async fn a_setting_that_does_not_parse_fails_closed_and_the_plugin_keeps_running() {
     // Under a `best_effort` grant, stopping would refuse no one: a host
     // routes to every peer past a plugin it has no manifest for.
-    let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_ALLOW", ALLOWED),
-        ("CAPSULES_ADMISSION_DENY", "not-a-node-id"),
-    ])
-    .await;
+    let config = host_config("admission_allow = \"not-a-node-id\"");
+    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path"))]).await;
     let init = host.initialize().await;
     let handler = init
         .manifest
@@ -417,10 +443,9 @@ async fn an_admitted_request_starts_an_agreement_set_up_and_a_denied_one_does_no
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let peer_keys = json!({ ALLOWED: "ab".repeat(32), DENIED: "cd".repeat(32) }).to_string();
 
+    let config = host_config(&allow_only());
     let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_ALLOW", ALLOWED),
-        ("CAPSULES_ADMISSION_DENY", DENIED),
-        ("CAPSULES_ADMISSION_DEFAULT", "no"),
+        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
         ("CAPSULES_AGREEMENT_SPEND_CAP_MSAT", "3000"),
         ("CAPSULES_AGREEMENT_HOOK_WAIT_MS", "600"),
         ("CAPSULES_HOST_CONSOLE_URL", &console),
@@ -501,14 +526,10 @@ async fn admission_is_answered_only_where_the_grant_allows_it() {
     let config = std::env::temp_dir().join(format!("capsules-nogrant-{}.toml", rand_tag()));
     std::fs::write(
         &config,
-        "version = 1\n\n[[plugin]]\nname = \"capsules\"\nenabled = true\n",
+        "version = 1\n\n[[plugin]]\nname = \"capsules\"\nenabled = true\n\n[plugin.settings]\nadmission_default = \"no\"\n",
     )
     .expect("write the host config");
-    let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_DENY", DENIED),
-        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
-    ])
-    .await;
+    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path"))]).await;
     let init = host.initialize().await;
     let handler = init
         .manifest
@@ -538,7 +559,7 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
                "origin_class": "local_ingress", "headers": {}})
     };
     // Off (the default): the plugin returns no header, whatever the grant.
-    let mut host = Host::spawn(&[("CAPSULES_ADMISSION_DENY", DENIED)]).await;
+    let mut host = Host::spawn(&[]).await;
     let init = host.initialize().await;
     let hook = init
         .manifest
@@ -561,11 +582,7 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
 
     // On, but the plugin cannot tell which grant the host holds: no header, so
     // an answer the grant does not allow can never be sent (#655).
-    let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_DENY", DENIED),
-        ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
-    ])
-    .await;
+    let mut host = Host::spawn(&[("CAPSULES_EXCHANGE_ID_HEADER", "on")]).await;
     let init = host.initialize().await;
     let unknown_handler = init
         .manifest
@@ -585,25 +602,8 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
 
     // On, and the operator's own grant (named by MESH_LLM_CONFIG) lists the
     // header and grants metadata: the id goes back.
-    let config = std::env::temp_dir().join(format!("capsules-grant-{}.toml", rand_tag()));
-    std::fs::write(
-        &config,
-        r#"
-[[plugin]]
-name = "capsules"
-enabled = true
-
-[plugin.openai_exchange_grant]
-endpoints = ["chat_completions"]
-phases = ["request_received", "backend_selected"]
-admission = true
-metadata = true
-headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x-mesh-twin-bracket"]
-"#,
-    )
-    .expect("write the host config");
+    let config = host_config(&allow_only());
     let mut host = Host::spawn(&[
-        ("CAPSULES_ADMISSION_DENY", DENIED),
         ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
         ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
     ])
@@ -664,4 +664,28 @@ headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x
     );
     host.shutdown().await;
     let _ = std::fs::remove_file(&config);
+}
+
+/// A node that still sets a removed variable does not start, whatever its
+/// grant, and says what replaces it (#426).
+#[test]
+fn a_removed_admission_variable_stops_the_start() {
+    for (name, replacement) in [
+        ("CAPSULES_ADMISSION_ALLOW", "`admission_allow`"),
+        ("CAPSULES_ADMISSION_DENY", "peer blocks"),
+        ("CAPSULES_ADMISSION_DEFAULT", "`admission_default`"),
+    ] {
+        let data_dir = std::env::temp_dir().join(format!("capsules-removed-{}", rand_tag()));
+        let out = std::process::Command::new(PLUGIN_BIN)
+            .env("MESH_LLM_PLUGIN_ENDPOINT", data_dir.join("no-host.sock"))
+            .env("CAPSULES_DATA_DIR", &data_dir)
+            .env(name, "no")
+            .output()
+            .expect("run the capsules plugin");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: started");
+        assert!(stderr.contains(name), "{stderr}");
+        assert!(stderr.contains(replacement), "{stderr}");
+        assert!(!data_dir.exists(), "{name}: it opened the data directory");
+    }
 }

@@ -2432,6 +2432,10 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(2);
     }
 
+    // The removed admission variables stop the start before anything is opened
+    // (Mesh-LLM/capsules-plugin#426).
+    admission::refuse_deprecated_env()?;
+
     tracing_subscriber::fmt()
         .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
@@ -2679,7 +2683,6 @@ async fn main() -> anyhow::Result<()> {
     let capsules_for_hook = capsules.clone();
     // The hold, read now so the hook never reads a setting.
     let _ = agreement_bridge::hook_wait();
-    admission::warn_deprecated_env();
     let admission_policy = admission::Policy::from_settings();
     let admission_price = admission::price::PriceRule::from_settings(
         admission_policy.as_ref().ok(),
