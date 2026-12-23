@@ -22,12 +22,14 @@ use super::*;
 use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
 use crate::chain_store::ChainStores;
 
-/// A profile the plugin's shelf is never asked to read with.
+const NO_PROFILE_READ: &str = "read by the profile the stores were opened with";
+
+/// A profile for the plugin's shelf that refuses every record, saying so.
 struct NoProfile;
 
 impl evidencebook::shelf::ReceiveProfile for NoProfile {
     fn read(&self, _: &[u8]) -> Result<evidencebook::shelf::ReceivedRecord, String> {
-        unreachable!()
+        Err(NO_PROFILE_READ.into())
     }
     fn admit(&self, _: &evidencebook::shelf::ReceivedRecord) -> Result<bool, String> {
         unreachable!()
@@ -558,7 +560,28 @@ fn one_paid_exchange_both_roles() {
         },
     )
     .is_err());
-    drop(journal);
+    // On the plugin's shelf too, only the deal book goes without index records.
+    let deal_book = payer
+        .stores
+        .shelf()
+        .unwrap()
+        .open(&format!("{BOOK_LOG_PREFIX}{DEAL}"))
+        .unwrap();
+    deal_book
+        .append(&evidencebook::shelf::BookEntry::new(
+            "note",
+            evidencebook::record::EpistemicType::ObservedEvent,
+        ))
+        .unwrap();
+    for (book, indexed) in [(deal_book, false), (journal, true)] {
+        // A checkpoint is what commits a book's index roots.
+        book.checkpoint().unwrap();
+        let has = book
+            .records()
+            .iter()
+            .any(|r| r.header["record_type"] == "index_root");
+        assert_eq!(has, indexed, "{}", book.id());
+    }
 
     // The chain stayed writable and readable beside the journal and the book,
     // and reopens as the running plugin opens it.
@@ -679,4 +702,31 @@ fn authorizations_hold_the_maximum_and_one_act_each() {
         b.check = None;
     }
     assert!(v1::check(&serde_json::to_vec(&unchecked).unwrap()).is_err());
+}
+
+/// A receive profile the plugin's stores are opened with reads what is pushed.
+#[test]
+fn the_plugins_shelf_reads_with_the_profile_it_is_opened_with() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("node");
+    let ledger = data.join("ledger");
+    let _lock = crate::data_dir::lock(&data).unwrap();
+    crate::service_history::load_or_create_key(&data.join("keys")).unwrap();
+    let stores = ChainStores::open_receiving(
+        &ledger,
+        "capsules/x-test",
+        &crate::chain_store::node_signing_keys(&data.join("keys")),
+        evidencebook::shelf::ReceiveConfig {
+            profile: Some(Arc::new(NoProfile)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shelf = stores.shelf().unwrap();
+
+    let refused = shelf.receive(Some(b"{}"), None);
+    assert!(
+        format!("{refused:?}").contains(NO_PROFILE_READ),
+        "{refused:?}"
+    );
 }
