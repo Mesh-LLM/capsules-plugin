@@ -1,0 +1,67 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`SettlementEntries amounts > sets the amount in tabular figures, not monospace, and keeps the payment id monospace 1`] = `
+<body>
+  <div>
+    <div
+      aria-label="payment records"
+      class="flex flex-col gap-1 rounded border border-border-soft px-3 py-2"
+      role="group"
+    >
+      <p
+        class="type-caption text-fg-faint"
+      >
+        Payment records, as this node sealed them
+      </p>
+      <ul
+        class="flex flex-col gap-1"
+      >
+        <li
+          class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+          data-settlement-entry="Final amount"
+        >
+          <span
+            class="text-foreground"
+          >
+            Final amount
+          </span>
+          <span
+            class="inline-flex items-center"
+            data-census-chip="settlement_source:wallet_reported"
+          >
+            <span
+              aria-describedby="_r_0_"
+              class="rounded border border-border-soft px-1 text-[11px] text-fg-dim"
+              data-state="closed"
+              tabindex="0"
+            >
+              your wallet reported
+            </span>
+            <span
+              class="sr-only"
+              id="_r_0_"
+            >
+              What your wallet reported.
+            </span>
+          </span>
+          <span
+            class="tabular-nums text-fg-dim"
+          >
+            recorded 3100 msat
+          </span>
+          <span
+            class="font-mono text-fg-faint"
+            title="abcdef0123456789"
+          >
+            payment 
+            abcdef0123456789
+          </span>
+        </li>
+      </ul>
+    </div>
+  </div>
+  <div
+    data-capsules-ui=""
+  />
+</body>
+`;

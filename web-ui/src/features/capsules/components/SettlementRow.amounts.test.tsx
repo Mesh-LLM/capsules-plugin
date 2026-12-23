@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { SettlementEntries } from '@/features/capsules/components/SettlementRow'
 
 // Mesh-LLM/capsules-plugin#391 item 3: amounts are proportional with tabular
@@ -32,3 +32,7 @@ describe('SettlementEntries amounts', () => {
     expect(id!.className).toContain('font-mono')
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

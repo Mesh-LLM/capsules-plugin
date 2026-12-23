@@ -38,3 +38,7 @@ describe('what the Requests tab opens with', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

@@ -1,0 +1,262 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`AttackCards > shows the three attacks with their badge and rows, and routes a card action 1`] = `
+<body>
+  <div>
+    <section
+      aria-label="Three ways a stranger could cheat you"
+      class="grid gap-3 md:grid-cols-3"
+    >
+      <div
+        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
+        data-attack="rewrote"
+      >
+        <div
+          class="flex items-center justify-between gap-2"
+        >
+          <h3
+            class="type-panel-title text-foreground"
+          >
+            Rewrote the record
+          </h3>
+          <span
+            class="inline-flex items-center gap-1"
+          >
+            <span
+              class="rounded-full border px-2 py-0.5 text-xs border-good/30 bg-good/10 text-good"
+            >
+              13/13 unchanged
+            </span>
+          </span>
+        </div>
+        <p
+          class="text-sm text-fg-dim"
+        >
+          Someone changes what was said after the fact.
+        </p>
+        <p
+          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+        >
+          Would show up as
+        </p>
+        <dl
+          class="grid gap-1 text-sm"
+        >
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Sealed when it happened
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              13
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              In a signed checkpoint
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-good"
+            >
+              13/13
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Held by an outside witness
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-warn"
+            >
+              off · only you can check
+            </dd>
+          </div>
+        </dl>
+        <button
+          class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2"
+          type="button"
+        >
+          Turn on a witness
+        </button>
+      </div>
+      <div
+        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
+        data-attack="left_out"
+      >
+        <div
+          class="flex items-center justify-between gap-2"
+        >
+          <h3
+            class="type-panel-title text-foreground"
+          >
+            Left something out
+          </h3>
+          <span
+            class="inline-flex items-center gap-1"
+          >
+            <span
+              class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+            >
+              no peer record yet
+            </span>
+          </span>
+        </div>
+        <p
+          class="text-sm text-fg-dim"
+        >
+          A peer’s story of a request differs from yours, or skips it.
+        </p>
+        <p
+          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+        >
+          Would show up as
+        </p>
+        <dl
+          class="grid gap-1 text-sm"
+        >
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Their signed record received
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              0/0
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Confirmed requests
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              0/0
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Confirmed with model weights compared
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              0/0
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Their full history compared
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              not checked
+            </dd>
+          </div>
+        </dl>
+        <button
+          class="mt-auto self-start pt-1 text-sm text-accent underline underline-offset-2"
+          type="button"
+        >
+          Ask a peer for their history
+        </button>
+      </div>
+      <div
+        class="border shadow-soft flex flex-col gap-2 rounded-[var(--radius-lg)] border-border bg-panel p-4 shadow-none"
+        data-attack="swapped"
+      >
+        <div
+          class="flex items-center justify-between gap-2"
+        >
+          <h3
+            class="type-panel-title text-foreground"
+          >
+            Swapped the model
+          </h3>
+          <span
+            class="inline-flex items-center gap-1"
+          >
+            <span
+              class="rounded-full border px-2 py-0.5 text-xs border-border-soft bg-panel-strong text-fg-dim"
+            >
+              your checks: none yet
+            </span>
+          </span>
+        </div>
+        <p
+          class="text-sm text-fg-dim"
+        >
+          A peer serves a cheaper model or quant than it advertised.
+        </p>
+        <p
+          class="mt-1 text-[11px] font-medium uppercase tracking-wide text-fg-faint"
+        >
+          Would show up as
+        </p>
+        <dl
+          class="grid gap-1 text-sm"
+        >
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Requests you sent to two machines
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              0 pairs
+            </dd>
+          </div>
+          <div
+            class="flex flex-wrap items-baseline justify-between gap-x-3"
+          >
+            <dt
+              class="inline-flex items-center gap-1 text-foreground"
+            >
+              Referee checks you asked for
+            </dt>
+            <dd
+              class="ml-auto text-right font-mono text-xs text-fg-dim"
+            >
+              not checked
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  </div>
+</body>
+`;

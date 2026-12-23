@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PeerInspector } from '@/features/capsules/components/PeerInspector'
 import { HARNESS_PANE_B_PAYLOAD } from '@/features/capsules/lib/peer-fixtures'
 import { peerFacts } from '@/features/capsules/lib/peer-row-view'
@@ -116,3 +116,7 @@ describe('PeerInspector — three rows and an ids line', () => {
     expect(screen.getByText('Ids they use: not checked')).toBeInTheDocument()
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

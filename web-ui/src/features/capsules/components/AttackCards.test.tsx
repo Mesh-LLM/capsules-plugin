@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AttackCards } from '@/features/capsules/components/AttackCards'
 import { buildAttackCards } from '@/features/capsules/lib/attack-cards'
 
@@ -22,3 +22,7 @@ describe('AttackCards', () => {
     expect(onAction).toHaveBeenCalledWith('peers')
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

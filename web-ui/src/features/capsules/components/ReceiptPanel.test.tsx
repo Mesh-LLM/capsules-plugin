@@ -412,3 +412,7 @@ describe('receiptRequest', () => {
     expect(receiptPath({ side: 'provider', exchangeId: 'a b' })).toBe('http/provider-receipt-bundle?exchange_id=a%20b')
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

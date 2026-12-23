@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { StageStrip } from '@/features/capsules/components/StageStrip'
 import type { SplitRowJson, StageBlock } from '@/features/capsules/lib/split-stage'
 import { HANDOFF_TOOLTIPS, STAGE_CELL_TOOLTIPS } from '@/features/capsules/lib/tooltip-copy'
@@ -80,3 +80,7 @@ describe('StageStrip', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(document.body).toMatchSnapshot())

@@ -1,0 +1,383 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`AgreementStrip draws > cap result hidden when served for pay 1`] = `
+<div>
+  <div
+    aria-label="service evidence agreement"
+    class="flex flex-wrap items-center gap-2 text-xs"
+    data-agreement-coverage="over_cap"
+    role="group"
+  >
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_finding:accepted_not_cited"
+    >
+      <span
+        aria-describedby="_r_i_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          accepted; not cited in your record of this request
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_i_"
+      >
+        The agreement was accepted, but your own record of this request does not cite it.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:side"
+    >
+      <span
+        aria-describedby="_r_k_"
+        class="text-fg-dim"
+        data-state="closed"
+        tabindex="0"
+      >
+        as the provider
+      </span>
+      <span
+        class="sr-only"
+        id="_r_k_"
+      >
+        Worked out by this node alone, from its own records. The other side keeps its own figures, and the requester’s count can be higher than the provider’s.
+      </span>
+    </span>
+  </div>
+</div>
+`;
+
+exports[`AgreementStrip draws > covered, with count and spend 1`] = `
+<div>
+  <div
+    aria-label="service evidence agreement"
+    class="flex flex-wrap items-center gap-2 text-xs"
+    data-agreement-coverage="covered"
+    role="group"
+  >
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_coverage:covered"
+    >
+      <span
+        aria-describedby="_r_2_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-good) 18%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-good) 30%, var(--color-background)); color: var(--color-good-text);"
+        >
+          covered by the agreement
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_2_"
+      >
+        This request cites the service evidence agreement and is inside its window, its request count and its spend cap, by this node’s own records.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_finding:accepted_before_action"
+    >
+      <span
+        aria-describedby="_r_4_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          accepted before the request
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_4_"
+      >
+        The requester’s signed receipt shows the agreement was accepted before the provider’s record of this request.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:side"
+    >
+      <span
+        aria-describedby="_r_6_"
+        class="text-fg-dim"
+        data-state="closed"
+        tabindex="0"
+      >
+        as the requester
+      </span>
+      <span
+        class="sr-only"
+        id="_r_6_"
+      >
+        Worked out by this node alone, from its own records. The other side keeps its own figures, and the requester’s count can be higher than the provider’s.
+      </span>
+    </span>
+    <span
+      class="tabular-nums text-fg-dim"
+    >
+      request 2 of 5
+    </span>
+    <span
+      class="tabular-nums text-fg-dim"
+    >
+      1,000 msat of a 3,000 msat cap
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:spend_cap"
+    >
+      <span
+        aria-describedby="_r_8_"
+        class="text-fg-faint"
+        data-state="closed"
+        tabindex="0"
+      >
+        spend cap: agent-origin assertion
+      </span>
+      <span
+        class="sr-only"
+        id="_r_8_"
+      >
+        The spend cap is the requester’s own assertion, not something either wallet enforces. The spend is what this node’s own payment records observed.
+      </span>
+    </span>
+  </div>
+</div>
+`;
+
+exports[`AgreementStrip draws > no agreement on a paid row 1`] = `
+<div>
+  <div
+    aria-label="service evidence agreement"
+    class="flex flex-wrap items-center gap-2 text-xs"
+    data-agreement-coverage="no_agreement"
+    role="group"
+  >
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_coverage:no_agreement"
+    >
+      <span
+        aria-describedby="_r_0_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          no agreement
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_0_"
+      >
+        No service evidence agreement with this peer covers this request.
+      </span>
+    </span>
+  </div>
+</div>
+`;
+
+exports[`AgreementStrip draws > nothing on an unpaid row 1`] = `<div />`;
+
+exports[`AgreementStrip draws > over cap, lower bound, as requester 1`] = `
+<div>
+  <div
+    aria-label="service evidence agreement"
+    class="flex flex-wrap items-center gap-2 text-xs"
+    data-agreement-coverage="over_cap"
+    role="group"
+  >
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_coverage:over_cap"
+    >
+      <span
+        aria-describedby="_r_a_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-warn) 18%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-warn) 30%, var(--color-background)); color: var(--color-warn-text);"
+        >
+          not covered: over cap
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_a_"
+      >
+        This request cites the agreement, but the spend this node observed up to it is over the spend cap. The request itself did not fail.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_finding:evaluation_failed"
+    >
+      <span
+        aria-describedby="_r_c_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          ordering not checked
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_c_"
+      >
+        Not checked: this node could not complete the check on the records it holds.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:side"
+    >
+      <span
+        aria-describedby="_r_e_"
+        class="text-fg-dim"
+        data-state="closed"
+        tabindex="0"
+      >
+        as the requester
+      </span>
+      <span
+        class="sr-only"
+        id="_r_e_"
+      >
+        Worked out by this node alone, from its own records. The other side keeps its own figures, and the requester’s count can be higher than the provider’s.
+      </span>
+    </span>
+    <span
+      class="rounded-[var(--radius)] border border-destructive px-1.5 py-0.5 font-semibold text-destructive"
+      data-over-cap="true"
+      role="alert"
+    >
+      Spent at least 26,100 msat against a 3,000 msat cap (the cap of agreement abab…abab, not this node's overall spending limit). This plugin does not stop spending at the cap.
+    </span>
+    <span
+      class="tabular-nums text-fg-dim"
+    >
+      at least 26,100 msat of a 3,000 msat cap
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:spend_cap"
+    >
+      <span
+        aria-describedby="_r_g_"
+        class="text-fg-faint"
+        data-state="closed"
+        tabindex="0"
+      >
+        spend cap: agent-origin assertion
+      </span>
+      <span
+        class="sr-only"
+        id="_r_g_"
+      >
+        The spend cap is the requester’s own assertion, not something either wallet enforces. The spend is what this node’s own payment records observed.
+      </span>
+    </span>
+  </div>
+</div>
+`;
+
+exports[`AgreementStrip draws > unrecognised coverage and finding 1`] = `
+<div>
+  <div
+    aria-label="service evidence agreement"
+    class="flex flex-wrap items-center gap-2 text-xs"
+    data-agreement-coverage="unrecognised"
+    role="group"
+  >
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_coverage:unrecognised"
+    >
+      <span
+        aria-describedby="_r_m_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          later_kind
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_m_"
+      >
+        An agreement coverage this page does not recognise, shown as recorded.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement_finding:unrecognised"
+    >
+      <span
+        aria-describedby="_r_o_"
+        data-state="closed"
+        tabindex="0"
+      >
+        <span
+          class="inline-flex items-center gap-[5px] rounded-full px-2.5 py-0.5 font-medium text-[length:var(--density-type-caption)]"
+          style="background: color-mix(in oklab, var(--color-fg-faint) 12%, var(--color-background)); border: 1px solid color-mix(in oklab, var(--color-border) 80%, var(--color-background)); color: var(--color-fg-dim);"
+        >
+          later_finding
+        </span>
+      </span>
+      <span
+        class="sr-only"
+        id="_r_o_"
+      >
+        A finding this page does not recognise, shown as recorded.
+      </span>
+    </span>
+    <span
+      class="inline-flex items-center"
+      data-census-chip="agreement:side"
+    >
+      <span
+        aria-describedby="_r_q_"
+        class="text-fg-dim"
+        data-state="closed"
+        tabindex="0"
+      >
+        as the provider
+      </span>
+      <span
+        class="sr-only"
+        id="_r_q_"
+      >
+        Worked out by this node alone, from its own records. The other side keeps its own figures, and the requester’s count can be higher than the provider’s.
+      </span>
+    </span>
+  </div>
+</div>
+`;

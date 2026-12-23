@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TwinBracket } from '@/features/capsules/components/TwinBracket'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
@@ -297,4 +297,14 @@ describe('TwinBracket — what the card still offers', () => {
     expect(text).not.toMatch(/\bchain\b/i)
     expect(text).not.toMatch(/\bscore\b|\bgrade\b|%/i)
   })
+})
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+// The answer diff is a third-party component that stays the plugin's, so its
+// table is left out.
+afterEach(() => {
+  const body = document.body.cloneNode(true) as HTMLElement
+  body.querySelectorAll('table').forEach((table) => table.remove())
+  expect(body).toMatchSnapshot()
 })
