@@ -5252,13 +5252,16 @@ mod virtual_model_e2e {
             provenance(nested)["parent_exchange_id"],
             provenance(outer)["exchange_id"]
         );
-        assert!(provenance(nested)["usage"]["total_tokens"].as_u64() > Some(0));
-
         assert_eq!(provider.len(), 1, "{provider:#?}");
         assert_eq!(role(&provider[0]), "served");
-        assert_eq!(
-            provenance(&provider[0])["usage"],
-            provenance(nested)["usage"]
+        let served = provenance(&provider[0]);
+        assert!(
+            served["usage"]["total_tokens"].as_u64() > Some(0),
+            "{served}"
         );
+        // A requester's half holds the counts only when its host reports them
+        // there (the pinned and `main` hosts do not, for a mesh call).
+        let asked = &provenance(nested)["usage"];
+        assert!(asked.is_null() || *asked == served["usage"], "{asked}");
     }
 }
