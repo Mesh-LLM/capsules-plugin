@@ -52,7 +52,7 @@ export type AttackCardInputs = {
 // Sherlock2's wording and limits (Buzz, 2026-12-15: buzz://message?channel=0d760ea3-529d-4dec-b309-24184967f8e0&id=eead37ae122f10609600a1f62d704a474a8108dd4b2265369988cf5f654019f2 for the row, id=d9bff64ada11d7ad9602578e85f96212127d5e7485a5f25f128db121097c674c for the link cap).
 const ABOUT_THIS_NODE_LINK_CAP = 3
 const ABOUT_THIS_NODE_MORE = 'The others are in this node’s records.'
-const ABOUT_THIS_NODE_LABEL = 'Others’ referee verdicts on your answers'
+const ABOUT_THIS_NODE_LABEL = 'Referee verdicts on your answers'
 const ABOUT_THIS_NODE_INCONCLUSIVE = 'Inconclusive: the referee couldn’t decide between the two answers.'
 const ABOUT_THIS_NODE_NONE = 'none received'
 const ABOUT_THIS_NODE_TIP =
@@ -140,7 +140,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   const caught = verdicts.filter((verdict) => verdict?.kind === 'contradicted').length
   const checkedLine = checked === 0 ? 'not checked' : `${caught} caught · ${checked} checked`
   // The badge and the first two rows count only what this node asked for; say so beside the third row, which does not.
-  const checkedBadge = checked === 0 ? 'not checked by you' : `${checkedLine} by you`
+  const checkedBadge = `your checks: ${checked === 0 ? 'none yet' : checkedLine}`
 
   const witnessRow = witnessValue(witness)
   const rewrote: AttackCard = {
@@ -217,7 +217,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good',
     rows: [
       { label: 'Requests you sent to two machines', value: plural(pairs.size, 'pair'), tone: pairs.size > 0 ? undefined : 'muted' },
-      { label: 'Your referee checks', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' },
+      { label: 'Referee checks you asked for', value: checkedLine, tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good' },
       ...(aboutRow ? [aboutRow] : [])
     ],
     action: caught > 0 ? { label: 'Open the verdict', target: 'exchanges' } : null

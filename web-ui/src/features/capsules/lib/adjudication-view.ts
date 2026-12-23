@@ -110,7 +110,7 @@ export function marginVerdictLine(record: VerdictRecordJson): { text: string; lo
   if (threshold === null) return null
   if (threshold >= SPLIT_MARGIN_RULE) return { text: `The referee names a side only when it clearly prefers one word (margin ${natsText(threshold)} nats).`, lowered: false }
   return {
-    text: `Judged with a lowered margin (${natsText(threshold)} nats, below the ${SPLIT_MARGIN_RULE} default): the referee can name a side on a near tie, so honest nodes can be named wrong.`,
+    text: `Judged with a lowered margin (${natsText(threshold)} nats, below the ${SPLIT_MARGIN_RULE} default): the referee can name a side on a closer call, so honest nodes can be named wrong.`,
     lowered: true
   }
 }
