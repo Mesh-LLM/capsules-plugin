@@ -51,6 +51,15 @@ impl Host {
             .env("CAPSULES_DATA_DIR", &data_dir)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
+        // The plugin refuses to start with these set (#426), so a developer's
+        // own never reaches it.
+        for name in [
+            "CAPSULES_ADMISSION_ALLOW",
+            "CAPSULES_ADMISSION_DENY",
+            "CAPSULES_ADMISSION_DEFAULT",
+        ] {
+            cmd.env_remove(name);
+        }
         for (key, value) in env {
             cmd.env(key, value);
         }
@@ -220,10 +229,10 @@ fn remote(id: &str) -> String {
 
 /// A host config that grants this plugin admission and holds `settings` as
 /// its console settings, one `key = "value"` line each.
-fn host_config(settings: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("capsules-settings-{}.toml", rand_tag()));
+fn host_config(settings: &str) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().expect("temp file");
     std::fs::write(
-        &path,
+        file.path(),
         format!(
             r#"
 [[plugin]]
@@ -243,7 +252,7 @@ headers = ["x-plugin-63617073756c6573-exchange-id", "x-capsule-client-nonce", "x
         ),
     )
     .expect("write the host config");
-    path
+    file
 }
 
 /// The console settings admitting [`ALLOWED`] alone.
@@ -311,7 +320,11 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 #[tokio::test]
 async fn a_refused_peer_gets_no_and_an_allowed_peer_gets_go_through_the_wire_protocol() {
     let config = host_config(&allow_only());
-    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path"))]).await;
+    let mut host = Host::spawn(&[(
+        "MESH_LLM_CONFIG",
+        config.path().to_str().expect("utf-8 path"),
+    )])
+    .await;
     let init = host.initialize().await;
     let hook = init
         .manifest
@@ -378,7 +391,11 @@ async fn a_setting_that_does_not_parse_fails_closed_and_the_plugin_keeps_running
     // Under a `best_effort` grant, stopping would refuse no one: a host
     // routes to every peer past a plugin it has no manifest for.
     let config = host_config("admission_allow = \"not-a-node-id\"");
-    let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path"))]).await;
+    let mut host = Host::spawn(&[(
+        "MESH_LLM_CONFIG",
+        config.path().to_str().expect("utf-8 path"),
+    )])
+    .await;
     let init = host.initialize().await;
     let handler = init
         .manifest
@@ -445,7 +462,10 @@ async fn an_admitted_request_starts_an_agreement_set_up_and_a_denied_one_does_no
 
     let config = host_config(&allow_only());
     let mut host = Host::spawn(&[
-        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
+        (
+            "MESH_LLM_CONFIG",
+            config.path().to_str().expect("utf-8 path"),
+        ),
         ("CAPSULES_AGREEMENT_SPEND_CAP_MSAT", "3000"),
         ("CAPSULES_AGREEMENT_HOOK_WAIT_MS", "600"),
         ("CAPSULES_HOST_CONSOLE_URL", &console),
@@ -605,7 +625,10 @@ async fn the_exchange_id_is_returned_under_the_plugins_prefix_only_when_turned_o
     let config = host_config(&allow_only());
     let mut host = Host::spawn(&[
         ("CAPSULES_EXCHANGE_ID_HEADER", "on"),
-        ("MESH_LLM_CONFIG", config.to_str().expect("utf-8 path")),
+        (
+            "MESH_LLM_CONFIG",
+            config.path().to_str().expect("utf-8 path"),
+        ),
     ])
     .await;
     let init = host.initialize().await;
