@@ -45,7 +45,15 @@ describe('buildAttackCards', () => {
 
   const adjudicated = (verdict: string) => ({ state: 'adjudicated', verdict, referee: 'r', tier: 1 })
   const half = (bracket: string, referee_row: unknown, extra: Record<string, unknown> = {}) =>
-    row({ twin: { bracket_id: bracket, same_answer: false, other_row: 'x', referee_row, ...extra } })
+    row({ role_tag: 'ASKED', twin: { bracket_id: bracket, same_answer: false, other_row: 'x', referee_row, ...extra } })
+
+  it('does not count a pair this node only served as one it sent', () => {
+    const served = row({ role_tag: 'SERVED', twin: { bracket_id: 'b9', same_answer: null, other_row: null, referee_row: null } })
+    const [, , selling] = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [served] })
+    expect(selling.rows[0].value).toBe('0 pairs')
+    const [, , mixed] = buildAttackCards({ records: 2, covered: 2, witness: 'off', rows: [served, half('b1', null)] })
+    expect(mixed.rows[0].value).toBe('1 pair')
+  })
 
   it('counts a pair once and always shows how many were checked', () => {
     const [, , swapped] = buildAttackCards({
@@ -190,6 +198,11 @@ describe('the page speaks for its role (#388)', () => {
       expect(row).toMatchObject({ value: '1 contradicted · 2 corroborated', tone: 'bad' })
       expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
       expect(row?.note).toBeUndefined()
+    })
+
+    it('says both what inconclusive means and where the rest are', () => {
+      const row = swappedRows(counts({ inconclusive: { count: 4, verdict_capsule_ids: ['v1', 'v2', 'v3', 'v4'] } })).at(-1)
+      expect(row?.note).toBe('Inconclusive: the referee couldn’t decide between the two answers. The others are in this node’s records.')
     })
 
     it('keeps the badge unchanged with a contradicted verdict held, and caps the links at three', () => {

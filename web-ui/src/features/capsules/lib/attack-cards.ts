@@ -113,7 +113,8 @@ function askedVerdicts(rows: readonly PaneCRow[]): ReadonlyMap<string, string | 
   const pairs = new Map<string, string | null>()
   for (const row of rows) {
     const bracket = row.twin?.bracket_id
-    if (!bracket) continue
+    // The pair id travels with the request, so a half this node served carries it too: not one it sent.
+    if (!bracket || row.role_tag !== 'ASKED') continue
     const recorded = row.twin?.referee_row
     const verdict = recorded?.state === 'adjudicated' ? recorded.verdict : null
     if (!pairs.has(bracket) || (pairs.get(bracket) === null && verdict !== null)) pairs.set(bracket, verdict)
