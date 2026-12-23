@@ -621,7 +621,9 @@ and names what replaces it. Set **Peers to admit** and **Peers on neither list**
 `CAPSULES_ADMISSION_DENY` has no console setting, so block those peers in mesh-llm's peer blocks.
 Do this before you upgrade: a plugin that is not running refuses no one under the default
 `best_effort` grant (mesh-llm routes to every peer, the ones you denied included), and under a
-`required` grant mesh-llm refuses every request until the plugin is back.
+`required` grant mesh-llm refuses every request until the plugin is back. After upgrading, check
+that the plugin is running: under `best_effort`, a plugin that refused to start looks like normal
+routing.
 
 A peer your lists admit then meets the price rule, decided by capsule-engine's `asg/inference`
 terms pack, which compares the input and output rates the peer advertised for the model, in msat
@@ -683,8 +685,8 @@ are placeholders, fixed in this version.
 The lists and these rows are decided by capsule-engine's admission evaluator under the base pack
 the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by
 [actionstate's pack home](https://github.com/action-state-group/actionstate/tree/main/packs/mesh-admission-base)
-(the plugin embeds a pinned copy, `policies/admission/mesh-base/`): your deny
-and allow lists are its only rows that can give NO, and the six rows are recorded. With
+(the plugin embeds a pinned copy, `policies/admission/mesh-base/`): your allow
+list's row is the only one of its rows that can give NO, and the six rows are recorded. With
 `admission_default = "no"` the allow row refuses a peer on neither list; otherwise no allow
 list refuses anyone. The decisions are the ones the lists gave before.
 
@@ -844,7 +846,7 @@ candidate says no. With `failure_policy = "required"`, a hook that errors or mis
 `deadline_ms` also refuses the request (503). With the default, `best_effort`, mesh-llm routes
 the request anyway. The same holds while the plugin is stopped or not loaded: with `required`,
 mesh-llm refuses every request (503) until the plugin is back; with `best_effort`, it routes to
-every peer, deny list included.
+every peer your admission settings would refuse.
 
 Each decision is an `admission_decision` record: the verdict, which list or the default
 gave it, each row's result (`pass`, `fail` or `not_read`) with the evaluator's effect and, where
