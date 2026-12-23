@@ -97,6 +97,22 @@ describe('adjudication view -- a referee’s verdict in plain words', () => {
     })
   })
 
+  it('reads the sealed not-comparable reason off the record, and ignores one that is not text', () => {
+    const facts = (because: unknown) =>
+      verdictRecordFacts({
+        capsule: {
+          model_attestation: {
+            compute_attestation: { adjudication: { verdict: 'not_comparable', not_comparable_because: because } }
+          }
+        },
+        signed_by_key_id: null,
+        verify_ok: false
+      })
+    expect(facts('weights_unknown').notComparableBecause).toBe('weights_unknown')
+    expect(facts(7).notComparableBecause).toBeUndefined()
+    expect(facts(undefined).notComparableBecause).toBeUndefined()
+  })
+
   it('inconclusive and not comparable are said as such, never as a disagreement', () => {
     expect(deliveredVerdictLine(delivered({ verdict: 'inconclusive' }))).toBe(
       'A referee (node a70d3967be…) couldn’t decide between the two answers.'

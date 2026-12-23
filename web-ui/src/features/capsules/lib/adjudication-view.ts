@@ -16,7 +16,7 @@ export type ParsedVerdict =
   | { kind: 'not_comparable' }
 
 /** The rulings a referee seals: `corroborated`, `contradicted:<node>`,
- *  `inconclusive`, `not_comparable` (sampled answers; never a disagreement).
+ *  `inconclusive`, `not_comparable` (never a disagreement; its sealed reason says why).
  *  Anything else is not read as a verdict. */
 export function parseVerdict(wire: VerdictWire | null | undefined): ParsedVerdict | null {
   if (wire === 'corroborated') return { kind: 'corroborated' }
