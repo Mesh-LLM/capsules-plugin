@@ -64,6 +64,11 @@ pub enum DispatchPath {
     /// day mesh-llm#1668 merges, so keying role on this field (not on the
     /// fork-only `served_by_node_id` enrichment) labels correctly either way.
     RemoteMesh,
+    /// A plugin's virtual model answered the request (mesh-llm#3471). No model
+    /// ran in this exchange: the model calls behind the answer are exchanges
+    /// of their own, naming it in `parent_exchange_id`
+    /// (Mesh-LLM/capsules-plugin#619).
+    VirtualModel,
     /// Catch-all for any dispatch_path value this mirror predates. `#[serde(other)]`
     /// is required here -- `#[serde(default)]` on the *field* does not apply to
     /// an unrecognized *variant*; without this, an old plugin build fails to
@@ -89,7 +94,9 @@ pub enum DispatchPath {
 pub fn role_for_dispatch_path(dispatch_path: &DispatchPath) -> &'static str {
     match dispatch_path {
         DispatchPath::RemoteMesh => "requested",
-        DispatchPath::TypedFrontend | DispatchPath::RawProxy => "served",
+        DispatchPath::TypedFrontend | DispatchPath::RawProxy | DispatchPath::VirtualModel => {
+            "served"
+        }
         DispatchPath::Unknown => "unknown",
     }
 }
@@ -107,6 +114,7 @@ pub fn dispatch_path_wire_value(dispatch_path: &DispatchPath) -> &'static str {
         DispatchPath::TypedFrontend => "typed_frontend",
         DispatchPath::RawProxy => "raw_proxy",
         DispatchPath::RemoteMesh => "remote_mesh",
+        DispatchPath::VirtualModel => "virtual_model",
         DispatchPath::Unknown => "unknown",
     }
 }
@@ -211,6 +219,11 @@ pub struct OpenAiExchangeEnvelope {
     /// predates the field (it then stays `None` -> "unknown", never faked).
     #[serde(default)]
     pub exchange_id: Option<String>,
+    /// On a model call a virtual model's turn made: that virtual-model
+    /// exchange's `exchange_id`, set by the host (mesh-llm#3471). `None` on
+    /// every other exchange and on a host that predates it.
+    #[serde(default)]
+    pub parent_exchange_id: Option<String>,
     pub dispatch_path: DispatchPath,
     pub phase: Phase,
     pub model: String,
@@ -455,6 +468,11 @@ impl ObservedLifecycleEvents {
         if Self::is_plugin_served_success(envelope) {
             return true;
         }
+        // A virtual model's answer carries no serving provenance: no model ran
+        // in it (Mesh-LLM/capsules-plugin#619).
+        if envelope.dispatch_path == DispatchPath::VirtualModel {
+            return true;
+        }
         match envelope.serving_provenance.as_ref() {
             Some(prov) => {
                 // This is a DISCRIMINATOR against double-sealing, not a
@@ -549,7 +567,7 @@ impl ObservedLifecycleEvents {
             DispatchPath::TypedFrontend | DispatchPath::RawProxy => {
                 Self::failed_asker(envelope).is_some()
             }
-            DispatchPath::Unknown => false,
+            DispatchPath::VirtualModel | DispatchPath::Unknown => false,
         }
     }
 
@@ -558,6 +576,11 @@ impl ObservedLifecycleEvents {
     /// another plugin's endpoint served (no provenance block), at the top of the
     /// event. `None` when the host named none.
     pub fn served_asker(envelope: &OpenAiExchangeEnvelope) -> Option<&str> {
+        // A virtual model's answer is pushed to and settled with no peer: no
+        // model ran in it, and its nested calls are exchanges of their own.
+        if envelope.dispatch_path == DispatchPath::VirtualModel {
+            return None;
+        }
         match envelope.serving_provenance.as_ref() {
             Some(provenance) => provenance.requested_by_node_id.as_deref(),
             None if Self::is_plugin_served_success(envelope) => Self::failed_asker(envelope),
@@ -666,6 +689,8 @@ impl ObservedLifecycleEvents {
 struct LoggedEnvelope {
     #[serde(skip_serializing_if = "Option::is_none")]
     exchange_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_exchange_id: Option<String>,
     dispatch_path: DispatchPath,
     phase: Phase,
     model: String,
@@ -702,6 +727,7 @@ impl From<&OpenAiExchangeEnvelope> for LoggedEnvelope {
     fn from(e: &OpenAiExchangeEnvelope) -> Self {
         Self {
             exchange_id: e.exchange_id.clone(),
+            parent_exchange_id: e.parent_exchange_id.clone(),
             dispatch_path: e.dispatch_path.clone(),
             phase: e.phase.clone(),
             model: e.model.clone(),
@@ -1237,6 +1263,7 @@ mod tests {
         let store = ObservedLifecycleEvents::open(&dir).expect("open store");
 
         let event = |model: &str, gpu: Option<&str>| OpenAiExchangeEnvelope {
+            parent_exchange_id: None,
             exchange_id: None,
             dispatch_path: DispatchPath::RawProxy,
             phase: Phase::Terminal,

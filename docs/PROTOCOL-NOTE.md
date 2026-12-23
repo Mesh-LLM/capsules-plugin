@@ -134,6 +134,19 @@ already observes on the mesh channel. So the closure is *seal-on-observe*:
    reported none. This plugin's own exchanges (`served_by_plugin` equal to its
    own id, blank or absent) are never sealed here: its HTTP handler already
    sealed them.
+2b. **A plugin's virtual model (mesh-llm#3471).** A successful terminal with
+   `dispatch_path` `virtual_model` is sealed as a served record of the answer
+   the plugin gave: `serving_provenance.virtual_model_answer: true`, the virtual
+   model's id as `model_id` and `requested_model_id`, and no `resolved_model_id`,
+   weights, hardware or `usage`. No model ran in that exchange, and the model
+   calls made for it are exchanges of their own, whose records carry their token
+   counts and `serving_provenance.parent_exchange_id`, the virtual exchange's
+   `exchange_id`. That id is the host's statement, and its record may be
+   missing. Both members are left out where they do not apply. The virtual
+   answer is not counted in `exchanges_served`
+   ([SERVICE-HISTORY.md](SERVICE-HISTORY.md)). Delivery is best effort, so a nested
+   record can name a parent this node never saw. A failed virtual exchange names
+   no mesh asker and is not sealed.
 3. **Request-bytes binding.** The capsule's `agent_input_digest` must bind the
    REAL request bytes. The host now forwards a `request_digest` on the terminal
    event — the canonical JSON-DIGEST (RFC 8785 JCS over the profile-normalized,
