@@ -47,6 +47,13 @@ mkdir -p "$out/logs" "$out/nodes"
 out=$(realpath "$out")
 logs=$out/logs
 pids=()
+# Where the nodes' core files go. Only on a GitHub runner: it sets the whole
+# machine's core pattern, which is thrown away with the runner.
+cores=""
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(uname)" = Linux ]; then
+  cores=$(mktemp -d)
+  sudo -n sysctl -qw "kernel.core_pattern=$cores/core.%p" && ulimit -c unlimited || cores=""
+fi
 token=
 
 node_home() { echo "$out/nodes/$1"; }
@@ -171,6 +178,24 @@ EOF
   pids+=("$!")
 }
 
+# report_death PID: how a node that exited ended and, for a signal, its
+# backtrace when a core file was kept (Mesh-LLM/mesh-llm#3520). gdb prints no
+# argument values, so no token reaches the log.
+report_death() {
+  local pid=$1 status=0
+  wait "$pid" 2>/dev/null || status=$?
+  if [ "$status" -le 128 ]; then echo "it exited with status $status" >&2; return 0; fi
+  echo "it died on signal $((status - 128))" >&2
+  if [ -z "$cores" ] || [ ! -s "$cores/core.$pid" ]; then echo "no backtrace: no core file was kept" >&2; return 0; fi
+  command -v gdb > /dev/null \
+    || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1 \
+    || { echo "no backtrace: gdb could not be installed" >&2; return 0; }
+  echo "::group::backtrace of the node that died" >&2
+  timeout 300 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
+    "$mesh_llm" "$cores/core.$pid" 2>&1 | tail -n 300 >&2 || true
+  echo "::endgroup::" >&2
+}
+
 # wait_for SECONDS DESCRIPTION COMMAND...: retry COMMAND until it succeeds.
 wait_for() {
   local seconds=$1 what=$2
@@ -178,7 +203,10 @@ wait_for() {
   local deadline=$((SECONDS + seconds))
   until "$@" > /dev/null 2>&1; do
     for pid in ${pids[@]+"${pids[@]}"}; do
-      kill -0 "$pid" 2>/dev/null || { echo "a node exited while waiting for: $what" >&2; return 1; }
+      kill -0 "$pid" 2>/dev/null && continue
+      echo "a node exited while waiting for: $what" >&2
+      report_death "$pid"
+      return 1
     done
     if [ "$SECONDS" -ge "$deadline" ]; then
       echo "timed out after ${seconds}s waiting for: $what" >&2
