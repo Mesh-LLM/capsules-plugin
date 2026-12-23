@@ -251,7 +251,7 @@ fn a_book_past_the_answer_cap_names_the_issue_that_owns_it() {
         leaves: 1,
         anchors: vec!["00".repeat(32); MAX_ANSWER_CHECKPOINTS as usize + 1],
         covered: 1,
-        latest_signature: Some("s1".into()),
+        latest_signed: Some("s1".into()),
     };
     assert!(long_log_note(&long).contains(LONG_LOG_ISSUE));
     let dir = corpus();
@@ -357,14 +357,22 @@ fn witnesses_are_read_from_the_checkpoint_lines_whose_receipts_check() {
     use crate::witness_status::fixture;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("witness-keys.json"), fixture::keys_json()).unwrap();
-    // A heartbeat: a checkpoint of the same size, signed apart, unwitnessed.
-    let mut unheld = fixture::held_line();
-    unheld["signature"] = json!("heartbeat");
-    unheld["witnesses"] = json!([]);
     let mut first = fixture::held_line();
     first["signature"] = json!("first");
-    let lines = [first, unheld];
-    let signature = "first".to_string();
+    // A heartbeat: a checkpoint of the same size, signed apart, unwitnessed.
+    let mut heartbeat = first.clone();
+    heartbeat["prev_size"] = first["mmr_size"].clone();
+    heartbeat["prev_root"] = first["root"].clone();
+    heartbeat["timestamp"] = json!("2026-10-04T01:00:00Z");
+    heartbeat["signature"] = json!("heartbeat");
+    heartbeat["witnesses"] = json!([]);
+    // The witnessed line again, wearing the heartbeat's signature: its
+    // receipt is still for the first one's fields.
+    let mut relabelled = first.clone();
+    relabelled["signature"] = json!("heartbeat");
+    let signed = signing_body(&first).unwrap();
+    let heartbeat_signed = signing_body(&heartbeat).unwrap();
+    let lines = [first, heartbeat, relabelled];
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     std::fs::write(dir.path().join(crate::evidence_log::CHECKPOINTS_FILE), text).unwrap();
     let read = Witnesses::read_with(
@@ -372,13 +380,13 @@ fn witnesses_are_read_from_the_checkpoint_lines_whose_receipts_check() {
         vec![fixture::WITNESS.to_string()],
         &BTreeMap::new(),
     );
-    assert_eq!(read.held.keys().collect::<Vec<_>>(), [&signature]);
+    assert_eq!(read.held.keys().collect::<Vec<_>>(), [&signed]);
     assert_eq!(
-        witness(Some("heartbeat"), &read, 2).state,
+        witness(Some(&heartbeat_signed), &read, 2).state,
         STATE_UNWITNESSED
     );
     assert_eq!(
-        read.held[&signature],
+        read.held[&signed],
         [crate::witness_status::display_url(fixture::WITNESS)]
     );
 }

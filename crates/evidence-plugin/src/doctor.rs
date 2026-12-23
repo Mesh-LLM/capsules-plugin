@@ -164,9 +164,9 @@ struct Book {
     anchors: Vec<String>,
     /// Leaves the latest checkpoint covers.
     covered: u64,
-    /// The latest checkpoint's signature, which names its line in
-    /// `checkpoints.jsonl`; a later checkpoint may have the same size.
-    latest_signature: Option<String>,
+    /// The latest checkpoint's signing body, which names it among the
+    /// lines of `checkpoints.jsonl`; a later one may have the same size.
+    latest_signed: Option<String>,
 }
 
 fn read_book(responder: &Responder<'_>) -> Result<Book, String> {
@@ -182,14 +182,14 @@ fn read_book(responder: &Responder<'_>) -> Result<Book, String> {
                 .last()
                 .and_then(|c| cll::mmr::leaf_count(c.record.mmr_size).ok())
                 .unwrap_or(0),
-            latest_signature: index.chain.last().map(|c| c.record.signature.clone()),
+            latest_signed: index.chain.last().map(|c| c.record.signing_body()),
         },
     )
     .map_err(|e| format!("the ledger could not be read: {e}"))
 }
 
 /// The witness state of this node's checkpoints: the configured witness
-/// URLs and, per checkpoint (by its signature), the witnesses whose receipt for
+/// URLs and, per checkpoint (by its signing body, the fields a receipt is for), the witnesses whose receipt for
 /// it checks (`witness_status`). Read apart from the book, so a checkpoint
 /// cut in between is simply not in `held`.
 #[derive(Clone, Debug, Default)]
@@ -220,7 +220,7 @@ impl Witnesses {
         let held = lines
             .iter()
             .filter_map(|cp| {
-                let signature = cp.get("signature")?.as_str()?.to_string();
+                let signed = signing_body(cp)?;
                 let urls: Vec<String> = cp
                     .get("witnesses")?
                     .as_array()?
@@ -229,11 +229,22 @@ impl Witnesses {
                     .filter_map(|r| r.get("ts_url").and_then(Value::as_str))
                     .map(crate::witness_status::display_url)
                     .collect();
-                (!urls.is_empty()).then_some((signature, urls))
+                (!urls.is_empty()).then_some((signed, urls))
             })
             .collect();
         Self { configured, held }
     }
+}
+
+/// The signing body of a `checkpoints.jsonl` line: what a witness receipt
+/// that checks was given for, whatever else the line carries.
+fn signing_body(line: &Value) -> Option<String> {
+    let mut line = line.clone();
+    let object = line.as_object_mut()?;
+    object.remove("checkpoint_cose");
+    object.remove("witnesses");
+    let record: cll::checkpoint::CheckpointRecord = serde_json::from_value(line).ok()?;
+    Some(record.signing_body())
 }
 
 /// The commitment this node serves on `commitment/1`, as that channel
@@ -349,7 +360,7 @@ pub fn findings(
         .with(anchor),
     });
     out.push(witness(
-        book.latest_signature.as_deref(),
+        book.latest_signed.as_deref(),
         witnesses,
         book.anchors.len(),
     ));
@@ -483,15 +494,15 @@ pub fn findings(
     Ok(out)
 }
 
-fn witness(latest_signature: Option<&str>, witnesses: &Witnesses, checkpoints: usize) -> Finding {
-    let Some(signature) = latest_signature else {
+fn witness(latest_signed: Option<&str>, witnesses: &Witnesses, checkpoints: usize) -> Finding {
+    let Some(signed) = latest_signed else {
         return Finding::new(
             WITNESS,
             STATE_UNWITNESSED,
             "there is no checkpoint to witness",
         );
     };
-    if let Some(held) = witnesses.held.get(signature) {
+    if let Some(held) = witnesses.held.get(signed) {
         return Finding::new(
             WITNESS,
             STATE_WITNESSED,
