@@ -581,13 +581,14 @@ fn envelope_of(
     capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates)
 }
 
-/// Whether the half's signature was checked and failed; a key the reader does
-/// not hold is not that.
+/// Whether the half's signature was checked and failed. A key the reader does
+/// not hold, a malformed envelope or an id that does not recompute is not that.
 fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
-    matches!(
-        envelope_of(half, ctx),
-        Err(capsule_evidence_lib::cose::EnvelopeCheckError::Invalid(_))
-    )
+    use capsule_evidence_lib::cose::EnvelopeCheckError::Invalid;
+    // The verifier states its cause only in words: its Ed25519 sentence, and
+    // the finding code it quotes for ML-DSA.
+    matches!(envelope_of(half, ctx), Err(Invalid(why))
+        if why == "signature does not verify" || why.contains("(envelope_signature_invalid:"))
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -1701,6 +1702,53 @@ mod tests {
             Some(capsule_evidence_lib::cose::key_id(&key)),
             "without its Ed25519 key it names its thumbprint, which names no party"
         );
+    }
+
+    /// Only a signature that was checked and failed is reported as one: not
+    /// a key the reader lacks, nor a half that is not what its id names.
+    #[test]
+    fn only_a_failed_signature_reads_as_one() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[3; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::capsule_evidence::CapsuleState::open(dir.path(), "peer").unwrap();
+        let half = peer.ml_dsa_exchange_record_for_test("node-a", &key);
+        let held = OwnKeys::new(None, vec![key.public_key().to_vec()]);
+        let failed = |half: &Value, own: &OwnKeys| {
+            let index = SettlementIndex::default();
+            signature_did_not_verify(
+                half,
+                &Context {
+                    sessions: &[],
+                    registry: None,
+                    legs: &[],
+                    settlements: &index,
+                    now: T0,
+                    own,
+                },
+            )
+        };
+        assert!(!failed(&half, &held));
+        assert!(!failed(&half, &OwnKeys::default()), "an unknown signer");
+
+        let mut tampered = half.clone();
+        let mut signature = half["signature"].as_str().unwrap().to_string();
+        let last = if signature.pop() == Some('0') {
+            '1'
+        } else {
+            '0'
+        };
+        signature.push(last);
+        tampered["signature"] = json!(signature);
+        assert!(failed(&tampered, &held), "{tampered:#}");
+
+        let mut malformed = half.clone();
+        malformed["signature"] = json!("00");
+        assert!(!failed(&malformed, &held));
+        let mut renamed = half;
+        renamed["capsule_id"] = json!("0".repeat(64));
+        assert!(!failed(&renamed, &held), "the id does not recompute");
     }
 
     /// [`verified_issuer_in`] under `registry` and this node's keys `own`.

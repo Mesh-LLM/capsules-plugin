@@ -123,17 +123,23 @@ fn claim(record: &str, session: &str, agreement: &Value, requirement: &Value) ->
         }
         Sufficiency::Insufficient
     };
-    // A claim with no record of its own cites the session's agreement record:
-    // the obligation the search was for.
-    let cited = match &requirement["evidence"] {
+    let mut cited = match &requirement["evidence"] {
         Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
         one => one.as_str().into_iter().collect::<Vec<_>>(),
     };
-    let cited = if cited.is_empty() || sufficiency == Sufficiency::Gap {
-        vec![session]
-    } else {
-        cited
-    };
+    // Every record the verdict is recomputed from: the ordering also reads the
+    // served half, and the model is held against the agreement's policy.
+    match id {
+        "R-prior" => cited.extend(agreement["requirements"][1]["evidence"].as_str()),
+        "R-model-stated" if !cited.is_empty() => cited.push(session),
+        _ => {}
+    }
+    cited.dedup();
+    // A claim with no record of its own cites the session's agreement record:
+    // the obligation the search was for.
+    if cited.is_empty() || sufficiency == Sufficiency::Gap {
+        cited = vec![session];
+    }
     let evidence: Vec<DigestRef> = cited.into_iter().map(DigestRef::sha256).collect();
     let status = match sufficiency {
         Sufficiency::Satisfied => DisclosedStatus::Satisfied,
@@ -220,7 +226,17 @@ mod tests {
         assert_eq!(sufficiencies(&result), ["SATISFIED"; 3]);
         assert_eq!(result["claims"][2]["verdict"], "not_met");
         assert_eq!(result["aggregate"]["coverage"]["evaluated_population"], 3);
-        assert_eq!(result["claims"][1]["evidence"][0]["digest"], digest('b'));
+        let cited = |claim: usize| -> Vec<&str> {
+            result["claims"][claim]["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["digest"].as_str().unwrap())
+                .collect()
+        };
+        assert_eq!(cited(0), [digest('b')]);
+        assert_eq!(cited(1), [digest('b')]);
+        assert_eq!(cited(2), [digest('b'), digest('a')]);
     }
 
     #[test]
