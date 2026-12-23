@@ -261,6 +261,8 @@ fn host_provenance_from(observed: HostServingProvenance) -> HostProvenance {
         is_soc: observed.is_soc,
         requested_by_node_id: observed.requested_by_node_id,
         provider_stated: false,
+        virtual_model_answer: false,
+        parent_exchange_id: None,
     }
 }
 
@@ -700,11 +702,20 @@ fn seal_observed(
     // the provider's word, not checked.
     let provider_stated = ObservedLifecycleEvents::is_plugin_served_success(envelope);
     host_provenance.provider_stated = provider_stated;
+    let virtual_model_answer =
+        envelope.dispatch_path == lifecycle_channel::DispatchPath::VirtualModel;
+    host_provenance.virtual_model_answer = virtual_model_answer;
+    host_provenance.parent_exchange_id = envelope.parent_exchange_id.clone();
     if (failed || provider_stated) && host_provenance.requested_by_node_id.is_none() {
         host_provenance.requested_by_node_id =
             ObservedLifecycleEvents::failed_asker(envelope).map(str::to_string);
     }
-    let usage = envelope.usage.map(token_usage_from);
+    // A virtual model's usage repeats its nested calls' counts, which those
+    // records carry: left out, so a total never counts a token twice.
+    let usage = envelope
+        .usage
+        .filter(|_| !virtual_model_answer)
+        .map(token_usage_from);
     let observed = ObservedHostExchange {
         model: &envelope.model,
         exchange_id: envelope.exchange_id.as_deref(),
@@ -3397,6 +3408,7 @@ mod push_eligibility_tests {
 
     fn remote_mesh_envelope(served_by_node_id: Option<&str>) -> OpenAiExchangeEnvelope {
         OpenAiExchangeEnvelope {
+            parent_exchange_id: None,
             exchange_id: None,
             dispatch_path: DispatchPath::RemoteMesh,
             phase: Phase::Terminal,
@@ -5014,5 +5026,183 @@ mod failed_exchange_tests {
         }
         // An exchange never routed has none.
         assert_eq!(settlement_peer(&env("ex-never-routed", json!({}))), None);
+    }
+}
+
+#[cfg(test)]
+mod virtual_model_tests {
+    //! Mesh-LLM/capsules-plugin#619: a plugin's virtual model and the model
+    //! calls made for it (mesh-llm#3471's envelopes).
+    use super::*;
+
+    fn envelope(value: Value) -> OpenAiExchangeEnvelope {
+        serde_json::from_value(value).expect("an envelope")
+    }
+
+    fn virtual_terminal(exchange_id: &str, failure_class: Option<&str>) -> OpenAiExchangeEnvelope {
+        envelope(json!({
+            "exchange_id": exchange_id, "dispatch_path": "virtual_model", "phase": "terminal",
+            "model": "agent", "status": 200, "failure_class": failure_class,
+            "request_digest": "a6329c5ebb66562f38a8136a8d8511b6aeed166e4c7d889b9133ac96fc49a9d5",
+            "usage": {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+        }))
+    }
+
+    fn poc(record: &Value) -> &Value {
+        &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    fn invocation(record: &Value) -> &Value {
+        &record["model_attestation"]["compute_attestation"]["invocation"]
+    }
+
+    #[test]
+    fn a_virtual_answer_is_sealed_as_served_with_no_model_and_no_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        let terminal = virtual_terminal("outer-1", None);
+        assert!(ObservedLifecycleEvents::is_sealable_host_served(&terminal));
+        assert_eq!(push_counterparty(&terminal), None);
+
+        let record = seal_observed_host_exchange(&capsules, None, &terminal).expect("sealed");
+        assert_eq!(poc(&record)["role"], "served");
+        let provenance = &poc(&record)["serving_provenance"];
+        assert_eq!(provenance["virtual_model_answer"], true);
+        assert_eq!(provenance["dispatch_path"], "virtual_model");
+        assert!(provenance["usage"].is_null());
+        assert!(provenance.get("usage_reported").is_none());
+        assert!(provenance.get("model_stated_by_provider").is_none());
+        assert!(provenance.get("parent_exchange_id").is_none());
+        assert_eq!(invocation(&record)["requested_model_id"], "agent");
+        assert!(invocation(&record).get("resolved_model_id").is_none());
+        assert!(invocation(&record).get("usage").is_none());
+        drop(capsules);
+        CapsuleState::open(dir.path(), "node-under-test").expect("the ledger reloads");
+    }
+
+    #[test]
+    fn a_failed_virtual_exchange_names_no_asker_and_is_not_sealed() {
+        for terminal in [
+            virtual_terminal("outer-2", Some("upstream_error")),
+            virtual_terminal("outer-3", Some("dropped")),
+        ] {
+            assert!(!ObservedLifecycleEvents::is_sealable_failed(&terminal));
+            assert!(!ObservedLifecycleEvents::is_sealable_host_served(&terminal));
+        }
+    }
+
+    #[test]
+    fn a_nested_call_records_its_parent_as_the_host_named_it_and_only_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = CapsuleState::open(dir.path(), "node-under-test").unwrap();
+        // The parent's own events never arrived: delivery is best effort, so
+        // the id is recorded as received and no outer record is made up.
+        for (exchange_id, parent) in [("nested-1", Some("never-seen")), ("nested-2", None)] {
+            let mut value = json!({
+                "exchange_id": exchange_id, "dispatch_path": "remote_mesh", "phase": "terminal",
+                "model": "m", "status": 200,
+                "usage": {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+            });
+            if let Some(parent) = parent {
+                value["parent_exchange_id"] = json!(parent);
+            }
+            let record =
+                seal_observed_host_exchange(&capsules, None, &envelope(value)).expect("sealed");
+            let provenance = &poc(&record)["serving_provenance"];
+            assert_eq!(
+                provenance.get("parent_exchange_id").and_then(Value::as_str),
+                parent
+            );
+            assert!(provenance.get("virtual_model_answer").is_none());
+            assert_eq!(provenance["usage"]["total_tokens"], 12);
+            assert_eq!(invocation(&record)["resolved_model_id"], "m");
+        }
+        assert_eq!(
+            chain_store::chain_lines(capsules.ledger_dir())
+                .unwrap()
+                .iter()
+                .filter(|line| String::from_utf8_lossy(line).contains("virtual_model_answer"))
+                .count(),
+            0
+        );
+    }
+}
+
+/// The virtual-model leg of `scripts/e2e-two-node.sh`
+/// (Mesh-LLM/capsules-plugin#619): one request to the requester's virtual
+/// model, which made one nested call the provider served. Not under
+/// `two_node_e2e::`, so the other scenario checks never run it.
+#[cfg(test)]
+mod virtual_model_e2e {
+    use super::*;
+
+    fn poc(record: &Value) -> &Value {
+        &record["model_attestation"]["compute_attestation"]["x-mesh-poc-v1"]
+    }
+
+    /// This node's records of exchanges, each verified offline under the
+    /// node's own key, after its ledger reloaded.
+    fn exchange_records(var: &str) -> Vec<Value> {
+        let data_dir = std::path::PathBuf::from(
+            std::env::var(var)
+                .unwrap_or_else(|_| panic!("{var} must name a plugin data directory")),
+        );
+        let ledger_dir = data_dir.join("ledger");
+        let (ledger, _) = producer::index::open_ledger(&ledger_dir).expect("the ledger reloads");
+        let pem = std::fs::read_to_string(data_dir.join("keys").join("node-key.pem")).unwrap();
+        let key = capsule_evidence_lib::keys::load_signing_key_pem(&pem)
+            .unwrap()
+            .verifying_key();
+        chain_store::chain_lines(&ledger_dir)
+            .unwrap()
+            .iter()
+            .map(|line| serde_json::from_slice::<Value>(line).unwrap())
+            .filter(|record| poc(record)["role"].is_string())
+            .inspect(|record| {
+                let id = record["capsule_id"].as_str().expect("capsule_id");
+                let entry = ledger.lookup(id).unwrap().expect("in the ledger");
+                let report = capsule_evidence_lib::verify::verify_offline(
+                    &entry.capsule,
+                    &entry.signed_statement,
+                    &key,
+                    None,
+                );
+                assert!(report.ok(), "{id}: {:?}", report.findings);
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs the data directories of a virtual-model run (scripts/e2e-two-node.sh)"]
+    fn a_virtual_model_exchange_and_its_nested_call_are_sealed() {
+        let requester = exchange_records("E2E_REQUESTER_DIR");
+        let provider = exchange_records("E2E_PROVIDER_DIR");
+        let role = |record: &Value| poc(record)["role"].as_str().unwrap().to_string();
+        let provenance = |record: &Value| poc(record)["serving_provenance"].clone();
+
+        assert_eq!(requester.len(), 2, "{requester:#?}");
+        let outer = requester
+            .iter()
+            .find(|r| role(r) == "served")
+            .expect("the outer exchange, served by the virtual model");
+        let nested = requester
+            .iter()
+            .find(|r| role(r) == "requested")
+            .expect("the nested call");
+        assert_eq!(outer["model_attestation"]["model_id"], "e2e-virtual");
+        assert_eq!(provenance(outer)["virtual_model_answer"], true);
+        assert!(provenance(outer)["usage"].is_null());
+        assert_eq!(
+            provenance(nested)["parent_exchange_id"],
+            provenance(outer)["exchange_id"]
+        );
+        assert!(provenance(nested)["usage"]["total_tokens"].as_u64() > Some(0));
+
+        assert_eq!(provider.len(), 1, "{provider:#?}");
+        assert_eq!(role(&provider[0]), "served");
+        assert_eq!(
+            provenance(&provider[0])["usage"],
+            provenance(nested)["usage"]
+        );
     }
 }

@@ -186,6 +186,13 @@ pub struct ServingProvenance {
     /// the identical string because both plugin instances forward the same
     /// host-minted value off their own terminal envelope for that exchange.
     pub twin_bracket_id: Option<String>,
+    /// The answer came from a plugin's virtual model, so no model ran in this
+    /// exchange and it carries no usage. Sealed as
+    /// `virtual_model_answer: true`; absent on every other record.
+    pub virtual_model_answer: bool,
+    /// The virtual-model exchange a nested model call was made for. Sealed as
+    /// `parent_exchange_id`; absent when the host named none.
+    pub parent_exchange_id: Option<String>,
     /// SHA-256 (lowercase hex) of the answer TEXT (`choices[0].message.content`,
     /// UTF-8; a stream's assembled text), forwarded from the host's terminal
     /// envelope. Unlike `response_digest`, which covers the whole body (ids,
@@ -270,6 +277,18 @@ impl ServingProvenance {
                 .as_object_mut()
                 .expect("serving_provenance value is always a JSON object")
                 .insert("twin_bracket_id".into(), json!(twin_bracket_id));
+        }
+        if self.virtual_model_answer {
+            value
+                .as_object_mut()
+                .expect("serving_provenance value is always a JSON object")
+                .insert("virtual_model_answer".into(), json!(true));
+        }
+        if let Some(parent) = &self.parent_exchange_id {
+            value
+                .as_object_mut()
+                .expect("serving_provenance value is always a JSON object")
+                .insert("parent_exchange_id".into(), json!(parent));
         }
         if let Some(digest) = &self.response_text_digest {
             value
@@ -804,8 +823,11 @@ fn mesh_extensions(input: &CapsuleInput) -> Map<String, Value> {
     let mut invocation_source = Map::new();
     invocation.insert("requested_model_id".into(), json!(input.model_id));
     invocation_source.insert("requested_model_id".into(), json!("self_reported"));
-    invocation.insert("resolved_model_id".into(), json!(input.model_id));
-    invocation_source.insert("resolved_model_id".into(), json!("self_reported"));
+    // A virtual model's answer resolved to no model.
+    if !sp.virtual_model_answer {
+        invocation.insert("resolved_model_id".into(), json!(input.model_id));
+        invocation_source.insert("resolved_model_id".into(), json!("self_reported"));
+    }
     if let Some(usage) = &sp.usage {
         invocation.insert(
             "usage".into(),
@@ -2603,6 +2625,8 @@ mod tests {
                 client_nonce_source: "client_supplied".to_string(),
                 model_name_digest: "d".repeat(64),
                 serving_provenance: ServingProvenance {
+                    virtual_model_answer: false,
+                    parent_exchange_id: None,
                     served_by_node_id: "node-under-test".to_string(),
                     dispatch_path: None,
                     requesting_party: "client-under-test".to_string(),

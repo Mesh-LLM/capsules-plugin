@@ -619,6 +619,10 @@ args = []"
   mkdir -p "$out/data"
   cp -a "$(plugin_data requester)" "$out/data/requester"
   cp -a "$(plugin_data provider)" "$out/data/provider"
+  cd "$repo/crates/evidence-plugin"
+  E2E_REQUESTER_DIR=$out/data/requester E2E_PROVIDER_DIR=$out/data/provider \
+    e2e_cargo test --locked --bin capsules --features test-period-policy -- --ignored --test-threads=1 \
+    virtual_model_e2e::
 }
 if [ "${E2E_VIRTUAL_ONLY:-}" = 1 ]; then
   virtual_leg

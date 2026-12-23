@@ -631,6 +631,12 @@ pub struct HostProvenance {
     /// provider's own statement and nothing about the model or the hardware was
     /// observed (mirror `lifecycle_channel::OpenAiExchangeEnvelope::served_by_plugin`).
     pub provider_stated: bool,
+    /// The answer came from a plugin's virtual model (`dispatch_path`
+    /// `virtual_model`): no model ran in this exchange.
+    pub virtual_model_answer: bool,
+    /// The virtual-model exchange this model call was made for, as the host
+    /// named it; `None` when it named none.
+    pub parent_exchange_id: Option<String>,
 }
 
 /// One admitted exchange to seal into a capsule — the raw request/response
@@ -1330,6 +1336,8 @@ impl CapsuleState {
                     twin_bracket_id: None,
                     response_text_digest: None,
                     provider_stated: false,
+                    virtual_model_answer: false,
+                    parent_exchange_id: None,
                 },
                 // This exchange was admitted and served by THIS plugin's own
                 // `/v1` handler -- unambiguously "served", not a guess: there
@@ -2059,6 +2067,8 @@ impl CapsuleState {
                     twin_bracket_id: twin_bracket_id.map(str::to_string),
                     response_text_digest: response_text_digest.clone(),
                     provider_stated: host.provider_stated,
+                    virtual_model_answer: host.virtual_model_answer,
+                    parent_exchange_id: host.parent_exchange_id.clone(),
                 },
                 role,
                 observation_point,
