@@ -2024,3 +2024,60 @@ fn a_flat_chain_with_ml_dsa_records_opens_and_imports_with_its_key_file() {
 
     assert!(CapsuleState::open(&gone, "node-under-test").is_err());
 }
+
+/// Two distinct statements of one size and root (a second cut over a log that
+/// did not grow, with a later time): this plugin never cuts such a pair, and
+/// the chain log holds one statement per size, so the import is refused, names
+/// the size, and leaves the flat files as they were.
+#[test]
+fn an_import_of_two_statements_at_one_size_is_refused_and_keeps_the_files() {
+    use cll::checkpoint::{checkpoint_to_cose, try_sign_checkpoint_digest};
+    let _budget = UnboundedImport::new();
+    let dir = flat_node("equal-size", &[4]);
+    let ledger = dir.join("ledger");
+    let key = crate::producer::keys::load_or_create(&dir.join("keys"))
+        .unwrap()
+        .signing_key;
+    let (first, cose) = flat_checkpoints(&ledger).unwrap().remove(0);
+    let peaks = verify_checkpoint_cose_offline(&cose)
+        .decoded
+        .expect("the first statement decodes")
+        .new_peak_hashes;
+    let mut second = first.clone();
+    second.prev_size = first.mmr_size;
+    second.prev_root = first.root.clone();
+    second.timestamp = "2099-01-01T00:00:00Z".into();
+    second.witnesses.clear();
+    second.signature = try_sign_checkpoint_digest(&second, &key).unwrap();
+    let statement = checkpoint_to_cose(&second, &key, &peaks, Some(&peaks), None, None).unwrap();
+    let mut line = serde_json::to_value(&second).unwrap();
+    line["checkpoint_cose"] = Value::String(hex::encode(statement));
+    let path = ledger.join(FLAT_CHECKPOINTS_FILE);
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str(&format!("{line}\n"));
+    fs::write(&path, text).unwrap();
+
+    let flat = tree(&ledger);
+    let error = format!(
+        "{:#}",
+        CapsuleState::open(&dir, "node-under-test")
+            .err()
+            .expect("refused")
+    );
+    assert!(
+        error.contains(&format!("another checkpoint at size {}", first.mmr_size)),
+        "{error}"
+    );
+    assert!(error.contains("Nothing was deleted"), "{error}");
+    for (path, bytes) in &flat {
+        assert_eq!(
+            fs::read(ledger.join(path)).ok().as_ref(),
+            Some(bytes),
+            "{} kept",
+            path.display()
+        );
+    }
+    assert!(!dir.join("archive").exists(), "nothing moved");
+    assert!(!is_store_layout(&ledger));
+    let _ = fs::remove_dir_all(&dir);
+}
