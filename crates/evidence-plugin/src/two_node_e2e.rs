@@ -523,6 +523,35 @@ fn a_halves_usage_is_held_to_what_the_response_reported() {
     assert!(usage_problem(&Value::Null, &json!({}), &none).is_some());
 }
 
+/// Whether a response that had to report its token counts did not: chat and
+/// completions on mesh-llm's own engine; chat behind the adapter, where a
+/// completion with none is held to by [`usage_problem`] instead.
+fn counts_missing(path: &str, usage: &Value, adapter_run: bool) -> bool {
+    let required = path == "/v1/chat/completions"
+        || (path == "/v1/completions" && !(adapter_run && usage.is_null()));
+    required && lacks_a_count(usage)
+}
+
+#[test]
+fn only_a_completion_behind_the_adapter_may_report_no_counts() {
+    let counts = json!({"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3});
+    for adapter_run in [false, true] {
+        assert!(counts_missing(
+            "/v1/chat/completions",
+            &Value::Null,
+            adapter_run
+        ));
+        assert!(!counts_missing("/v1/completions", &counts, adapter_run));
+        assert!(!counts_missing(
+            "/v1/responses",
+            &json!("unexamined"),
+            adapter_run
+        ));
+    }
+    assert!(counts_missing("/v1/completions", &Value::Null, false));
+    assert!(!counts_missing("/v1/completions", &Value::Null, true));
+}
+
 /// Whether a response's counts lack one of the three.
 fn lacks_a_count(usage: &Value) -> bool {
     ["prompt_tokens", "completion_tokens", "total_tokens"]
@@ -645,6 +674,8 @@ fn request_types_file_is_read_field_by_field() {
 #[test]
 #[ignore = "needs the data directories of a real two-node run (scripts/e2e-two-node.sh)"]
 fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
+    // Set by a backend leg, where the provider serves through the adapter.
+    let adapter_run = std::env::var_os("E2E_OLLAMA_DIR").is_some();
     let rows = request_rows();
     let requester = Node::from_env("E2E_REQUESTER_DIR");
     let server = Node::from_env(if std::env::var_os("E2E_PROVIDER_DIR").is_some() {
@@ -800,13 +831,7 @@ fn every_request_type_is_sealed_once_by_each_side_or_not_served_as_declared() {
         if rr != "-" && sr != "-" && rr != sr {
             problems.push(format!("{at}: the halves bind different response digests"));
         }
-        // Chat must report its counts; a completion may give none, which
-        // `usage_problem` then holds its halves to.
-        let completion_without = row.path == "/v1/completions" && row.usage.is_null();
-        if (row.path == "/v1/chat/completions" || row.path == "/v1/completions")
-            && !completion_without
-            && lacks_a_count(&row.usage)
-        {
+        if counts_missing(&row.path, &row.usage, adapter_run) {
             problems.push(format!(
                 "{at}: the response's token usage lacks a count ({})",
                 row.usage
