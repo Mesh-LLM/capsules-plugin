@@ -661,6 +661,11 @@ wait_for 120 "the reporter holds the requester's signed join" holds join
 for n in $(seq "$EXCHANGES"); do
   body=$(jq -cn --arg m "$MODEL_NAME" --arg p "Reply with the number $n and nothing else." \
     '{model: $m, messages: [{role: "user", content: $p}], max_tokens: 8, temperature: 0}')
+  # The first exchange is the one the referee rules on: it asks for the token
+  # probabilities the ruling's margin is read from (#155).
+  if [ "$n" = 1 ]; then
+    body=$(jq -c '. + {logprobs: true, top_logprobs: 2}' <<< "$body")
+  fi
   code=$(curl -sS -o "$out/response-$n.json" -D "$out/headers-$n.txt" -w '%{http_code}' \
     --max-time 120 -H 'content-type: application/json' -H "x-mesh-target: $provider_id" \
     -d "$body" "http://127.0.0.1:$REQUESTER_API/v1/chat/completions")
