@@ -1472,25 +1472,27 @@ fn the_referees_verdict_is_sealed_on_both_nodes() {
         assert_eq!(facts.selection_tier, Some(2));
     }
 
-    // The requester asked for it, so its own counts carry it for each twin.
-    let records: Vec<Value> = run.requester.ledger_lines();
-    let asked = crate::verdict_counts::read_requested(&run.requester.ledger_dir());
-    let by_peer = crate::verdict_counts::fold(&records, &asked);
-    // The ruling the admission pack's disputes row reads: twin B, and only
-    // twin B, is counted against.
-    for (twin, against) in TWINS.iter().zip([false, true]) {
-        let verdicts = by_peer
-            .get(*twin)
-            .unwrap_or_else(|| panic!("no verdict counted for {twin}"));
-        let counted = verdicts
-            .iter()
-            .find(|v| v.verdict_capsule_id == verdict_id && v.referee_node_id == provider_id)
-            .unwrap_or_else(|| panic!("{twin}: the verdict is not counted: {verdicts:?}"));
-        assert_eq!(
-            counted.bucket == crate::verdict_counts::CONTRADICTED,
-            against,
-            "{twin}: {verdicts:?}"
-        );
+    // The requester asked for it and the provider issued it, so each node's
+    // own counts carry it for each twin. The ruling the admission pack's
+    // disputes row reads: twin B, and only twin B, is counted against.
+    for node in [&run.requester, &run.provider] {
+        let records: Vec<Value> = node.ledger_lines();
+        let asked = crate::verdict_counts::read_requested(&node.ledger_dir());
+        let by_peer = crate::verdict_counts::fold(&records, &asked);
+        for (twin, against) in TWINS.iter().zip([false, true]) {
+            let verdicts = by_peer
+                .get(*twin)
+                .unwrap_or_else(|| panic!("no verdict counted for {twin}"));
+            let counted = verdicts
+                .iter()
+                .find(|v| v.verdict_capsule_id == verdict_id && v.referee_node_id == provider_id)
+                .unwrap_or_else(|| panic!("{twin}: the verdict is not counted: {verdicts:?}"));
+            assert_eq!(
+                counted.bucket == crate::verdict_counts::CONTRADICTED,
+                against,
+                "{twin}: {verdicts:?}"
+            );
+        }
     }
 }
 
