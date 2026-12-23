@@ -549,6 +549,15 @@ fn authorizations_hold_the_maximum_and_one_act_each() {
     let second = pay(&checks[1], &first);
     let ok = v1::check_authorizations(&journal, &[first.clone(), second]).unwrap();
     assert!(ok.iter().all(|a| !a.needs_person_signature));
+    // No checker is pinned: the record says so, and never that rules passed.
+    for i in [2, 5] {
+        let evidencebook_deal::v1::Body::Verdict(b) = &journal[i].body else {
+            panic!("record {i} is a verdict");
+        };
+        let rules = b.v0.rules.as_ref().unwrap();
+        assert_eq!(rules.status, "not_configured");
+        assert!(rules.verdict.as_deref().unwrap_or_default().is_empty());
+    }
     // One approval authorizes one act.
     let again = pay(&checks[0], &first);
     assert!(v1::check_authorizations(&journal, &[first.clone(), again]).is_err());
