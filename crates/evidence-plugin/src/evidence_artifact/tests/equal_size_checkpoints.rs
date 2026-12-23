@@ -172,20 +172,48 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
         "subject": {"full_history": null},
     }))
     .expect("encode the artifact");
-    // The first checkpoint's size with another root: a list the page must
-    // refuse.
-    let fork_nodes = tree(&["x", "y"]);
-    let fork = cll::checkpoint::cut_checkpoint(
-        &fork_nodes,
-        fork_nodes.size(),
-        fork_nodes.size(),
-        "capsules/abc",
+    // A sampled card of a long log with, past a gap, a checkpoint of the size
+    // of the entry before it and another root: only the root comparison is
+    // between the two. Signed by the same key for the same log.
+    let card: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/history_card_2_reply.json"
+    ))
+    .expect("the sampled card");
+    let card: Value = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(card["artifact"].as_str().expect("an artifact"))
+            .expect("base64url"),
+    )
+    .expect("the artifact");
+    let entries = card["history"].as_array().expect("entries");
+    let gap = (2..entries.len())
+        .find(|&i| {
+            entries[i]["position"].as_u64() != entries[i - 1]["position"].as_u64().map(|p| p + 1)
+        })
+        .expect("the card skips a position");
+    let statement = hex::decode(
+        entries[gap - 1]["checkpoint"]
+            .as_str()
+            .expect("a statement"),
+    )
+    .expect("hex");
+    let before = stated(&statement, &key().verifying_key()).expect("it verifies");
+    let mut fork_peaks = before.cp.new_peak_hashes.clone();
+    fork_peaks[0][0] ^= 1;
+    let mut fork = cll::checkpoint::cut_checkpoint(
+        &nodes,
+        nodes.size(),
+        nodes.size(),
+        &before.cp.log_id,
         "2026-12-01T00:04:00Z",
         &key(),
     )
     .expect("a checkpoint")
     .record;
-    let fork_peaks: Vec<[u8; 32]> = cut(&fork_nodes, 0, 4).cp.new_peak_hashes;
+    fork.mmr_size = before.cp.mmr_size;
+    fork.prev_size = before.cp.mmr_size;
+    fork.root = hex::encode(cll::mmr::root_from_peaks(&fork_peaks));
+    fork.prev_root = fork.root.clone();
     let fork = cll::checkpoint::checkpoint_to_cose(
         &fork,
         &key(),
@@ -197,7 +225,7 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
     )
     .expect("a signed statement");
     let reply = json!({
-        "other_root_checkpoint": hex::encode(fork),
+        "other_root_in_sampled_card": hex::encode(fork),
         "anchor": {"digest": anchor.digest},
         "artifact": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&artifact),
         "artifact_digest": sha256_hex(&artifact),

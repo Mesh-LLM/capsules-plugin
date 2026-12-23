@@ -60,10 +60,11 @@ describe('a checkpoint of the same size as the one before', () => {
   })
 
   it('refuses the same size with another root', async () => {
-    const v = await verifyChanged((artifact) => {
-      const [first, heartbeat] = entries(artifact)
-      artifact.history = [first, { ...heartbeat, checkpoint: equalSize.other_root_checkpoint }]
-    })
+    // Past a gap in a sampled card nothing names the predecessor, so only the root tells them apart.
+    const artifact = artifactOf(card2) as { history: { position: number; checkpoint: unknown }[] }
+    const at = artifact.history.findIndex((e, i) => i > 1 && e.position !== artifact.history[i - 1].position + 1)
+    artifact.history[at].checkpoint = equalSize.other_root_in_sampled_card
+    const v = await verifyHistoryReply(JSON.stringify({ ...card2, ...(await encodeArtifact(artifact)) }))
     expect(failed(v)).toBe('chain')
   })
 
