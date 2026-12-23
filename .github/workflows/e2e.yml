@@ -338,7 +338,9 @@ jobs:
       - name: Install the pinned vLLM and serve the model
         id: vllm
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 20
+        # A download may take 13 minutes of retries (scripts/retry.sh) before
+        # the install and the 10 minutes the server has to answer.
+        timeout-minutes: 35
         env:
           VERSION: ${{ steps.pins.outputs.vllm-version }}
           ASSET: ${{ steps.pins.outputs.vllm-asset }}
