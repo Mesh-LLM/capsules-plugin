@@ -33,6 +33,7 @@
 //! The quickstart ([`quickstart`]) is printed from the same constants, and
 //! INSTALL.md carries it between markers a test holds it to.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use ed25519_dalek::VerifyingKey;
@@ -42,6 +43,11 @@ use serde_json::{json, Value};
 
 use crate::commitment::{self, Policy, Signed, STRANGER_SAFE};
 use crate::evidence_answer::{self, Outcome, Responder, MAX_ANSWER_CHECKPOINTS};
+use evidencebook::doctor::{
+    Answer, Ask, CheckpointFact, ControllerBinding, Facts, Finding as CrateFinding, Log,
+    Outcome as Probed, Witness,
+};
+use evidencebook::respond::SharePolicy;
 
 /// `POST /api/plugins/<plugin_id>/tools/doctor`.
 pub const DOCTOR_OPERATION: &str = "doctor";
@@ -53,16 +59,19 @@ pub const JOIN_OPERATION: &str = "join";
 /// [`MAX_ANSWER_CHECKPOINTS`]; a finding that meets it names it.
 const LONG_LOG_ISSUE: &str = "Mesh-LLM/capsules-plugin#76";
 
-// Check names, in the order doctor reports them (evidencebook `doctor.go`).
+// Check names, states and the finding are evidencebook's, from the crate.
+pub use evidencebook::doctor::{
+    CHECKPOINT, CONTROLLER_BINDING, IDENTIFIED_VIEW, NOT_CHECKED, POLICY_IN_COMMITMENT,
+    PROBE_CHECKPOINTS, PROBE_HISTORY_CARD, SELF_ATTESTED, SHARING, STATE_BOUND, STATE_MATCH,
+    STATE_MISMATCH, STATE_MISSING, STATE_NOT_CHECKED, STATE_OFF, STATE_ON, STATE_PRESENT,
+    STATE_SELF_ATTESTED, STATE_UNBOUND, STATE_UNWITNESSED, STRANGER_VIEW, UNSUPPORTED, WITNESS,
+};
+
+#[cfg(test)]
+pub use evidencebook::doctor::STATE_WITNESSED;
+
 /// The admission price rule, reported only when it is off.
 pub const PRICE_RULE: &str = "price_rule";
-pub const SELF_ATTESTED: &str = "self_attested";
-pub const CONTROLLER_BINDING: &str = "controller_binding";
-pub const CHECKPOINT: &str = "checkpoint";
-pub const WITNESS: &str = "witness";
-pub const NOT_CHECKED: &str = "not_checked";
-pub const UNSUPPORTED: &str = "unsupported";
-pub const SHARING: &str = "sharing";
 pub const NOSTR_ANNOUNCE: &str = "nostr_announce";
 /// The operator's own `[plugin.openai_exchange_grant]` lacks what the join of
 /// the two sides' records needs (#655). Reported only then.
@@ -70,27 +79,6 @@ pub const EXCHANGE_GRANT: &str = "exchange_grant";
 /// The Nostr mailbox read (`nostr_mailbox`): one finding per relay, `on` when
 /// its last read worked.
 pub const NOSTR_MAILBOX: &str = "nostr_mailbox";
-pub const POLICY_IN_COMMITMENT: &str = "policy_in_commitment";
-pub const STRANGER_VIEW: &str = "stranger_view";
-pub const IDENTIFIED_VIEW: &str = "identified_view";
-pub const PROBE_CHECKPOINTS: &str = "probe_checkpoints";
-pub const PROBE_HISTORY_CARD: &str = "probe_history_card";
-
-// States. NOT_CHECKED means the check was not run, never that it passed.
-pub const STATE_SELF_ATTESTED: &str = "self_attested";
-pub const STATE_UNBOUND: &str = "unbound";
-pub const STATE_BOUND: &str = "bound";
-pub const STATE_PRESENT: &str = "present";
-pub const STATE_MISSING: &str = "missing";
-pub const STATE_WITNESSED: &str = "witnessed";
-pub const STATE_UNWITNESSED: &str = "unwitnessed";
-pub const STATE_NOT_CHECKED: &str = "NOT_CHECKED";
-pub const STATE_UNSUPPORTED: &str = "unsupported";
-pub const STATE_ON: &str = "on";
-pub const STATE_OFF: &str = "off";
-pub const STATE_ANSWERED: &str = "answered";
-pub const STATE_MATCH: &str = "match";
-pub const STATE_MISMATCH: &str = "mismatch";
 pub const STATE_ACCEPTED: &str = "accepted";
 pub const STATE_REJECTED: &str = "rejected";
 pub const STATE_UNREACHABLE: &str = "unreachable";
@@ -119,6 +107,23 @@ impl Finding {
     fn with(mut self, record: impl Into<String>) -> Self {
         self.records.push(record.into());
         self
+    }
+}
+
+/// A row of the crate's report as a row of this node's. The crate names its
+/// checks with constants.
+impl From<CrateFinding> for Finding {
+    fn from(row: CrateFinding) -> Self {
+        let check = match row.check {
+            Cow::Borrowed(check) => check,
+            Cow::Owned(check) => unreachable!("the crate made up a check: {check}"),
+        };
+        Self {
+            check,
+            state: row.state,
+            detail: row.detail,
+            records: row.records,
+        }
     }
 }
 
@@ -272,35 +277,91 @@ fn long_log_note(book: &Book) -> String {
 /// with the reason. It never names the other key: that is the operator's,
 /// often a Nostr identity used elsewhere, and a finding may be shown to
 /// anyone the operator shows `doctor` to (CB §9.3).
-fn controller_binding(binding: Option<&Value>, key_id: &str, now: &str) -> Finding {
+fn controller_binding(
+    binding: Option<&Value>,
+    key_id: &str,
+    now: &str,
+) -> (Finding, ControllerBinding) {
     let Some(record) = binding else {
-        return Finding::new(
-            CONTROLLER_BINDING,
-            STATE_UNBOUND,
-            format!(
-                "no controller binding record names this node's key {key_id}: the node holds none"
+        return (
+            Finding::new(
+                CONTROLLER_BINDING,
+                STATE_UNBOUND,
+                format!(
+                    "no controller binding record names this node's key {key_id}: the node holds \
+                     none"
+                ),
             ),
+            ControllerBinding::Delivered(Vec::new()),
         );
     };
     let checked = evidence_request::time::parse_utc(now)
         .ok_or_else(|| format!("the time {now} does not parse"))
         .and_then(|at| crate::controller_binding::binds_own(record, key_id, at));
     match checked {
-        Ok(applied) => Finding::new(
-            CONTROLLER_BINDING,
-            STATE_BOUND,
-            format!(
-                "this node's key {key_id} is bound to its operator's key by the binding {}: both \
-                 keys signed it, and it is inside its window",
-                applied.digest
+        Ok(applied) => {
+            let row = Finding::new(
+                CONTROLLER_BINDING,
+                STATE_BOUND,
+                format!(
+                    "this node's key {key_id} is bound to its operator's key by the binding {}: \
+                     both keys signed it, and it is inside its window",
+                    applied.digest
+                ),
+            );
+            (
+                row.with(applied.digest.clone()),
+                ControllerBinding::Verified {
+                    digest: applied.digest,
+                },
+            )
+        }
+        Err(why) => (
+            Finding::new(
+                CONTROLLER_BINDING,
+                STATE_UNBOUND,
+                format!("the controller binding this node holds does not count: {why}"),
             ),
-        )
-        .with(applied.digest),
-        Err(why) => Finding::new(
-            CONTROLLER_BINDING,
-            STATE_UNBOUND,
-            format!("the controller binding this node holds does not count: {why}"),
+            ControllerBinding::Refused { why },
         ),
+    }
+}
+
+/// The crate's view of this node's log: its latest checkpoint, the one the
+/// crate reads, and what it covers. The rest is filled in by whoever asks it.
+fn facts(key_id: &str, latest: Option<&String>, entries: u64, covered: u64) -> Facts {
+    Facts {
+        signer: key_id.to_string(),
+        records: entries as usize,
+        log: Log::Checkpointed(
+            latest
+                .map(|anchor| CheckpointFact {
+                    anchor: anchor.clone(),
+                    entries: covered,
+                    tree_size: covered,
+                })
+                .into_iter()
+                .collect(),
+        ),
+        witnesses: None,
+        controller_binding: None,
+        unchecked: None,
+        policy: SharePolicy::default(),
+        commitment: None,
+        derivations: Vec::new(),
+        recipient_derivations: 0,
+        standard_history: false,
+    }
+}
+
+/// The sharing switches the crate has, of this node's policy.
+fn crate_policy(policy: &Policy) -> SharePolicy {
+    let on = |on: bool, value: &str| if on { value } else { "off" }.to_string();
+    SharePolicy {
+        record_at_completion: on(policy.record_at_completion, "counterparty"),
+        history_segments: policy.history_segments.to_string(),
+        adjudications: on(policy.adjudications_delivered, "deliver_to_subjects"),
+        witness: String::new(),
     }
 }
 
@@ -318,63 +379,66 @@ pub fn findings(
     let book = read_book(responder)?;
     let key_id = commitment::key_id(responder.signing_key);
     let latest = book.anchors.last();
-    let mut out = vec![
-        Finding::new(
-            SELF_ATTESTED,
-            STATE_SELF_ATTESTED,
-            if book.records == 0 {
-                "the book has no records yet".to_string()
-            } else {
-                format!(
-                    "each of the {} records is sealed by this node's own key and by no other \
-                     party; its content is this node's own statement of its half of an exchange",
-                    book.records
-                )
-            },
-        ),
-        controller_binding(binding, &key_id, responder.now),
-    ];
-    out.push(match latest {
-        None => Finding::new(
-            CHECKPOINT,
-            STATE_MISSING,
-            "the book has no checkpoint, so a stranger's checkpoints and history_card/2 requests \
-             are refused; the cadence cuts the first one after this node's first exchange",
-        ),
-        Some(anchor) if (book.covered as usize) < book.leaves => Finding::new(
-            CHECKPOINT,
-            STATE_PRESENT,
+    let (bound, controller_binding) = controller_binding(binding, &key_id, responder.now);
+    let commitment = policy_in_commitment(responder, served, &book);
+    let mut out = evidencebook::doctor::findings(&Facts {
+        controller_binding: Some(controller_binding),
+        standard_history: policy.share_standard_history,
+        policy: crate_policy(policy),
+        ..facts(&key_id, latest, book.leaves as u64, book.covered)
+    })
+    .map_err(|e| format!("doctor: {e}"))?
+    .into_iter()
+    .map(Finding::from)
+    .collect::<Vec<_>>();
+    edit(
+        &mut out,
+        SELF_ATTESTED,
+        if book.records == 0 {
+            "the book has no records yet".to_string()
+        } else {
             format!(
+                "each of the {} records is sealed by this node's own key and by no other \
+                 party; its content is this node's own statement of its half of an exchange",
+                book.records
+            )
+        },
+    );
+    if let Some(row) = out.iter_mut().find(|f| f.check == CONTROLLER_BINDING) {
+        *row = bound;
+    }
+    edit(
+        &mut out,
+        CHECKPOINT,
+        match latest {
+            None => "the book has no checkpoint, so a stranger's checkpoints and history_card/2 \
+                     requests are refused; the cadence cuts the first one after this node's first \
+                     exchange"
+                .to_string(),
+            Some(_) if (book.covered as usize) < book.leaves => format!(
                 "the latest checkpoint covers {} of {} ledger entries; the rest are under no \
                  checkpoint yet",
                 book.covered, book.leaves
             ),
-        )
-        .with(anchor),
-        Some(anchor) => Finding::new(
-            CHECKPOINT,
-            STATE_PRESENT,
-            format!(
+            Some(_) => format!(
                 "the latest checkpoint covers all {} ledger entries",
                 book.leaves
             ),
-        )
-        .with(anchor),
-    });
-    out.push(witness(
-        book.latest_signed.as_deref(),
-        witnesses,
-        book.anchors.len(),
-    ));
-    out.push(Finding::new(
+        },
+    );
+    if let Some(row) = out.iter_mut().find(|f| f.check == WITNESS) {
+        *row = witness(book.latest_signed.as_deref(), witnesses, book.anchors.len());
+    }
+    edit(
+        &mut out,
         NOT_CHECKED,
-        STATE_NOT_CHECKED,
         "answers this node received are kept apart from its book (the Evidence page lists them); \
-         doctor does not inspect them",
-    ));
-    out.push(Finding::new(
+         doctor does not inspect them"
+            .into(),
+    );
+    edit(
+        &mut out,
         UNSUPPORTED,
-        STATE_UNSUPPORTED,
         format!(
             "full_history record bodies are refused to everyone; full_history is answered only \
              through a derivation; every derivation other than {} is refused \
@@ -386,7 +450,7 @@ pub fn findings(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-    ));
+    );
     // What the policy names, which drops `history_card/1` once its full
     // answer no longer fits (the node still implements it).
     let stranger_safe = policy.stranger_answers().join(" and ");
@@ -433,17 +497,25 @@ pub fn findings(
         && !policy.share_standard_history
         && !policy.share_exchange_corroboration
         && !settlement_count;
-    out.push(Finding::new(
+    let sharing = Finding::new(
         SHARING,
         if sharing_off { STATE_OFF } else { STATE_ON },
         switches,
-    ));
-    out.extend(nostr_announce(policy));
-    out.extend(exchange_grant(&crate::settings::grant_view()));
-    out.push(policy_in_commitment(responder, served, &book));
-    out.push(Finding::new(
+    );
+    if let Some(at) = out.iter().position(|f| f.check == SHARING) {
+        out[at] = sharing;
+        // This node's own rows sit between sharing and the commitment.
+        let own = nostr_announce(policy)
+            .into_iter()
+            .chain(exchange_grant(&crate::settings::grant_view()));
+        out.splice(at + 1..at + 1, own);
+    }
+    if let Some(row) = out.iter_mut().find(|f| f.check == POLICY_IN_COMMITMENT) {
+        *row = commitment;
+    }
+    edit(
+        &mut out,
         STRANGER_VIEW,
-        STATE_ANSWERED,
         if latest.is_none() {
             format!(
                 "refusals only: {} are public, but there is no checkpoint to answer with",
@@ -455,10 +527,10 @@ pub fn findings(
                  needs a signed request"
             )
         },
-    ));
-    out.push(Finding::new(
+    );
+    edit(
+        &mut out,
         IDENTIFIED_VIEW,
-        STATE_ANSWERED,
         format!(
             "what a stranger receives; a node that signs its request also receives what \
              share_standard_history={}, share_exchange_corroboration={} and \
@@ -474,7 +546,7 @@ pub fn findings(
                 _ => "record and exchange subjects are refused (history_segments=off)",
             }
         ),
-    ));
+    );
     if probe {
         let advertised = served.as_ref().ok();
         for (check, request) in probe_requests() {
@@ -496,46 +568,64 @@ pub fn findings(
     Ok(out)
 }
 
+/// Replace the detail of the crate's `check` row.
+fn edit(out: &mut [Finding], check: &str, detail: String) {
+    if let Some(row) = out.iter_mut().find(|f| f.check == check) {
+        row.detail = detail;
+    }
+}
+
+/// The crate's witness finding over the receipts that check: a receipt here
+/// is matched to the latest checkpoint by its signing body, not its size.
 fn witness(latest_signed: Option<&str>, witnesses: &Witnesses, checkpoints: usize) -> Finding {
-    let Some(signed) = latest_signed else {
-        return Finding::new(
-            WITNESS,
-            STATE_UNWITNESSED,
-            "there is no checkpoint to witness",
-        );
+    let held = latest_signed.and_then(|signed| witnesses.held.get(signed));
+    let (urls, receipt) = match held {
+        Some(held) => (held, true),
+        None => (&witnesses.configured, false),
     };
-    if let Some(held) = witnesses.held.get(signed) {
-        return Finding::new(
-            WITNESS,
-            STATE_WITNESSED,
-            format!(
-                "a receipt that checks is held for the latest checkpoint (checkpoint \
-                 {checkpoints}) from {}",
-                held.join(", ")
-            ),
-        );
-    }
-    if witnesses.configured.is_empty() {
-        return Finding::new(
-            WITNESS,
-            STATE_UNWITNESSED,
-            "no witness is configured: no checkpoint is delivered to one",
-        );
-    }
-    Finding::new(
-        WITNESS,
-        STATE_UNWITNESSED,
-        format!(
+    // The size only pairs these deliveries with this checkpoint.
+    let latest = latest_signed.map(String::from);
+    let size = checkpoints as u64;
+    let deliveries = urls
+        .iter()
+        .map(|url| Witness {
+            witness: url.clone(),
+            tree_size: size,
+            receipt,
+        })
+        .collect();
+    let rows = evidencebook::doctor::findings(&Facts {
+        witnesses: Some(deliveries),
+        ..facts("", latest.as_ref(), size, size)
+    });
+    let mut row = rows
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|f| f.check == WITNESS))
+        .map(Finding::from)
+        .expect("the default sharing policy is valid and findings holds witness");
+    row.detail = match held {
+        _ if latest_signed.is_none() => "there is no checkpoint to witness".to_string(),
+        Some(held) => format!(
+            "a receipt that checks is held for the latest checkpoint (checkpoint \
+             {checkpoints}) from {}",
+            held.join(", ")
+        ),
+        None if witnesses.configured.is_empty() => {
+            "no witness is configured: no checkpoint is delivered to one".to_string()
+        }
+        None => format!(
             "no witness receipt that checks is held for the latest checkpoint (checkpoint \
              {checkpoints})"
         ),
-    )
+    };
+    row
 }
 
 /// One stranger request to this node's own responder, its answer verified
 /// under the advertised key (this node's own when it serves no commitment)
-/// and compared with what the advertised policy answers a stranger: an
-/// artifact anchored at a checkpoint of this book. It records nothing.
+/// and compared by the crate with what a stranger is answered: an artifact
+/// anchored at the latest checkpoint of `book`, or one cut since. It records
+/// nothing.
 fn probe_one(
     check: &'static str,
     asked: &str,
@@ -544,7 +634,6 @@ fn probe_one(
     book: &Book,
     advertised: Option<&Signed>,
 ) -> Finding {
-    let mismatch = |detail: String| Finding::new(check, STATE_MISMATCH, detail);
     if book.anchors.is_empty() {
         // With no checkpoint, a refusal is what the stranger view
         // predicts, and the probe would check nothing.
@@ -554,84 +643,127 @@ fn probe_one(
             format!("there is no checkpoint, so a stranger asking {asked} is refused and nothing is checked"),
         );
     }
+    let ask = match asked {
+        "history_card/2" => Ask::HistoryCard,
+        "checkpoint_range" => Ask::CheckpointRange,
+        _ => Ask::Checkpoints,
+    };
+    let key_id = match advertised {
+        Some(signed) => signed.commitment["key_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        None => commitment::key_id(responder.signing_key),
+    };
+    let under = match advertised {
+        Some(_) => "the advertised key",
+        None => "this node's own key (it serves no commitment)",
+    };
+    // What this node says in place of the crate's generic detail.
+    let mut own = None;
+    let outcome = probe_outcome(request, responder, &key_id, advertised, &mut own);
+    let facts = facts(
+        &commitment::key_id(responder.signing_key),
+        book.anchors.last(),
+        book.leaves as u64,
+        book.covered,
+    );
+    // The cadence may have cut a checkpoint since `book` was read, and the
+    // answer may be anchored at it: read the chain again.
+    let anchors = read_book(responder).map_or_else(|_| book.anchors.clone(), |now| now.anchors);
+    let answered = outcome.clone();
+    let mut found = Finding::from(
+        evidencebook::doctor::probe(&facts, &[ask], |_| Answer {
+            outcome: answered.clone(),
+            anchors: anchors.clone(),
+        })
+        .remove(0),
+    );
+    // The crate decides the state; the words are this node's.
+    match &outcome {
+        Probed::Artifact { .. } if found.state == STATE_MATCH => {
+            found.detail = format!(
+                "a stranger asking {asked} gets an artifact that verifies under {under} {key_id} \
+                 and is anchored at a checkpoint of this book, as the advertised policy answers a \
+                 stranger"
+            )
+        }
+        Probed::Artifact { anchor } if !anchors.contains(anchor) => {
+            found.records.clear();
+            found.detail = format!(
+                "the {asked} artifact verifies but is anchored at {anchor}, no checkpoint of \
+                 this book"
+            )
+        }
+        Probed::Refusal { reason, .. } => {
+            let note = if reason == "policy_declined" {
+                long_log_note(book)
+            } else {
+                String::new()
+            };
+            found.detail = format!(
+                "a stranger asking {asked} is refused {reason}, though the policy answers it to \
+                 anyone{note}"
+            )
+        }
+        Probed::Unanswered { why } => {
+            found.detail = format!("the responder did not answer {asked}: {why}")
+        }
+        Probed::Unverified { why } => {
+            found.detail = format!("the {asked} answer does not verify under {under}: {why}")
+        }
+        _ => {}
+    }
+    if let Some(detail) = own {
+        found.detail = detail;
+    }
+    found
+}
+
+/// Ask `request` of this node's responder and verify what comes back.
+fn probe_outcome(
+    request: &[u8],
+    responder: &Responder<'_>,
+    key_id: &str,
+    advertised: Option<&Signed>,
+    own: &mut Option<String>,
+) -> Probed {
     let wire = match evidence_answer::answer(request, responder) {
         Outcome::Answered { wire, .. } | Outcome::Refused { wire, .. } => wire,
-        Outcome::Unanswerable(why) => {
-            return mismatch(format!("the responder did not answer {asked}: {why}"))
-        }
+        Outcome::Unanswerable(why) => return Probed::Unanswered { why },
     };
-    let (key_id, under) = match advertised {
-        Some(signed) => (
-            signed.commitment["key_id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            "the advertised key",
-        ),
-        None => (
-            commitment::key_id(responder.signing_key),
-            "this node's own key (it serves no commitment)",
-        ),
-    };
-    let key = hex::decode(&key_id)
+    let key = hex::decode(key_id)
         .ok()
         .and_then(|b| <[u8; 32]>::try_from(b).ok())
         .and_then(|b| VerifyingKey::from_bytes(&b).ok());
     let Some(key) = key else {
-        return mismatch("the commitment's key_id is not an Ed25519 key".into());
+        let why = "the commitment's key_id is not an Ed25519 key".to_string();
+        *own = Some(why.clone());
+        return Probed::Unverified { why };
     };
     if let Some(signed) = advertised {
         let policy_digest = signed.commitment["lcap"]["policy_digest"].as_str();
         if responder.policy_digest != policy_digest {
-            return mismatch(format!(
+            let why = format!(
                 "this node answers under policy {}, not the {} its commitment advertises",
                 responder.policy_digest.unwrap_or("(none)"),
                 policy_digest.unwrap_or("(none)")
-            ));
+            );
+            *own = Some(why.clone());
+            return Probed::Unverified { why };
         }
     }
     let verified = evidence_answer::verify_response(request, &wire, &key, &BTreeMap::new());
+    let text = |name: &str| verified[name].as_str().unwrap_or_default().to_string();
     match verified["state"].as_str() {
-        Some("artifact") => {
-            let anchor = verified["anchor"].as_str().unwrap_or_default();
-            // The cadence may have cut a checkpoint since `book` was read,
-            // and the answer may be anchored at it: read the chain again.
-            let anchored = book.anchors.iter().any(|a| a == anchor)
-                || read_book(responder).is_ok_and(|now| now.anchors.iter().any(|a| a == anchor));
-            if anchored {
-                Finding::new(
-                    check,
-                    STATE_MATCH,
-                    format!(
-                        "a stranger asking {asked} gets an artifact that verifies under {under} \
-                         {key_id} and is anchored at a checkpoint of this book, as the \
-                         advertised policy answers a stranger"
-                    ),
-                )
-                .with(anchor)
-            } else {
-                mismatch(format!(
-                    "the {asked} artifact verifies but is anchored at {anchor}, no checkpoint of \
-                     this book"
-                ))
-            }
-        }
-        Some("refusal") => {
-            let reason = verified["reason"].as_str().unwrap_or_default();
-            mismatch(format!(
-                "a stranger asking {asked} is refused {reason}, though the policy answers it to \
-                 anyone{}",
-                if reason == "policy_declined" {
-                    long_log_note(book)
-                } else {
-                    String::new()
-                }
-            ))
-        }
-        _ => mismatch(format!(
-            "the {asked} answer does not verify under {under}: {}",
-            verified["why"].as_str().unwrap_or_default()
-        )),
+        Some("artifact") => Probed::Artifact {
+            anchor: text("anchor"),
+        },
+        Some("refusal") => Probed::Refusal {
+            reason: text("reason"),
+            conforming: true,
+        },
+        _ => Probed::Unverified { why: text("why") },
     }
 }
 
@@ -667,11 +799,12 @@ fn policy_in_commitment(responder: &Responder<'_>, served: &Served, book: &Book)
             responder.policy_digest.unwrap_or("(none)")
         ));
     }
+
     Finding::new(
         POLICY_IN_COMMITMENT,
         STATE_PRESENT,
         "the commitment this node serves on commitment/1 verifies and its lcap.policy_digest is \
-         the digest of the policy it answers under",
+             the digest of the policy it answers under",
     )
     .with(digest.unwrap_or_default())
 }

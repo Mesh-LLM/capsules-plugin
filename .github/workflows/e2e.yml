@@ -45,6 +45,7 @@ env:
   # A node can segfault at start: ggml sets this variable while another thread
   # reads the environment (Mesh-LLM/mesh-llm#3520). Set here, it never does.
   # Remove once a mesh-llm release carries the fix.
+  # Goes once a mesh-llm release sets it itself (mesh-llm#3564).
   KMP_BLOCKTIME: "200"
 
 jobs:
