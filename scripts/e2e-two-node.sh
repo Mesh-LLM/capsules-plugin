@@ -47,6 +47,7 @@ mkdir -p "$out/logs" "$out/nodes"
 out=$(realpath "$out")
 logs=$out/logs
 pids=()
+cores="" # where core files go, set below
 token=
 
 node_home() { echo "$out/nodes/$1"; }
@@ -81,6 +82,10 @@ stop_nodes() {
 on_exit() {
   status=$?
   stop_nodes
+  if [ -n "$cores" ]; then
+    sudo -n sysctl -qw "kernel.core_pattern=$old_core_pattern" || true
+    rm -rf "$cores"
+  fi
   redact_logs
   if [ "$status" -ne 0 ]; then
     for log in "$logs"/*.log; do
@@ -96,6 +101,15 @@ trap on_exit EXIT
 # log tails print before scripts/e2e.sh removes the output folder.
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Where the nodes' core files go. Only on a GitHub-hosted runner, which is
+# thrown away afterwards: the core pattern is the whole machine's. on_exit puts
+# the old one back.
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(uname)" = Linux ] && ulimit -c unlimited; then
+  if old_core_pattern=$(cat /proc/sys/kernel/core_pattern) && dir=$(mktemp -d); then
+    if sudo -n sysctl -qw "kernel.core_pattern=$dir/core.%p"; then cores=$dir; else rmdir "$dir"; fi
+  fi
+fi
 
 # cargo with the dependencies optimised. A debug build runs every dependency
 # unoptimised, and `capsules chain-lines` verifies each record's Ed25519
@@ -171,6 +185,24 @@ EOF
   pids+=("$!")
 }
 
+# report_death PID: how a node that exited ended and, for a signal, its
+# backtrace when a core file was kept (Mesh-LLM/mesh-llm#3520). gdb prints no
+# argument values, so no token reaches the log.
+report_death() {
+  local pid=$1 status=0
+  wait "$pid" 2>/dev/null || status=$?
+  if [ "$status" -le 128 ]; then echo "it exited with status $status" >&2; return 0; fi
+  echo "it ended with status $status: signal $((status - 128)), unless it exited with that status" >&2
+  if [ -z "$cores" ] || [ ! -s "$cores/core.$pid" ]; then echo "no backtrace: no core file was kept" >&2; return 0; fi
+  command -v gdb > /dev/null \
+    || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1 \
+    || { echo "no backtrace: gdb could not be installed" >&2; return 0; }
+  echo "::group::backtrace of the node that died" >&2
+  timeout 300 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
+    "$mesh_llm" "$cores/core.$pid" 2>&1 | tail -n 300 >&2 || true
+  echo "::endgroup::" >&2
+}
+
 # wait_for SECONDS DESCRIPTION COMMAND...: retry COMMAND until it succeeds.
 wait_for() {
   local seconds=$1 what=$2
@@ -178,7 +210,10 @@ wait_for() {
   local deadline=$((SECONDS + seconds))
   until "$@" > /dev/null 2>&1; do
     for pid in ${pids[@]+"${pids[@]}"}; do
-      kill -0 "$pid" 2>/dev/null || { echo "a node exited while waiting for: $what" >&2; return 1; }
+      kill -0 "$pid" 2>/dev/null && continue
+      echo "a node exited while waiting for: $what" >&2
+      report_death "$pid"
+      return 1
     done
     if [ "$SECONDS" -ge "$deadline" ]; then
       echo "timed out after ${seconds}s waiting for: $what" >&2
