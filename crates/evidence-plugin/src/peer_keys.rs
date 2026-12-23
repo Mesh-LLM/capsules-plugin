@@ -246,9 +246,11 @@ pub mod announced {
 
     /// The host capability that says it announces plugin keys.
     pub const CAPABILITY: &str = "plugin_keys.v1";
-    /// The host's console API, where it lists announced keys. Unset:
-    /// [`DEFAULT_CONSOLE_URL`].
+    /// The operator's console URL, over the host's ([`console_url`]).
     pub const ENV_CONSOLE_URL: &str = "CAPSULES_HOST_CONSOLE_URL";
+    /// The console URL mesh-llm gives each plugin it starts (mesh-llm#3468;
+    /// not in v0.81.0).
+    pub const ENV_HOST_CONSOLE_URL: &str = "MESH_LLM_CONSOLE_URL";
     pub const DEFAULT_CONSOLE_URL: &str = "http://127.0.0.1:3131";
     const ROUTE: &str = "/api/plugin-keys";
     const EVERY: Duration = Duration::from_secs(30);
@@ -292,12 +294,21 @@ pub mod announced {
             .insert(peer.to_string(), (key.to_string(), Instant::now()));
     }
 
-    /// The host's console API base: [`ENV_CONSOLE_URL`], or
-    /// [`DEFAULT_CONSOLE_URL`].
+    /// The host's console API base: [`ENV_CONSOLE_URL`], else
+    /// [`ENV_HOST_CONSOLE_URL`], else [`DEFAULT_CONSOLE_URL`].
     pub fn console_url() -> String {
-        crate::settings::var(ENV_CONSOLE_URL)
-            .ok()
-            .filter(|url| !url.is_empty())
+        console_url_from(
+            crate::settings::var(ENV_CONSOLE_URL).ok(),
+            std::env::var(ENV_HOST_CONSOLE_URL).ok(),
+        )
+    }
+
+    /// [`console_url`] over the two values; a blank one is unset.
+    pub(super) fn console_url_from(operator: Option<String>, host: Option<String>) -> String {
+        [operator, host]
+            .into_iter()
+            .flatten()
+            .find(|url| !url.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_CONSOLE_URL.to_string())
     }
 
@@ -844,6 +855,18 @@ mod tests {
         assert_eq!(polls.record(None), None);
         assert_eq!(polls.record(bad()), None, "a good poll started over");
         assert_eq!(polls.record(bad()).as_deref(), Some("down"));
+    }
+
+    #[test]
+    fn the_console_url_is_the_operators_then_the_hosts_then_the_default() {
+        let some = |url: &str| Some(url.to_string());
+        let (mine, hosts) = ("http://127.0.0.1:4000", "http://127.0.0.1:5000");
+        let url = announced::console_url_from;
+        assert_eq!(url(some(mine), some(hosts)), mine);
+        assert_eq!(url(None, some(hosts)), hosts);
+        assert_eq!(url(some(" "), some(hosts)), hosts);
+        assert_eq!(url(None, some("")), announced::DEFAULT_CONSOLE_URL);
+        assert_eq!(url(None, None), announced::DEFAULT_CONSOLE_URL);
     }
 
     #[test]

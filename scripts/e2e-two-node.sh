@@ -780,7 +780,21 @@ service_history_unbound() {
     && jq -e '.verification.state == "refusal" and .verification.reason == "request_unauthenticated"' \
       "$out/service-history-unbound.json"
 }
-wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
+# A mesh-llm that sets MESH_LLM_CONSOLE_URL (mesh-llm#3468, after v0.81.0)
+# lets each plugin read its peers' announced keys, on any console port and with
+# no override: the provider names the requester without a pin (#706).
+service_history_announced() {
+  local pin at
+  read -r pin at < <(checkpoint_pin newest) || return 1
+  service_history_at "$pin" "$out/service-history-announced.json" \
+    && jq -e '.verification.state == "artifact"' "$out/service-history-announced.json"
+}
+if grep -qa MESH_LLM_CONSOLE_URL "$mesh_llm"; then
+  wait_for 120 "the provider answers a Service History to the key the requester announced" service_history_announced
+else
+  echo "skipped: this mesh-llm does not set MESH_LLM_CONSOLE_URL, so the provider learns no announced key (mesh-llm#3468)"
+  wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
+fi
 wait_for 120 "the requester's plugin has written its key" has_key requester
 requester_key=$(node_key requester)
 provider_keys=$(jq -cn --argjson keys "$CAPSULES_PEER_KEYS" --arg r "$requester_id" \
