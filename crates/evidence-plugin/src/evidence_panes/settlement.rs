@@ -422,8 +422,8 @@ fn payer_book(entries: &[&Value]) -> Value {
         matched_by_segment_only |= by_segment;
         by_segment
     });
-    // The payer's own total, as it recorded it (wallet amounts plus fees): one
-    // record's value, copied, never computed here.
+    // The metered bill, as the payer recorded it (wallet fees are not in it):
+    // one record's value, copied, never computed here.
     let final_accounted_msat = entries.iter().rev().find_map(|record| {
         let block = settlement_block(record)?;
         (block.get("phase").and_then(Value::as_str) == Some("final_accounted"))

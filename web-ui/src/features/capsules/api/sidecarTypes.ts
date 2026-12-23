@@ -373,9 +373,9 @@ export type PayerBook = {
   /** `this_node` on a payer book; `requester` on a provider book (the row's
    *  counterparty). */
   who_paid?: 'this_node' | 'requester' | string
-  /** The payer's own recorded total for the exchange, wallet amounts plus
-   *  fees, copied from its `final_accounted` record; `null` when there is
-   *  none (and always on a provider book, or a row of several exchanges). */
+  /** The metered bill for the exchange (wallet fees are not in it), copied
+   *  from the payer's `final_accounted` record; `null` when there is none
+   *  (and always on a provider book, or a row of several exchanges). */
   final_accounted_msat?: number | null
   /** The seller's billed token counts as this node sealed them
    *  (`usage_source: provider_billed`); `null` when no record holds them. */
