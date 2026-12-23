@@ -685,8 +685,8 @@ are placeholders, fixed in this version.
 The lists and these rows are decided by capsule-engine's admission evaluator under the base pack
 the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by
 [actionstate's pack home](https://github.com/action-state-group/actionstate/tree/main/packs/mesh-admission-base)
-(the plugin embeds a pinned copy, `policies/admission/mesh-base/`): your allow
-list's row is the only one of its rows that can give NO, and the six rows are recorded. With
+(the plugin embeds a pinned copy, `policies/admission/mesh-base/`): of the lists
+the console offers, only the allow list's row can give NO, and the six rows are recorded. With
 `admission_default = "no"` the allow row refuses a peer on neither list; otherwise no allow
 list refuses anyone. The decisions are the ones the lists gave before.
 
