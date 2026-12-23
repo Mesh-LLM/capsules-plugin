@@ -251,7 +251,7 @@ fn a_book_past_the_answer_cap_names_the_issue_that_owns_it() {
         leaves: 1,
         anchors: vec!["00".repeat(32); MAX_ANSWER_CHECKPOINTS as usize + 1],
         covered: 1,
-        latest_size: Some(1),
+        latest_signature: Some("s1".into()),
     };
     assert!(long_log_note(&long).contains(LONG_LOG_ISSUE));
     let dir = corpus();
@@ -318,8 +318,8 @@ fn an_answer_under_another_key_than_advertised_is_a_mismatch() {
 #[test]
 fn the_witness_finding_says_which_witness_holds_the_latest_checkpoint() {
     let none = Witnesses::default();
-    assert_eq!(witness(Some(7), &none, 3).state, STATE_UNWITNESSED);
-    assert!(witness(Some(7), &none, 3)
+    assert_eq!(witness(Some("s7"), &none, 3).state, STATE_UNWITNESSED);
+    assert!(witness(Some("s7"), &none, 3)
         .detail
         .contains("no witness is configured"));
     let configured = vec!["https://w.example".to_string()];
@@ -327,18 +327,19 @@ fn the_witness_finding_says_which_witness_holds_the_latest_checkpoint() {
         configured: configured.clone(),
         held: BTreeMap::new(),
     };
-    assert_eq!(witness(Some(7), &unheld, 3).state, STATE_UNWITNESSED);
-    // A receipt for an earlier checkpoint does not witness the latest one.
+    assert_eq!(witness(Some("s7"), &unheld, 3).state, STATE_UNWITNESSED);
+    // A receipt for an earlier checkpoint does not witness the latest one,
+    // one of the same size included: a heartbeat is a checkpoint of its own.
     let earlier = Witnesses {
         configured: configured.clone(),
-        held: BTreeMap::from([(4, vec!["w.example".to_string()])]),
+        held: BTreeMap::from([("s4".to_string(), vec!["w.example".to_string()])]),
     };
-    assert_eq!(witness(Some(7), &earlier, 3).state, STATE_UNWITNESSED);
+    assert_eq!(witness(Some("s7"), &earlier, 3).state, STATE_UNWITNESSED);
     let held = Witnesses {
         configured,
-        held: BTreeMap::from([(7, vec!["w.example".to_string()])]),
+        held: BTreeMap::from([("s7".to_string(), vec!["w.example".to_string()])]),
     };
-    let f = witness(Some(7), &held, 3);
+    let f = witness(Some("s7"), &held, 3);
     assert_eq!(f.state, STATE_WITNESSED);
     assert!(f.detail.contains("w.example"));
     assert_eq!(witness(None, &held, 0).state, STATE_UNWITNESSED);
@@ -348,7 +349,7 @@ fn the_witness_finding_says_which_witness_holds_the_latest_checkpoint() {
         configured: vec![],
         ..held
     };
-    assert_eq!(witness(Some(7), &removed, 3).state, STATE_WITNESSED);
+    assert_eq!(witness(Some("s7"), &removed, 3).state, STATE_WITNESSED);
 }
 
 #[test]
@@ -356,10 +357,14 @@ fn witnesses_are_read_from_the_checkpoint_lines_whose_receipts_check() {
     use crate::witness_status::fixture;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("witness-keys.json"), fixture::keys_json()).unwrap();
+    // A heartbeat: a checkpoint of the same size, signed apart, unwitnessed.
     let mut unheld = fixture::held_line();
-    unheld["mmr_size"] = json!(4);
+    unheld["signature"] = json!("heartbeat");
     unheld["witnesses"] = json!([]);
-    let lines = [fixture::held_line(), unheld];
+    let mut first = fixture::held_line();
+    first["signature"] = json!("first");
+    let lines = [first, unheld];
+    let signature = "first".to_string();
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     std::fs::write(dir.path().join(crate::evidence_log::CHECKPOINTS_FILE), text).unwrap();
     let read = Witnesses::read_with(
@@ -367,9 +372,13 @@ fn witnesses_are_read_from_the_checkpoint_lines_whose_receipts_check() {
         vec![fixture::WITNESS.to_string()],
         &BTreeMap::new(),
     );
-    assert_eq!(read.held.keys().copied().collect::<Vec<_>>(), [3]);
+    assert_eq!(read.held.keys().collect::<Vec<_>>(), [&signature]);
     assert_eq!(
-        read.held[&3],
+        witness(Some("heartbeat"), &read, 2).state,
+        STATE_UNWITNESSED
+    );
+    assert_eq!(
+        read.held[&signature],
         [crate::witness_status::display_url(fixture::WITNESS)]
     );
 }

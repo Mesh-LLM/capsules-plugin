@@ -598,7 +598,9 @@ export async function verifyHistoryReply(
     if (
       (consecutive && (next.previousSize !== prev.size || next.previousRoot !== prev.root)) ||
       next.logId !== prev.logId ||
-      next.size <= prev.size
+      // A log with nothing new meets its cadence with a checkpoint of the same size and root.
+      next.size < prev.size ||
+      (next.size === prev.size && next.root !== prev.root)
     ) {
       return fail('chain', `Checkpoint ${i + 1} does not extend the one before it.`)
     }

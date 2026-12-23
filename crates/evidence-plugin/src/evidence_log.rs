@@ -648,7 +648,7 @@ impl LedgerIndex {
             Some(prev)
                 if cp.prev_size != prev.mmr_size
                     || cp.prev_root != prev.root
-                    || cp.mmr_size <= prev.mmr_size
+                    || cp.mmr_size < prev.mmr_size
                     || cp.log_id != prev.log_id =>
             {
                 return Err("does not chain from the previous checkpoint".into())
@@ -1392,6 +1392,45 @@ mod tests {
             1,
             "checkpoint 0 re-derives; checkpoint 1 does not"
         );
+    }
+
+    /// A log with nothing new meets its cadence with a checkpoint of the
+    /// same size and root (CLL -02 check 7): it extends the chain.
+    #[test]
+    fn a_checkpoint_of_the_same_size_extends_the_chain() {
+        let ledger = corpus_ledger();
+        let key = SigningKey::from_bytes(&NODE_KEY_SEED);
+        let cuts = [(300, "2026-09-28T12:00:00Z")];
+        let first = crate::evidence_request_parity::checkpoints_cut_at(&ledger, &key, &cuts);
+        let mut heartbeat = first[0].record.clone();
+        heartbeat.prev_size = heartbeat.mmr_size;
+        heartbeat.prev_root = heartbeat.root.clone();
+        heartbeat.timestamp = "2026-09-28T13:00:00Z".into();
+        heartbeat.witnesses = Vec::new();
+        heartbeat.signature = cll::checkpoint::sign_checkpoint_digest(&heartbeat, &key);
+        let peaks: Vec<Hash> = {
+            let dir = tempfile::tempdir().unwrap();
+            write_jsonl(&dir.path().join(CAPSULES_FILE), &ledger);
+            let mut index = LedgerIndex::new(dir.path(), &key_id());
+            index.refresh().unwrap();
+            peaks(heartbeat.mmr_size)
+                .unwrap()
+                .iter()
+                .map(|&p| index.nodes.node(p))
+                .collect()
+        };
+        let cose =
+            cll::checkpoint::checkpoint_to_cose(&heartbeat, &key, &peaks, Some(&peaks), None, None)
+                .unwrap();
+        let mut line = serde_json::to_value(&heartbeat).unwrap();
+        line["checkpoint_cose"] = serde_json::json!(hex::encode(cose));
+
+        let dir = tempfile::tempdir().unwrap();
+        write_jsonl(&dir.path().join(CAPSULES_FILE), &ledger);
+        write_jsonl(&dir.path().join(CHECKPOINTS_FILE), &[first[0].line(), line]);
+        let mut index = LedgerIndex::new(dir.path(), &key_id());
+        index.refresh().unwrap();
+        assert_eq!(index.chain.len(), 2);
     }
 
     #[test]
