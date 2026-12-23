@@ -249,6 +249,11 @@ webpki-roots = "0.26"
 ryu = "1"
 
 [dev-dependencies]
+# `actionstate-deal` 0.0.1 (and 0.44.0) takes `capsule-evidence-store` 0.0.4, so
+# a test that drives its journal and deal books opens a shelf of that line, with
+# that line's artifact store. Both go once a release of it takes 0.0.6.
+deal-store = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
+deal-artifact = { package = "capsule-evidence-artifact", version = "=0.0.7", features = ["sqlite"] }
 # The record-push parity run reads its own golden answers, which hold a record
 # nested at the strict parser's limit inside the answer's own nesting. Only
 # the test's fixture reader lifts the limit (`disable_recursion_limit`); a

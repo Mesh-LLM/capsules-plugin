@@ -1,6 +1,8 @@
-//! Two nodes, one paid exchange, in process: each node's chain, v1 journal and
-//! deal book on its one shelf under the data directory's lock, the records
-//! carried between them by hand (no wire).
+//! Two nodes, one paid exchange, in process: each node's chain, and its v1
+//! journal and deal book on a second shelf, both under the data directory's
+//! lock, the records carried between them by hand (no wire). The second shelf
+//! is of the store line `actionstate-deal` takes; the two become one when a
+//! release of it takes the plugin's.
 //!
 //! The rates, digests, tier and operator's words are fixture values. The
 //! operator's signature over the intent is not here: the pinned crates have no
@@ -10,7 +12,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use evidencebook::shelf::{
+use deal_artifact::Store as _;
+use deal_store::shelf::{
     Cadence, CadenceConfig, ReceiveConfig, Shelf, ShelfBook, ShelfError, Time,
 };
 use evidencebook_deal::v1::{self, ActGate, ActGateInput, DealStatus, ReceiveProfile, Record};
@@ -18,6 +21,85 @@ use evidencebook_deal::v1::{self, ActGate, ActGateInput, DealStatus, ReceiveProf
 use super::*;
 use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
 use crate::chain_store::ChainStores;
+
+const NO_PROFILE_READ: &str = "read by the profile the stores were opened with";
+
+/// A profile for the plugin's shelf that refuses every record, saying so.
+struct NoProfile;
+
+impl evidencebook::shelf::ReceiveProfile for NoProfile {
+    fn read(&self, _: &[u8]) -> Result<evidencebook::shelf::ReceivedRecord, String> {
+        Err(NO_PROFILE_READ.into())
+    }
+    fn admit(&self, _: &evidencebook::shelf::ReceivedRecord) -> Result<bool, String> {
+        unreachable!()
+    }
+    fn answered(&self, _: &evidencebook::shelf::ReceivedRecord) -> Result<bool, String> {
+        unreachable!()
+    }
+    fn proof_sender(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+        unreachable!()
+    }
+}
+
+/// The data directory's lock, as the deal shelf asks for it.
+struct Held(PathBuf);
+
+impl deal_store::shelf::HeldLock for Held {
+    fn held(&self) -> Result<(), String> {
+        match crate::data_dir::holds_ledger(&self.0) {
+            true => Ok(()),
+            false => Err("the writer lock is not held".into()),
+        }
+    }
+}
+
+/// A node's shelf for its journal and deal books, in `<data dir>/deal`.
+fn deal_shelf(
+    data: &std::path::Path,
+    key: &ed25519_dalek::SigningKey,
+    profile: Arc<ReceiveProfile>,
+) -> Shelf {
+    let dir = data.join("deal");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shelf.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL")
+        .unwrap();
+    let artifacts = Arc::new(
+        deal_artifact::sqlite::SqliteStore::new(conn, "deal", [key.verifying_key().to_bytes()])
+            .unwrap(),
+    );
+    artifacts.init().unwrap();
+    Shelf::open_sqlite(deal_store::shelf::ShelfConfig {
+        path,
+        lock_path: None,
+        held_lock: Some(Box::new(Held(data.join("ledger")))),
+        lock_timeout: None,
+        random: None,
+        operator: "capsules".into(),
+        developer: String::new(),
+        signer: Arc::new(key.clone()),
+        checkpoint_key: key.clone(),
+        originals: artifacts,
+        now: None,
+        // The other side recomputes a deal book's checkpoint from the records
+        // it receives, so that log holds no index record besides them.
+        authenticated_indexes: Some(Arc::new(|log_id| {
+            if log_id.starts_with(BOOK_LOG_PREFIX) {
+                deal_store::shelf::Indexes::None
+            } else {
+                deal_store::shelf::Indexes::Defaults
+            }
+        })),
+        correlation_members: Vec::new(),
+        receive: ReceiveConfig {
+            profile: Some(profile),
+            ..Default::default()
+        },
+    })
+    .unwrap()
+}
 
 const DEAL: &str = "deal-0123456789abcdef0123456789abcdef";
 const CADENCE_LOG: &str = "capsules/x-deal-cadence";
@@ -45,7 +127,7 @@ struct Node {
     shelf: Shelf,
     cadence: Cadence,
     state: CapsuleState,
-    _stores: ChainStores,
+    stores: ChainStores,
     _lock: crate::data_dir::DataDirLock,
 }
 
@@ -85,19 +167,34 @@ impl Node {
         let keys = crate::service_history::load_or_create_key(&data.join("keys")).unwrap();
         let key = hex::encode(keys.verifying_key().to_bytes());
         let profile = Arc::new(ReceiveProfile::new());
-        let stores = ChainStores::open_receiving(
+        let signer = crate::chain_store::node_signing_keys(&data.join("keys"));
+        let shelf = deal_shelf(&data, &signer[0], profile.clone());
+        profile.set_shelf(&shelf);
+        // The plugin's own shelf beside it, with the book facts its journal
+        // needs, and the chain the running plugin writes on it.
+        let stores = ChainStores::open(
             &ledger,
             &crate::owner_maintenance::default_log_id("capsules", &key),
-            &crate::chain_store::node_signing_keys(&data.join("keys")),
-            ReceiveConfig {
-                profile: Some(profile.clone()),
-                ..Default::default()
-            },
+            &signer,
         )
         .unwrap();
-        let shelf = stores.shelf().unwrap().clone();
-        profile.set_shelf(&shelf);
-        // The chain the running plugin writes, on the same shelf.
+        stores
+            .shelf()
+            .unwrap()
+            .cadence(evidencebook::shelf::CadenceConfig {
+                log_id: CADENCE_LOG.into(),
+                interval: Default::default(),
+                jitter: Default::default(),
+                no_jitter: false,
+                witness_ids: Vec::new(),
+                witnesses: None,
+                pad_bucket: 0,
+                ended: Arc::new(|_| Ok(false)),
+                status: None,
+            })
+            .unwrap()
+            .migrate(evidencebook::shelf::Time::now())
+            .unwrap();
         let state = CapsuleState::open(&data, name).unwrap();
         seal_chain(&state, "before");
 
@@ -127,7 +224,7 @@ impl Node {
             shelf,
             cadence,
             state,
-            _stores: stores,
+            stores,
             _lock: lock,
         }
     }
@@ -436,12 +533,19 @@ fn one_paid_exchange_both_roles() {
         assert_eq!(has, indexed, "{}", book.id());
     }
 
-    // The chain's writer and the journal's share one file and one lock.
+    // The chain's writer and the plugin's shelf journal share one file and
+    // one lock.
+    let journal = payer.stores.shelf().unwrap().journal().unwrap();
     let before = chain_len(&payer.data);
     std::thread::scope(|scope| {
         scope.spawn(|| (0..20).for_each(|n| seal_chain(&payer.state, &format!("c{n}"))));
         for _ in 0..20 {
-            payer.journal(&admit(&at, "unverified", Vec::new(), &pack));
+            journal
+                .append(&evidencebook::shelf::BookEntry::new(
+                    "note",
+                    evidencebook::record::EpistemicType::ObservedEvent,
+                ))
+                .unwrap();
         }
     });
     assert_eq!(chain_len(&payer.data), before + 20);
@@ -450,12 +554,34 @@ fn one_paid_exchange_both_roles() {
         &payer.data.join("ledger"),
         "unused",
         &[],
-        ReceiveConfig {
-            profile: Some(payer.profile.clone()),
+        evidencebook::shelf::ReceiveConfig {
+            profile: Some(Arc::new(NoProfile)),
             ..Default::default()
         },
     )
     .is_err());
+    // On the plugin's shelf too, only the deal book goes without index records.
+    let deal_book = payer
+        .stores
+        .shelf()
+        .unwrap()
+        .open(&format!("{BOOK_LOG_PREFIX}{DEAL}"))
+        .unwrap();
+    deal_book
+        .append(&evidencebook::shelf::BookEntry::new(
+            "note",
+            evidencebook::record::EpistemicType::ObservedEvent,
+        ))
+        .unwrap();
+    for (book, indexed) in [(deal_book, false), (journal, true)] {
+        // A checkpoint is what commits a book's index roots.
+        book.checkpoint().unwrap();
+        let has = book
+            .records()
+            .iter()
+            .any(|r| r.header["record_type"] == "index_root");
+        assert_eq!(has, indexed, "{}", book.id());
+    }
 
     // The chain stayed writable and readable beside the journal and the book,
     // and reopens as the running plugin opens it.
@@ -576,4 +702,31 @@ fn authorizations_hold_the_maximum_and_one_act_each() {
         b.check = None;
     }
     assert!(v1::check(&serde_json::to_vec(&unchecked).unwrap()).is_err());
+}
+
+/// A receive profile the plugin's stores are opened with reads what is pushed.
+#[test]
+fn the_plugins_shelf_reads_with_the_profile_it_is_opened_with() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("node");
+    let ledger = data.join("ledger");
+    let _lock = crate::data_dir::lock(&data).unwrap();
+    crate::service_history::load_or_create_key(&data.join("keys")).unwrap();
+    let stores = ChainStores::open_receiving(
+        &ledger,
+        "capsules/x-test",
+        &crate::chain_store::node_signing_keys(&data.join("keys")),
+        evidencebook::shelf::ReceiveConfig {
+            profile: Some(Arc::new(NoProfile)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shelf = stores.shelf().unwrap();
+
+    let refused = shelf.receive(Some(b"{}"), None);
+    assert!(
+        format!("{refused:?}").contains(NO_PROFILE_READ),
+        "{refused:?}"
+    );
 }
