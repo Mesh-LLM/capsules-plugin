@@ -462,6 +462,7 @@ fn outcome(answer: &Value, verification: &Value) -> &'static str {
 /// §6.3, P-21) says a reply that does not verify is never an absence, which
 /// it would become if nothing were recorded
 /// (action-state-group/capsule-evidence#1160).
+#[allow(clippy::too_many_arguments)] // each is one fact of the reply as it was read
 pub fn record_response(
     capsules: &CapsuleState,
     request_record_id: &str,
