@@ -573,15 +573,20 @@ fn envelope_of(
     capsule_evidence_lib::cose::VerifiedEnvelope,
     capsule_evidence_lib::cose::EnvelopeCheckError,
 > {
-    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &envelope_keys(ctx))
+    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(
+        half,
+        &envelope_keys(ctx, capsule_evidence_lib::cose::ml_dsa_key),
+    )
 }
 
 /// Every ML-DSA key the reader holds, to resolve an envelope's `kid` among.
-fn envelope_keys(ctx: &Context<'_>) -> Vec<agent_action_capsule_ce::cosekey::Key> {
+/// `parse` is `cose::ml_dsa_key`, passed in so that its key type, from
+/// capsule-evidence's own agent-action-capsule, is not named here.
+fn envelope_keys<K>(ctx: &Context<'_>, parse: fn(&[u8]) -> Option<K>) -> Vec<K> {
     crate::peer_keys::ml_dsa_keys_in(ctx.registry)
         .iter()
         .chain(&ctx.own.ml_dsa)
-        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
+        .filter_map(|k| parse(k))
         .collect()
 }
 
@@ -595,8 +600,11 @@ fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
     ) else {
         return false;
     };
-    let result =
-        capsule_evidence_lib::cose::verify_envelope_with_keys(id, &envelope, &envelope_keys(ctx));
+    let result = capsule_evidence_lib::cose::verify_envelope_with_keys(
+        id,
+        &envelope,
+        &envelope_keys(ctx, capsule_evidence_lib::cose::ml_dsa_key),
+    );
     // The code alone also covers a signature of the wrong length, which is
     // refused before anything is verified.
     result.findings.first().is_some_and(|f| {
