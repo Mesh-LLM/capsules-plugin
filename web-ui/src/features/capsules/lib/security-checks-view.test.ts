@@ -1,3 +1,5 @@
+import { pushedHalfRecompute } from '@/features/capsules/lib/exchange-row-state'
+import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 import { ed25519 } from '@noble/curves/ed25519'
 import { describe, expect, it } from 'vitest'
 import { signedBy } from '@/features/capsules/lib/cose-test-signing'
@@ -85,7 +87,7 @@ describe('buildChecksRows — rendered property set (accept: == manifesto ten na
 })
 
 describe('buildChecksRows — Q1: five results render lowercase, never shouty caps', () => {
-  it('established/failed/not present/not checked/inconclusive, not PASS/FAIL/...', () => {
+  it('only the four check states, never PASS/FAIL/...', () => {
     const row = paneCRow({
       properties: {
         task_binding: { state: 'PASS' },
@@ -97,11 +99,11 @@ describe('buildChecksRows — Q1: five results render lowercase, never shouty ca
     })
     const rows = buildChecksRows(row, NOT_RECOMPUTED)
     const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
-    expect(byKey.task_binding.yours?.label).toBe('established')
+    expect(byKey.task_binding.yours?.label).toBe('reported, not checked here')
     expect(byKey.local_inclusion.yours?.label).toBe('failed')
-    expect(byKey.checkpoint_signature.yours?.label).toBe('established')
-    expect(byKey.external_registration.yours?.label).toBe('not checked')
-    expect(byKey.continuity.yours?.label).toBe('inconclusive')
+    expect(byKey.checkpoint_signature.yours?.label).toBe('reported, not checked here')
+    expect(byKey.external_registration.yours?.label).toBe('not checked here')
+    expect(byKey.continuity.yours?.label).toBe('not checked here')
     for (const r of rows) {
       if (r.yours) expect(r.yours.label).not.toMatch(/[A-Z]/)
     }
@@ -109,19 +111,19 @@ describe('buildChecksRows — Q1: five results render lowercase, never shouty ca
 })
 
 describe('buildChecksRows — checkpoint-dependent properties resolve NOT_PRESENT, never NOT_CHECKED, when absent', () => {
-  it('local_inclusion/checkpoint_signature/continuity default to not present with no properties at all', () => {
+  it('local_inclusion/checkpoint_signature/continuity default to not checked here with no properties at all', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
-    expect(byKey.local_inclusion.yours?.label).toBe('not present')
+    expect(byKey.local_inclusion.yours?.label).toBe('not checked here')
     expect(byKey.local_inclusion.yours?.detail).toBe('No checkpoint covers this record — see Integrity.')
-    expect(byKey.checkpoint_signature.yours?.label).toBe('not present')
-    expect(byKey.continuity.yours?.label).toBe('not present')
+    expect(byKey.checkpoint_signature.yours?.label).toBe('not checked here')
+    expect(byKey.continuity.yours?.label).toBe('not checked here')
   })
 
-  it('external_registration defaults to not present, with a receipt-specific detail, not the checkpoint one', () => {
+  it('external_registration defaults to not checked here, with a receipt-specific detail, not the checkpoint one', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const externalRegistration = rows.find((r) => r.key === 'external_registration')
-    expect(externalRegistration?.yours?.label).toBe('not present')
+    expect(externalRegistration?.yours?.label).toBe('not checked here')
     expect(externalRegistration?.yours?.detail).toBe('no receipt covers this record')
   })
 
@@ -142,7 +144,7 @@ describe('buildChecksRows — checkpoint-dependent properties resolve NOT_PRESEN
   it('a property with no absence rule (task_binding) still defaults to not checked, unchanged', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const taskBinding = rows.find((r) => r.key === 'task_binding')
-    expect(taskBinding?.yours?.label).toBe('not checked')
+    expect(taskBinding?.yours?.label).toBe('not checked here')
   })
 })
 
@@ -185,7 +187,7 @@ describe('buildChecksRows — look finding 2: per-record checkpoint coverage agr
 })
 
 describe('buildChecksRows — continuity established only if checkpoint_signature established', () => {
-  it('downgrades a claimed continuity PASS to not present when checkpoint_signature is not established', () => {
+  it('downgrades a claimed continuity PASS to not checked here when checkpoint_signature is not established', () => {
     const row = paneCRow({
       properties: {
         checkpoint_signature: { state: 'NOT_PRESENT' },
@@ -195,7 +197,7 @@ describe('buildChecksRows — continuity established only if checkpoint_signatur
     const rows = buildChecksRows(row, NOT_RECOMPUTED)
     const continuity = rows.find((r) => r.key === 'continuity')
     expect(continuity?.yours?.state).toBe('NOT_PRESENT')
-    expect(continuity?.yours?.label).toBe('not present')
+    expect(continuity?.yours?.label).toBe('not checked here')
   })
 
   it('leaves continuity PASS alone when checkpoint_signature is also established', () => {
@@ -208,7 +210,7 @@ describe('buildChecksRows — continuity established only if checkpoint_signatur
     const rows = buildChecksRows(row, NOT_RECOMPUTED)
     const continuity = rows.find((r) => r.key === 'continuity')
     expect(continuity?.yours?.state).toBe('PASS')
-    expect(continuity?.yours?.label).toBe('established')
+    expect(continuity?.yours?.label).toBe('reported, not checked here')
   })
 
   it('does not invent a stronger negative -- a continuity FAIL/INCONCLUSIVE from the sidecar passes through unchanged', () => {
@@ -236,32 +238,32 @@ describe('buildChecksRows — capture_coverage: fixed sentence or not present, n
     expect(captureCoverage?.theirs).toBeNull()
   })
 
-  it('renders "not present" when the sidecar sends nothing for it', () => {
+  it('says there is no capture record when the sidecar sends nothing for it', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const captureCoverage = rows.find((r) => r.key === 'capture_coverage')
-    expect(captureCoverage?.singleLine).toBe('not present')
+    expect(captureCoverage?.singleLine).toBe('not checked here: no capture record')
   })
 
-  it('an explicit NOT_PRESENT state also renders "not present", not the sentence', () => {
+  it('an explicit NOT_PRESENT state also says there is no capture record, not the sentence', () => {
     const rows = buildChecksRows(
       paneCRow({ properties: { capture_coverage: { state: 'NOT_PRESENT' } } }),
       NOT_RECOMPUTED
     )
     const captureCoverage = rows.find((r) => r.key === 'capture_coverage')
-    expect(captureCoverage?.singleLine).toBe('not present')
+    expect(captureCoverage?.singleLine).toBe('not checked here: no capture record')
   })
 })
 
 describe('buildChecksRows — owner link: two facts, not one state', () => {
-  it('binding is "not present" and authority is always "not present" when nothing is bound', () => {
+  it('binding and authority read not checked here when nothing is bound', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const identityAuthority = rows.find((r) => r.key === 'identity_authority')
     expect(identityAuthority?.yours).toBeNull()
     expect(identityAuthority?.facts?.map((f) => f.factLabel)).toEqual(['binding', 'authority'])
     const binding = identityAuthority?.facts?.find((f) => f.factLabel === 'binding')
     const authority = identityAuthority?.facts?.find((f) => f.factLabel === 'authority')
-    expect(binding?.cell.label).toBe('not present')
-    expect(authority?.cell.label).toBe('not present')
+    expect(binding?.cell.label).toBe('not checked here')
+    expect(authority?.cell.label).toBe('not checked here')
     expect(authority?.cell.detail).toMatch(/not bound to a person/)
   })
 
@@ -272,7 +274,7 @@ describe('buildChecksRows — owner link: two facts, not one state', () => {
     )
     const identityAuthority = rows.find((r) => r.key === 'identity_authority')
     const binding = identityAuthority?.facts?.find((f) => f.factLabel === 'binding')
-    expect(binding?.cell.label).toBe('established')
+    expect(binding?.cell.label).toBe('reported, not checked here')
     expect(binding?.cell.detail).toBe('self-asserted key, valid to 2026-12-01')
   })
 
@@ -283,14 +285,14 @@ describe('buildChecksRows — owner link: two facts, not one state', () => {
     expect(binding?.cell.label).toBe('failed')
   })
 
-  it('authority is always not present, even when binding is established', () => {
+  it('authority is always not checked here, even when binding is established', () => {
     const rows = buildChecksRows(
       paneCRow({ properties: { identity_authority: { state: 'PASS', expiry: '2026-12-01' } } }),
       NOT_RECOMPUTED
     )
     const identityAuthority = rows.find((r) => r.key === 'identity_authority')
     const authority = identityAuthority?.facts?.find((f) => f.factLabel === 'authority')
-    expect(authority?.cell.label).toBe('not present')
+    expect(authority?.cell.label).toBe('not checked here')
   })
 })
 
@@ -338,11 +340,11 @@ describe('buildChecksRows — L-M: recomputed-here and from-sidecar are never th
     expect(byKey.producer_signature.yours?.detail).toBe('checked in your browser')
   })
 
-  it('content_binding reflects idMatch, never upgraded to established when unrecomputed', () => {
+  it('content_binding reflects idMatch, never upgraded to passed when unrecomputed', () => {
     const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED)
     const contentBinding = rows.find((r) => r.key === 'content_binding')
     expect(contentBinding?.yours?.state).toBe('NOT_CHECKED')
-    expect(contentBinding?.yours?.label).toBe('not checked')
+    expect(contentBinding?.yours?.label).toBe('not checked here')
   })
 })
 
@@ -392,6 +394,11 @@ describe('buildChecksRows — THEIRS column (v1 §P5 / recompute-identity.ts: no
     const rows = buildChecksRows(paneCRow(), RECOMPUTED_MATCH)
     for (const r of rows) {
       if (r.key === 'capture_coverage' || r.key === 'identity_authority') continue
+      // Receiving their record has no THEIRS part.
+      if (r.key === 'outcome_corroboration') {
+        expect(r.theirs).toBeNull()
+        continue
+      }
       expect(r.theirs?.state).toBe('NOT_CHECKED')
       expect(r.theirs?.recomputed).toBe(false)
       expect(r.theirs?.detail).toBeTruthy()
@@ -470,7 +477,7 @@ describe('buildChecksRows — THEIRS column reflects a real peer recompute once 
   it('every non-recomputable property stays NOT_CHECKED even once theirs is found (R4: found never leaks onto untouched properties)', () => {
     const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED, FOUND_MATCH)
     for (const r of rows) {
-      if (['content_binding', 'producer_signature', 'capture_coverage', 'identity_authority'].includes(r.key)) continue
+      if (['content_binding', 'producer_signature', 'capture_coverage', 'identity_authority', 'outcome_corroboration'].includes(r.key)) continue
       expect(r.theirs?.state).toBe('NOT_CHECKED')
       expect(r.theirs?.recomputed).toBe(false)
     }
@@ -1000,7 +1007,7 @@ describe('buildChecksRows — a fetched record with no announced key (#414)', ()
     })
     const signature = rows.find((row) => row.key === 'producer_signature')!.theirs!
     expect(signature).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
-    expect(signature.detail).toBe('not checked: no announced signing key is available')
+    expect(signature.detail).toBe('not checked here: no announced signing key is available')
   })
 })
 
@@ -1016,5 +1023,84 @@ describe('sharedTheirsDetail', () => {
   it('never heads it "not checked here" over a line checked here', () => {
     expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'checked in your browser'))).toBeNull()
     expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'their record not received'))).toBe('not checked here')
+  })
+})
+
+describe('buildChecksRows — only what ran here reads passed (#424)', () => {
+  const row = () => {
+    const base = paneCRow({ theirs: fixtureTheirsCell('agrees') })
+    return base
+  }
+  const cellsOf = (r: PaneCRow, theirs?: PeerRecomputeState) => {
+    const rows = buildChecksRows(r, { idMatch: true, signatureOk: true }, theirs, { gateKind: 'closed' })
+    const of = (key: string) => rows.find((x) => x.key === key)
+    return { signature: of('producer_signature')?.theirs, outcome: of('outcome_corroboration')?.yours }
+  }
+
+  it('a pushed signature passed in as evidence reads reported, and so does the outcome', () => {
+    const r = row()
+    const { signature, outcome } = cellsOf(r, { ...pushedHalfRecompute(r)!, fetch: () => {} })
+    expect(signature?.label).toBe('reported, not checked here')
+    expect(outcome?.label).toBe('reported, not checked here')
+  })
+
+  it('a record verified in this browser reads passed', () => {
+    const { signature, outcome } = cellsOf(row(), {
+      status: 'found', idMatch: true, signatureOk: true, peerRecord: { key_id: 'k' }, fetch: () => {}
+    })
+    expect(signature?.label).toBe('passed')
+    expect(outcome?.label).toBe('passed')
+  })
+})
+
+describe('nothing nobody recomputed reads as passed (#424)', () => {
+  it('a pushed record whose id could not be recomputed: neither column of theirs reads passed', () => {
+    const theirs = { ...fixtureTheirsCell('agrees'), id_match: null, signature_ok: true }
+    const r = paneCRow({ theirs })
+    for (const evidence of [undefined, { ...pushedHalfRecompute(r)!, fetch: () => {} }]) {
+      const rows = buildChecksRows(r, { idMatch: null, signatureOk: null }, evidence, { gateKind: 'closed' })
+      expect(rows.find((x) => x.key === 'content_binding')?.theirs).toMatchObject({ state: 'NOT_CHECKED', recomputed: false })
+      expect(rows.find((x) => x.key === 'producer_signature')?.theirs).toMatchObject({
+        label: 'reported, not checked here',
+        recomputed: false
+      })
+    }
+  })
+
+  it.each([
+    ['NOT_CHECKED', 'not checked here'],
+    ['INCONCLUSIVE', 'not checked here: the result was inconclusive'],
+    ['SOME_NEW_STATE', 'not checked here']
+  ])('a capture cell in state %s without text never reads as captured', (state, text) => {
+    const rows = buildChecksRows(paneCRow({ properties: { capture_coverage: { state } } }), NOT_RECOMPUTED)
+    expect(rows.find((x) => x.key === 'capture_coverage')?.singleLine).toBe(text)
+  })
+
+  it('a row the node reports all PASS, with nothing recomputed, holds no passed cell', () => {
+    const properties = Object.fromEntries(
+      Object.keys(NINE_PROPERTY_LABELS).map((key) => [key, { state: 'PASS' }])
+    )
+    const rows = buildChecksRows(paneCRow({ properties }), NOT_RECOMPUTED, undefined, { gateKind: 'closed' })
+    const cells = rows.flatMap((x) => [x.yours, x.theirs, ...(x.facts ?? []).map((f) => f.cell)])
+    expect(cells.filter((c) => c && (c.recomputed || c.label === 'passed'))).toEqual([])
+  })
+})
+
+describe('buildHeaderRows — sealed at (#424)', () => {
+  it('prints both records’ times in the named zone, never the raw stamp', () => {
+    const row = paneCRow({
+      timestamp: '2026-11-28T02:21:00Z',
+      theirs: { state: 'NOT_CHECKED', capsule_id: 'a'.repeat(64), peer_id: 'peer-1' }
+    })
+    const sealed = buildHeaderRows(
+      row,
+      null,
+      { status: 'found', idMatch: true, signatureOk: true, peerRecord: { timestamp: '2026-11-28T02:22:00Z' }, fetch: () => {} },
+      'America/Chicago'
+    ).find((r) => r.label === 'sealed at')
+    expect(sealed?.yours.value).toBe(formatExchangeTimestampFull('2026-11-28T02:21:00Z', 'America/Chicago'))
+    expect(sealed?.theirs?.value).toBe(formatExchangeTimestampFull('2026-11-28T02:22:00Z', 'America/Chicago'))
+    expect(sealed?.yours.value).toContain('2026')
+    expect(sealed?.yours.value).toContain('8:21')
   })
 })

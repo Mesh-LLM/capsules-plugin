@@ -1445,18 +1445,18 @@ describe('ExchangeStreamRow — the trust line on the face, the chips in "Checks
 
   it('renders the five chips in plain words inside "Checks", never sig / inclusion / registered', () => {
     render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} />)
-    for (const label of ['contents match', 'signed', 'in a checkpoint', 'witnessed', 'their record']) {
+    for (const label of ['contents match', 'signed', 'in a checkpoint', 'Witnessed', 'their record']) {
       expect(screen.getByLabelText(`${label}: jump to that check`)).toBeInTheDocument()
     }
     expect(screen.getByLabelText('signed: jump to that check')).toHaveAttribute('role', 'link')
     expect(screen.getByRole('group', { name: 'checks summary' }).textContent).not.toMatch(/\bsig\b|\binclusion\b|\bregistered\b/)
   })
 
-  it('with the witness off, no "witnessed" chip and no witnessed step', () => {
+  it('with the witness off, no "Witnessed" chip and no witnessed step', () => {
     const { container } = render(
       <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_asked')} witnessOff />
     )
-    expect(screen.queryByLabelText('witnessed: jump to that check')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Witnessed: jump to that check')).not.toBeInTheDocument()
     expect(screen.getByLabelText('contents match: jump to that check')).toBeInTheDocument()
     expect(container.querySelector('[data-trust-line]')?.textContent).not.toMatch(/witness/i)
   })
@@ -1917,7 +1917,7 @@ describe('ExchangeStreamRow — the two asks on the row face', () => {
       <ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={makeRow('open_not_held')} />
     )
     const chip = () => screen.getByLabelText('in a checkpoint: jump to that check')
-    expect(chip()).toHaveTextContent('–')
+    expect(chip()).toHaveTextContent('○')
     rerender(
       <ExchangeStreamRow detailsExpanded {...toggleProps()} checkpointCovered rail={NO_RAIL} row={makeRow('open_not_held')} />
     )

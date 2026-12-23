@@ -106,14 +106,14 @@ describe('SecurityChecksView — four questions, each group closed until opened'
     for (const group of groups) {
       expect(group.querySelector('button')).toHaveAttribute('aria-expanded', 'false')
       expect(group.querySelector('[data-check-line]')).toBeNull()
-      expect(group.querySelector('[data-group-summary]')?.textContent).toMatch(/^\d+\/\d+ checked/)
+      expect(group.querySelector('[data-group-summary]')?.textContent).toMatch(/^\d+\/\d+ passed/)
     }
   })
 
   it('every count carries its denominator, in the headline and in each group summary', () => {
     const { container } = renderView()
     const headline = container.querySelector('[data-checks-headline]') as HTMLElement
-    expect(headline.textContent).toMatch(/^\d+\/\d+ checked/)
+    expect(headline.textContent).toMatch(/^\d+\/\d+ passed/)
     for (const piece of headline.textContent?.split(' · ') ?? []) expect(piece).toMatch(/\d+\/\d+/)
     expect(headline.textContent).not.toMatch(/%|score|grade/i)
   })
@@ -189,8 +189,8 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     renderView()
     await openAllGroups()
     expect(document.querySelectorAll('[data-check-source-legend]')).toHaveLength(1)
-    expect(screen.getByText(/✓ checked here: your browser redid it just now/)).toBeInTheDocument()
-    expect(screen.getByText(/◐ node says: taken from this node without re-checking/)).toBeInTheDocument()
+    expect(screen.getByText(/✓ passed: your browser redid it just now/)).toBeInTheDocument()
+    expect(screen.getByText(/◐ reported, not checked here: only this node says so; your browser did not redo it\. ○ not checked here\. ✗ failed\./)).toBeInTheDocument()
   })
 
   it('names the two columns once', async () => {
@@ -387,7 +387,7 @@ describe('SecurityChecksView — p2 item 2: chip-only rows, each sentence moved 
     await openAllGroups()
     const note = document.querySelector('[data-theirs-column-note]') as HTMLElement
     expect(note.textContent).toBe('not checked here')
-    expect(screen.getAllByText('not checked here')).toHaveLength(1)
+    expect(document.querySelectorAll('[data-theirs-column-note]')).toHaveLength(1)
     const repeated = Array.from(document.querySelectorAll<HTMLElement>('[data-detail="not checked here"]'))
     expect(repeated.length).toBeGreaterThan(1)
     for (const cell of repeated) expect(chipTooltip(cell)).not.toContain('not checked here')
@@ -436,11 +436,11 @@ describe('SecurityChecksView — capture_coverage: sentence or not present, neve
     ).toBeInTheDocument()
   })
 
-  it('renders "not present" when the sidecar sends nothing for it', async () => {
+  it('says there is no capture record when the sidecar sends nothing for it', async () => {
     renderView({ properties: null })
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Captured in full"]') as HTMLElement
-    expect(line.textContent).toContain('not present')
+    expect(line.textContent).toContain('not checked here: no capture record')
     expect(line.querySelector('[data-check-mark]')).toHaveAttribute('data-check-mark', 'not_set_up')
   })
 })
@@ -460,7 +460,7 @@ describe('SecurityChecksView — every chip opens a four-part explanation', () =
   it('clicking a chip reveals what it means / what this view found / what it does not establish / how to change it', async () => {
     renderView()
     const user = await openAllGroups()
-    await user.click(screen.getAllByText('established')[0])
+    await user.click(screen.getAllByText('passed')[0])
     expect(screen.getByText(/^What this means:/)).toBeInTheDocument()
     expect(screen.getByText(/^What this view found:/)).toBeInTheDocument()
     expect(screen.getByText(/^What it does not establish:/)).toBeInTheDocument()
@@ -593,11 +593,11 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
     )
   })
 
-  it('a pair with no ruling reads "not checked", never an inferred mismatch', async () => {
+  it('a pair with no ruling reads "not checked here", never an inferred mismatch', async () => {
     renderView({ twin: twin({ state: 'not_adjudicated', reason: 'off' }) })
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Referee verdict on this pair"]') as HTMLElement
-    expect(within(line).getByText('not checked')).toBeInTheDocument()
+    expect(within(line).getByText('not checked here')).toBeInTheDocument()
   })
 
   it('a missing model id on our side is never a difference: theirs reads not checked, nothing fails', async () => {
@@ -615,7 +615,7 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Same model identity"]') as HTMLElement
     expect(within(line).queryByText(/differs/)).not.toBeInTheDocument()
-    expect(within(line).getByText('not checked')).toBeInTheDocument()
+    expect(within(line).getByText('not checked here')).toBeInTheDocument()
   })
 
   it('a failed coverage cell is a failure, not a check: it opens its group', () => {
@@ -646,5 +646,30 @@ describe('SecurityChecksView — per-row "Save receipt page"', () => {
     renderView()
     expect(screen.queryByRole('button', { name: /open in Logs/i })).not.toBeInTheDocument()
     for (const button of screen.getAllByRole('button')) expect(button).not.toBeDisabled()
+  })
+})
+
+describe('SecurityChecksView — chip colour (#424)', () => {
+  it('colours only what was recomputed here: a reported result is neutral, never green', async () => {
+    renderView()
+    await openAllGroups()
+    const chips = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-check-line] [data-source] button > span')).filter(
+        (chip) => chip.textContent === label
+      )
+    const reported = chips('reported, not checked here')
+    expect(reported.length).toBeGreaterThan(0)
+    for (const chip of reported) expect(chip.style.color).toBe('var(--color-fg-dim)')
+    const passed = chips('passed')
+    expect(passed.length).toBeGreaterThan(0)
+    for (const chip of passed) expect(chip.style.color).toBe('var(--color-good-text)')
+  })
+})
+
+describe('SecurityChecksView — a capture failure keeps its colour (#424)', () => {
+  it('shows it red, not grey', async () => {
+    renderView({ properties: { capture_coverage: { state: 'FAIL', text: 'capture was cut short' } } })
+    await openAllGroups()
+    expect(screen.getByText('capture was cut short').style.color).toBe('var(--color-bad-text)')
   })
 })

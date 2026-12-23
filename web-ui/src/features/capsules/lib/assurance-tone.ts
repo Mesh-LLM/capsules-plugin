@@ -51,23 +51,24 @@ export const CHIP_GLYPH: Record<string, string> = {
   INCONCLUSIVE: '?'
 }
 
-// Q1 (ruled 2026-09-11, two-sided ledger design §0): the five
-// results render lowercase -- `established · failed · not present ·
-// not checked · inconclusive` -- never the shouty-caps wire vocabulary
-// (`PASS`/`FAIL`/...) the sidecar's `assurance_map.py` emits. The wire
-// values stay as-is (`CHIP_TONE`/`CHIP_GLYPH` above keep keying on them --
-// they're the sidecar's actual contract, not display text); this is the
-// one place that turns a wire state into the word a person reads.
+// The words a person reads, never the wire vocabulary (`PASS`/`FAIL`/...) the
+// sidecar's `assurance_map.py` emits. #424: a check reads `passed`, `reported,
+// not checked here`, `not checked here` or `failed`, and nothing else; why a
+// check was not made is its detail text.
 export const CHIP_LABEL: Record<string, string> = {
-  PASS: 'established',
+  PASS: 'passed',
   FAIL: 'failed',
-  NOT_PRESENT: 'not present',
-  NOT_CHECKED: 'not checked',
-  INCONCLUSIVE: 'inconclusive'
+  NOT_PRESENT: 'not checked here',
+  NOT_CHECKED: 'not checked here',
+  INCONCLUSIVE: 'not checked here'
 }
 
-/** Resolves a wire state to its lowercase, manifesto-vocabulary label. */
-export function labelForState(state: string | null | undefined): string {
+export const REPORTED_LABEL = 'reported, not checked here'
+
+/** Resolves a wire state to its label. A `PASS` reads `passed` only when it
+ *  was recomputed here; a caller that does not say so gets `reported`. */
+export function labelForState(state: string | null | undefined, recomputed = false): string {
   if (!state) return CHIP_LABEL.NOT_CHECKED
-  return CHIP_LABEL[state] ?? state.toLowerCase().replace(/_/g, ' ')
+  if (state === 'PASS' && !recomputed) return REPORTED_LABEL
+  return CHIP_LABEL[state] ?? CHIP_LABEL.NOT_CHECKED
 }

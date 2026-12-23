@@ -22,7 +22,7 @@ export const CHECK_MARK_GLYPH: Record<CheckMark, string> = {
   node: '◐',
   failed: '✗',
   not_set_up: '○',
-  none: '—'
+  none: '○'
 }
 
 export type LineSide =
@@ -55,10 +55,19 @@ export function markOfCell(cell: ChecksSideCell | null): CheckMark {
   return 'none'
 }
 
-function worst(...marks: CheckMark[]): CheckMark {
+/** The one rule for a line made of parts (#424): it is passed only when every
+ *  part was recomputed here. Any failure fails it; short of that, a part this
+ *  node reported makes it reported, and any other part leaves it unchecked. */
+function combine(...marks: CheckMark[]): CheckMark {
   if (marks.includes('failed')) return 'failed'
-  for (const mark of ['here', 'node', 'not_set_up'] as const) if (marks.includes(mark)) return mark
+  if (marks.length > 0 && marks.every((mark) => mark === 'here')) return 'here'
+  for (const mark of ['node', 'not_set_up'] as const) if (marks.includes(mark)) return mark
   return 'none'
+}
+
+/** The line's mark from the sides it has; a column it lacks is not a part. */
+function lineMark(...sides: (LineSide | null)[]): CheckMark {
+  return combine(...sides.filter((side): side is LineSide => side !== null).map(sideMark))
 }
 
 function sideMark(side: LineSide | null): CheckMark {
@@ -73,7 +82,7 @@ function propertyLine(rows: readonly ChecksRow[], key: string, name: string): Ch
   if (!row) return null
   const yours: LineSide | null = row.yours ? { kind: 'cell', cell: row.yours, propertyKey: key } : null
   const theirs: LineSide | null = row.theirs ? { kind: 'cell', cell: row.theirs, propertyKey: key } : null
-  return { propertyKey: key, id: key, name, mark: worst(sideMark(yours), sideMark(theirs)), yours, theirs }
+  return { propertyKey: key, id: key, name, mark: lineMark(yours, theirs), yours, theirs }
 }
 
 const SAME_NOTE = '✓ same'
@@ -83,7 +92,7 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
   const row = commits.find((r) => r.label === label)
   const digestShaped = row !== undefined && /^[0-9a-f]{64}$/i.test(row.yours)
   const yours: LineSide = !row
-    ? { kind: 'text', text: 'not checked', mark: 'none' }
+    ? { kind: 'text', text: 'not checked here', mark: 'none' }
     : digestShaped
       ? { kind: 'digest', value: row.yours }
       : { kind: 'text', text: row.yours === 'unavailable' ? 'not recorded' : row.yours, mark: 'none' }
@@ -97,7 +106,7 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
           ? ({ text: 'differs', mark: 'failed' } as const)
           : null
     // Nothing of ours to compare against: not a difference.
-    if (!compared || row.yours === 'unavailable') theirs = { kind: 'text', text: 'not checked', mark: 'none' }
+    if (!compared || row.yours === 'unavailable') theirs = { kind: 'text', text: 'not checked here', mark: 'none' }
     else if (/^[0-9a-f]{64}$/i.test(value)) theirs = { kind: 'digest', value, compared }
     else theirs = { kind: 'text', text: compared.text === 'same' ? 'same' : `differs: ${value}`, mark: compared.mark }
   }
@@ -157,7 +166,7 @@ function refereeLine(
   const asked = askedVerdict([row])
   let yours: LineSide
   if (!asked) {
-    yours = { kind: 'text', text: row.twin ? 'not checked' : 'not a pair', mark: 'none' }
+    yours = { kind: 'text', text: row.twin ? 'not checked here' : 'not a pair', mark: 'none' }
   } else if (asked.verdict.kind === 'contradicted') {
     // The ruling names one node. This row reads wrong answer only when it
     // names that node, and agreed only when the other row of the pair does;
@@ -169,7 +178,7 @@ function refereeLine(
         : mark === 'agreed'
           ? { kind: 'text', text: 'agreed', mark: 'node' }
           : rowNodeIds(row, ownIds).length === 0
-            ? { kind: 'text', text: 'not checked', mark: 'none' }
+            ? { kind: 'text', text: 'not checked here', mark: 'none' }
             : { kind: 'text', text: 'contradicted · not matched to a machine', mark: 'none' }
   } else {
     const kind = asked.verdict.kind
@@ -206,13 +215,14 @@ export function buildCheckGroups(input: {
   const present = (lines: (CheckLine | null)[]): CheckLine[] => lines.filter((l): l is CheckLine => l !== null)
 
   const coverage = checks.find((r) => r.key === 'capture_coverage')
+  const captured = captureMark(row.properties?.capture_coverage?.state)
   const captureLine: CheckLine | null = coverage
     ? {
         propertyKey: 'capture_coverage',
         id: 'capture_coverage',
         name: 'Captured in full',
-        mark: captureMark(row.properties?.capture_coverage?.state),
-        yours: { kind: 'text', text: coverage.singleLine ?? 'not checked', mark: 'none' },
+        mark: captured,
+        yours: { kind: 'text', text: coverage.singleLine ?? 'not checked here', mark: captured },
         theirs: null
       }
     : null
@@ -223,7 +233,7 @@ export function buildCheckGroups(input: {
     id: 'served_by',
     name: 'Served by (as the record names it)',
     mark: served && served.yours !== 'not recorded' ? 'node' : 'none',
-    yours: { kind: 'text', text: served?.yours ?? 'not checked', mark: 'none' },
+    yours: { kind: 'text', text: served?.yours ?? 'not checked here', mark: 'none' },
     theirs: null
   }
 
@@ -234,8 +244,8 @@ export function buildCheckGroups(input: {
     propertyKey: null,
     id: 'hardware_attestation',
     name: 'Hardware attestation',
-    mark: tee ? worst(sideMark(teeYours), sideMark(teeTheirs)) : 'none',
-    yours: tee ? teeYours : { kind: 'text', text: 'not checked', mark: 'none' },
+    mark: tee ? lineMark(teeYours, teeTheirs) : 'none',
+    yours: tee ? teeYours : { kind: 'text', text: 'not checked here', mark: 'none' },
     theirs: teeTheirs
   }
 
@@ -306,17 +316,15 @@ export function countMarks(lines: readonly CheckLine[]): MarkCounts {
   return counts
 }
 
-/** What a set of checks found, every count over its total:
- *  "6/15 checked (2 here, 4 node says) · 1/15 failed · 3/15 not set up". */
-export function summarizeMarks(counts: MarkCounts, withBreakdown: boolean): string {
-  const checked = counts.here + counts.node
-  const parts = [
-    withBreakdown && checked > 0
-      ? `${checked}/${counts.total} checked (${counts.here} here, ${counts.node} node says)`
-      : `${checked}/${counts.total} checked`
-  ]
+/** What a set of checks found, in the four check states (#424), every count
+ *  over its total: "2/15 passed · 4/15 reported, not checked here ·
+ *  8/15 not checked here · 1/15 failed". Every ○ line is "not checked here",
+ *  whether or not this node has it set up. */
+export function summarizeMarks(counts: MarkCounts): string {
+  const notChecked = counts.not_set_up + counts.none
+  const parts = [`${counts.here}/${counts.total} passed`]
+  if (counts.node > 0) parts.push(`${counts.node}/${counts.total} reported, not checked here`)
+  if (notChecked > 0) parts.push(`${notChecked}/${counts.total} not checked here`)
   if (counts.failed > 0) parts.push(`${counts.failed}/${counts.total} failed`)
-  if (counts.not_set_up > 0) parts.push(`${counts.not_set_up}/${counts.total} not set up`)
-  if (counts.none > 0) parts.push(`${counts.none}/${counts.total} nothing to check yet`)
   return parts.join(' · ')
 }

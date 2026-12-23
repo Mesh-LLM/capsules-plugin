@@ -38,7 +38,10 @@ import {
 import { ChipExplanationPopover } from '@/features/capsules/components/ChipExplanationPopover'
 import { RECEIPT_PAGE_SENTENCE, SaveReceiptPage } from '@/features/capsules/components/SaveReceiptPage'
 
-function badgeToneFor(state: string): StatusBadgeTone {
+/** A pass is coloured only when it was recomputed here (#424); a failure keeps
+ *  its colour whoever found it. */
+function badgeToneFor({ state, recomputed }: ChecksSideCell): StatusBadgeTone {
+  if (!recomputed && state !== 'FAIL') return 'muted'
   const tone = toneForState(state)
   return tone === 'neutral' ? 'muted' : (tone as StatusBadgeTone)
 }
@@ -81,7 +84,7 @@ function ChecksCell({
       // is said in words beside any result.
       // flex-wrap: at 393 px the chip and its source words are wider than the column, so the words
       // drop under the chip instead of painting over the next column, and below 640 px the chip's own padding is trimmed so a
-      // one-word chip such as "established" fits a ~70 px column without touching its neighbour (#670).
+      // short chip such as "passed" fits a ~70 px column without touching its neighbour (#670).
       className={cn('flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs', cell.recomputed ? 'text-foreground' : 'text-fg-dim')}
       data-detail={cell.detail}
       data-recomputed={cell.recomputed ? 'true' : 'false'}
@@ -96,7 +99,7 @@ function ChecksCell({
         factKey={factKey}
         propertyKey={propertyKey}
       >
-        <StatusBadge className="max-sm:px-1.5" size="caption" tone={badgeToneFor(cell.state)}>
+        <StatusBadge className="max-sm:px-1.5" size="caption" tone={badgeToneFor(cell)}>
           {cell.label}
         </StatusBadge>
       </ChipExplanationPopover>
@@ -279,7 +282,7 @@ function CheckGroupSection({
           {open ? '▾' : '▸'} {group.question}
         </span>
         <span className="type-caption text-fg-faint" data-group-summary="true">
-          {summarizeMarks(counts, false)}
+          {summarizeMarks(counts)}
         </span>
       </button>
       {open
@@ -368,7 +371,7 @@ export function SecurityChecksView({
       yours: soleWeights(localRecord ?? row.raw.mine.record),
       theirs: soleWeights(theirsRecompute.status === 'found' ? theirsRecompute.peerRecord : null)
     } })
-  const headline = summarizeMarks(countMarks(groups.flatMap((group) => group.lines)), true)
+  const headline = summarizeMarks(countMarks(groups.flatMap((group) => group.lines)))
 
   const isOpen = (group: CheckGroup) => chosen[group.key] ?? group.lines.some((line) => line.mark === 'failed')
   const openKeys = groups.filter(isOpen).map((group) => group.key).join(',')

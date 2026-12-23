@@ -1,3 +1,4 @@
+import { buildChecksRows } from '@/features/capsules/lib/security-checks-view'
 import { describe, expect, it } from 'vitest'
 import { buildCheckGroups, countMarks, summarizeMarks, markOfCell, type CheckLine } from '@/features/capsules/lib/check-groups'
 import { buildTwinGroupCard } from '@/features/capsules/lib/twin-group-card'
@@ -15,24 +16,84 @@ const line = (mark: CheckLine['mark']): CheckLine => ({
 describe('summarizeMarks — every count over its total, no score', () => {
   it('puts a denominator on each number', () => {
     const counts = countMarks([line('here'), line('node'), line('node'), line('not_set_up'), line('none'), line('failed')])
-    expect(summarizeMarks(counts, true)).toBe(
-      '3/6 checked (1 here, 2 node says) · 1/6 failed · 1/6 not set up · 1/6 nothing to check yet'
-    )
-    expect(summarizeMarks(counts, false)).toBe(
-      '3/6 checked · 1/6 failed · 1/6 not set up · 1/6 nothing to check yet'
+    expect(summarizeMarks(counts)).toBe(
+      '1/6 passed · 2/6 reported, not checked here · 2/6 not checked here · 1/6 failed'
     )
   })
 
-  it('omits the empty kinds, and says 0/N when nothing is checked', () => {
-    expect(summarizeMarks(countMarks([line('none'), line('none')]), true)).toBe(
-      '0/2 checked · 2/2 nothing to check yet'
+  it('omits the empty kinds, and says 0/N when nothing passed', () => {
+    expect(summarizeMarks(countMarks([line('none'), line('not_set_up')]))).toBe('0/2 passed · 2/2 not checked here')
+  })
+})
+
+describe('a row mixing passed and reported (#424)', () => {
+  it('counts as reported, never passed', () => {
+    const cell = (recomputed: boolean) => ({ state: 'PASS', label: '', detail: '', recomputed })
+    const [group] = buildCheckGroups({
+      row: { properties: null, mine: {}, theirs: {} } as never,
+      checks: [{ key: 'producer_signature', label: '', group: '', yours: cell(true), theirs: cell(false) }],
+      commits: []
+    })
+    expect(group.lines.find((l) => l.id === 'producer_signature')?.mark).toBe('node')
+  })
+})
+
+describe('a line is passed only when every part was recomputed here (#424)', () => {
+  const cell = (state: string, recomputed: boolean) => ({ state, label: '', detail: '', recomputed })
+  const markFor = (theirs: ReturnType<typeof cell> | null) => {
+    const [group] = buildCheckGroups({
+      row: { properties: null, mine: {}, theirs: {} } as never,
+      checks: [{ key: 'producer_signature', label: '', group: '', yours: cell('PASS', true), theirs }],
+      commits: []
+    })
+    return group.lines.find((l) => l.id === 'producer_signature')?.mark
+  }
+
+  it.each([
+    ['theirs not checked', cell('NOT_CHECKED', false), 'none'],
+    ['theirs absent from the record', cell('NOT_PRESENT', false), 'not_set_up'],
+    ['theirs reported', cell('PASS', false), 'node'],
+    ['theirs failed', cell('FAIL', false), 'failed'],
+    ['both recomputed here', cell('PASS', true), 'here'],
+    ['no column for theirs', null, 'here']
+  ])('ours passed, %s', (_, theirs, mark) => {
+    expect(markFor(theirs)).toBe(mark)
+  })
+})
+
+describe('their record received has no THEIRS part (#424)', () => {
+  const lines = (theirs: 'verified' | 'none') => {
+    const row = {
+      properties: null,
+      mine: {},
+      theirs: { state: 'agrees', capsule_id: 'a'.repeat(64) }
+    } as never
+    const checks = buildChecksRows(
+      row,
+      { idMatch: true, signatureOk: true },
+      theirs === 'verified'
+        ? { status: 'found', idMatch: true, signatureOk: true, peerRecord: {}, fetch: () => {} }
+        : undefined,
+      { gateKind: 'closed' }
     )
+    return buildCheckGroups({ row, checks, commits: [] }).flatMap((group) => group.lines)
+  }
+
+  it('counts as passed on the line and in the summary when their record was recomputed here', () => {
+    const line = lines('verified').find((l) => l.id === 'outcome_corroboration')!
+    expect(line.theirs).toBeNull()
+    expect(line.mark).toBe('here')
+    expect(summarizeMarks(countMarks([line]))).toBe('1/1 passed')
+  })
+
+  it('keeps the two-sided rule: our signature passed with theirs unchecked is not passed', () => {
+    expect(lines('none').find((l) => l.id === 'producer_signature')!.mark).toBe('none')
   })
 })
 
 describe('markOfCell', () => {
   const cell = (state: string, recomputed: boolean) => ({ state, label: state, detail: '', recomputed })
-  it('separates checked here from node says, and never turns an unchecked cell into a pass', () => {
+  it('separates passed from reported, and never turns an unchecked cell into a pass', () => {
     expect(markOfCell(cell('PASS', true))).toBe('here')
     expect(markOfCell(cell('PASS', false))).toBe('node')
     expect(markOfCell(cell('FAIL', false))).toBe('failed')
@@ -94,9 +155,9 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     expect(refereeOf(pair('peer-2'))).toMatchObject(none)
   })
 
-  it('a row carrying no node id at all reads not checked when the pair is unmatched', () => {
+  it('a row carrying no node id at all reads not checked here when the pair is unmatched', () => {
     const bare = { mine: {}, theirs: {}, twin: (pair('x') as never as { twin: unknown }).twin } as never
-    expect(refereeOf(bare, pair('peer-3'))).toMatchObject({ text: 'not checked', mark: 'none' })
+    expect(refereeOf(bare, pair('peer-3'))).toMatchObject({ text: 'not checked here', mark: 'none' })
   })
 
   it('a node id carried only by the ledger counterparty counts, and the group card agrees', () => {
@@ -160,7 +221,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     expect(text(['peer-2', null], ['peer-9', null])).toBe('agreed')
     expect(text(['peer-9', null], ['peer-9', null])).toBe('contradicted · not matched to a machine')
     expect(text([null, null], ['peer-9', null])).toBe('agreed')
-    expect(text([null, null], ['peer-3', null])).toBe('not checked')
+    expect(text([null, null], ['peer-3', null])).toBe('not checked here')
     expect(text(['peer-2', null], ['peer-3', null])).toBe('contradicted · not matched to a machine')
     expect(text([null, 'peer-9'], [null, 'peer-2'])).toBe('wrong answer')
   })
