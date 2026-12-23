@@ -21,6 +21,9 @@ mod deal_flow;
 mod deal_half_receive;
 mod deal_receipt;
 mod deal_records;
+// Built and proven, not yet called (#450): the wire work is a later change.
+#[cfg_attr(not(test), allow(dead_code))]
+mod deal_v1;
 mod decision;
 mod doctor;
 mod equivocation_citation;
