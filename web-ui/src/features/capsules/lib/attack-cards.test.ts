@@ -32,7 +32,7 @@ describe('buildAttackCards', () => {
     expect(rewrote.action).toEqual({ label: 'Turn on a witness', target: 'integrity' })
     expect(leftOut.badge).toBe('no peer record yet')
     expect(leftOut.rows.at(-1)).toMatchObject({ label: 'Their full history compared', value: 'not checked' })
-    expect(swapped).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+    expect(swapped).toMatchObject({ badge: 'not checked by you', tone: 'muted', action: null })
   })
 
   it('says nothing is sealed yet for an empty node and reports missing coverage as "not reported"', () => {
@@ -59,7 +59,7 @@ describe('buildAttackCards', () => {
         half('b3', adjudicated('inconclusive'))
       ]
     })
-    expect(swapped).toMatchObject({ badge: '1 caught · 3 checked', tone: 'bad' })
+    expect(swapped).toMatchObject({ badge: '1 caught · 3 checked by you', tone: 'bad' })
     expect(swapped.rows.map((r) => r.value)).toEqual(['3 pairs', '1 caught · 3 checked'])
     expect(swapped.action).toEqual({ label: 'Open the verdict', target: 'exchanges' })
   })
@@ -75,7 +75,7 @@ describe('buildAttackCards', () => {
         half('b3', null)
       ]
     })
-    expect(swapped).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+    expect(swapped).toMatchObject({ badge: 'not checked by you', tone: 'muted', action: null })
     expect(swapped.rows[1].value).toBe('not checked')
   })
 
@@ -91,7 +91,7 @@ describe('buildAttackCards', () => {
         half('b1', null, { same_answer: false })
       ]
     })
-    expect(swapped.badge).toBe('not checked')
+    expect(swapped.badge).toBe('not checked by you')
   })
 
   it('a half the door refused counts as a disagreement and as a counterparty, even with no record received', () => {
@@ -168,16 +168,16 @@ describe('the page speaks for its role (#388)', () => {
       buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode })[2].rows
 
     it('shows no row when the plugin does not report them, never a guessed "none"', () => {
-      expect(swappedRows().map((r) => r.label)).toEqual(['Same request to two machines', 'Referee re-answered'])
+      expect(swappedRows().map((r) => r.label)).toEqual(['Requests you sent to two machines', 'Your referee checks'])
       expect(swappedRows(null).length).toBe(2)
     })
 
     it('reads "none received" when none are held, with the tip, and leaves the badge alone', () => {
       const cards = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], aboutThisNode: counts() })
       const row = cards[2].rows.at(-1)
-      expect(row).toMatchObject({ label: 'Referee verdicts about this node', value: 'none received', tone: 'muted' })
+      expect(row).toMatchObject({ label: 'Others’ referee verdicts on your answers', value: 'none received', tone: 'muted' })
       expect(row?.tip).toMatch(/doesn’t prove this node swapped its model/)
-      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      expect(cards[2]).toMatchObject({ badge: 'not checked by you', tone: 'muted', action: null })
     })
 
     it('shows the non-zero counts and the records they are made of', () => {
@@ -203,7 +203,7 @@ describe('the page speaks for its role (#388)', () => {
           corroborated: { count: 3, verdict_capsule_ids: ['v2', 'v3', 'v4'] }
         })
       })
-      expect(cards[2]).toMatchObject({ badge: 'not checked', tone: 'muted', action: null })
+      expect(cards[2]).toMatchObject({ badge: 'not checked by you', tone: 'muted', action: null })
       const row = cards[2].rows.at(-1)
       expect(row?.recordIds).toEqual(['v1', 'v2', 'v3'])
       expect(row?.note).toBe('The others are in this node’s records.')
