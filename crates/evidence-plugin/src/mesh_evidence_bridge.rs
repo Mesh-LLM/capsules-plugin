@@ -869,7 +869,7 @@ async fn send_once(
     tokio::spawn(settle_ask(
         capsules,
         asked,
-        move |sent: &[u8], answer: &serde_json::Value| verify_announced(sent, answer, &peer_id),
+        move |sent: &[u8], answer: &serde_json::Value| verify_pinned(sent, answer, &peer_id),
         request_bytes.clone(),
         write_unless_late(stream, request_bytes.clone(), send_by),
         closes_at,
@@ -1000,7 +1000,10 @@ pub(crate) type Settled = Result<(serde_json::Value, serde_json::Value), SendErr
 pub(crate) async fn settle_ask(
     capsules: std::sync::Arc<crate::capsule_evidence::CapsuleState>,
     asked: crate::ask_book::Asked,
-    verify: impl FnOnce(&[u8], &serde_json::Value) -> serde_json::Value,
+    verify: impl FnOnce(
+        &[u8],
+        &serde_json::Value,
+    ) -> (serde_json::Value, Option<crate::ask_book::Pinned>),
     sent: Vec<u8>,
     exchange: impl std::future::Future<Output = std::io::Result<Vec<u8>>>,
     closes_at: tokio::time::Instant,
@@ -1017,7 +1020,9 @@ pub(crate) async fn settle_ask(
     };
     match read {
         Ok((reply, answer)) => {
-            let checked = verify(&sent, &answer);
+            // The keys the reply was checked under are the keys it is
+            // recorded under.
+            let (checked, pinned) = verify(&sent, &answer);
             let verification = match crate::ask_book::record_response(
                 &capsules,
                 &asked.record_id,
@@ -1026,6 +1031,7 @@ pub(crate) async fn settle_ask(
                 &checked,
                 &crate::evidence_answer::now_utc(),
                 asked.this_node.as_deref(),
+                pinned.as_ref(),
             ) {
                 Ok((_, recorded)) => recorded,
                 Err(error) => {
@@ -1091,18 +1097,33 @@ pub(crate) fn verify_announced(
     answer: &serde_json::Value,
     peer_id: &str,
 ) -> serde_json::Value {
+    verify_pinned(sent, answer, peer_id).0
+}
+
+/// [`verify_announced`], with the keys it checked under: the peer's announced
+/// key, read once, as both its signer and its checkpoint key.
+fn verify_pinned(
+    sent: &[u8],
+    answer: &serde_json::Value,
+    peer_id: &str,
+) -> (serde_json::Value, Option<crate::ask_book::Pinned>) {
     let registry = crate::peer_keys::registry();
-    match crate::peer_keys::announced_key_in(registry.as_deref(), peer_id)
-        .and_then(|key_id| verifying_key(&key_id))
-    {
-        Some(key) => crate::evidence_answer::verify_response(
-            sent,
-            answer,
-            &key,
-            &crate::checkpoint_cadence::active_witness_keys(),
-        ),
-        None => serde_json::json!({"state": "no_announced_key"}),
-    }
+    let announced = crate::peer_keys::announced_key_in(registry.as_deref(), peer_id)
+        .and_then(|key_id| Some((verifying_key(&key_id)?, key_id)));
+    let Some((key, key_id)) = announced else {
+        return (serde_json::json!({"state": "no_announced_key"}), None);
+    };
+    let checked = crate::evidence_answer::verify_response(
+        sent,
+        answer,
+        &key,
+        &crate::checkpoint_cadence::active_witness_keys(),
+    );
+    let pinned = crate::ask_book::Pinned {
+        signer: key_id.clone(),
+        checkpoint: key_id,
+    };
+    (checked, Some(pinned))
 }
 
 /// This node as the referee's door: its Ed25519 identity, and its verdicts
@@ -1997,8 +2018,11 @@ mod tests {
     }
 
     /// What checking a reply finds with no key announced for the peer.
-    fn unverified(_: &[u8], _: &serde_json::Value) -> serde_json::Value {
-        serde_json::json!({"state": "no_announced_key"})
+    fn unverified(
+        _: &[u8],
+        _: &serde_json::Value,
+    ) -> (serde_json::Value, Option<crate::ask_book::Pinned>) {
+        (serde_json::json!({"state": "no_announced_key"}), None)
     }
 
     /// A recorded ask, its window closing `window` from now, on a fresh
@@ -2084,7 +2108,7 @@ mod tests {
         settle_ask(
             capsules.clone(),
             asked,
-            signed_refusal,
+            |sent: &[u8], answer: &serde_json::Value| (signed_refusal(sent, answer), None),
             sent,
             reply,
             closes_at,

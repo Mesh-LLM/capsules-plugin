@@ -6,9 +6,11 @@
 //! **The rules are evidencebook's** (`evidencebook::ask`, the Go book's
 //! `Request`, `RecordResponse` and `RecordAbsence`): the record kinds
 //! (`evidence_request`, `evidence_response`, `recorded_absence`), their
-//! statements, and [`evidencebook::ask::record_absence`] itself, which
-//! refuses an absence while the request is pending and once any outcome is
-//! recorded. This module is the [`Book`] the crate seals through: each
+//! statements, [`evidencebook::ask::record_response`], which checks a reply
+//! under the responder's pinned keys ([`Pinned`]; a reply it will not record
+//! is sealed here as this node checked it, see [`record_response`]), and
+//! [`evidencebook::ask::record_absence`], which refuses an absence while the
+//! request is pending and once any outcome is recorded. This module is the [`Book`] the crate seals through: each
 //! record is a local record of this node's ledger whose one block,
 //! [`BLOCK`], holds the crate's entry and its commit time. The crate sees
 //! the book as these records alone, in ledger order.
@@ -41,7 +43,8 @@
 //! They follow the ledger's lifecycle, and nothing serves them: like the
 //! records of this book, they never leave this node in an answer.
 
-use evidencebook::ask::{AskError, Book, Entry, SealError, Sealed};
+use evidence_request::envelope::Binding;
+use evidencebook::ask::{AskError, Book, Entry, OutcomeSeal, ResponderKeys, SealError, Sealed};
 use evidencebook::record::{record_types, EpistemicType, Link, LinkType};
 use evidencebook::store::{Record, RecordSource};
 use serde_json::{json, Map, Value};
@@ -49,6 +52,7 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use crate::capsule_evidence::CapsuleState;
 
@@ -77,12 +81,24 @@ pub(crate) fn entry_block(record: &Value) -> Option<&Map<String, Value>> {
         .as_object()
 }
 
+/// The responder's keys as this node held them when it asked, never from a
+/// reply: `signer` signs its refusals and envelopes, `checkpoint` the
+/// checkpoints an artifact is anchored to (both Ed25519, 64 lowercase hex).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub signer: String,
+    pub checkpoint: String,
+}
+
 /// The book over this node's ledger, as the crate reads and seals it:
 /// every record of this book, in ledger order, as `(record id, header)`.
 struct AskBook<'a> {
     capsules: &'a CapsuleState,
     now: String,
     records: Vec<(String, Map<String, Value>)>,
+    /// What [`seal_response`] found for the reply it is recording: the
+    /// outcome, and the check added to the response statement.
+    found: (&'static str, Value),
 }
 
 impl<'a> AskBook<'a> {
@@ -91,6 +107,7 @@ impl<'a> AskBook<'a> {
             capsules,
             now: now.to_string(),
             records: entries(capsules.ledger_dir()),
+            found: ("", Value::Null),
         }
     }
 
@@ -186,6 +203,55 @@ impl Book for AskBook<'_> {
             record_id: emitted.capsule_id,
             committed_at: self.now.clone(),
         })
+    }
+    /// The reply's bytes are kept first ([`REPLIES_DIR`]), so a sealed
+    /// digest always has its bytes. The statement gains `response_digest`,
+    /// which names them, and `verification`, what this node's own check found:
+    /// what composition and the page read. Where the crate's outcome is not
+    /// this node's (a bundle reply it cannot read as an artifact), only the
+    /// members this node stands behind are sealed, so a record never
+    /// contradicts itself. Its `witness` is left out: the crate is given no
+    /// witness directory, and `verification.witnessed` says what was checked.
+    fn seal_with_original(&mut self, entry: &Entry, original: &[u8]) -> Result<Sealed, SealError> {
+        let digest = hex::encode(Sha256::digest(original));
+        keep_reply(self.capsules.ledger_dir(), &digest, original)
+            .map_err(|e| SealError(format!("the reply's bytes could not be kept: {e}")))?;
+        let (outcome, verification) = &self.found;
+        let mut entry = entry.clone();
+        if entry.statement["outcome"] != json!(outcome) {
+            entry.statement = json!({
+                "outcome": outcome,
+                "request_digest": entry.statement["request_digest"],
+            });
+        }
+        if let Some(statement) = entry.statement.as_object_mut() {
+            statement.remove("witness");
+        }
+        entry.statement["response_digest"] = json!(digest);
+        entry.statement["verification"] = verification.clone();
+        self.seal(&entry)
+    }
+    /// Every handle reads one ledger, so the check that a request has no
+    /// outcome and the seal of one are made under one lock, over the records
+    /// as they are then: a reply and an absence, or two replies, never both
+    /// land.
+    fn seal_outcome(
+        &mut self,
+        request_record_id: &str,
+        entry: &Entry,
+        original: Option<&[u8]>,
+    ) -> Result<OutcomeSeal, SealError> {
+        static OUTCOMES: Mutex<()> = Mutex::new(());
+        let _one = OUTCOMES.lock().unwrap_or_else(PoisonError::into_inner);
+        self.records = entries(self.capsules.ledger_dir());
+        if self.outcome_recorded(request_record_id) {
+            return Ok(OutcomeSeal::AlreadyRecorded);
+        }
+        match original {
+            Some(octets) => self.seal_with_original(entry, octets),
+            None => self.seal(entry),
+        }
+        .map(OutcomeSeal::Sealed)
     }
     /// The checkpoint cadence cuts this ledger's checkpoints.
     fn checkpoint(&mut self) -> Result<(), SealError> {
@@ -382,13 +448,21 @@ fn outcome(answer: &Value, verification: &Value) -> &'static str {
 
 /// Seal the reply that came back inside the window for the request
 /// recorded as `request_record_id` as an `evidence_response` record citing
-/// it: its outcome, the request's digest, the digest of the reply's bytes
+/// it, through evidencebook's [`evidencebook::ask::record_response`] under
+/// the `pinned` keys: its statement, plus the digest of the reply's bytes
 /// (`response_digest`) and what checking it found, which for a signed
 /// refusal includes its check against the commitment the request recorded
-/// (`peer_commitments::policy_check`). The bytes are kept first
-/// ([`REPLIES_DIR`]), so a sealed digest always has its bytes. Returns the
-/// record and that verification. Refused once an outcome is recorded for
-/// the request, so a reply never replaces an absence (or another reply).
+/// (`peer_commitments::policy_check`). Returns the record and that
+/// verification. Refused once an outcome is recorded for the request, so a
+/// reply never replaces an absence (or another reply).
+///
+/// The crate records nothing for a reply not signed under the pinned key for
+/// this request, and needs a key to check one. Those replies are still sealed
+/// here, as received and failed or as unchecked: the interop profile (v2 §1,
+/// §6.3, P-21) says a reply that does not verify is never an absence, which
+/// it would become if nothing were recorded
+/// (action-state-group/capsule-evidence#1160).
+#[allow(clippy::too_many_arguments)] // each is one fact of the reply as it was read
 pub fn record_response(
     capsules: &CapsuleState,
     request_record_id: &str,
@@ -397,6 +471,7 @@ pub fn record_response(
     verification: &Value,
     now: &str,
     this_node: Option<&str>,
+    pinned: Option<&Pinned>,
 ) -> Result<(Sealed, Value), AskError> {
     serde_json::from_slice::<Value>(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
@@ -426,6 +501,7 @@ pub fn record_response(
             "response_digest": hex::encode(Sha256::digest(reply)),
             "reply": String::from_utf8_lossy(reply),
             "verification": verification,
+            "responder_keys": pinned.map(|k| [&k.signer, &k.checkpoint]),
             "received_at": now,
         }),
     )
@@ -437,6 +513,7 @@ pub fn record_response(
         reply,
         &verification,
         now,
+        pinned,
     )
 }
 
@@ -479,6 +556,7 @@ fn seal_response(
     reply: &[u8],
     verification: &Value,
     now: &str,
+    pinned: Option<&Pinned>,
 ) -> Result<(Sealed, Value), AskError> {
     let answer: Value = serde_json::from_slice(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
@@ -501,10 +579,35 @@ fn seal_response(
     // An intent kept by an earlier version carries no check yet, and no id
     // it was sent as.
     let verification = with_policy_check(capsules, &statement, reply, verification, None);
-    let response_digest = hex::encode(Sha256::digest(reply));
-    keep_reply(capsules.ledger_dir(), &response_digest, reply)
-        .map_err(|e| SealError(format!("the reply's bytes could not be kept: {e}")))?;
-    let sealed = book.seal(&Entry {
+    book.found = (outcome(&answer, &verification), verification.clone());
+    // Only a reply this node itself checked under a key is the crate's to
+    // record: not one read after that key was gone.
+    let checked = matches!(
+        verification["state"].as_str(),
+        Some("artifact" | "refusal" | "not_evidence")
+    );
+    if let Some(pinned) = pinned.filter(|_| checked) {
+        let keys = ResponderKeys {
+            signer: pinned.signer.clone(),
+            checkpoint: pinned.checkpoint.clone(),
+            ..Default::default()
+        };
+        match evidencebook::ask::record_response(
+            &mut book,
+            request_record_id,
+            reply,
+            Binding::Json,
+            &keys,
+        ) {
+            Ok(sealed) => return Ok((sealed, verification)),
+            // A reply the crate will not record: sealed below.
+            Err(AskError::Invalid(why)) => {
+                tracing::info!(%why, request_record = request_record_id, "a reply is recorded as this node checked it");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let entry = Entry {
         record_type: record_types::RESPONSE.into(),
         epistemic_type: EpistemicType::ObservedEvent,
         links: vec![Link {
@@ -512,12 +615,16 @@ fn seal_response(
             target: request_record_id.to_string(),
         }],
         statement: json!({
-            "outcome": outcome(&answer, &verification),
+            "outcome": book.found.0,
             "request_digest": request_digest,
-            "response_digest": response_digest,
-            "verification": verification,
         }),
-    })?;
+    };
+    let OutcomeSeal::Sealed(sealed) = book.seal_outcome(request_record_id, &entry, Some(reply))?
+    else {
+        return Err(AskError::Invalid(format!(
+            "an outcome is already recorded for request {request_digest}"
+        )));
+    };
     Ok((sealed, verification))
 }
 
@@ -752,6 +859,14 @@ fn finish_intents<'a>(
             continue;
         }
         let verification = intent.get("verification").cloned().unwrap_or(Value::Null);
+        // An intent kept by an earlier version holds no keys.
+        let pinned = intent
+            .get("responder_keys")
+            .and_then(|k| Some((k.get(0)?.as_str()?, k.get(1)?.as_str()?)))
+            .map(|(signer, checkpoint)| Pinned {
+                signer: signer.to_string(),
+                checkpoint: checkpoint.to_string(),
+            });
         // A durable reply is never given an absence, sealed or not.
         done.insert(request.to_string());
         match seal_response(
@@ -761,6 +876,7 @@ fn finish_intents<'a>(
             reply.as_bytes(),
             &verification,
             now,
+            pinned.as_ref(),
         ) {
             Ok(_) => recovered += 1,
             Err(error) => {
