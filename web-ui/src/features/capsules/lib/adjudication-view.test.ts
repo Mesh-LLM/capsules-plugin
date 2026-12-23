@@ -135,7 +135,7 @@ describe('the lowered referee margin', () => {
       lowered: true
     })
     expect(marginVerdictLine(sealedAt('2.500000'))?.text).toContain('2.5 nats')
-    expect(marginVerdictLine(sealedAt('4.410000'))).toEqual({ text: 'Judged at referee margin 4.41 nats.', lowered: false })
+    expect(marginVerdictLine(sealedAt('4.410000'))).toEqual({ text: 'The referee names a side only when it clearly prefers one word (margin 4.41 nats).', lowered: false })
     expect(marginVerdictLine(sealedAt('9.000000'))?.lowered).toBe(false)
     expect(marginVerdictLine(sealedAt(undefined))).toBeNull()
     expect(marginVerdictLine({ capsule: {}, signed_by_key_id: null, verify_ok: false })).toBeNull()
