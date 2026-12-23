@@ -1041,7 +1041,7 @@ fn checkpoint_range(
                 // extends the one before it, as in a whole chain.
                 if cp.cp.prev_size != prev.cp.mmr_size
                     || cp.cp.prev_root != prev.cp.root
-                    || cp.cp.mmr_size <= prev.cp.mmr_size
+                    || !grows_or_holds(&prev.cp, &cp.cp)
                 {
                     return fail("a ranged checkpoint does not extend the one before it");
                 }
@@ -1153,6 +1153,13 @@ fn check_names(art: &Map<String, Value>, served: &Stated) -> Result<(), CheckErr
     Ok(())
 }
 
+/// Whether `next` may follow `prev` by size: the log grew, or it is the same
+/// log again (CLL -02 check 7: a producer with no new entries meets its
+/// cadence with a checkpoint of the same size and root).
+fn grows_or_holds(prev: &DecodedCheckpointCose, next: &DecodedCheckpointCose) -> bool {
+    next.mmr_size > prev.mmr_size || (next.mmr_size == prev.mmr_size && next.root == prev.root)
+}
+
 /// A listed chain (`checkpoints`, `history_card/1`) starts the stream, each
 /// checkpoint extends the one before it, and the last is the anchor the
 /// artifact names. Returns the anchor and the list.
@@ -1171,7 +1178,7 @@ fn check_chain(
         if next.prev_size != prev.mmr_size
             || next.prev_root != prev.root
             || next.log_id != prev.log_id
-            || next.mmr_size <= prev.mmr_size
+            || !grows_or_holds(prev, next)
         {
             return fail("a checkpoint does not extend the one listed before it");
         }
@@ -1608,6 +1615,7 @@ mod tests {
     use evidence_request::envelope::EnvelopeParts;
     use evidence_request::request;
 
+    mod equal_size_checkpoints;
     mod no_complete_answers;
 
     const NOW: &str = "2026-09-29T00:00:00Z";

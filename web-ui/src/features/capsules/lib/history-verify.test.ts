@@ -27,6 +27,45 @@ const encodeArtifact = async (artifact: unknown) => {
 
 const failed = (v: Awaited<ReturnType<typeof verifyHistoryReply>>) => v.checks.find((c) => c.status === 'fail')?.id
 
+// A card whose second checkpoint has the first one's size: a log with nothing new
+// (crates/evidence-plugin/tests/fixtures/history_card_1_equal_size.json).
+const equalSize = JSON.parse(
+  readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/history_card_1_equal_size.json'), 'utf8')
+) as Record<string, unknown>
+
+describe('a checkpoint of the same size as the one before', () => {
+  const entries = (artifact: Record<string, unknown>) => artifact.history as { consistency_from_previous: string | null }[]
+  const verifyChanged = async (change: (artifact: Record<string, unknown>) => void) => {
+    const artifact = artifactOf(equalSize)
+    change(artifact)
+    return verifyHistoryReply(JSON.stringify({ ...equalSize, ...(await encodeArtifact(artifact)) }))
+  }
+
+  it('verifies the card', async () => {
+    const v = await verifyHistoryReply(JSON.stringify(equalSize))
+    expect(v.checks.filter((c) => c.status === 'fail')).toEqual([])
+    expect(v.verified).toBe(true)
+    expect(v.checkpoints).toHaveLength(3)
+  })
+
+  it('still needs its consistency proof, readable', async () => {
+    for (const proof of [null, 'ff']) {
+      const v = await verifyChanged((artifact) => {
+        entries(artifact)[1].consistency_from_previous = proof
+      })
+      expect(failed(v)).toBe('consistency')
+    }
+  })
+
+  it('refuses a list that shrinks', async () => {
+    const v = await verifyChanged((artifact) => {
+      const list = entries(artifact)
+      artifact.history = [list[2], list[1]]
+    })
+    expect(v.verified).toBe(false)
+  })
+})
+
 describe('verifyHistoryReply', () => {
   it('verifies a real history card with more than one checkpoint, and lists what it did not run', async () => {
     const verdict = await verifyHistoryReply(JSON.stringify(card))

@@ -164,9 +164,9 @@ struct Book {
     anchors: Vec<String>,
     /// Leaves the latest checkpoint covers.
     covered: u64,
-    /// The latest checkpoint's `mmr_size`, which names its line in
-    /// `checkpoints.jsonl`.
-    latest_size: Option<u64>,
+    /// The latest checkpoint's signature, which names its line in
+    /// `checkpoints.jsonl`; a later checkpoint may have the same size.
+    latest_signature: Option<String>,
 }
 
 fn read_book(responder: &Responder<'_>) -> Result<Book, String> {
@@ -182,20 +182,20 @@ fn read_book(responder: &Responder<'_>) -> Result<Book, String> {
                 .last()
                 .and_then(|c| cll::mmr::leaf_count(c.record.mmr_size).ok())
                 .unwrap_or(0),
-            latest_size: index.chain.last().map(|c| c.record.mmr_size),
+            latest_signature: index.chain.last().map(|c| c.record.signature.clone()),
         },
     )
     .map_err(|e| format!("the ledger could not be read: {e}"))
 }
 
 /// The witness state of this node's checkpoints: the configured witness
-/// URLs and, per checkpoint (by `mmr_size`), the witnesses whose receipt for
+/// URLs and, per checkpoint (by its signature), the witnesses whose receipt for
 /// it checks (`witness_status`). Read apart from the book, so a checkpoint
 /// cut in between is simply not in `held`.
 #[derive(Clone, Debug, Default)]
 pub struct Witnesses {
     pub configured: Vec<String>,
-    pub held: BTreeMap<u64, Vec<String>>,
+    pub held: BTreeMap<String, Vec<String>>,
 }
 
 impl Witnesses {
@@ -220,7 +220,7 @@ impl Witnesses {
         let held = lines
             .iter()
             .filter_map(|cp| {
-                let size = cp.get("mmr_size")?.as_u64()?;
+                let signature = cp.get("signature")?.as_str()?.to_string();
                 let urls: Vec<String> = cp
                     .get("witnesses")?
                     .as_array()?
@@ -229,7 +229,7 @@ impl Witnesses {
                     .filter_map(|r| r.get("ts_url").and_then(Value::as_str))
                     .map(crate::witness_status::display_url)
                     .collect();
-                (!urls.is_empty()).then_some((size, urls))
+                (!urls.is_empty()).then_some((signature, urls))
             })
             .collect();
         Self { configured, held }
@@ -348,7 +348,11 @@ pub fn findings(
         )
         .with(anchor),
     });
-    out.push(witness(book.latest_size, witnesses, book.anchors.len()));
+    out.push(witness(
+        book.latest_signature.as_deref(),
+        witnesses,
+        book.anchors.len(),
+    ));
     out.push(Finding::new(
         NOT_CHECKED,
         STATE_NOT_CHECKED,
@@ -479,15 +483,15 @@ pub fn findings(
     Ok(out)
 }
 
-fn witness(latest_size: Option<u64>, witnesses: &Witnesses, checkpoints: usize) -> Finding {
-    let Some(size) = latest_size else {
+fn witness(latest_signature: Option<&str>, witnesses: &Witnesses, checkpoints: usize) -> Finding {
+    let Some(signature) = latest_signature else {
         return Finding::new(
             WITNESS,
             STATE_UNWITNESSED,
             "there is no checkpoint to witness",
         );
     };
-    if let Some(held) = witnesses.held.get(&size) {
+    if let Some(held) = witnesses.held.get(signature) {
         return Finding::new(
             WITNESS,
             STATE_WITNESSED,
