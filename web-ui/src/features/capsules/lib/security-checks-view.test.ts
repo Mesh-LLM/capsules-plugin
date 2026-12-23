@@ -394,6 +394,11 @@ describe('buildChecksRows — THEIRS column (v1 §P5 / recompute-identity.ts: no
     const rows = buildChecksRows(paneCRow(), RECOMPUTED_MATCH)
     for (const r of rows) {
       if (r.key === 'capture_coverage' || r.key === 'identity_authority') continue
+      // Receiving their record has no THEIRS part.
+      if (r.key === 'outcome_corroboration') {
+        expect(r.theirs).toBeNull()
+        continue
+      }
       expect(r.theirs?.state).toBe('NOT_CHECKED')
       expect(r.theirs?.recomputed).toBe(false)
       expect(r.theirs?.detail).toBeTruthy()
@@ -472,7 +477,7 @@ describe('buildChecksRows — THEIRS column reflects a real peer recompute once 
   it('every non-recomputable property stays NOT_CHECKED even once theirs is found (R4: found never leaks onto untouched properties)', () => {
     const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED, FOUND_MATCH)
     for (const r of rows) {
-      if (['content_binding', 'producer_signature', 'capture_coverage', 'identity_authority'].includes(r.key)) continue
+      if (['content_binding', 'producer_signature', 'capture_coverage', 'identity_authority', 'outcome_corroboration'].includes(r.key)) continue
       expect(r.theirs?.state).toBe('NOT_CHECKED')
       expect(r.theirs?.recomputed).toBe(false)
     }

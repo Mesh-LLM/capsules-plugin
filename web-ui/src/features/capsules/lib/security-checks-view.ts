@@ -688,7 +688,9 @@ export function buildChecksRows(
     }
 
     let theirs: ChecksSideCell | null = null
-    if (held) {
+    // Receiving their record is this node's side only: a THEIRS cell does not
+    // apply, and a placeholder would count as an unchecked part (#424).
+    if (held && key !== 'outcome_corroboration') {
       // A pushed record the badge already judged (CLOSED / CONTRADICTED)
       // fills THEIRS too, from the same evidence the gate reads
       // (`pushedHalfRecompute`): its id was redone in this browser, where it

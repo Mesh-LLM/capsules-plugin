@@ -1,3 +1,4 @@
+import { buildChecksRows } from '@/features/capsules/lib/security-checks-view'
 import { describe, expect, it } from 'vitest'
 import { buildCheckGroups, countMarks, summarizeMarks, markOfCell, type CheckLine } from '@/features/capsules/lib/check-groups'
 import { buildTwinGroupCard } from '@/features/capsules/lib/twin-group-card'
@@ -57,6 +58,36 @@ describe('a line is passed only when every part was recomputed here (#424)', () 
     ['no column for theirs', null, 'here']
   ])('ours passed, %s', (_, theirs, mark) => {
     expect(markFor(theirs)).toBe(mark)
+  })
+})
+
+describe('their record received has no THEIRS part (#424)', () => {
+  const lines = (theirs: 'verified' | 'none') => {
+    const row = {
+      properties: null,
+      mine: {},
+      theirs: { state: 'agrees', capsule_id: 'a'.repeat(64) }
+    } as never
+    const checks = buildChecksRows(
+      row,
+      { idMatch: true, signatureOk: true },
+      theirs === 'verified'
+        ? { status: 'found', idMatch: true, signatureOk: true, peerRecord: {}, fetch: () => {} }
+        : undefined,
+      { gateKind: 'closed' }
+    )
+    return buildCheckGroups({ row, checks, commits: [] }).flatMap((group) => group.lines)
+  }
+
+  it('counts as passed on the line and in the summary when their record was recomputed here', () => {
+    const line = lines('verified').find((l) => l.id === 'outcome_corroboration')!
+    expect(line.theirs).toBeNull()
+    expect(line.mark).toBe('here')
+    expect(summarizeMarks(countMarks([line]))).toBe('1/1 passed')
+  })
+
+  it('keeps the two-sided rule: our signature passed with theirs unchecked is not passed', () => {
+    expect(lines('none').find((l) => l.id === 'producer_signature')!.mark).toBe('none')
   })
 })
 
