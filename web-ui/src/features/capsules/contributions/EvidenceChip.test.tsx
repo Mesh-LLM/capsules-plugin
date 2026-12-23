@@ -37,7 +37,7 @@ describe('the chat reply line', () => {
   it('says the amount paid and to whom, opened alone', async () => {
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [paid] } })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3,100 msat · 3.1 sats to c5e7af08d8 · Open the record')).toBeInTheDocument()
     expect(screen.queryByTestId('evidence-chip-over-cap')).not.toBeInTheDocument()
   })
 
@@ -66,7 +66,7 @@ describe('the chat reply line', () => {
   it('a Logs request names the counterparty the same way as the chat line', async () => {
     const { host: h } = host({ 'http/lookup?exchange_id': found, 'http/panes/pane-c': { rows: [paid] } })
     render(<EvidenceChip host={h} subject={{ slot: 'logs_request', requestId: 'r', exchangeId: 'ex-1' } as never} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3,100 msat · 3.1 sats to c5e7af08d8 · Open the record')).toBeInTheDocument()
   })
 
   it('picks the row of the record that was asked about when requests share a key', async () => {
@@ -83,7 +83,7 @@ describe('the chat reply line', () => {
       'http/panes/pane-c': { rows: [other, { ...paid, exchange_key: 'digest:ab#2' }] }
     })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat to c5e7af08d8 · Open the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3,100 msat · 3.1 sats to c5e7af08d8 · Open the record')).toBeInTheDocument()
     expect(screen.getByTestId('evidence-chip')).toHaveAttribute('href', expect.stringContaining('digest%3Aab%232'))
   })
 
@@ -136,7 +136,7 @@ describe('the chat reply line', () => {
     const keyed = { ...paid, counterparty: 'key:0123456789abcdef' }
     const { host: h } = host({ 'http/lookup': found, 'http/panes/pane-c': { rows: [keyed] } })
     render(<EvidenceChip host={h} subject={subject} />)
-    expect(await screen.findByText('Paid 3.1 sats · 3,100 msat · Open the record')).toBeInTheDocument()
+    expect(await screen.findByText('Paid 3,100 msat · 3.1 sats · Open the record')).toBeInTheDocument()
   })
 
   it('shows nothing for a lookup miss', async () => {

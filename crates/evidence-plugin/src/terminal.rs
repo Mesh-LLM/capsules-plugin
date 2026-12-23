@@ -621,9 +621,9 @@ fn sats(msat: u64) -> String {
     }
 }
 
-/// "3.1 sats · 3,100 msat", as the page writes it.
+/// "3,100 msat · 3.1 sats", as the page writes it.
 pub fn amount_text(msat: u64) -> String {
-    format!("{} · {} msat", sats(msat), grouped(msat))
+    format!("{} msat · {}", grouped(msat), sats(msat))
 }
 
 /// An msat figure with thousands separators.
@@ -1506,8 +1506,8 @@ mod tests {
         assert_eq!(lines[0].model, "qwen");
         assert_eq!(lines[0].tokens, "12 -> 30");
         assert_eq!((lines[1].side, lines[1].msat), ("received", 990));
-        assert_eq!(amount_text(3100), "3.1 sats · 3,100 msat");
-        assert_eq!(amount_text(1000), "1 sat · 1,000 msat");
+        assert_eq!(amount_text(3100), "3,100 msat · 3.1 sats");
+        assert_eq!(amount_text(1000), "1,000 msat · 1 sat");
     }
 
     /// Mesh-LLM/capsules-plugin#560: a local GGUF served by a name is shown
@@ -1540,7 +1540,7 @@ mod tests {
         let at = "2026-10-21T00:00:00Z".to_string();
         let text = show_text(&row, Some(&(1000, at)));
         assert!(
-            text.contains("\n  amount invoiced when the deal was agreed: 1 sat · 1,000 msat (this node's deal record, sealed 2026-10-21T00:00:00Z)\n"),
+            text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat (this node's deal record, sealed 2026-10-21T00:00:00Z)\n"),
             "{text}"
         );
         assert!(!show_text(&row, None).contains("invoiced when"));
@@ -1780,7 +1780,7 @@ mod tests {
         assert_eq!(summary["over_cap"].as_array().unwrap().len(), 0);
         assert_eq!(summary["within_cap"][0]["spend_cap_msat"], json!(5000));
         assert!(summary_text(&summary).contains(
-            "Within the spend cap (agreement total, not limited to the period): 1 sat · 1,000 msat spent against a 5 sats · 5,000 msat cap"
+            "Within the spend cap (agreement total, not limited to the period): 1,000 msat · 1 sat spent against a 5,000 msat · 5 sats cap"
         ));
     }
 
@@ -2162,7 +2162,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             payment_line(&event, Some("node:c5e7af08d8aa"), Some("f00d")).unwrap(),
-            "received 0.99 sats · 990 msat from c5e7af08d8 for request f00d (payment 2)"
+            "received 990 msat · 0.99 sats from c5e7af08d8 for request f00d (payment 2)"
         );
         assert!(payment_line(&event, None, None)
             .unwrap()
@@ -2343,7 +2343,7 @@ mod tests {
         assert!(held.release(&[], now).is_empty());
         assert_eq!(
             held.waiting_notice(&event).unwrap(),
-            "payment settled, waiting for the exchange record: paid 1 sat · 1,000 msat"
+            "payment settled, waiting for the exchange record: paid 1,000 msat · 1 sat"
         );
         let record = json!({"model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
             "client_nonce": "n-held",

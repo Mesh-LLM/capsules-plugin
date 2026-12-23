@@ -33,9 +33,9 @@ const row = (key: string, fields: object, timestamp: string | null = '2026-12-10
 
 describe('the amount a paid row leads with', () => {
   it('is sats with msat beside it, from the wallet that paid or credited', () => {
-    expect(amountText(3100)).toBe('3.1 sats · 3,100 msat')
-    expect(amountText(1000)).toBe('1 sat · 1,000 msat')
-    expect(headlineAmount({ settlement: wallet(3100) })).toMatchObject({ kind: 'paid', text: '3.1 sats · 3,100 msat' })
+    expect(amountText(3100)).toBe('3,100 msat · 3.1 sats')
+    expect(amountText(1000)).toBe('1,000 msat · 1 sat')
+    expect(headlineAmount({ settlement: wallet(3100) })).toMatchObject({ kind: 'paid', text: '3,100 msat · 3.1 sats' })
     expect(headlineAmount({ provider_settlement: wallet(1000, { credited_msat: 990, fee_msat: 10 }) })).toMatchObject({
       kind: 'received',
       msat: 990
@@ -56,7 +56,7 @@ describe('the amount a paid row leads with', () => {
 describe('the amount a row leads with when a metered bill is recorded (#679)', () => {
   it('leads with the bill, not the deposit the wallet paid, and never changes the wallet figure', () => {
     const deposit = { ...(wallet(1000) as unknown as PayerBook), final_accounted_msat: 17 } as PayerBook
-    expect(rowHeadline({ settlement: deposit })).toEqual({ kind: 'billed', text: '0.017 sats · 17 msat billed' })
+    expect(rowHeadline({ settlement: deposit })).toEqual({ kind: 'billed', text: '17 msat · 0.017 sats' })
     expect(headlineAmount({ settlement: deposit })).toMatchObject({ kind: 'paid', msat: 1000 })
     // A bill equal to the payment, or no bill, leaves the wallet figure.
     const exact = { ...deposit, final_accounted_msat: 1000 } as PayerBook

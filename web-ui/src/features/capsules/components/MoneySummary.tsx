@@ -3,6 +3,7 @@
 // passed its own cap. Nothing is drawn for a node with no payment.
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 import type { PayerBook } from '@/features/capsules/api/sidecarTypes'
+import { MoneyText } from '@/features/capsules/components/MoneyText'
 import { amountText, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
 import { unlistedReceivedText } from '@/features/capsules/lib/settlement-view'
 
@@ -33,7 +34,9 @@ export function MoneySummary({
           {shown.map(([label, msat]) => (
             <span className="tabular-nums" data-money-total={label} key={label}>
               <span className="text-fg-dim">{label}: </span>
-              <span className="font-semibold">{amountText(msat)}</span>
+              <span className="font-semibold">
+                <MoneyText text={amountText(msat)} />
+              </span>
             </span>
           ))}
         </p>

@@ -1,4 +1,5 @@
-// What a paid row leads with (#389): the amount, in sats with msat beside it,
+// What a paid row leads with (#389): the amount, in the recorded unit (msat)
+// with sats beside it (#424),
 // as the row's own wallet reported it, and the page's spent and earned totals
 // for today and this week. Pure, so the rules are tested without the page.
 import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
@@ -17,9 +18,9 @@ export function satsText(msat: number): string {
   return `${(msat / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${msat === 1000 ? 'sat' : 'sats'}`
 }
 
-/** "3.1 sats · 3,100 msat". */
+/** "3,100 msat · 3.1 sats". */
 export function amountText(msat: number): string {
-  return `${satsText(msat)} · ${msat.toLocaleString('en-US')} msat`
+  return `${msat.toLocaleString('en-US')} msat · ${satsText(msat)}`
 }
 
 export type HeadlineAmount = { kind: 'paid' | 'received'; msat: number; text: string }
@@ -42,7 +43,7 @@ export function rowHeadline(row: Books): { kind: 'paid' | 'received' | 'billed';
   const headline = headlineAmount(row)
   const bill = row.settlement?.final_accounted_msat
   if (headline?.kind === 'paid' && typeof bill === 'number' && bill !== headline.msat) {
-    return { kind: 'billed', text: `${amountText(bill)} billed` }
+    return { kind: 'billed', text: amountText(bill) }
   }
   return headline
 }
