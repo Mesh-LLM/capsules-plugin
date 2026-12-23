@@ -167,7 +167,9 @@ request). That is what makes the peer its counterparty.
 
 **Evidence requests** (`evidence-request/1`, draft-mih-agent-evidence-request-00)
 are answered in-process by `evidence_answer.rs`, with the protocol from the
-`evidence-request` crate. The same rule applies to every record
+`evidence-request` crate. A request in deterministic CBOR is answered in CBOR
+and one in JSON in JSON; a CBOR reply does not carry the `witness_receipts`
+that ride beside a JSON one. The same rule applies to every record
 an answer would carry, for every subject that carries record bodies (`record`,
 `correlation`, `exchange`). A `correlation` subject is an exact key (a
 client nonce, an exchange id, or `exchange-digests:<request>:<response>`),
