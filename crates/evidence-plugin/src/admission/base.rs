@@ -1301,6 +1301,10 @@ fn own_history(
             .map(|v| engine::AdjudicationVerdict {
                 at: timestamp(v.at.map_or(now, |at| at.min(now))),
                 adverse: v.adverse,
+                // What the pinned engine counted: every verdict held here. The
+                // base pack lists no adjudicators, so no key is needed.
+                is_final: true,
+                adjudicator: String::new(),
             })
             .collect(),
     }
