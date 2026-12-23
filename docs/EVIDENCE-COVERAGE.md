@@ -66,7 +66,7 @@ Needs the host half [mesh-llm#3406](https://github.com/Mesh-LLM/mesh-llm/pull/34
 
 | Request type | Mode | Buyer | Provider | Proof or gap |
 |---|---|---|---|---|
-| vLLM | any | no, not proven | no, not proven | CI's `main` job has a vLLM leg (`VLLM_CASES` in `scripts/e2e-two-node.sh`); no run of it has been read yet. |
+| vLLM | any | no, not proven | no, not proven | CI's `main` job has a vLLM leg (the Ollama leg's cases, `E2E_BACKEND=vllm` in `scripts/e2e-two-node.sh`); no run of it has passed yet. |
 | LM Studio | any | no, not proven | no, not proven | LM Studio: not tested in CI (its terms bind on download). |
 | Flash-MoE, Slotstream | any | no, not proven | no, not proven | Not tested in CI: both run only on Apple Silicon ([Flash-MoE's build](https://github.com/danveloper/flash-moe/blob/main/metal_infer/Makefile), [Slotstream's requirements](https://github.com/carloslfu/slotstream#requirements)). |
 

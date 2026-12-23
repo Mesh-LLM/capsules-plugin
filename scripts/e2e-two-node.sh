@@ -474,18 +474,6 @@ OLLAMA_CASES=(
   "images-classify /skippy/v1/images/classify false none:422"
 )
 
-# The cases the vLLM leg asks (#627): the same node shape, the adapter pointed
-# at a vLLM server. vLLM serves Anthropic's count_tokens and has no
-# /v1/responses/compact (its online-serving docs).
-VLLM_CASES=()
-for c in "${OLLAMA_CASES[@]}"; do
-  case "$c" in
-    "messages-count-tokens "*) VLLM_CASES+=("messages-count-tokens /v1/messages/count_tokens false sealed") ;;
-    "responses-compact "*) VLLM_CASES+=("responses-compact /v1/responses/compact false failed:404") ;;
-    *) VLLM_CASES+=("$c") ;;
-  esac
-done
-
 # A mesh-llm main build no longer has the three host gaps above: since
 # Mesh-LLM/mesh-llm#3449 (bbf5aa69b) both halves of /v1/messages bind one
 # request digest, and both halves of a streamed completion or message carry a
@@ -497,13 +485,12 @@ done
 if [ "${E2E_HOST_SEALS_BOTH_HALVES:-}" = 1 ]; then
   for i in "${!OWN_ENGINE_CASES[@]}"; do OWN_ENGINE_CASES[i]=${OWN_ENGINE_CASES[i]/ sealed:*/ sealed}; done
   for i in "${!OLLAMA_CASES[@]}"; do OLLAMA_CASES[i]=${OLLAMA_CASES[i]/ sealed:*/ sealed}; done
-  for i in "${!VLLM_CASES[@]}"; do VLLM_CASES[i]=${VLLM_CASES[i]/ sealed:*/ sealed}; done
 fi
 
 # --- a backend leg (E2E_OLLAMA_ONLY=1) --------------------------------------
 # A node that serves its model through the openai-endpoint adapter, from a real
 # server (E2E_BACKEND: ollama, the default, or vllm), and a requester that asks
-# it every request type of that backend's cases. The scenario checks (two_node_e2e.rs) then want one `served`
+# it every request type of OLLAMA_CASES. The scenario checks (two_node_e2e.rs) then want one `served`
 # half on the provider per sealed request, paired with the requester's
 # `requested` half, naming the requester, with the token counts the responses
 # reported.
@@ -514,10 +501,11 @@ ollama_leg() {
   archive=$(realpath "${E2E_OLLAMA_ARCHIVE:?E2E_OLLAMA_ARCHIVE is the openai-endpoint adapter archive}")
   MODEL_NAME=$model
   local backend=${E2E_BACKEND:-ollama} server
-  local -a cases
+  # Both backends end each request type alike through the adapter, so they
+  # share OLLAMA_CASES.
   case "$backend" in
-    ollama) server=Ollama cases=("${OLLAMA_CASES[@]}") ;;
-    vllm) server=vLLM cases=("${VLLM_CASES[@]}") ;;
+    ollama) server=Ollama ;;
+    vllm) server=vLLM ;;
     *) echo "E2E_BACKEND is ollama or vllm, not $backend" >&2; return 1 ;;
   esac
   curl -fsS "$url/models" | jq -e --arg m "$model" 'any(.data[]; .id == $m)' > /dev/null \
@@ -559,9 +547,9 @@ url = \"$url\""
   # transcription by chat compatibility; document and image tasks are never
   # served by a chat endpoint. Ollama itself answers what it implements.
   ASK_MODEL=$model ASK_TARGET=$ollama_id ASK_SERVER=ollama
-  run_cases "${cases[@]}"
+  run_cases "${OLLAMA_CASES[@]}"
   local sealed
-  sealed=$(exchange_cases "${cases[@]}")
+  sealed=$(exchange_cases "${OLLAMA_CASES[@]}")
 
   # The halves of this model on a node, by role.
   model_halves() {
