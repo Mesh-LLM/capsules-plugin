@@ -528,7 +528,8 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
 }
 
 /// `doctor` and `join` (Mesh-LLM/capsules-plugin#53) through the real
-/// host's console route: a fresh node lists all thirteen findings, names its
+/// host's console route: a fresh node lists all thirteen findings (after the
+/// inactive price rule on a host that sends no prices, #392), names its
 /// checkpoint missing, matches no probe yet, and is not joined. Neither call
 /// seals a record.
 #[tokio::test]
@@ -550,6 +551,15 @@ async fn doctor_and_join_answer_through_the_real_hosts_console() {
         .iter()
         .map(|f| f["check"].as_str().unwrap())
         .collect();
+    let host_sends_prices = doctor["admission_price"]["host_sends_prices"]
+        .as_bool()
+        .expect("doctor says whether the host sends prices");
+    let checks = if host_sends_prices {
+        checks
+    } else {
+        assert_eq!(checks[0], "price_rule", "{doctor:#}");
+        checks[1..].to_vec()
+    };
     assert_eq!(checks.len(), 13, "{doctor:#}");
     assert_eq!(checks[0], "self_attested");
     assert_eq!(checks[12], "probe_history_card");
