@@ -16,7 +16,9 @@
 //!   answer and what the "asked of you" log records. Each answer is also
 //!   checked as a requester would check it.
 //!
-//! The vectors' other files (resolution, outcomes, invariance, retention)
+//! `resolution.json` runs against this node's own responder state.
+//!
+//! The vectors' other files (outcomes, invariance, retention)
 //! hold no bytes this node sends or receives: the `evidence-request` crate
 //! is tested against them where it is developed.
 
@@ -1386,23 +1388,23 @@ fn the_responder_reads_a_checkpoint_range_as_the_vectors_say() {
 
 /// A vendored file this run neither reads nor names here is a file a re-vendor
 /// added without a decision: each is read by a test above or named as one the
-/// `evidence-request` crate decides (the vectors' own resolution, outcome,
+/// `evidence-request` crate decides (the vectors' own outcome,
 /// invariance, retention, carriage and card files).
 #[test]
 fn every_vendored_evidence_request_vector_file_is_accounted_for() {
-    const READ_HERE: [&str; 4] = [
+    const READ_HERE: [&str; 6] = [
         "request.json",
         "digest.json",
         "refusal.json",
         "checkpoints-range.json",
-    ];
-    const READ_BY_THE_CRATE: [&str; 12] = [
-        "registry.json",
         "resolution.json",
+        "refusal-imported.json",
+    ];
+    const READ_BY_THE_CRATE: [&str; 10] = [
+        "registry.json",
         "outcomes.json",
         "invariance.json",
         "retention.json",
-        "refusal-imported.json",
         "refusal-02.json",
         "carriage.json",
         "carries.json",
@@ -1485,8 +1487,10 @@ fn a_refusal_binds_the_aac_digest_of_the_bytes_as_received() {
 }
 
 /// `refusal.json`: the requester accepts a refusal exactly when the vectors
-/// call it conformant, as the refusal of the request it names. The CBOR
-/// frame and the imported file name no request this node sent.
+/// call it conformant, as the refusal of the request it names. A case that
+/// also carries a CBOR frame runs in its JSON form (this node takes no CBOR),
+/// and the one kept in its own file is checked by
+/// [`the_shared_interop_refusal_verifies`].
 #[test]
 fn the_requester_accepts_exactly_the_conformant_aac_refusals() {
     let requests = aac("request.json");
@@ -1509,7 +1513,8 @@ fn the_requester_accepts_exactly_the_conformant_aac_refusals() {
     let mut differ = Vec::new();
     for case in vectors["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
-        if case.get("refusal_cbor_hex").is_some() || case.get("file").is_some() {
+        if case.get("file").is_some() {
+            assert_eq!(case["file"], json!("refusal-imported.json"), "{id}");
             continue;
         }
         let refusal = &case["refusal"];
@@ -1534,7 +1539,216 @@ fn the_requester_accepts_exactly_the_conformant_aac_refusals() {
         checked += 1;
     }
     assert!(differ.is_empty(), "{}", differ.join("\n"));
-    assert_eq!(checked, 19);
+    assert_eq!(
+        (checked, vectors["cases"].as_array().unwrap().len()),
+        (21, 22)
+    );
+}
+
+/// `refusal-imported.json`, byte for byte the Python-signed refusal of the
+/// store crate's refusal interop test: it verifies with the call the
+/// requester makes, for the digest it names (no request has that digest, so
+/// none can be sent), and stops verifying when a signed member changes.
+#[test]
+fn the_shared_interop_refusal_verifies() {
+    let vector = aac("refusal-imported.json");
+    let key = ed25519_dalek::VerifyingKey::from_bytes(
+        &hex::decode(vector["key_id"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    )
+    .unwrap();
+    let digest = vector["request_digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        refusal::verify_for(&vector, &key, &digest).map(|r| r.token()),
+        Ok("no_such_subject")
+    );
+    for (member, value) in [
+        ("issued_at", "2026-09-26T12:00:01Z".to_string()),
+        ("request_digest", "cd".repeat(32)),
+    ] {
+        let mut changed = vector.clone();
+        changed[member] = json!(value);
+        let asked = changed["request_digest"].as_str().unwrap().to_string();
+        assert!(
+            refusal::verify_for(&changed, &key, &asked).is_err(),
+            "{member}"
+        );
+    }
+}
+
+/// `request.json`'s CBOR bindings are the only request cases not run: this
+/// node takes JSON requests.
+#[test]
+fn the_cbor_request_bindings_are_the_ones_not_run() {
+    let requests = aac("request.json");
+    let cases = requests["cases"].as_array().unwrap();
+    let cbor = cases
+        .iter()
+        .filter(|c| c.get("request_cbor_hex").is_some())
+        .count();
+    let json = cases
+        .iter()
+        .filter(|c| c.get("request_json").is_some())
+        .count();
+    println!("request.json: {json} JSON run, {cbor} CBOR bindings not run (no CBOR requests)");
+    assert_eq!((json, cbor), (33, 33));
+}
+
+/// `resolution.json` against this node's own [`Responder`] state
+/// (`LogView` over a 42-record ledger). The corpus states its records and
+/// anchors by digest, which a ledger cannot be given: this one is built with
+/// the declared shape, and each request's digests are replaced by the ones
+/// its records and checkpoints have.
+#[test]
+fn the_resolution_vectors_resolve_against_the_log_view() {
+    use evidence_request::resolve::{resolve, Resolution};
+
+    let corpus = aac("resolution.json");
+    let state = &corpus["responder"];
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    };
+    let records = strings(&state["records"]);
+    let (correlation, correlated) = state["correlations"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    assert_eq!(strings(correlated), records[..2]);
+    let (half, citing) = state["exchange_citations"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    assert_eq!(strings(citing), records[2..3]);
+
+    let mut ledger: Vec<Value> = (0..2)
+        .map(|i| {
+            served(
+                "node-a",
+                "model-x",
+                "confirmed",
+                &format!("{i}.000"),
+                json!({"nonce": correlation}),
+            )
+        })
+        .collect();
+    ledger.push(sealed(json!({
+        "action_type": "fyi",
+        "references": [{"type": "capsule", "digest_alg": "SHA-256", "digest": half, "citation_purpose": "counterparty_half"}],
+    })));
+    let size = state["log_size"].as_u64().unwrap() as usize;
+    while ledger.len() < size {
+        ledger.push(padding(ledger.len()));
+    }
+    let key = SigningKey::from_bytes(&NODE_KEY_SEED);
+    let anchors = state["anchors"].as_array().unwrap();
+    let cuts: Vec<(usize, &str)> = anchors
+        .iter()
+        .map(|a| {
+            (
+                a["size"].as_u64().unwrap() as usize,
+                a["issued_at"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let checkpoints = checkpoints_cut_at(&ledger, &key, &cuts);
+    let data = tempfile::tempdir().unwrap();
+    write_jsonl(
+        &data.path().join(crate::evidence_log::CAPSULES_FILE),
+        &ledger,
+    );
+    write_jsonl(
+        &data.path().join("checkpoints.jsonl"),
+        &checkpoints
+            .iter()
+            .map(CorpusCheckpoint::line)
+            .collect::<Vec<_>>(),
+    );
+    let mut ours: Vec<(String, String)> = records
+        .iter()
+        .zip(&ledger)
+        .map(|(theirs, r)| (theirs.clone(), r["capsule_id"].as_str().unwrap().into()))
+        .collect();
+    ours.extend(
+        anchors
+            .iter()
+            .zip(&checkpoints)
+            .map(|(a, c)| (a["digest"].as_str().unwrap().into(), c.anchor())),
+    );
+
+    // Responder states this node cannot be in, and why.
+    let skip: BTreeMap<&str, &str> = BTreeMap::from([
+        (
+            "res-range-no-positional-ordering",
+            "a Checkpointed Local Log always defines positions",
+        ),
+        (
+            "res-uniform-policy-declined",
+            "the log view has no uniform-decline setting",
+        ),
+    ]);
+    let key_id = hex::encode(key.verifying_key().to_bytes());
+    let cases = corpus["cases"].as_array().unwrap();
+    let (mut ran, mut differ) = (0, Vec::new());
+    crate::evidence_log::with_index(data.path(), &key_id, |index| {
+        let view = index.view().unwrap();
+        for case in cases {
+            let id = case["id"].as_str().unwrap();
+            if let Some(why) = skip.get(id) {
+                println!("resolution.json: {id} not run: {why}");
+                continue;
+            }
+            assert!(case.get("responder_overrides").is_none(), "{id}");
+            let mut text = case["request_json"].as_str().unwrap().to_string();
+            for (theirs, mine) in &ours {
+                text = text.replace(theirs, mine);
+                // A case that names only a prefix of a digest names ours.
+                for length in 1..theirs.len() {
+                    let cut = format!("\"{}\"", &theirs[..length]);
+                    text = text.replace(&cut, &format!("\"{}\"", &mine[..length]));
+                }
+            }
+            if id == "res-record-prefix" {
+                let mine = ledger[0]["capsule_id"].as_str().unwrap();
+                let sent: Value = serde_json::from_str(&text).unwrap();
+                let named = sent["subject"]["record"].as_str().unwrap();
+                assert!(
+                    named.len() < mine.len() && mine.starts_with(named),
+                    "{named}"
+                );
+            }
+            let got = match evidence_request::request::parse_json(text.as_bytes()) {
+                Err(_) => "request_malformed",
+                Ok(request) => match resolve(&request, &view) {
+                    Resolution::Artifact(_) => "artifact",
+                    Resolution::Refuse(reason) => reason.token(),
+                },
+            };
+            let expect = &case["expect"];
+            let want = if expect["answer"] == json!("artifact") {
+                "artifact"
+            } else {
+                expect["reason"].as_str().unwrap()
+            };
+            if got != want {
+                differ.push(format!("{id}: want {want}, got {got}"));
+            }
+            ran += 1;
+        }
+    })
+    .unwrap();
+    println!("resolution.json: {ran} of {} run", cases.len());
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    assert_eq!((ran, cases.len()), (17, 19));
 }
 
 /// What each corpus case is answered, and what the log records of who asked
