@@ -58,7 +58,7 @@ fetch() {
   local file=$inputs/$1
   matches "$file" "$3" && return
   rm -f "$file"
-  curl -fsSL --retry 3 -o "$file.part" "$2"
+  "$root/scripts/retry.sh" curl -fsSL --max-time 180 -o "$file.part" "$2"
   matches "$file.part" "$3" || { rm -f "$file.part"; echo "e2e: $2 does not match SHA-256 $3" >&2; exit 1; }
   mv "$file.part" "$file"
 }

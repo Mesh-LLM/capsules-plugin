@@ -303,7 +303,7 @@ jobs:
           MANIFEST_SHA: ${{ steps.pins.outputs.ollama-manifest-sha }}
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ASSET" "https://github.com/ollama/ollama/releases/download/v$VERSION/$ASSET"
+          scripts/retry.sh curl -fsSL --max-time 180 -o "$RUNNER_TEMP/$ASSET" "https://github.com/ollama/ollama/releases/download/v$VERSION/$ASSET"
           echo "$SHA  $RUNNER_TEMP/$ASSET" | sha256sum -c -
           sudo tar -I zstd -xf "$RUNNER_TEMP/$ASSET" -C /usr/local
           ollama --version
@@ -314,7 +314,7 @@ jobs:
           # blob's digest as it pulls, and rewrites the manifest file it keeps,
           # so that file is not compared.
           name=${MODEL%%:*}; tag=${MODEL#*:}
-          curl -fsSL --retry 3 -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+          scripts/retry.sh curl -fsSL --max-time 180 -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
             -o "$RUNNER_TEMP/manifest.json" "https://registry.ollama.ai/v2/library/$name/manifests/$tag"
           echo "$MANIFEST_SHA  $RUNNER_TEMP/manifest.json" | sha256sum -c -
           ollama pull "$MODEL"
@@ -338,7 +338,9 @@ jobs:
       - name: Install the pinned vLLM and serve the model
         id: vllm
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 20
+        # A download may take 13 minutes of retries (scripts/retry.sh) before
+        # the install and the 10 minutes the server has to answer.
+        timeout-minutes: 35
         env:
           VERSION: ${{ steps.pins.outputs.vllm-version }}
           ASSET: ${{ steps.pins.outputs.vllm-asset }}
@@ -347,7 +349,7 @@ jobs:
           REVISION: ${{ steps.pins.outputs.vllm-revision }}
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ASSET" \
+          scripts/retry.sh curl -fsSL --max-time 180 -o "$RUNNER_TEMP/$ASSET" \
             "https://github.com/vllm-project/vllm/releases/download/v$VERSION/${ASSET/+/%2B}"
           echo "$SHA  $RUNNER_TEMP/$ASSET" | sha256sum -c -
           python3 -m venv "$RUNNER_TEMP/vllm-venv"
@@ -412,5 +414,6 @@ jobs:
             ${{ runner.temp }}/e2e/ollama-stock/logs/
             ${{ runner.temp }}/e2e-vllm/vllm/logs/
             ${{ runner.temp }}/vllm.log
+            ${{ runner.temp }}/ollama.log
           if-no-files-found: ignore
           retention-days: 7
