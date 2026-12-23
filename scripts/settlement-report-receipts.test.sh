@@ -12,7 +12,10 @@
 #   - with it, a carried receipt, a policy-held deal and a not-closed deal reach report.sh in one
 #     JSON list, each as `capsules deal-receipts` printed it, keyed by the
 #     exchange capsule id, the held one with no bundle;
-#   - with it and no deal line, report.sh is given no file;
+#   - with it and no deal line, older readers are given no file and newer ones `[]`;
+#   - `deal-receipts --unsealed` is passed only when capsulectl, evidencebook and `capsules` take the
+#     no_deal and refused lines;
+#   - --accept-refused-receipt reaches report.sh each time given, and only with --with-receipts;
 #   - a failing `capsules deal-receipts` fails the run and leaves no page;
 #   - receipts the page builder ignored are counted in the run log, and the run
 #     still succeeds (#96);
@@ -42,7 +45,8 @@ case "$1 $2" in
   "key show-public") echo '{"public_key":"abc123"}' ;;
   "profile list") echo '{"profiles":["settlement"]}' ;;
   "store init") echo '{}' ;;
-  "book report") echo '{"page":"match"}' ;;
+  "book report")
+    if [ "$3 $4" = "build --help" ]; then cat "$(dirname "$0")/../help" 2>/dev/null; else echo '{"page":"match"}'; fi ;;
   "publish --profile") echo "$*" >>"$(dirname "$0")/../publish.calls"; echo "{\"sequence\": $((++n))}" ;;
   *) echo "capsulectl stand-in: unexpected $*" >&2; exit 1 ;;
 esac
@@ -53,6 +57,8 @@ cat >"$work/bin/capsules" <<EOF
 case "\$1" in
   chain-lines) cat "$work/chain.jsonl" ;;
   deal-receipts)
+    if [ "\$2" = --help ]; then cat "$work/capsules.help" 2>/dev/null; exit 0; fi
+    case " \$* " in *" --unsealed "*) touch "$work/capsules.unsealed" ;; esac
     echo deal-receipts >>"$work/capsules.calls"
     [ ! -e "$work/deal-receipts.fail" ] || { echo "deal-receipts: the ledger is not readable" >&2; exit 1; }
     # The chain snapshot must be the one the run read, and the report's day is passed.
@@ -81,7 +87,7 @@ run() {
 }
 # A run in the reporting folder the last one left.
 run_again() {
-  rm -f "$work/report.argv" "$work/report.receipts" "$work/capsules.calls" "$work/publish.calls"
+  rm -f "$work/report.argv" "$work/report.receipts" "$work/capsules.unsealed" "$work/capsules.calls" "$work/publish.calls"
   "$here/settlement-report.sh" "$@" --report-dir "$work/report" --capsulectl "$work/bin/capsulectl" \
     --skills "$work/skills" --capsules "$work/bin/capsules" --data-dir "$work/data" \
     --wording "$work/pack.json" --wording-digest "$digest" \
@@ -150,6 +156,25 @@ EOF7
 run --with-receipts || { cat "$work/run.log"; fail "a run whose build ignored receipts was refused"; }
 grep -q "2 receipts were not paired with a deal" "$work/run.log" || fail "the ignored receipts are not named in the run log"
 rm "$work/report.ignored"
+
+# 7. --unsealed (evidencebook#2481): only when every reader takes the lines.
+run --with-receipts || { cat "$work/run.log"; fail "a run with older readers did not seal a page"; }
+[ ! -e "$work/capsules.unsealed" ] || fail "older readers were given --unsealed"
+mkdir -p "$work/skills/compiler/evaluators"
+echo '# no_deal' >"$work/skills/compiler/evaluators/inference_deals.py"
+echo 'takes "no_deal": true' >"$work/help"
+run --with-receipts || { cat "$work/run.log"; fail "a run with an older capsules did not seal a page"; }
+[ ! -e "$work/capsules.unsealed" ] || fail "a capsules without --unsealed was given it"
+echo 'usage: ... [--unsealed]' >"$work/capsules.help"
+run --with-receipts --accept-refused-receipt "$carried" --accept-refused-receipt "$open_deal" \
+  || { cat "$work/run.log"; fail "a run with newer readers did not seal a page"; }
+[ -e "$work/capsules.unsealed" ] || fail "newer readers were not given --unsealed"
+[ "$(grep -A1 -x -- '--accept-refused-receipt' "$work/report.argv" | grep -c -e "^$carried\$" -e "^$open_deal\$")" = 2 ] \
+  || fail "report.sh was not given each accepted refusal"
+: >"$work/deal-receipts.out"
+run --with-receipts || { cat "$work/run.log"; fail "a run with no line did not seal a page"; }
+[ "$(cat "$work/report.receipts")" = "[]" ] || fail "newer readers were not given the empty list"
+if run --accept-refused-receipt "$carried"; then fail "--accept-refused-receipt without --with-receipts was accepted"; fi
 run --with-receipts || { cat "$work/run.log"; fail "the run without ignored receipts did not seal a page"; }
 ! grep -q "were not paired" "$work/run.log" || fail "a run with no ignored receipt reports one"
 echo "settlement-report-receipts.test: ok"
