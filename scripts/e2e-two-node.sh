@@ -82,11 +82,11 @@ stop_nodes() {
 on_exit() {
   status=$?
   stop_nodes
-  redact_logs
   if [ -n "$cores" ]; then
     sudo -n sysctl -qw "kernel.core_pattern=$old_core_pattern" || true
     rm -rf "$cores"
   fi
+  redact_logs
   if [ "$status" -ne 0 ]; then
     for log in "$logs"/*.log; do
       echo "::group::$(basename "$log") (last 80 lines)"
@@ -106,8 +106,9 @@ trap 'exit 143' TERM
 # thrown away afterwards: the core pattern is the whole machine's. on_exit puts
 # the old one back.
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(uname)" = Linux ] && ulimit -c unlimited; then
-  old_core_pattern=$(cat /proc/sys/kernel/core_pattern)
-  cores=$(mktemp -d) && sudo -n sysctl -qw "kernel.core_pattern=$cores/core.%p" || cores=""
+  if old_core_pattern=$(cat /proc/sys/kernel/core_pattern) && dir=$(mktemp -d); then
+    if sudo -n sysctl -qw "kernel.core_pattern=$dir/core.%p"; then cores=$dir; else rmdir "$dir"; fi
+  fi
 fi
 
 # cargo with the dependencies optimised. A debug build runs every dependency
