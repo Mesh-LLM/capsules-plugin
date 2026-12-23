@@ -3,6 +3,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { YourRecordsDialog } from '@/features/capsules/components/YourRecordsDialog'
+import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import type { RecordsStatus } from '@/features/capsules/api/recordsClient'
 import type { RecordKey } from '@/features/capsules/lib/producer-signature'
 
@@ -79,5 +80,15 @@ describe('YourRecordsDialog keys', () => {
   it('says why an export wrote no file', () => {
     open({ status: status('5f51dfeada3e'), exportNotice: 'The evidence file was not saved: reason.' })
     expect(screen.getByTestId('your-records-export-notice')).toHaveTextContent('not saved')
+  })
+})
+
+describe('YourRecordsDialog repaired log', () => {
+  it('prints the last repair time in the operator’s zone, named, never the raw stamp (#424)', () => {
+    const at = '2026-11-28T02:21:00Z'
+    open({ status: { ...status('5f51dfeada3e'), ledger_repairs: [{ at, torn_write_cut_at: 1 }] } })
+    const note = screen.getByTestId('torn-write')
+    expect(note).toHaveTextContent(`most recently at ${formatExchangeTimestamp(at)};`)
+    expect(note).not.toHaveTextContent(at)
   })
 })

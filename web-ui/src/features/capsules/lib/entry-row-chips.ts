@@ -9,7 +9,7 @@ import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
 export type EntryRowChipKey = 'content' | 'sig' | 'inclusion' | 'registered' | 'theirs'
 /** `◐` only on the checkpoint chip: a checkpoint covers the record by the
  *  node's count, which this row hasn't checked for itself. */
-export type EntryRowChipMark = '✓' | '✗' | '–' | '◐'
+export type EntryRowChipMark = '✓' | '✗' | '○' | '◐'
 
 export const ENTRY_ROW_CHIP_ORDER: readonly EntryRowChipKey[] = ['content', 'sig', 'inclusion', 'registered', 'theirs']
 
@@ -19,7 +19,7 @@ export const ENTRY_ROW_CHIP_LABEL: Record<EntryRowChipKey, string> = {
   content: 'contents match',
   sig: 'signed',
   inclusion: 'in a checkpoint',
-  registered: 'witnessed',
+  registered: 'Witnessed',
   theirs: 'their record'
 }
 
@@ -42,14 +42,14 @@ export function entryRowChipPropertyKey(chip: EntryRowChipKey): string {
 
 /** PASS -> green check, FAIL -> red cross, everything else (NOT_PRESENT /
  *  NOT_CHECKED / INCONCLUSIVE, or a property the checks don't carry) -> the
- *  neutral dash. Finding 1 (look 2026-09-26): the strip reads the SAME check
+ *  neutral ○. Finding 1 (look 2026-09-26): the strip reads the SAME check
  *  results the `▸ checks` panel renders (`buildChecksRows`, this node's side)
  *  -- never the pane's `properties` map, which the native pane leaves null,
- *  so the strip read all dashes while the panel below it said established. */
+ *  so the strip read all ○ while the panel below it said passed. */
 /** `checkpointCovered` is the row's coverage from the node's count (the same
  *  figure the checks panel's "a checkpoint covers this record" reads): with
  *  it, an otherwise unchecked checkpoint chip reads `◐` (covered), never the
- *  dash that also means "not covered". */
+ *  ○ that also means "not covered". */
 /** `witnessCoverage` does the same for the witnessed chip (#411): a record
  *  the latest witnessed checkpoint covers, by the node's count, reads `◐`. */
 export function entryRowChipMark(
@@ -63,5 +63,5 @@ export function entryRowChipMark(
   if (state === 'FAIL') return '✗'
   if (chip === 'inclusion' && checkpointCovered === true) return '◐'
   if (chip === 'registered' && witnessCoverage?.kind === 'covered') return '◐'
-  return '–'
+  return '○'
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { rightCellDetail, type RightCellStateKind } from '@/features/capsules/lib/exchange-row-state'
 import { OWN_RECORD_MISSING, ownRecordMissing, rowCombinationText, WITNESS_HOLDS_IT, type RowCombinationInput } from '@/features/capsules/lib/row-combination'
 
-const ALL_OK = { content: '✓', sig: '✓', inclusion: '✓', registered: '–' } as const
+const ALL_OK = { content: '✓', sig: '✓', inclusion: '✓', registered: '○' } as const
 
 function input(overrides: Partial<RowCombinationInput>): RowCombinationInput {
   return { state: 'closed', roleTag: 'ASKED', yoursHeld: true, marks: ALL_OK, refusedAtTheDoor: false, ...overrides }
@@ -11,7 +11,7 @@ function input(overrides: Partial<RowCombinationInput>): RowCombinationInput {
 describe('rowCombinationText -- what the badge and the chips say together', () => {
   it('confirmed: in a checkpoint or newer than it (A2/A3), and says when a witness holds it (A18)', () => {
     expect(rowCombinationText(input({}))).toMatch(/^Both records agree and check out/)
-    expect(rowCombinationText(input({ marks: { ...ALL_OK, inclusion: '–' } }))).toMatch(/next one will cover it/)
+    expect(rowCombinationText(input({ marks: { ...ALL_OK, inclusion: '○' } }))).toMatch(/next one will cover it/)
     expect(rowCombinationText(input({ marks: { ...ALL_OK, registered: '✓' } }))).toContain(WITNESS_HOLDS_IT.trim())
   })
 
@@ -44,7 +44,7 @@ describe('rowCombinationText -- what the badge and the chips say together', () =
   })
 
   it('#388: a record missing from the loaded records says why and what to do; still loading says "yet"', () => {
-    const unloaded = { ...ALL_OK, content: '–', sig: '–' } as const
+    const unloaded = { ...ALL_OK, content: '○', sig: '○' } as const
     expect(rowCombinationText(input({ marks: unloaded }))).toMatch(/isn’t loaded on this page yet/)
     expect(rowCombinationText(input({ marks: unloaded, ownRecordMissing: true }))).toBe(OWN_RECORD_MISSING)
   })
@@ -76,7 +76,7 @@ describe('rowCombinationText -- what the badge and the chips say together', () =
 
   it('only their record, nothing loaded, served locally, unknown other side (A17/A16/A10/A11)', () => {
     expect(rowCombinationText(input({ yoursHeld: false }))).toMatch(/^Only their record exists/)
-    expect(rowCombinationText(input({ marks: { content: '–', sig: '–', inclusion: '–', registered: '–' } }))).toMatch(
+    expect(rowCombinationText(input({ marks: { content: '○', sig: '○', inclusion: '○', registered: '○' } }))).toMatch(
       /isn’t loaded on this page/
     )
     expect(rowCombinationText(input({ state: 'open_not_asked', roleTag: 'SERVED' }))).toMatch(/You served this yourself/)

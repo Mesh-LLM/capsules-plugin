@@ -85,7 +85,7 @@ describe('buildChecksRows — rendered property set (accept: == manifesto ten na
 })
 
 describe('buildChecksRows — Q1: five results render lowercase, never shouty caps', () => {
-  it('established/failed/not present/not checked/inconclusive, not PASS/FAIL/...', () => {
+  it('reported/failed/not present/not checked here/inconclusive, not PASS/FAIL/...', () => {
     const row = paneCRow({
       properties: {
         task_binding: { state: 'PASS' },
@@ -97,10 +97,10 @@ describe('buildChecksRows — Q1: five results render lowercase, never shouty ca
     })
     const rows = buildChecksRows(row, NOT_RECOMPUTED)
     const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
-    expect(byKey.task_binding.yours?.label).toBe('established')
+    expect(byKey.task_binding.yours?.label).toBe('reported, not checked here')
     expect(byKey.local_inclusion.yours?.label).toBe('failed')
-    expect(byKey.checkpoint_signature.yours?.label).toBe('established')
-    expect(byKey.external_registration.yours?.label).toBe('not checked')
+    expect(byKey.checkpoint_signature.yours?.label).toBe('reported, not checked here')
+    expect(byKey.external_registration.yours?.label).toBe('not checked here')
     expect(byKey.continuity.yours?.label).toBe('inconclusive')
     for (const r of rows) {
       if (r.yours) expect(r.yours.label).not.toMatch(/[A-Z]/)
@@ -142,7 +142,7 @@ describe('buildChecksRows — checkpoint-dependent properties resolve NOT_PRESEN
   it('a property with no absence rule (task_binding) still defaults to not checked, unchanged', () => {
     const rows = buildChecksRows(paneCRow({ properties: null }), NOT_RECOMPUTED)
     const taskBinding = rows.find((r) => r.key === 'task_binding')
-    expect(taskBinding?.yours?.label).toBe('not checked')
+    expect(taskBinding?.yours?.label).toBe('not checked here')
   })
 })
 
@@ -208,7 +208,7 @@ describe('buildChecksRows — continuity established only if checkpoint_signatur
     const rows = buildChecksRows(row, NOT_RECOMPUTED)
     const continuity = rows.find((r) => r.key === 'continuity')
     expect(continuity?.yours?.state).toBe('PASS')
-    expect(continuity?.yours?.label).toBe('established')
+    expect(continuity?.yours?.label).toBe('reported, not checked here')
   })
 
   it('does not invent a stronger negative -- a continuity FAIL/INCONCLUSIVE from the sidecar passes through unchanged', () => {
@@ -272,7 +272,7 @@ describe('buildChecksRows — owner link: two facts, not one state', () => {
     )
     const identityAuthority = rows.find((r) => r.key === 'identity_authority')
     const binding = identityAuthority?.facts?.find((f) => f.factLabel === 'binding')
-    expect(binding?.cell.label).toBe('established')
+    expect(binding?.cell.label).toBe('reported, not checked here')
     expect(binding?.cell.detail).toBe('self-asserted key, valid to 2026-12-01')
   })
 
@@ -338,11 +338,11 @@ describe('buildChecksRows — L-M: recomputed-here and from-sidecar are never th
     expect(byKey.producer_signature.yours?.detail).toBe('checked in your browser')
   })
 
-  it('content_binding reflects idMatch, never upgraded to established when unrecomputed', () => {
+  it('content_binding reflects idMatch, never upgraded to passed when unrecomputed', () => {
     const rows = buildChecksRows(paneCRow(), NOT_RECOMPUTED)
     const contentBinding = rows.find((r) => r.key === 'content_binding')
     expect(contentBinding?.yours?.state).toBe('NOT_CHECKED')
-    expect(contentBinding?.yours?.label).toBe('not checked')
+    expect(contentBinding?.yours?.label).toBe('not checked here')
   })
 })
 
@@ -1016,5 +1016,26 @@ describe('sharedTheirsDetail', () => {
   it('never heads it "not checked here" over a line checked here', () => {
     expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'checked in your browser'))).toBeNull()
     expect(sharedTheirsDetail(rows('not checked here', 'not checked here', 'their record not received'))).toBe('not checked here')
+  })
+})
+
+describe('buildHeaderRows — sealed at (#424)', () => {
+  it('prints both records’ times in the named zone, never the raw stamp', () => {
+    const row = paneCRow({
+      timestamp: '2026-11-28T02:21:00Z',
+      theirs: { state: 'NOT_CHECKED', capsule_id: 'a'.repeat(64), peer_id: 'peer-1' }
+    })
+    const sealed = buildHeaderRows(
+      row,
+      null,
+      { status: 'found', idMatch: true, signatureOk: true, peerRecord: { timestamp: '2026-11-28T02:22:00Z' }, fetch: () => {} },
+      'America/Chicago'
+    ).find((r) => r.label === 'sealed at')
+    expect(sealed?.yours.value).toContain('8:21')
+    expect(sealed?.theirs?.value).toContain('8:22')
+    for (const value of [sealed?.yours.value, sealed?.theirs?.value]) {
+      expect(value).toContain('CST')
+      expect(value).not.toContain('2026-11-28T')
+    }
   })
 })

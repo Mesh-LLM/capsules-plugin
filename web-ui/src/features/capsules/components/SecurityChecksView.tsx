@@ -81,7 +81,7 @@ function ChecksCell({
       // is said in words beside any result.
       // flex-wrap: at 393 px the chip and its source words are wider than the column, so the words
       // drop under the chip instead of painting over the next column, and below 640 px the chip's own padding is trimmed so a
-      // one-word chip such as "established" fits a ~70 px column without touching its neighbour (#670).
+      // short chip such as "passed" fits a ~70 px column without touching its neighbour (#670).
       className={cn('flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs', cell.recomputed ? 'text-foreground' : 'text-fg-dim')}
       data-detail={cell.detail}
       data-recomputed={cell.recomputed ? 'true' : 'false'}

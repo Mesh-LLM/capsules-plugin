@@ -22,7 +22,7 @@ export const CHECK_MARK_GLYPH: Record<CheckMark, string> = {
   node: '◐',
   failed: '✗',
   not_set_up: '○',
-  none: '—'
+  none: '○'
 }
 
 export type LineSide =

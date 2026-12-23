@@ -48,19 +48,19 @@ function marks(row: PaneCRow, identity: RecomputedIdentity, gateKind?: RightCell
 describe('entryRowChipMark -- reads the SAME check results as the checks panel (look finding 1)', () => {
   it('PASS -> ✓, FAIL -> ✗, from the panel rows', () => {
     const row = rowWithProperties({ local_inclusion: { state: 'PASS' }, external_registration: { state: 'FAIL' } })
-    expect(marks(row, NOT_RUN)).toBe('– – ✓ ✗ –')
+    expect(marks(row, NOT_RUN)).toBe('○ ○ ✓ ✗ ○')
   })
 
   it.each(['NOT_PRESENT', 'NOT_CHECKED', 'INCONCLUSIVE'])(
-    '%s -> the neutral dash, never a fabricated pass/fail',
+    '%s -> the neutral ○, never a fabricated pass/fail',
     (state) => {
-      expect(marks(rowWithProperties({ local_inclusion: { state } }), NOT_RUN)).toBe('– – – – –')
+      expect(marks(rowWithProperties({ local_inclusion: { state } }), NOT_RUN)).toBe('○ ○ ○ ○ ○')
     }
   )
 
   it('REGRESSION: the native pane (`properties: null`) still shows the in-browser recompute -- never all dashes while the panel says established', () => {
     const row = rowWithProperties(null)
-    expect(marks(row, RECOMPUTED_OK)).toBe('✓ ✓ – – –')
+    expect(marks(row, RECOMPUTED_OK)).toBe('✓ ✓ ○ ○ ○')
     const panel = buildChecksRows(row, RECOMPUTED_OK)
     expect(panel.find((r) => r.key === 'content_binding')?.yours?.state).toBe('PASS')
     expect(panel.find((r) => r.key === 'producer_signature')?.yours?.state).toBe('PASS')
@@ -70,16 +70,16 @@ describe('entryRowChipMark -- reads the SAME check results as the checks panel (
     const at = '2026-11-28T02:00:00Z'
     const panel = buildChecksRows(rowWithProperties(null), NOT_RUN)
     expect(entryRowChipMark(panel, 'registered', null, { kind: 'covered', at })).toBe('◐')
-    expect(entryRowChipMark(panel, 'registered', null, { kind: 'newer', at })).toBe('–')
-    expect(entryRowChipMark(panel, 'registered', null, { kind: 'none' })).toBe('–')
+    expect(entryRowChipMark(panel, 'registered', null, { kind: 'newer', at })).toBe('○')
+    expect(entryRowChipMark(panel, 'registered', null, { kind: 'none' })).toBe('○')
     const failed = buildChecksRows(rowWithProperties({ external_registration: { state: 'FAIL' } }), NOT_RUN)
     expect(entryRowChipMark(failed, 'registered', null, { kind: 'covered', at })).toBe('✗')
   })
 
-  it('the theirs chip follows the ONE gate: CLOSED -> ✓, CONTRADICTED -> ✗, OPEN -> –', () => {
+  it('the theirs chip follows the ONE gate: CLOSED -> ✓, CONTRADICTED -> ✗, OPEN -> ○', () => {
     const row = rowWithProperties(null)
-    expect(marks(row, RECOMPUTED_OK, 'closed')).toBe('✓ ✓ – – ✓')
-    expect(marks(row, RECOMPUTED_OK, 'contradicted')).toBe('✓ ✓ – – ✗')
-    expect(marks(row, RECOMPUTED_OK, 'open_not_held')).toBe('✓ ✓ – – –')
+    expect(marks(row, RECOMPUTED_OK, 'closed')).toBe('✓ ✓ ○ ○ ✓')
+    expect(marks(row, RECOMPUTED_OK, 'contradicted')).toBe('✓ ✓ ○ ○ ✗')
+    expect(marks(row, RECOMPUTED_OK, 'open_not_held')).toBe('✓ ✓ ○ ○ ○')
   })
 })

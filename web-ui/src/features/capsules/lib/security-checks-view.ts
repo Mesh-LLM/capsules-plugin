@@ -22,6 +22,7 @@ import { peerFetchJoinKey } from '@/features/capsules/lib/recompute-identity'
 import { NINE_PROPERTY_LABELS, PROPERTY_GROUP, RECOMPUTED_PROPERTIES } from '@/features/capsules/lib/nine-properties'
 import { recordAlgorithmLabel } from '@/features/capsules/lib/producer-signature'
 import { labelForState } from '@/features/capsules/lib/assurance-tone'
+import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { OWNER_LINKED_PHRASE, OWNER_NOT_LINKED_PHRASE } from '@/features/capsules/lib/tooltip-copy'
 import { witnessCoverageLine, type WitnessCoverage } from '@/features/capsules/lib/integrity-view'
@@ -158,7 +159,9 @@ function heldCell(held: boolean, value: string | null): HeaderCell | null {
 export function buildHeaderRows(
   row: PaneCRow,
   localRecord: CapsuleRecord | null,
-  theirsRecompute?: PeerRecomputeState
+  theirsRecompute?: PeerRecomputeState,
+  /** Left out in the page (the viewer's zone); tests name one. */
+  timeZone?: string
 ): HeaderRow[] {
   const keyId = localRecord && typeof localRecord.key_id === 'string' ? (localRecord.key_id as string) : null
   const held = theirsHeld(row, theirsRecompute)
@@ -168,8 +171,8 @@ export function buildHeaderRows(
   return [
     {
       label: 'sealed at',
-      yours: { value: row.timestamp ?? 'timestamp unavailable' },
-      theirs: heldCell(held, peerTimestamp)
+      yours: { value: formatExchangeTimestamp(row.timestamp, timeZone) },
+      theirs: heldCell(held, peerTimestamp ? formatExchangeTimestamp(peerTimestamp, timeZone) : null)
     },
     {
       label: 'algorithm',
@@ -393,7 +396,7 @@ export function buildCommitsToRows(
 export type ChecksSideCell = {
   /** Wire state (`PASS`/`FAIL`/...). */
   state: string
-  /** Lowercase manifesto word (Q1) -- `established`/`failed`/... */
+  /** The word shown (#424) -- `passed`/`failed`/... */
   label: string
   /** L-L: the input/policy phrase that must render beside the state,
    *  always -- never a bare state word. */
@@ -640,7 +643,7 @@ export function buildChecksRows(
       // signature to anchor to is downgraded. A continuity state that
       // was already something other than PASS (FAIL/INCONCLUSIVE/
       // NOT_CHECKED) is left as-is -- this rule only blocks the upgrade
-      // to "established," it doesn't invent a stronger negative result.
+      // to "passed," it doesn't invent a stronger negative result.
       if (key === 'continuity' && yoursState === 'PASS' && checkpointSignatureState !== 'PASS') {
         yoursState = 'NOT_PRESENT'
       }
@@ -662,7 +665,7 @@ export function buildChecksRows(
 
     const yours: ChecksSideCell = {
       state: yoursState,
-      label: labelForState(yoursState),
+      label: labelForState(yoursState, actuallyRecomputed),
       detail: yoursDetailFor(key, yoursState, yoursText, actuallyRecomputed),
       recomputed: actuallyRecomputed
     }
@@ -679,7 +682,7 @@ export function buildChecksRows(
         const pushedState = boolToWireState(key === 'content_binding' ? pushed.idMatch : pushed.signatureOk)
         theirs = {
           state: pushedState,
-          label: labelForState(pushedState),
+          label: labelForState(pushedState, key === 'content_binding'),
           detail:
             key === 'content_binding'
               ? 'their record, redone in this browser'
@@ -691,7 +694,7 @@ export function buildChecksRows(
         const theirsRecomputedState = boolToWireState(result)
         theirs = {
           state: theirsRecomputedState,
-          label: labelForState(theirsRecomputedState),
+          label: labelForState(theirsRecomputedState, result !== null),
           // A check with no result was not run, whatever else was fetched.
           detail:
             result !== null

@@ -37,16 +37,16 @@ function chipTooltip(
   served: boolean,
   weights: WeightsStanding | undefined
 ): string {
-  if (chip === 'registered' && witnessCoverage && (mark === '–' || mark === '◐')) return witnessCoverageLine(witnessCoverage)
+  if (chip === 'registered' && witnessCoverage && (mark === '○' || mark === '◐')) return witnessCoverageLine(witnessCoverage)
   if (chip === 'theirs' && mark === '✓') return theirsConfirmed(served, weights)
   const byMark: Partial<Record<EntryRowChipMark, string>> = ENTRY_CHIP_RESULT_TOOLTIPS[chip]
-  return byMark[mark] ?? ENTRY_CHIP_RESULT_TOOLTIPS[chip]['–']
+  return byMark[mark] ?? ENTRY_CHIP_RESULT_TOOLTIPS[chip]['○']
 }
 
 const MARK_COLOR: Record<EntryRowChipMark, string> = {
   '✓': 'var(--color-good-text)',
   '✗': 'var(--color-bad-text)',
-  '–': 'var(--color-fg-faint)',
+  '○': 'var(--color-fg-faint)',
   '◐': 'var(--color-fg-dim)'
 }
 
@@ -72,7 +72,7 @@ export function ExchangeRowChips({
   /** A Confirmed row's model weights, against ours. */
   weights?: WeightsStanding
   /** No witness is set on this node (`checkpointRegistration`'s `off`): the
-   *  "witnessed" chip would only ever read `–`, so it isn't shown. */
+   *  "Witnessed" chip would only ever read `○`, so it isn't shown. */
   witnessOff?: boolean
   /** The property key (`security-checks-view.ts`'s `ChecksRow.key`) this
    *  chip links to, not the chip's own short label. */

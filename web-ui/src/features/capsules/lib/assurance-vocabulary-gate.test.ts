@@ -105,10 +105,12 @@ describe('assurance-vocabulary-gate — retired vocabulary must not appear anywh
     }
   })
 
-  it('the five rendered results are exactly the manifesto lowercase set (no shouty caps, no retired synonym)', async () => {
-    const { CHIP_LABEL } = await import('@/features/capsules/lib/assurance-tone')
+  it('the rendered results are exactly these lowercase words, and an unrecomputed PASS never reads passed (#424)', async () => {
+    const { CHIP_LABEL, labelForState } = await import('@/features/capsules/lib/assurance-tone')
     expect(Object.values(CHIP_LABEL).sort()).toEqual(
-      ['established', 'failed', 'inconclusive', 'not checked', 'not present'].sort()
+      ['passed', 'failed', 'inconclusive', 'not checked here', 'not present'].sort()
     )
+    expect(labelForState('PASS')).toBe('reported, not checked here')
+    expect(labelForState('PASS', true)).toBe('passed')
   })
 })

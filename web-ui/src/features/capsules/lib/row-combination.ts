@@ -57,7 +57,7 @@ export function rowCombinationText(input: RowCombinationInput): string {
     return 'Your own copy fails its checks, so neither side can rely on it, whatever the badge says. Save the evidence file and check this node’s storage.'
   }
   const witnessed = marks.registered === '✓' ? WITNESS_HOLDS_IT : ''
-  if (marks.content === '–' && marks.sig === '–') {
+  if (marks.content === '○' && marks.sig === '○') {
     return input.ownRecordMissing
       ? OWN_RECORD_MISSING
       : 'Your record isn’t loaded on this page yet, so nothing about your side is checked here.'

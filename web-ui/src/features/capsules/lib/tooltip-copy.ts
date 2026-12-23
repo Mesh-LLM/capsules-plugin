@@ -209,7 +209,7 @@ export const CLOSED_CELL_TOOLTIPS = {
 } as const
 
 
-/** The chip strip, per result: what a ✓, ✗ or – on each chip means (and,
+/** The chip strip, per result: what a ✓, ✗ or ○ on each chip means (and,
  *  on the checkpoint chip, ◐: a checkpoint covers it, not checked here), and
  *  the check behind it. The words-match and signed chips are checked on this
  *  machine (recompute-identity.ts); in-a-checkpoint is the node's count, not
@@ -218,27 +218,27 @@ export const ENTRY_CHIP_RESULT_TOOLTIPS = {
   content: {
     '✓': 'Your record’s fingerprint, checked on this machine, still equals the id it was sealed with, so nothing in it has changed.',
     '✗': 'Your record no longer matches its id, so it changed after it was sealed. Save the evidence file and check this node’s storage.',
-    '–': 'Not checked yet: this page hasn’t loaded your record.'
+    '○': 'Not checked yet: this page hasn’t loaded your record.'
   },
   sig: {
     '✓': 'The signature on your record checks against this node’s key, on this machine.',
     '✗': 'The signature on your record doesn’t check against this node’s key.',
-    '–': 'Not checked: the signed copy or this node’s key isn’t available to this page.'
+    '○': 'Not checked: the signed copy or this node’s key isn’t available to this page.'
   },
   inclusion: {
     '✓': 'A checkpoint this node signed covers this record, by the node’s own count. This page doesn’t check that coverage itself.',
     '✗': 'The node reports that no checkpoint covers this record.',
-    '–': 'No checkpoint covers this record yet; the next checkpoint the node makes will.',
+    '○': 'No checkpoint covers this record yet; the next checkpoint the node makes will.',
     '◐': 'A checkpoint on this node covers this record, as Integrity counts. This row hasn’t checked that for itself yet.'
   },
   registered: {
     '✓': 'A witness you don’t run holds a checkpoint covering this record. The witness’s receipt isn’t checked on this page.',
     '✗': 'The node reports that no witness holds a checkpoint covering this record.',
-    '–': 'No witness you don’t run holds a checkpoint covering this record.'
+    '○': 'No witness you don’t run holds a checkpoint covering this record.'
   },
   theirs: {
     '✗': 'Their signed record disagrees with yours, or doesn’t match its own id. The state on the right says more.',
-    '–': 'No confirmed record from them yet; the state on the right says why.'
+    '○': 'No confirmed record from them yet; the state on the right says why.'
   }
 } as const
 
@@ -512,9 +512,9 @@ export const CLOSE_CARD_COUNTS_TOOLTIP =
   'Counts over the requests shown here, none of them in an agreed period: how many are saved as confirmed, and how many were invoiced and how many your wallet paid.'
 
 /** Where a check result in the checks panel came from, in words. */
-export const CHECK_SOURCE_WORDS = { here: 'checked here', node: 'node says' } as const
+export const CHECK_SOURCE_WORDS = { here: 'checked here', node: 'this node says' } as const
 export const CHECK_SOURCE_LEGEND =
-  '✓ checked here: your browser redid it just now. ◐ node says: taken from this node without re-checking. ○ not set up. — nothing to check yet.'
+  '✓ passed: your browser redid it just now. ◐ reported, not checked here: only this node says so; your browser did not redo it. ○ not checked here. ✗ failed.'
 
 /** Said on the page, always, while this node keeps exchange text: where it
  *  is, how long, and that it is not shared. */

@@ -189,8 +189,8 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     renderView()
     await openAllGroups()
     expect(document.querySelectorAll('[data-check-source-legend]')).toHaveLength(1)
-    expect(screen.getByText(/✓ checked here: your browser redid it just now/)).toBeInTheDocument()
-    expect(screen.getByText(/◐ node says: taken from this node without re-checking/)).toBeInTheDocument()
+    expect(screen.getByText(/✓ passed: your browser redid it just now/)).toBeInTheDocument()
+    expect(screen.getByText(/◐ reported, not checked here: only this node says so; your browser did not redo it\. ○ not checked here\. ✗ failed\./)).toBeInTheDocument()
   })
 
   it('names the two columns once', async () => {
@@ -387,7 +387,7 @@ describe('SecurityChecksView — p2 item 2: chip-only rows, each sentence moved 
     await openAllGroups()
     const note = document.querySelector('[data-theirs-column-note]') as HTMLElement
     expect(note.textContent).toBe('not checked here')
-    expect(screen.getAllByText('not checked here')).toHaveLength(1)
+    expect(document.querySelectorAll('[data-theirs-column-note]')).toHaveLength(1)
     const repeated = Array.from(document.querySelectorAll<HTMLElement>('[data-detail="not checked here"]'))
     expect(repeated.length).toBeGreaterThan(1)
     for (const cell of repeated) expect(chipTooltip(cell)).not.toContain('not checked here')
@@ -460,7 +460,7 @@ describe('SecurityChecksView — every chip opens a four-part explanation', () =
   it('clicking a chip reveals what it means / what this view found / what it does not establish / how to change it', async () => {
     renderView()
     const user = await openAllGroups()
-    await user.click(screen.getAllByText('established')[0])
+    await user.click(screen.getAllByText('passed')[0])
     expect(screen.getByText(/^What this means:/)).toBeInTheDocument()
     expect(screen.getByText(/^What this view found:/)).toBeInTheDocument()
     expect(screen.getByText(/^What it does not establish:/)).toBeInTheDocument()
