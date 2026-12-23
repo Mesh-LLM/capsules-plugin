@@ -404,6 +404,8 @@ pub(crate) async fn answer_in_process(
         // A verdict this node issues lands on its own counts: the opt-in
         // stop-routing rule looks again (it does nothing while off).
         let adjudicate = !strangers_only
+            && crate::request_binding::binding_of(&request_bytes)
+                == evidence_request::envelope::Binding::Json
             && parsed
                 .as_ref()
                 .is_some_and(crate::referee::service::is_adjudicate_request);
@@ -1882,12 +1884,6 @@ mod tests {
         drop(held);
     }
 
-    /// The stream's referee door is the one that checks who asks: a signed
-    /// adjudicate request addressed to another node is refused
-    /// `not_authorized`, and so is one addressed here but signed under the
-    /// Evidence Request's tag; the same request unsigned, or signed under the
-    /// referee's tag, gets past that check and is refused for something else
-    /// (this node is named by no key here).
     /// What the stream's responder sends back, in the request's encoding: a
     /// deployed node's JSON ask gets JSON, a CBOR ask gets CBOR.
     #[tokio::test]
@@ -1917,6 +1913,12 @@ mod tests {
         assert!(evidence_request::request::parse_json(cbor).is_err());
     }
 
+    /// The stream's referee door is the one that checks who asks: a signed
+    /// adjudicate request addressed to another node is refused
+    /// `not_authorized`, and so is one addressed here but signed under the
+    /// Evidence Request's tag; the same request unsigned, or signed under the
+    /// referee's tag, gets past that check and is refused for something else
+    /// (this node is named by no key here).
     #[test]
     fn the_stream_checks_an_adjudicate_requests_signature() {
         let dir = tempfile::tempdir().unwrap();

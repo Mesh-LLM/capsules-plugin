@@ -425,8 +425,12 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
         ))
     });
     match built {
-        Ok(Ok(Ok(wire))) => match serde_json::to_vec(&wire) {
-            Ok(bytes) if bytes.len() <= MAX_ANSWER_BYTES => Outcome::Answered {
+        // Measured as it is sent: a CBOR reply is smaller than the JSON one.
+        Ok(Ok(Ok(wire))) => match serde_json::to_vec(&wire)
+            .ok()
+            .and_then(|reply| crate::request_binding::reply_octets(request_bytes, reply))
+        {
+            Some(sent) if sent.len() <= MAX_ANSWER_BYTES => Outcome::Answered {
                 wire,
                 subject_kind: req.subject.form().token(),
             },
@@ -1829,6 +1833,178 @@ pub(crate) mod tests {
             disclosure.answer_digest,
             hex::encode(sha2::Sha256::digest(&octets))
         );
+    }
+
+    /// What a JSON asker gets is what it got before CBOR was read: the
+    /// length and SHA-256 of each reply as the responder of origin/main
+    /// (c0f4248) wrote it over this ledger.
+    #[test]
+    fn a_json_reply_is_byte_for_byte_what_it_was_before_cbor() {
+        let dir = node(&corpus_ledger());
+        let record = format!(
+            r#"{{"subject":{{"record":"{}"}},"coverage":{{"min_freshness":1}}}}"#,
+            "a".repeat(64)
+        );
+        for (request, len, digest) in [
+            (
+                std::str::from_utf8(CHECKPOINTS).unwrap(),
+                4198,
+                "43f0c51742eeacb5fd05253417db99c35436e140ef4763ef1e8949adc6158520",
+            ),
+            (
+                r#"{"subject":{"checkpoints":null},"coverage":{"min_freshness":1},"derivation":"history_card/2","profile":"evidence-interop/1"}"#,
+                5135,
+                "20fc3e953d025a79664f78292ad08484dc53f450332a83f944eb5aa4147d47f6",
+            ),
+            (
+                record.as_str(),
+                359,
+                "1a8d112c028f090e9bc41d1489fee1026503570c25ea762fdbea307b72e1719a",
+            ),
+            (
+                r#"{"subject":{},"coverage":{"min_freshness":1}}"#,
+                362,
+                "f743f6384a9d33b0c71c6d25dfa7e3ed29bed5602a1472703641829709c2e677",
+            ),
+            (
+                r#"{"subject":{"checkpoints":null},"coverage":{"min_freshness":18446744073709551615}}"#,
+                367,
+                "b44a30ef5ab0f366849451151ea46c05f9b02c09afb677a29b517c6d96785260",
+            ),
+        ] {
+            let outcome = ask(dir.path(), request.as_bytes(), "counterparties");
+            let sent = sent_reply(request.as_bytes(), &outcome);
+            assert_eq!(
+                (sent.len(), hex::encode(Sha256::digest(&sent)).as_str()),
+                (len, digest),
+                "{request}"
+            );
+        }
+    }
+
+    /// The size cap is on the octets sent: witness receipts that push the
+    /// JSON reply past it are not in the CBOR one, which is answered.
+    #[test]
+    fn a_cbor_reply_is_measured_as_sent() {
+        let dir = node_with_witnesses(|entry| {
+            json!([{"ts_url": "https://witness.example", "entry_hash": hex::encode(entry),
+                    "receipt_b64": "A".repeat(MAX_ANSWER_BYTES), "leaf_index": 0,
+                    "tree_size": 1, "is_stub": true}])
+        });
+        assert_eq!(
+            refused(&ask(dir.path(), CHECKPOINTS, "counterparties")),
+            Some(Reason::PolicyDeclined)
+        );
+        let outcome = ask(dir.path(), CHECKPOINTS_CBOR, "counterparties");
+        assert_eq!(refused(&outcome), None);
+        assert!(sent_reply(CHECKPOINTS_CBOR, &outcome).len() <= MAX_ANSWER_BYTES);
+    }
+
+    /// `value` as a deterministic CBOR request.
+    fn cbor_request(value: &Value) -> Vec<u8> {
+        let mut request = Vec::new();
+        ciborium::into_writer(&det_cbor(value), &mut request).unwrap();
+        request
+    }
+
+    /// The reason of the CBOR refusal sent for `request`, verified.
+    fn cbor_refusal(request: &[u8], outcome: &Outcome) -> Reason {
+        refusal::verify_for_profile_cbor(
+            &sent_reply(request, outcome),
+            &evidence_artifact::profile_of(request),
+            &key().verifying_key(),
+            &request_digest(request),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cbor_request_over_the_size_limit_is_refused_unread() {
+        let request = cbor_request(&json!({"requester_id": "x".repeat(MAX_REQUEST_BYTES)}));
+        assert_eq!(crate::request_binding::members(&request), None);
+        let dir = node(&corpus_ledger());
+        let outcome = ask(dir.path(), &request, "counterparties");
+        assert_eq!(cbor_refusal(&request, &outcome), Reason::PolicyDeclined);
+    }
+
+    /// A bad signature, a replayed request and a record the policy withholds
+    /// are refused to a CBOR asker as to a JSON one.
+    #[test]
+    fn a_cbor_ask_is_refused_for_the_reasons_a_json_one_is() {
+        let ledger = corpus_ledger();
+        let record = node_a_record(&ledger);
+        let dir = node(&ledger);
+        let signed: Value = serde_json::from_slice(&signed_by("node-a", &record)).unwrap();
+        let mut bad = signed.clone();
+        bad["requester_auth"]["sig"] = json!("0".repeat(128));
+        for (value, segments, want) in [
+            (&bad, "counterparties", Reason::NotAuthorized),
+            (&signed, "off", Reason::NotAuthorized),
+        ] {
+            let json = serde_json::to_vec(value).unwrap();
+            let cbor = cbor_request(value);
+            let outcome = ask(dir.path(), &cbor, segments);
+            assert_eq!(cbor_refusal(&cbor, &outcome), want, "{segments}");
+            assert_eq!(refused(&ask(dir.path(), &json, segments)), Some(want));
+        }
+        let cbor = cbor_request(&signed);
+        let replay = ReplayCache::default();
+        let first = ask_cached(dir.path(), &cbor, "counterparties", true, &replay);
+        assert_eq!(refused(&first), None);
+        let again = ask_cached(dir.path(), &cbor, "counterparties", true, &replay);
+        assert_eq!(cbor_refusal(&cbor, &again), Reason::NotAuthorized);
+    }
+
+    /// The "asked of you" log records a refused request the same way in both
+    /// encodings, the asker's `requester_id` included when the request is
+    /// not well formed.
+    #[test]
+    fn a_refused_cbor_request_is_logged_as_the_json_one_is() {
+        let dir = node(&corpus_ledger());
+        let value = json!({
+            "requester_id": "someone",
+            "subject": {},
+            "coverage": {"min_freshness": 1},
+        });
+        let logged = |request: &[u8]| {
+            let log = tempfile::tempdir().unwrap();
+            let (key, replay, announced) = (key(), ReplayCache::default(), announced());
+            answer_and_log(
+                request,
+                false,
+                &Responder {
+                    ledger_dir: dir.path(),
+                    signing_key: &key,
+                    now: NOW,
+                    history_segments: "counterparties",
+                    share_standard_history: false,
+                    share_exchange_corroboration: false,
+                    share_settlement_count: true,
+                    keys: Keys {
+                        announced: &announced,
+                        configured: None,
+                        own_key: None,
+                    },
+                    replay: &replay,
+                    node_id: Some(RESPONDER),
+                    policy_digest: None,
+                },
+                Some(log.path()),
+            );
+            let file = std::fs::read_dir(log.path())
+                .unwrap()
+                .next()
+                .expect("a log line")
+                .unwrap();
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            let mut line: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+            assert_eq!(line["request_digest"], json!(request_digest(request)));
+            line.as_object_mut().unwrap().remove("request_digest");
+            line
+        };
+        let by_json = logged(&serde_json::to_vec(&value).unwrap());
+        assert_eq!(by_json["requester_id"], json!("someone"));
+        assert_eq!(logged(&cbor_request(&value)), by_json);
     }
 
     /// A ledger directory holding `ledger` and checkpoints cut at `cuts`

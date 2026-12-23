@@ -23,6 +23,8 @@ use evidence_request::registry::Reason;
 use evidence_request::request::{self, Request, RequestError};
 use serde_json::Value;
 
+use crate::evidence_answer::MAX_REQUEST_BYTES;
+
 /// The encoding `request` is in.
 pub(crate) fn binding_of(request: &[u8]) -> Binding {
     match request.first() {
@@ -41,13 +43,18 @@ pub(crate) fn parse(request: &[u8]) -> Result<Request, RequestError> {
 
 /// The request's members in the JSON data model, for the members the crate's
 /// [`Request`] does not carry (`profile`, `requester_auth`, `requester_id`).
-/// A CBOR request is read only when the crate accepts it.
+/// Read as leniently in either encoding: whether the request is well formed is
+/// [`parse`]'s to say, and the received log names the asker of one that is
+/// not. A CBOR request over [`MAX_REQUEST_BYTES`] is never read; a JSON one is,
+/// as before, since an `adjudicate` request (JSON only) is larger.
 pub(crate) fn members(request: &[u8]) -> Option<Value> {
     match binding_of(request) {
         Binding::Json => serde_json::from_slice(request).ok(),
+        Binding::Cbor if request.len() > MAX_REQUEST_BYTES => None,
         Binding::Cbor => {
-            request::parse_cbor(request).ok()?;
-            ciborium::from_reader(request).ok()
+            let mut rest = request;
+            let value = ciborium::from_reader(&mut rest).ok()?;
+            rest.is_empty().then_some(value)
         }
     }
 }
