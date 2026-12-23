@@ -588,20 +588,26 @@ fn requirements(
     let stated = |k: &str| stated.and_then(|m| m.get(k)?.as_str());
     let (model, digest) = (stated("canonical_ref"), stated("weights_digest"));
     // The half states its model by id, or, when a host names none (mesh-llm
-    // 0.78), by the digest of the weights it served: a local GGUF's id is
-    // that digest (`host_status::local_gguf_ref`). The id, when stated,
-    // decides alone; the result says which form it rests on.
-    let (named, stated_as) = match (model, digest) {
-        (Some(m), _) => (Some(m.to_string()), Some("canonical_ref")),
-        (None, Some(d)) => (
-            crate::host_status::local_gguf_ref(d),
-            Some("weights_digest"),
-        ),
-        (None, None) => (None, None),
+    // 0.78), by the digest of the weights it served (a local GGUF's id is
+    // that digest, `host_status::local_gguf_ref`) and by the name its host
+    // lists them under (`listed_as`, a `--model` alias, #750). The id, when
+    // stated, decides alone; otherwise the session may name either. The
+    // result says which form it rests on.
+    let listed = stated("listed_as");
+    let forms: Vec<(String, &str)> = match model {
+        Some(m) => vec![(m.to_string(), "canonical_ref")],
+        None => digest
+            .and_then(crate::host_status::local_gguf_ref)
+            .map(|d| (d, "weights_digest"))
+            .into_iter()
+            .chain(listed.map(|l| (l.to_string(), "host_listing")))
+            .collect(),
     };
-    let model_result = match (served_ok, &named) {
-        (Some(true), Some(m)) if session.models.iter().any(|x| x == m) => "met",
-        (Some(true), _) => "not_met",
+    let in_session = forms.iter().find(|(m, _)| session.models.contains(m));
+    let stated_as = in_session.or(forms.first()).map(|(_, form)| *form);
+    let model_result = match served_ok {
+        Some(true) if in_session.is_some() => "met",
+        Some(true) => "not_met",
         _ => "not_evaluable",
     };
     let served_id = served.and_then(|h| h.get("capsule_id")).cloned();
@@ -618,6 +624,7 @@ fn requirements(
             "result": model_result,
             "stated_model": model,
             "stated_weights_digest": if model.is_none() { digest } else { None },
+            "listed_model": if model.is_none() { listed } else { None },
             "stated_as": stated_as,
             "basis": "stated",
             "evidence": served_id,
@@ -1449,7 +1456,11 @@ mod tests {
                 HostProvenance {
                     requested_by_node_id: Some(requester_node.clone()),
                     model_canonical_ref: stated_ref.map(String::from),
-                    weights_digest: stated_digest.map(String::from),
+                    weights_digest: stated_digest
+                        .map(|d| d.split_once('|').map_or(d, |p| p.0).into()),
+                    model_listed_as: stated_digest
+                        .and_then(|d| d.split_once('|'))
+                        .map(|p| p.1.into()),
                     ..HostProvenance::default()
                 },
             ))
@@ -1577,6 +1588,21 @@ mod tests {
         assert_eq!(r["result"], json!("not_met"), "the id decides: {r:#}");
         assert_eq!(r["stated_as"], json!("canonical_ref"));
         assert_eq!(r["stated_weights_digest"], Value::Null);
+
+        // A `--model` alias the host lists the weights under (#750): the
+        // session names the alias, which the digest cannot be read as.
+        let listed = format!("{d}|e2e-model");
+        let (_, a) = sealed_stating(840, true, "e2e-model", None, Some(&listed));
+        let r = model_stated(&a);
+        assert_eq!(r["result"], json!("met"), "{a:#}");
+        assert_eq!(r["stated_as"], json!("host_listing"));
+        assert_eq!(r["listed_model"], json!("e2e-model"));
+        // Listed under another name, a session naming the digest's id still
+        // reads met, and one naming neither does not.
+        let (_, a) = sealed_stating(900, true, &gguf(&d), None, Some(&listed));
+        assert_eq!(model_stated(&a)["result"], json!("met"), "{a:#}");
+        let (_, a) = sealed_stating(960, true, "another-model", None, Some(&listed));
+        assert_eq!(model_stated(&a)["result"], json!("not_met"), "{a:#}");
     }
 
     /// A session agreed ten minutes before a served half that cites it

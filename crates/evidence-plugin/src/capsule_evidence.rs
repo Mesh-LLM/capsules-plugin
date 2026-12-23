@@ -618,6 +618,8 @@ pub struct HostProvenance {
     /// `model_identity_hash`, never a replacement for it.
     pub weights_digest: Option<String>,
     pub model_canonical_ref: Option<String>,
+    /// `lifecycle_channel::HostServingProvenance::listed_as`.
+    pub model_listed_as: Option<String>,
     pub model_revision: Option<String>,
     pub gpu: Option<String>,
     pub vram_bytes: Option<u64>,
@@ -1319,6 +1321,7 @@ impl CapsuleState {
                     model_identity_hash: host.model_identity_hash.clone(),
                     weights_digest: host.weights_digest.clone(),
                     model_canonical_ref: host.model_canonical_ref.clone(),
+                    model_listed_as: host.model_listed_as.clone(),
                     model_revision: host.model_revision.clone(),
                     // Real token counts from the response body's `usage`, if any.
                     usage,
@@ -2049,6 +2052,7 @@ impl CapsuleState {
                     model_identity_hash: host.model_identity_hash.clone(),
                     weights_digest: host.weights_digest.clone(),
                     model_canonical_ref: host.model_canonical_ref.clone(),
+                    model_listed_as: host.model_listed_as.clone(),
                     model_revision: host.model_revision.clone(),
                     // The REAL token counts from the host terminal event.
                     usage,

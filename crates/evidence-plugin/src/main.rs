@@ -259,6 +259,7 @@ fn host_provenance_from(observed: HostServingProvenance) -> HostProvenance {
         model_identity_hash: observed.model_identity_hash,
         weights_digest: observed.weights_digest,
         model_canonical_ref: observed.model_canonical_ref,
+        model_listed_as: observed.listed_as,
         model_revision: observed.model_revision,
         gpu: observed.gpu,
         vram_bytes: observed.vram_bytes,
@@ -327,6 +328,7 @@ async fn observe_exchange_event(
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     splits: &Splits,
     lifecycle_events: &ObservedLifecycleEvents,
+    listed: Option<String>,
 ) -> Option<(OpenAiExchangeEnvelope, Value)> {
     let mut envelope = match serde_json::from_slice::<OpenAiExchangeEnvelope>(body) {
         Ok(envelope) => envelope,
@@ -347,6 +349,7 @@ async fn observe_exchange_event(
         })
         .await;
     }
+    state_listed_model(&mut envelope, listed);
     if ObservedLifecycleEvents::is_sealable_failed(&envelope) {
         observe_failed_exchange(envelope, capsules, checkpoints, splits, lifecycle_events).await;
         // Never pushed: a failed record is the node's own, and the share gate
@@ -400,6 +403,44 @@ async fn observe_exchange_event(
             tracing::warn!(%join_error, "observed-exchange seal task did not complete");
             None
         }
+    }
+}
+
+/// For an exchange this node served whose event names no canonical ref: the
+/// id the host's status lists this node's model by (`lookup`), read once per
+/// event and only for a requester this node keeps a session with. The served
+/// half states it ([`state_listed_model`]) and the citation is decided by the
+/// same reading, so the two never disagree. A session may name the model by
+/// that alias, which the weights digest cannot be read as (#750).
+async fn served_listing(
+    body: &[u8],
+    capsules: &Arc<CapsuleState>,
+    lookup: impl std::future::Future<Output = Option<String>>,
+) -> Option<String> {
+    let envelope = serde_json::from_slice::<OpenAiExchangeEnvelope>(body).ok()?;
+    if envelope.dispatch_path == lifecycle_channel::DispatchPath::RemoteMesh
+        || stated_model(&envelope).is_some()
+    {
+        return None;
+    }
+    let requester = ObservedLifecycleEvents::served_asker(&envelope).map(str::to_string);
+    let wanted = async {
+        match requester {
+            Some(requester) => keeps_session_with(capsules, requester).await,
+            None => false,
+        }
+    };
+    let terminal = envelope.phase == lifecycle_channel::Phase::Terminal;
+    agreement_model(None, terminal, wanted, lookup).await
+}
+
+/// Puts [`served_listing`] on the served exchange it was read for.
+fn state_listed_model(envelope: &mut OpenAiExchangeEnvelope, listed: Option<String>) {
+    if !ObservedLifecycleEvents::is_sealable_host_served(envelope) {
+        return;
+    }
+    if let Some(provenance) = envelope.serving_provenance.as_mut() {
+        provenance.listed_as = listed;
     }
 }
 
@@ -925,6 +966,7 @@ async fn settlement_legs_on_exchange(
     capsules: &Arc<CapsuleState>,
     checkpoints: Option<&checkpoint_cadence::CheckpointHandle>,
     self_peer: &self_peer::SelfPeer,
+    listed: Option<String>,
 ) {
     let Ok(envelope) = serde_json::from_slice::<OpenAiExchangeEnvelope>(body) else {
         return;
@@ -945,14 +987,7 @@ async fn settlement_legs_on_exchange(
             .serving_provenance
             .as_ref()
             .and_then(|p| p.weights_digest.as_deref());
-        let models = served_models(
-            model,
-            digest,
-            terminal,
-            wanted,
-            host_status::own_model_now(),
-        )
-        .await;
+        let models = served_models(model, digest, terminal, wanted, async { listed }).await;
         // Provider: the agreement this served exchange cites, decided at its
         // terminal event, before the served half is sealed below; the payee
         // leg uses the same decision (R12).
@@ -1734,6 +1769,7 @@ async fn chat_completions(
                 .latest_provenance_for_model(&model)
                 .map(|observed| capsule_evidence::HostProvenance {
                     requested_by_node_id: None,
+                    model_listed_as: None,
                     ..host_provenance_from(observed)
                 });
 
@@ -2820,7 +2856,8 @@ async fn main() -> anyhow::Result<()> {
                     return Ok(());
                 }
                 if message.channel == OPENAI_EXCHANGE_CHANNEL {
-                    settlement_legs_on_exchange(context, &message.body, &capsules, checkpoints.as_ref(), &self_peer).await;
+                    let listed = served_listing(&message.body, &capsules, host_status::own_model_now()).await;
+                    settlement_legs_on_exchange(context, &message.body, &capsules, checkpoints.as_ref(), &self_peer, listed.clone()).await;
                     let observed = observe_exchange_event(
                         &message.body,
                         exchange_text::enabled(),
@@ -2828,6 +2865,7 @@ async fn main() -> anyhow::Result<()> {
                         checkpoints.as_ref(),
                         &splits,
                         &lifecycle_events,
+                        listed,
                     )
                     .await;
                     print_due_payment_lines(capsules.ledger_dir().to_path_buf()).await;
@@ -3447,6 +3485,7 @@ mod push_eligibility_tests {
                 vram_bytes: None,
                 is_soc: None,
                 requested_by_node_id: None,
+                listed_as: None,
             }),
             usage: None,
             request_digest: None,
@@ -3618,6 +3657,7 @@ mod push_eligibility_tests {
                     Some(&handle),
                     &Splits::new(),
                     store,
+                    None,
                 )
                 .await
                 .expect("sealed")
@@ -3918,6 +3958,7 @@ mod exchange_text_wiring_tests {
             None,
             &Splits::new(),
             &store,
+            None,
         )
         .await;
         assert!(
@@ -4336,6 +4377,7 @@ mod failed_exchange_tests {
                 None,
                 &self.splits,
                 &self.store,
+                None,
             )
             .await
         }
@@ -5270,5 +5312,45 @@ mod virtual_model_e2e {
         // there (the pinned and `main` hosts do not, for a mesh call).
         let asked = &provenance(nested)["usage"];
         assert!(asked.is_null() || *asked == served["usage"], "{asked}");
+    }
+}
+
+#[cfg(test)]
+mod listed_model_tests {
+    use super::*;
+
+    fn served(requester: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "schema": "openai.exchange.v1", "phase": "terminal", "dispatch_path": "raw_proxy",
+            "model": "m", "exchange_id": "x", "status": 200,
+            "request_digest": "c".repeat(64),
+            "serving_provenance": {"served_by_node_id": "d".repeat(64),
+                "requested_by_node_id": requester, "weights_digest": "b".repeat(64)},
+        }))
+        .unwrap()
+    }
+
+    /// With no session kept with the requester the status is never read, and
+    /// the served half states no listed name.
+    #[tokio::test]
+    async fn no_session_means_no_listed_name_and_no_status_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let capsules = Arc::new(CapsuleState::open(dir.path(), "node-under-test").unwrap());
+        let body = served(&"a".repeat(64));
+        assert_eq!(
+            served_listing(&body, &capsules, async { panic!("status read") }).await,
+            None
+        );
+    }
+
+    /// A listing read for a served exchange is what its half is sealed with.
+    #[test]
+    fn a_listing_is_stated_on_the_served_exchange() {
+        let mut envelope: OpenAiExchangeEnvelope =
+            serde_json::from_slice(&served(&"a".repeat(64))).unwrap();
+        assert!(ObservedLifecycleEvents::is_sealable_host_served(&envelope));
+        state_listed_model(&mut envelope, Some("e2e-model".into()));
+        let provenance = host_provenance_from(envelope.serving_provenance.unwrap());
+        assert_eq!(provenance.model_listed_as.as_deref(), Some("e2e-model"));
     }
 }
