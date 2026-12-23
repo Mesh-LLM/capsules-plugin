@@ -412,5 +412,6 @@ jobs:
             ${{ runner.temp }}/e2e/ollama-stock/logs/
             ${{ runner.temp }}/e2e-vllm/vllm/logs/
             ${{ runner.temp }}/vllm.log
+            ${{ runner.temp }}/ollama.log
           if-no-files-found: ignore
           retention-days: 7

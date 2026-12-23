@@ -194,13 +194,43 @@ report_death() {
   if [ "$status" -le 128 ]; then echo "it exited with status $status" >&2; return 0; fi
   echo "it ended with status $status: signal $((status - 128)), unless it exited with that status" >&2
   if [ -z "$cores" ] || [ ! -s "$cores/core.$pid" ]; then echo "no backtrace: no core file was kept" >&2; return 0; fi
-  command -v gdb > /dev/null \
-    || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1 \
-    || { echo "no backtrace: gdb could not be installed" >&2; return 0; }
+  have_gdb || { echo "no backtrace: gdb could not be installed" >&2; return 0; }
   echo "::group::backtrace of the node that died" >&2
   timeout 300 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
     "$mesh_llm" "$cores/core.$pid" 2>&1 | tail -n 300 >&2 || true
   echo "::endgroup::" >&2
+}
+
+have_gdb() {
+  command -v gdb > /dev/null \
+    || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1
+}
+
+# dump_hang WHAT: a request got no answer. The threads of every live node, of
+# the plugins it started and of the Ollama server, and the Ollama server's log
+# (the e2e job's, when it started one). Like report_death: on a GitHub-hosted
+# runner only, with no argument values.
+dump_hang() {
+  local pid pids_now
+  echo "no answer: $1" >&2
+  if [ -n "${RUNNER_TEMP:-}" ] && [ -s "$RUNNER_TEMP/ollama.log" ]; then
+    echo "::group::Ollama server log (last 80 lines)" >&2
+    tail -n 80 "$RUNNER_TEMP/ollama.log" >&2
+    echo "::endgroup::" >&2
+  fi
+  [ -n "$cores" ] || { echo "no thread dump: not a GitHub-hosted Linux runner" >&2; return 0; }
+  have_gdb || { echo "no thread dump: gdb could not be installed" >&2; return 0; }
+  pids_now=$({
+    for pid in ${pids[@]+"${pids[@]}"}; do echo "$pid"; pgrep -P "$pid" || true; done
+    pgrep -x ollama || true
+  } | sort -u)
+  for pid in $pids_now; do
+    kill -0 "$pid" 2>/dev/null || sudo -n kill -0 "$pid" 2>/dev/null || continue
+    echo "::group::threads of $(cat "/proc/$pid/comm" 2>/dev/null) ($pid)" >&2
+    sudo -n timeout 120 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
+      -p "$pid" 2>&1 | tail -n 200 >&2 || true
+    echo "::endgroup::" >&2
+  done
 }
 
 # wait_for SECONDS DESCRIPTION COMMAND...: retry COMMAND until it succeeds.
@@ -380,6 +410,14 @@ ask_type() {
   code=$(curl -sS -o "$out/request-$id.txt" -w '%{http_code}' --max-time 180 \
     -H "content-type: $(case_ctype "$path")" -H "x-mesh-target: $ASK_TARGET" \
     --data-binary "$body" "http://127.0.0.1:$REQUESTER_API$path") || code=curl-failed
+  local sealed_within=60 served_within=30
+  if [ "$code" = curl-failed ]; then
+    dump_hang "$id ($path)"
+    # The host still holds the request: it drops the backend attempt after
+    # 300 s and retries. Waiting past that keeps its halves in this case,
+    # not the next one's.
+    sealed_within=180 served_within=180
+  fi
   if [ "$code" = 200 ] && [ "$streamed" = true ]; then
     if stream_complete "$path" "$out/request-$id.txt"; then complete=yes; else complete=no; fi
   fi
@@ -387,8 +425,8 @@ ask_type() {
   if [ "${expect#none:}" = "$expect" ]; then
     # The provider's wait is short and never fatal: a host that does not name
     # the serving plugin never lets the provider seal it (see ollama_leg).
-    wait_for 60 "the requester sealed its half of $id" grew requester requested "$r0" || timedout_r=y
-    wait_for 30 "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || timedout_s=y
+    wait_for "$sealed_within" "the requester sealed its half of $id" grew requester requested "$r0" || timedout_r=y
+    wait_for "$served_within" "the provider sealed its half of $id" grew "$ASK_SERVER" served "$s0" || timedout_s=y
   else
     sleep 6
   fi
@@ -650,6 +688,7 @@ args = []"
     -H 'content-type: application/json' \
     -d '{"model":"e2e-virtual","messages":[{"role":"user","content":"Reply with the word virtual and nothing else."}],"max_tokens":8,"temperature":0}' \
     "http://127.0.0.1:$REQUESTER_API/v1/chat/completions") || code=curl-failed
+  [ "$code" != curl-failed ] || dump_hang "the virtual-model request"
   [ "$code" = 200 ] || { echo "the virtual-model request answered $code:" >&2; head -c 2000 "$out/virtual-response.json" >&2; exit 1; }
   echo "virtual model: HTTP 200, usage $(jq -c .usage "$out/virtual-response.json")"
   nested_sealed() { [ "$(halves requester requested)" -ge 1 ] && [ "$(halves provider served)" -ge 1 ]; }
