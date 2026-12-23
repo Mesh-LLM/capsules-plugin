@@ -410,6 +410,7 @@ ask_type() {
   read_pair "$ASK_SERVER"
   r0=$(halves_in "$RCHAIN" requested)
   s0=$(halves_in "$SCHAIN" served)
+  local asked=$SECONDS
   code=$(curl -sS -o "$out/request-$id.txt" -w '%{http_code}' --max-time 180 \
     -H "content-type: $(case_ctype "$path")" -H "x-mesh-target: $ASK_TARGET" \
     --data-binary "$body" "http://127.0.0.1:$REQUESTER_API$path") || code=curl-failed
@@ -417,10 +418,11 @@ ask_type() {
   if [ "$code" = curl-failed ]; then
     # Into the node logs too: the stock run's output is kept only there.
     dump_hang "$id ($path)" 2>&1 | tee -a "$logs/hang.log" >&2 || true
-    # The host still holds the request: it gives a backend attempt 300 s and
-    # makes two. Waiting past both keeps its halves in this case, not the
-    # next one's.
-    sealed_within=480
+    # The host may still hold the request: it gives a backend attempt 300 s
+    # and makes two. Waiting until 660 s after it was asked, however early
+    # curl gave up, keeps its halves in this case, not the next one's.
+    sealed_within=$((asked + 660 - SECONDS))
+    [ "$sealed_within" -gt 60 ] || sealed_within=60
   fi
   if [ "$code" = 200 ] && [ "$streamed" = true ]; then
     if stream_complete "$path" "$out/request-$id.txt"; then complete=yes; else complete=no; fi
