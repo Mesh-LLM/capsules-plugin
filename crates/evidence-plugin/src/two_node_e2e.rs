@@ -1416,15 +1416,12 @@ fn the_referees_verdict_is_sealed_on_both_nodes() {
             "{side}: {record:#}"
         );
     }
-    // Stock mesh-llm (0.78.x through the 0.79.0 pinned here) rejects `logprobs`, so the referee's answer
-    // carries none and it has no margin at the split to name a twin by
-    // (#155): the ruling is `inconclusive`, sealed with why. A server that
-    // serves logprobs (Mesh-LLM/mesh-llm#2565, in no stable release yet)
-    // would rule `contradicted:<twin B>` here.
+    // The referee's answer carries the token probabilities the first exchange
+    // asked for, so it has a margin at the split and names twin B (#155).
     assert_eq!(
         issued["verdict"],
-        json!(crate::referee::verdict::VERDICT_INCONCLUSIVE),
-        "no logprobs, no margin: the referee names no twin"
+        json!(crate::referee::verdict::contradicted(TWINS[1])),
+        "the referee's margin at the split names twin B"
     );
     assert_eq!(received["verdict"], issued["verdict"]);
     for (node, role) in [(&run.requester, "requester"), (&run.provider, "provider")] {
@@ -1450,12 +1447,22 @@ fn the_referees_verdict_is_sealed_on_both_nodes() {
             .filter(|h| h["verdict_capsule_id"] == json!(verdict_id))
             .collect();
         assert_eq!(held.len(), 1, "{file}: {held:#?}");
+        let sealed =
+            &held[0]["verdict_capsule"]["model_attestation"]["compute_attestation"]["adjudication"];
         assert!(
-            held[0]["verdict_capsule"]
-                .to_string()
-                .contains(crate::referee::verdict::INCONCLUSIVE_SPLIT_MARGIN_UNAVAILABLE),
-            "{file}: the sealed ruling says why it names no twin: {:#}",
-            held[0]["verdict_capsule"]
+            sealed.get("inconclusive_because").is_none(),
+            "{file}: {sealed:#}"
+        );
+        let nats = |field: &str| -> f64 {
+            sealed
+                .pointer(field)
+                .and_then(Value::as_str)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("{file}: no {field} in {sealed:#}"))
+        };
+        assert!(
+            nats("/split_margin/referee/margin") >= nats("/split_margin/threshold"),
+            "{file}: {sealed:#}"
         );
         let facts = crate::referee::hold::verdict_facts(&held[0]["verdict_capsule"], Some(&keys))
             .unwrap_or_else(|| {
@@ -1465,23 +1472,27 @@ fn the_referees_verdict_is_sealed_on_both_nodes() {
         assert_eq!(facts.selection_tier, Some(2));
     }
 
-    // The requester asked for it, so its own counts carry it for each twin.
-    let records: Vec<Value> = run.requester.ledger_lines();
-    let asked = crate::verdict_counts::read_requested(&run.requester.ledger_dir());
-    let by_peer = crate::verdict_counts::fold(&records, &asked);
-    // The ruling the admission pack's disputes row reads: neither twin is
-    // counted against.
-    for twin in TWINS {
-        let bucket = crate::verdict_counts::INCONCLUSIVE;
-        let verdicts = by_peer
-            .get(twin)
-            .unwrap_or_else(|| panic!("no verdict counted for {twin}"));
-        assert!(
-            verdicts.iter().any(|v| v.verdict_capsule_id == verdict_id
-                && v.referee_node_id == provider_id
-                && v.bucket == bucket),
-            "{twin} is {bucket}: {verdicts:?}"
-        );
+    // The requester asked for it and the provider issued it, so each node's
+    // own counts carry it for each twin. The ruling the admission pack's
+    // disputes row reads: twin B, and only twin B, is counted against.
+    for node in [&run.requester, &run.provider] {
+        let records: Vec<Value> = node.ledger_lines();
+        let asked = crate::verdict_counts::read_requested(&node.ledger_dir());
+        let by_peer = crate::verdict_counts::fold(&records, &asked);
+        for (twin, against) in TWINS.iter().zip([false, true]) {
+            let verdicts = by_peer
+                .get(*twin)
+                .unwrap_or_else(|| panic!("no verdict counted for {twin}"));
+            let counted = verdicts
+                .iter()
+                .find(|v| v.verdict_capsule_id == verdict_id && v.referee_node_id == provider_id)
+                .unwrap_or_else(|| panic!("{twin}: the verdict is not counted: {verdicts:?}"));
+            assert_eq!(
+                counted.bucket == crate::verdict_counts::CONTRADICTED,
+                against,
+                "{twin}: {verdicts:?}"
+            );
+        }
     }
 }
 

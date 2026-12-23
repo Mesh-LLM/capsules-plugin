@@ -147,8 +147,7 @@ fn put_twin_halves_on_the_requester() {
         .and_then(Value::as_str)
         .expect("the provider answered with text");
     // Twin B differs at the first word, so the referee's answer, which is
-    // twin A's, decides: with a margin at the split the verdict would
-    // contradict twin B; stock mesh-llm serves none, so it is inconclusive.
+    // twin A's, decides: its margin at the split is what contradicts twin B.
     let answers = [text.to_string(), format!("twin-b {text}")];
     let pem = std::fs::read_to_string(requester_dir.join("keys").join("node-key.pem")).unwrap();
     let requester_key = capsule_evidence_lib::keys::load_signing_key_pem(&pem).unwrap();
@@ -166,7 +165,14 @@ fn put_twin_halves_on_the_requester() {
     for (twin, content) in TWINS.iter().zip(answers) {
         let mut response = answer.clone();
         response["id"] = json!(format!("{TWIN_BRACKET_ID}-{twin}"));
-        response["choices"][0]["message"]["content"] = json!(content);
+        if response["choices"][0]["message"]["content"] != json!(content) {
+            // The provider's token probabilities spell its answer, not this
+            // one.
+            if let Some(choice) = response["choices"][0].as_object_mut() {
+                choice.remove("logprobs");
+            }
+            response["choices"][0]["message"]["content"] = json!(content);
+        }
         let half = twin_half(&template, twin, request, &response);
         let reply = receive(&receiver, half.to_string().as_bytes(), Some(twin), &now)
             .expect("the requester's own writes succeed");
