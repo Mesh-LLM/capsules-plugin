@@ -15,24 +15,19 @@ const line = (mark: CheckLine['mark']): CheckLine => ({
 describe('summarizeMarks — every count over its total, no score', () => {
   it('puts a denominator on each number', () => {
     const counts = countMarks([line('here'), line('node'), line('node'), line('not_set_up'), line('none'), line('failed')])
-    expect(summarizeMarks(counts, true)).toBe(
-      '3/6 checked (1 here, 2 node says) · 1/6 failed · 1/6 not set up · 1/6 nothing to check yet'
-    )
-    expect(summarizeMarks(counts, false)).toBe(
-      '3/6 checked · 1/6 failed · 1/6 not set up · 1/6 nothing to check yet'
+    expect(summarizeMarks(counts)).toBe(
+      '1/6 passed · 2/6 reported, not checked here · 2/6 not checked here · 1/6 failed'
     )
   })
 
-  it('omits the empty kinds, and says 0/N when nothing is checked', () => {
-    expect(summarizeMarks(countMarks([line('none'), line('none')]), true)).toBe(
-      '0/2 checked · 2/2 nothing to check yet'
-    )
+  it('omits the empty kinds, and says 0/N when nothing passed', () => {
+    expect(summarizeMarks(countMarks([line('none'), line('not_set_up')]))).toBe('0/2 passed · 2/2 not checked here')
   })
 })
 
 describe('markOfCell', () => {
   const cell = (state: string, recomputed: boolean) => ({ state, label: state, detail: '', recomputed })
-  it('separates checked here from node says, and never turns an unchecked cell into a pass', () => {
+  it('separates passed from reported, and never turns an unchecked cell into a pass', () => {
     expect(markOfCell(cell('PASS', true))).toBe('here')
     expect(markOfCell(cell('PASS', false))).toBe('node')
     expect(markOfCell(cell('FAIL', false))).toBe('failed')

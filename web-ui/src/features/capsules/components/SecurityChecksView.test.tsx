@@ -106,14 +106,14 @@ describe('SecurityChecksView — four questions, each group closed until opened'
     for (const group of groups) {
       expect(group.querySelector('button')).toHaveAttribute('aria-expanded', 'false')
       expect(group.querySelector('[data-check-line]')).toBeNull()
-      expect(group.querySelector('[data-group-summary]')?.textContent).toMatch(/^\d+\/\d+ checked/)
+      expect(group.querySelector('[data-group-summary]')?.textContent).toMatch(/^\d+\/\d+ passed/)
     }
   })
 
   it('every count carries its denominator, in the headline and in each group summary', () => {
     const { container } = renderView()
     const headline = container.querySelector('[data-checks-headline]') as HTMLElement
-    expect(headline.textContent).toMatch(/^\d+\/\d+ checked/)
+    expect(headline.textContent).toMatch(/^\d+\/\d+ passed/)
     for (const piece of headline.textContent?.split(' · ') ?? []) expect(piece).toMatch(/\d+\/\d+/)
     expect(headline.textContent).not.toMatch(/%|score|grade/i)
   })
@@ -646,5 +646,22 @@ describe('SecurityChecksView — per-row "Save receipt page"', () => {
     renderView()
     expect(screen.queryByRole('button', { name: /open in Logs/i })).not.toBeInTheDocument()
     for (const button of screen.getAllByRole('button')) expect(button).not.toBeDisabled()
+  })
+})
+
+describe('SecurityChecksView — chip colour (#424)', () => {
+  it('colours only what was recomputed here: a reported result is neutral, never green', async () => {
+    renderView()
+    await openAllGroups()
+    const chips = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-check-line] [data-source] button > span')).filter(
+        (chip) => chip.textContent === label
+      )
+    const reported = chips('reported, not checked here')
+    expect(reported.length).toBeGreaterThan(0)
+    for (const chip of reported) expect(chip.style.color).toBe('var(--color-fg-dim)')
+    const passed = chips('passed')
+    expect(passed.length).toBeGreaterThan(0)
+    for (const chip of passed) expect(chip.style.color).toBe('var(--color-good-text)')
   })
 })

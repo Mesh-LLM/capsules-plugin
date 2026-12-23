@@ -38,7 +38,9 @@ import {
 import { ChipExplanationPopover } from '@/features/capsules/components/ChipExplanationPopover'
 import { RECEIPT_PAGE_SENTENCE, SaveReceiptPage } from '@/features/capsules/components/SaveReceiptPage'
 
-function badgeToneFor(state: string): StatusBadgeTone {
+/** Colour only for what was recomputed here (#424): anything else is neutral. */
+function badgeToneFor({ state, recomputed }: ChecksSideCell): StatusBadgeTone {
+  if (!recomputed) return 'muted'
   const tone = toneForState(state)
   return tone === 'neutral' ? 'muted' : (tone as StatusBadgeTone)
 }
@@ -96,7 +98,7 @@ function ChecksCell({
         factKey={factKey}
         propertyKey={propertyKey}
       >
-        <StatusBadge className="max-sm:px-1.5" size="caption" tone={badgeToneFor(cell.state)}>
+        <StatusBadge className="max-sm:px-1.5" size="caption" tone={badgeToneFor(cell)}>
           {cell.label}
         </StatusBadge>
       </ChipExplanationPopover>
@@ -279,7 +281,7 @@ function CheckGroupSection({
           {open ? '▾' : '▸'} {group.question}
         </span>
         <span className="type-caption text-fg-faint" data-group-summary="true">
-          {summarizeMarks(counts, false)}
+          {summarizeMarks(counts)}
         </span>
       </button>
       {open
@@ -368,7 +370,7 @@ export function SecurityChecksView({
       yours: soleWeights(localRecord ?? row.raw.mine.record),
       theirs: soleWeights(theirsRecompute.status === 'found' ? theirsRecompute.peerRecord : null)
     } })
-  const headline = summarizeMarks(countMarks(groups.flatMap((group) => group.lines)), true)
+  const headline = summarizeMarks(countMarks(groups.flatMap((group) => group.lines)))
 
   const isOpen = (group: CheckGroup) => chosen[group.key] ?? group.lines.some((line) => line.mark === 'failed')
   const openKeys = groups.filter(isOpen).map((group) => group.key).join(',')

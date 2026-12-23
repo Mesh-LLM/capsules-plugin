@@ -306,17 +306,15 @@ export function countMarks(lines: readonly CheckLine[]): MarkCounts {
   return counts
 }
 
-/** What a set of checks found, every count over its total:
- *  "6/15 checked (2 here, 4 node says) · 1/15 failed · 3/15 not set up". */
-export function summarizeMarks(counts: MarkCounts, withBreakdown: boolean): string {
-  const checked = counts.here + counts.node
-  const parts = [
-    withBreakdown && checked > 0
-      ? `${checked}/${counts.total} checked (${counts.here} here, ${counts.node} node says)`
-      : `${checked}/${counts.total} checked`
-  ]
+/** What a set of checks found, in the four check states (#424), every count
+ *  over its total: "2/15 passed · 4/15 reported, not checked here ·
+ *  8/15 not checked here · 1/15 failed". Every ○ line is "not checked here",
+ *  whether or not this node has it set up. */
+export function summarizeMarks(counts: MarkCounts): string {
+  const notChecked = counts.not_set_up + counts.none
+  const parts = [`${counts.here}/${counts.total} passed`]
+  if (counts.node > 0) parts.push(`${counts.node}/${counts.total} reported, not checked here`)
+  if (notChecked > 0) parts.push(`${notChecked}/${counts.total} not checked here`)
   if (counts.failed > 0) parts.push(`${counts.failed}/${counts.total} failed`)
-  if (counts.not_set_up > 0) parts.push(`${counts.not_set_up}/${counts.total} not set up`)
-  if (counts.none > 0) parts.push(`${counts.none}/${counts.total} nothing to check yet`)
   return parts.join(' · ')
 }
