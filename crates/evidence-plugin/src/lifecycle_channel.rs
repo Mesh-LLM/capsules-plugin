@@ -397,6 +397,12 @@ pub struct HostServingProvenance {
     /// "requester unknown", and nothing is pushed.
     #[serde(default)]
     pub requested_by_node_id: Option<String>,
+    /// Not the host's event: the id the host's status lists this node's one
+    /// served model by (`host_status::own_model`), added here before sealing
+    /// when the event names no canonical ref, so the served half states the
+    /// name a session's model policy may use (a `--model` alias).
+    #[serde(skip)]
+    pub listed_as: Option<String>,
 }
 
 /// Cap on the in-memory lifecycle-event mirror: a long-lived plugin on a
@@ -1296,6 +1302,7 @@ mod tests {
                 vram_bytes: None,
                 is_soc: None,
                 requested_by_node_id: None,
+                listed_as: None,
             }),
             twin_bracket_id: None,
             response_text_digest: None,

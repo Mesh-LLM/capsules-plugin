@@ -147,6 +147,8 @@ pub struct ServingProvenance {
     /// computed yet for this model).
     pub weights_digest: Option<String>,
     pub model_canonical_ref: Option<String>,
+    /// The id the host's status lists the model by, when its event named none.
+    pub model_listed_as: Option<String>,
     pub model_revision: Option<String>,
     /// Token accounting from the response `usage`, or `None` if absent.
     pub usage: Option<TokenUsage>,
@@ -263,6 +265,10 @@ impl ServingProvenance {
         // hostname: OMITTED entirely unless the operator opted in upstream --
         // the sealed body travels to every counterparty, and a machine name
         // is not theirs to receive by default.
+        // Only when stated, so a record without it keeps the id it had.
+        if let Some(listed_as) = &self.model_listed_as {
+            value["model"]["listed_as"] = json!(listed_as);
+        }
         if let Some(hostname) = &self.hostname {
             value
                 .as_object_mut()
@@ -2644,6 +2650,7 @@ mod tests {
                     model_identity_hash: Some("a".repeat(64)),
                     weights_digest: Some("9".repeat(64)),
                     model_canonical_ref: Some("repo@rev/model.gguf".to_string()),
+                    model_listed_as: None,
                     model_revision: Some("rev".to_string()),
                     usage: Some(TokenUsage {
                         prompt_tokens: 11,
