@@ -115,7 +115,7 @@ const RECORD_TYPE_PADDING: &str = "padding";
 /// padding shape (nothing beyond the allowed members). A line that claims to
 /// be padding but carries anything else is not one this store wrote, so it
 /// is shown as a record, never hidden.
-fn is_padding_record(record: &Value) -> bool {
+pub(crate) fn is_padding_record(record: &Value) -> bool {
     record.get("record_type").and_then(Value::as_str) == Some(RECORD_TYPE_PADDING)
         && crate::producer::padding::check_padding_shape(record).is_ok()
 }

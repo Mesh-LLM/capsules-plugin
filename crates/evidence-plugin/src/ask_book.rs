@@ -95,20 +95,22 @@ pub struct Pinned {
 struct AskBook<'a> {
     capsules: &'a CapsuleState,
     now: String,
-    records: Vec<(String, Map<String, Value>)>,
+    records: Entries,
     /// What [`seal_response`] found for the reply it is recording: the
     /// outcome, and the check added to the response statement.
     found: (&'static str, Value),
 }
 
 impl<'a> AskBook<'a> {
-    fn open(capsules: &'a CapsuleState, now: &str) -> Self {
-        Self {
+    /// Refused when the ledger cannot be read whole: a record not read could
+    /// be the outcome of a request, so nothing is asked or recorded over it.
+    fn open(capsules: &'a CapsuleState, now: &str) -> Result<Self, AskError> {
+        Ok(Self {
             capsules,
             now: now.to_string(),
-            records: entries(capsules.ledger_dir()),
+            records: read_own(capsules).map_err(AskError::Corrupt)?,
             found: ("", Value::Null),
-        }
+        })
     }
 
     fn record(&self, leaf_index: usize) -> Option<Record> {
@@ -142,7 +144,7 @@ impl<'a> AskBook<'a> {
 
 /// Every record of this book on the ledger at `ledger_dir`, in ledger
 /// order, as `(record id, header)`.
-pub(crate) fn entries(ledger_dir: &std::path::Path) -> Vec<(String, Map<String, Value>)> {
+pub(crate) fn entries(ledger_dir: &std::path::Path) -> Entries {
     crate::evidence_panes::read_capsule_records(ledger_dir)
         .iter()
         .filter_map(|record| {
@@ -150,6 +152,54 @@ pub(crate) fn entries(ledger_dir: &std::path::Path) -> Vec<(String, Map<String, 
             Some((id, entry_block(record)?.clone()))
         })
         .collect()
+}
+
+/// Every ask entry on the ledger, each under its record id.
+type Entries = Vec<(String, Map<String, Value>)>;
+
+/// [`read_entries`] of this node's own ledger, which must still hold the
+/// record this process sealed last: a chain that lost its tail reads as a
+/// shorter, whole one otherwise.
+fn read_own(capsules: &CapsuleState) -> Result<Entries, String> {
+    // Read first, so a record sealed meanwhile is never looked for.
+    let head = capsules.chain_head();
+    read_entries(capsules.ledger_dir(), head.as_deref())
+}
+
+/// [`entries`], or why the ledger could not be read whole: a read error, a
+/// lost entry, a line that does not parse, or no record `head`. A flat file's
+/// torn last line is no record.
+fn read_entries(ledger_dir: &Path, head: Option<&str>) -> Result<Entries, String> {
+    let lines = crate::chain_store::whole_chain_lines(ledger_dir)
+        .map_err(|e| format!("the ledger could not be read: {e}"))?;
+    let mut entries = Vec::new();
+    let mut held_head = head.is_none();
+    for (position, line) in lines.iter().enumerate() {
+        let record = crate::producer::jcs::decode_record(line)
+            .map_err(|e| format!("line {} of the ledger does not parse: {e}", position + 1))?;
+        // A line that is JSON but no record hides one as well.
+        let malformed = || format!("line {} of the ledger is no record", position + 1);
+        let id = record.get("capsule_id").and_then(Value::as_str);
+        let Some(id) = id else {
+            if crate::evidence_panes::is_padding_record(&record) {
+                continue;
+            }
+            return Err(malformed());
+        };
+        held_head |= head == Some(id);
+        match record
+            .pointer("/model_attestation/compute_attestation")
+            .and_then(|c| c.get(BLOCK))
+        {
+            Some(Value::Object(block)) => entries.push((id.to_string(), block.clone())),
+            Some(_) => return Err(malformed()),
+            None => {}
+        }
+    }
+    if !held_head {
+        return Err("the ledger no longer holds the last record this node sealed".into());
+    }
+    Ok(entries)
 }
 
 /// Whether the entry `header` cites `record_id`: how a response or an
@@ -243,7 +293,7 @@ impl Book for AskBook<'_> {
     ) -> Result<OutcomeSeal, SealError> {
         static OUTCOMES: Mutex<()> = Mutex::new(());
         let _one = OUTCOMES.lock().unwrap_or_else(PoisonError::into_inner);
-        self.records = entries(self.capsules.ledger_dir());
+        self.records = read_own(self.capsules).map_err(SealError)?;
         if self.outcome_recorded(request_record_id) {
             return Ok(OutcomeSeal::AlreadyRecorded);
         }
@@ -379,7 +429,7 @@ pub fn record_request(
     // The nonce-reuse scan reads the book and the seal appends to it: one turn,
     // so two asks with one nonce cannot both pass the scan (#535).
     let _turn = capsules.hold_appends();
-    let mut book = AskBook::open(capsules, now);
+    let mut book = AskBook::open(capsules, now)?;
     let sent = evidencebook::ask::request_sent_with_commitment(
         &mut book,
         octets.as_bytes(),
@@ -479,7 +529,10 @@ pub fn record_response(
     // the reply arrives, so a restart seals the same result.
     let statement = (verification["state"] == "refusal")
         .then(|| {
+            // Unreadable here, the check is made at the seal, which refuses:
+            // the reply is still made durable below.
             AskBook::open(capsules, now)
+                .ok()?
                 .header(request_record_id)
                 .and_then(|h| h.get("statement"))
                 .cloned()
@@ -502,6 +555,7 @@ pub fn record_response(
             "reply": String::from_utf8_lossy(reply),
             "verification": verification,
             "responder_keys": pinned.map(|k| [&k.signer, &k.checkpoint]),
+            "this_node": this_node,
             "received_at": now,
         }),
     )
@@ -513,6 +567,7 @@ pub fn record_response(
         reply,
         &verification,
         now,
+        this_node,
         pinned,
     )
 }
@@ -549,6 +604,7 @@ fn with_policy_check(
 
 /// [`record_response`] without the intent line: keep the reply's bytes and
 /// seal the response. [`resume_asks`] finishes an intent through it.
+#[allow(clippy::too_many_arguments)] // the facts an intent line holds
 fn seal_response(
     capsules: &CapsuleState,
     request_record_id: &str,
@@ -556,11 +612,12 @@ fn seal_response(
     reply: &[u8],
     verification: &Value,
     now: &str,
+    this_node: Option<&str>,
     pinned: Option<&Pinned>,
 ) -> Result<(Sealed, Value), AskError> {
     let answer: Value = serde_json::from_slice(reply)
         .map_err(|e| AskError::Invalid(format!("the reply is not JSON: {e}")))?;
-    let mut book = AskBook::open(capsules, now);
+    let mut book = AskBook::open(capsules, now)?;
     let Some(statement) = book
         .header(request_record_id)
         .filter(|h| h.get("record_type") == Some(&json!(record_types::REQUEST)))
@@ -576,9 +633,9 @@ fn seal_response(
             "an outcome is already recorded for request {request_digest}"
         )));
     }
-    // An intent kept by an earlier version carries no check yet, and no id
-    // it was sent as.
-    let verification = with_policy_check(capsules, &statement, reply, verification, None);
+    // A check already made is kept. One not made yet uses the id the request
+    // was sent as, which an intent from an earlier version does not hold.
+    let verification = with_policy_check(capsules, &statement, reply, verification, this_node);
     book.found = (outcome(&answer, &verification), verification.clone());
     // Only a reply this node itself checked under a key is the crate's to
     // record: not one read after that key was gone.
@@ -752,7 +809,7 @@ pub fn record_absence(
     window_closes: &str,
     now: &str,
 ) -> Result<Sealed, AskError> {
-    let mut book = AskBook::open(capsules, now);
+    let mut book = AskBook::open(capsules, now)?;
     evidencebook::ask::record_absence(&mut book, request_record_id, window_closes, "")
 }
 
@@ -766,7 +823,13 @@ pub fn record_absence(
 /// line first, never an absence. Returns how many were sealed, responses
 /// and absences; one that cannot be is logged and left pending.
 pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
-    let mut book = AskBook::open(capsules, now);
+    let mut book = match AskBook::open(capsules, now) {
+        Ok(book) => book,
+        Err(error) => {
+            tracing::warn!(%error, "no ask is closed this start");
+            return (0, Vec::new());
+        }
+    };
     let Some(now_t) = chrono::DateTime::parse_from_rfc3339(now).ok() else {
         return (0, Vec::new());
     };
@@ -876,6 +939,7 @@ fn finish_intents<'a>(
             reply.as_bytes(),
             &verification,
             now,
+            field("this_node"),
             pinned.as_ref(),
         ) {
             Ok(_) => recovered += 1,
@@ -884,7 +948,13 @@ fn finish_intents<'a>(
             }
         }
     }
-    *book = AskBook::open(capsules, now);
+    *book = match AskBook::open(capsules, now) {
+        Ok(book) => book,
+        Err(error) => {
+            tracing::warn!(%error, "no absence is sealed this start");
+            return (recovered, Vec::new(), Vec::new());
+        }
+    };
     let keep = |list: Vec<Asked>| -> Vec<Asked> {
         list.into_iter()
             .filter(|a| !done.contains(&a.record_id))

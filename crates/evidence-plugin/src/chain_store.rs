@@ -1218,6 +1218,30 @@ pub fn chain_lines(ledger_dir: &Path) -> io::Result<Vec<Vec<u8>>> {
         .unwrap_or_default())
 }
 
+/// [`chain_lines`] read whole from the shelf now, every entry and its record,
+/// never from what an earlier read held: refused when an entry or a record is
+/// missing or unreadable, or the log holds fewer entries than it has committed
+/// to its tree. For what must not be decided over part of a chain.
+pub fn whole_chain_lines(ledger_dir: &Path) -> io::Result<Vec<Vec<u8>>> {
+    let view = match is_store_layout(ledger_dir) {
+        true => ShelfView::open(ledger_dir)?,
+        false => None,
+    };
+    let Some(view) = view else {
+        return chain_lines(ledger_dir);
+    };
+    // Read first, so an append made meanwhile never fails the check.
+    let committed = view.log.load_cll().map_err(other)?.indexed_seq;
+    let lines = shelf_lines(ledger_dir)?;
+    if (lines.len() as u64) < committed {
+        return Err(other(format!(
+            "the chain has lost entries: {} read, {committed} committed",
+            lines.len()
+        )));
+    }
+    Ok(lines)
+}
+
 /// The chain's lines on the shelf under `ledger_dir`, whatever the layout
 /// readers use: for the import's check of a shelf it is still writing.
 fn shelf_lines(ledger_dir: &Path) -> io::Result<Vec<Vec<u8>>> {
