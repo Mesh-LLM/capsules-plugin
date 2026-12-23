@@ -156,15 +156,15 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-evidence-artifact 0.0.4.
-capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.19" }
+capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.20" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-evidence.
-checkpointed-local-log = { version = "0.9.0", features = ["sqlite"] }
+checkpointed-local-log = { version = "0.13.0", features = ["sqlite"] }
 # The chain's records: capsule-evidence's artifact store (SQLite backend), the
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
 # shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
 # and the shelf both use, so they pass records through one crate.
-capsule-evidence-artifact = { version = "0.0.7", features = ["sqlite"] }
+capsule-evidence-artifact = { version = "0.0.8", features = ["sqlite"] }
 # The shelf's host table beside CLL's and the artifact store's tables (the
 # chain's checkpoint history, `chain_store::ChainLog`) and the readers'
 # connections: the rusqlite both of those build, with its bundled SQLite.
@@ -177,7 +177,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 # check of Checkpointed Local Log material (`cll`) and witness receipts
 # (`receipt`). The artifact is built by evidencebook (below).
 # Pinned exactly: a new release may change what verifies.
-evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptance"] }
+evidence-request = { version = "=0.12.0", features = ["cll", "receipt", "acceptance"] }
 # The "asked of you" log (`evidence_answer::log_received`) is evidencebook's
 # `received` (evidencebook#35), and a ledger line is read into its
 # `served_summary` facts (`evidence_log::leaf_facts`), whose model Service
@@ -203,7 +203,7 @@ evidence-request = { version = "=0.8.1", features = ["cll", "receipt", "acceptan
 # The x-deal profiles are their own crate (`actionstate-deal`), named
 # `evidencebook-deal` here so the code's paths stay. It takes the same
 # `capsule-evidence-store` line.
-evidencebook = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
+evidencebook = { package = "capsule-evidence-store", version = "=0.0.6", features = ["shelf"] }
 evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
@@ -219,7 +219,7 @@ capsule-engine = "=0.1.0"
 # Mesh-LLM/capsules-plugin#335).
 # The lock holds two lines of this crate: 0.17.0 (the capsule-evidence stores'
 # and the pinned evidencebook-deal's) and this one. No value of this crate's types crosses between them.
-agent-action-capsule = { version = "0.20.0", features = ["strict", "inference-history"] }
+agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }
@@ -310,5 +310,6 @@ mesh-llm-plugin = { git = "https://github.com/Mesh-LLM/mesh-llm", rev = "8b7f118
 # so the ledger and the shelf share one artifact `Store` trait. It also carries
 # the SCRAPI dispatch (Mesh-LLM/capsules-plugin#458). Drop these two lines and
 # raise the version requirements once a release carries this commit.
-capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "e51c77c9ae82c1e6a82bfc77cd217983bf11c883" }
-capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "e51c77c9ae82c1e6a82bfc77cd217983bf11c883" }
+capsule-evidence = { git = "https://github.com/action-state-group/capsule-evidence", rev = "ee40dcac827cf8ed02178967c8b575fac79bcb2f" }
+capsule-evidence-artifact = { git = "https://github.com/action-state-group/capsule-evidence", rev = "ee40dcac827cf8ed02178967c8b575fac79bcb2f" }
+capsule-evidence-store = { git = "https://github.com/action-state-group/capsule-evidence", rev = "ee40dcac827cf8ed02178967c8b575fac79bcb2f" }

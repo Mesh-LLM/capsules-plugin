@@ -772,6 +772,7 @@ impl ChainStores {
                 developer: String::new(),
                 signer: Arc::new(key.clone()),
                 checkpoint_key: key,
+                trusted_checkpoint_keys: Vec::new(),
                 originals: artifacts.clone(),
                 now: None,
                 authenticated_indexes: None,
@@ -1003,6 +1004,7 @@ fn migrated_witness_rows(cp: &CheckpointRecord, cose: &[u8]) -> anyhow::Result<V
             checkpoint_size: cp.mmr_size,
             checkpoint: cose.to_vec(),
             attempts: 1,
+            marks: Default::default(),
             next_attempt_at: Timestamp::now(),
             receipt: Some(WitnessReceiptState {
                 bytes: b64(&witness.receipt_b64)?,

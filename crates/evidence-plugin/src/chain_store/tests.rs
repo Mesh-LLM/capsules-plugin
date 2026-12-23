@@ -2031,7 +2031,7 @@ fn a_flat_chain_with_ml_dsa_records_opens_and_imports_with_its_key_file() {
 /// the size, and leaves the flat files as they were.
 #[test]
 fn an_import_of_two_statements_at_one_size_is_refused_and_keeps_the_files() {
-    use cll::checkpoint::{checkpoint_to_cose, try_sign_checkpoint_digest};
+    use cll::checkpoint::{checkpoint_to_cose_legacy, try_sign_checkpoint_digest};
     let _budget = UnboundedImport::new();
     let dir = flat_node("equal-size", &[4]);
     let ledger = dir.join("ledger");
@@ -2049,7 +2049,8 @@ fn an_import_of_two_statements_at_one_size_is_refused_and_keeps_the_files() {
     second.timestamp = "2099-01-01T00:00:00Z".into();
     second.witnesses.clear();
     second.signature = try_sign_checkpoint_digest(&second, &key).unwrap();
-    let statement = checkpoint_to_cose(&second, &key, &peaks, Some(&peaks), None, None).unwrap();
+    let statement =
+        checkpoint_to_cose_legacy(&second, &key, &peaks, Some(&peaks), None, None).unwrap();
     let mut line = serde_json::to_value(&second).unwrap();
     line["checkpoint_cose"] = Value::String(hex::encode(statement));
     let path = ledger.join(FLAT_CHECKPOINTS_FILE);
