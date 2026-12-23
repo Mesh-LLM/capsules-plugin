@@ -415,6 +415,17 @@ pub(crate) async fn ask(
             )
         }
     };
+    let recorded = {
+        let verify = verify.clone();
+        let pinned = crate::ask_book::Pinned {
+            signer: args.responder_key.clone(),
+            checkpoint: checkpoint_key.map_or_else(
+                || args.responder_key.clone(),
+                |key| hex::encode(key.as_bytes()),
+            ),
+        };
+        move |sent: &[u8], answer: &Value| (verify(sent, answer), Some(pinned))
+    };
     let too_late = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exchange = {
         let (relays, mailbox_key, sent) =
@@ -454,7 +465,7 @@ pub(crate) async fn ask(
     tokio::spawn(crate::mesh_evidence_bridge::settle_ask(
         capsules,
         asked,
-        verify,
+        recorded,
         sent.clone(),
         exchange,
         closes_at,

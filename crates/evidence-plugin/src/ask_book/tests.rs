@@ -251,6 +251,7 @@ fn a_reply_in_the_window_is_the_response_and_forecloses_an_absence() {
         &verification,
         "2026-10-29T12:00:02Z",
         None,
+        None,
     )
     .unwrap();
     let header = header_of(&capsules, &response.0.record_id);
@@ -296,6 +297,7 @@ fn a_late_reply_never_replaces_the_absence() {
         &json!({"state": "refusal", "reason": "policy_declined"}),
         "2026-10-29T12:01:05Z",
         None,
+        None,
     );
     assert!(matches!(late, Err(AskError::Invalid(_))), "{late:?}");
     assert!(
@@ -319,6 +321,7 @@ fn a_response_cites_only_a_recorded_request() {
         &reply(&json!({})),
         &json!({"state": "artifact"}),
         ASKED_AT,
+        None,
         None,
     );
     assert!(matches!(late, Err(AskError::NotFound(_))), "{late:?}");
@@ -367,6 +370,7 @@ fn at_start_the_absences_owed_are_sealed_once_and_open_windows_returned() {
         &reply(&json!({"artifact": "AAAA"})),
         &json!({"state": "artifact"}),
         "2026-10-29T12:00:01Z",
+        None,
         None,
     )
     .unwrap();
@@ -433,6 +437,7 @@ fn a_signed_refusal_is_checked_against_the_commitment_the_ask_recorded() {
         &reply(&json!({"reason": "no_such_subject"})),
         &json!({"state": "refusal", "reason": "no_such_subject"}),
         "2026-10-29T12:00:02Z",
+        None,
         None,
     )
     .unwrap();
@@ -588,6 +593,7 @@ fn requests_sealed_in_the_old_shape_still_verify_and_read() {
         &json!({"state": "refusal", "reason": "no_such_subject"}),
         "2026-10-29T12:00:02Z",
         None,
+        None,
     )
     .unwrap();
     assert_eq!(verification["policy_check"]["status"], "MISMATCH");
@@ -619,6 +625,7 @@ fn an_artifact_carries_no_policy_check() {
         &json!({"state": "artifact"}),
         "2026-10-29T12:00:02Z",
         None,
+        None,
     )
     .unwrap();
     assert_eq!(verification, json!({"state": "artifact"}));
@@ -638,6 +645,7 @@ fn answered(capsules: &CapsuleState) -> String {
         SENT_REPLY,
         &json!({"state": "refusal", "reason": "policy_declined"}),
         "2026-10-29T12:00:02Z",
+        None,
         None,
     )
     .unwrap()
@@ -767,6 +775,7 @@ fn a_reply_that_is_not_json_is_neither_kept_nor_recorded() {
         b"not json",
         &json!({"state": "not_evidence"}),
         "2026-10-29T12:00:02Z",
+        None,
         None,
     );
     assert!(matches!(refused, Err(AskError::Invalid(_))), "{refused:?}");
@@ -1050,6 +1059,7 @@ mod refusal_check {
             &verification,
             "2026-10-29T12:00:02Z",
             this_node,
+            None,
         )
         .unwrap();
         let sealed = header_of(capsules, &response.record_id)["statement"].clone();
@@ -1298,6 +1308,7 @@ mod refusal_check {
             &json!({"state": "refusal", "reason": "no_such_subject"}),
             "2026-10-29T12:00:02Z",
             None,
+            None,
         )
         .unwrap();
         assert_eq!(verification["policy_check"]["status"], "MISMATCH");
@@ -1306,4 +1317,158 @@ mod refusal_check {
             before["policy_digest"]
         );
     }
+}
+
+/// Under the pinned keys, a reply the responder signed is recorded with the
+/// crate's statement; one it did not sign, which the crate records nothing
+/// for, is still recorded as received, so no absence follows it.
+#[test]
+fn a_signed_reply_is_the_crates_statement_and_an_unsigned_one_still_closes_the_ask() {
+    use ed25519_dalek::SigningKey;
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let id = hex::encode(key.verifying_key().to_bytes());
+    let pinned = Pinned {
+        signer: id.clone(),
+        checkpoint: id.clone(),
+    };
+    for signed in [true, false] {
+        let (capsules, _dir) = state();
+        let sent = request(None);
+        let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+        // Signed as a responder signs it, by the pinned key or by another.
+        let signer = if signed {
+            key.clone()
+        } else {
+            SigningKey::from_bytes(&[8; 32])
+        };
+        let refusal = evidence_request::refusal::sign(
+            &digest_of(&sent),
+            evidence_request::registry::Reason::PolicyDeclined,
+            "2026-10-29T12:00:01Z",
+            &signer,
+        )
+        .unwrap()
+        .to_json();
+        let checked = json!({"state": if signed { "refusal" } else { "not_evidence" }});
+
+        let (response, _) = record_response(
+            &capsules,
+            &asked.record_id,
+            &digest_of(&sent),
+            &reply(&refusal),
+            &checked,
+            "2026-10-29T12:00:02Z",
+            None,
+            Some(&pinned),
+        )
+        .unwrap();
+        let statement = header_of(&capsules, &response.record_id)["statement"].clone();
+        assert_eq!(statement["verification"]["state"], checked["state"]);
+        assert_eq!(
+            statement["response_digest"],
+            hex::encode(Sha256::digest(reply(&refusal)))
+        );
+        if signed {
+            assert_eq!(statement["outcome"], "refusal");
+            assert_eq!(statement["key_id"], json!(id));
+            assert_eq!(statement["checkpoint_key_id"], json!(id));
+            assert_eq!(statement["reason"], "policy_declined");
+        } else {
+            assert_eq!(statement["outcome"], "refusal_nonconformant");
+            assert!(statement.get("key_id").is_none(), "{statement}");
+        }
+        assert_eq!(
+            kept_reply(capsules.ledger_dir(), &response.record_id).unwrap(),
+            reply(&refusal)
+        );
+        assert!(record_absence(
+            &capsules,
+            &asked.record_id,
+            &asked.window_closes,
+            "2026-10-29T12:01:01Z",
+        )
+        .is_err());
+    }
+}
+
+/// A reply made durable with the keys it was read under is finished through
+/// the crate after a restart.
+#[test]
+fn an_intent_with_pinned_keys_is_recorded_through_the_crate_at_start() {
+    use ed25519_dalek::SigningKey;
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let id = hex::encode(key.verifying_key().to_bytes());
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    let refusal = evidence_request::refusal::sign(
+        &digest_of(&sent),
+        evidence_request::registry::Reason::PolicyDeclined,
+        "2026-10-29T12:00:01Z",
+        &key,
+    )
+    .unwrap()
+    .to_json();
+    let bytes = reply(&refusal);
+    crate::record_push_receive::append(
+        capsules.ledger_dir(),
+        REPLY_INTENTS_FILENAME,
+        &json!({
+            "request_record_id": asked.record_id,
+            "request_digest": digest_of(&sent),
+            "response_digest": hex::encode(Sha256::digest(&bytes)),
+            "reply": String::from_utf8_lossy(&bytes),
+            "verification": {"state": "refusal"},
+            "responder_keys": [id, id],
+            "received_at": "2026-10-29T12:00:02Z",
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(resume_asks(&capsules, "2026-10-29T12:05:00Z").0, 1);
+    let (_, response) = records(&capsules)
+        .into_iter()
+        .find(|(_, h)| h["record_type"] == "evidence_response")
+        .unwrap();
+    assert_eq!(response["statement"]["key_id"], json!(id));
+    assert_eq!(response["statement"]["outcome"], "refusal");
+}
+
+/// Where the crate's verdict is not this node's, the record carries this
+/// node's outcome alone, never both.
+#[test]
+fn a_reply_the_crate_judges_otherwise_keeps_this_nodes_outcome() {
+    use ed25519_dalek::SigningKey;
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let id = hex::encode(key.verifying_key().to_bytes());
+    let pinned = Pinned {
+        signer: id.clone(),
+        checkpoint: id,
+    };
+    let (capsules, _dir) = state();
+    let sent = request(None);
+    let asked = record_request(&capsules, &sent, PEER, None, ASKED_AT).unwrap();
+    let refusal = evidence_request::refusal::sign(
+        &digest_of(&sent),
+        evidence_request::registry::Reason::PolicyDeclined,
+        "2026-10-29T12:00:01Z",
+        &key,
+    )
+    .unwrap()
+    .to_json();
+    let (response, _) = record_response(
+        &capsules,
+        &asked.record_id,
+        &digest_of(&sent),
+        &reply(&refusal),
+        &json!({"state": "not_evidence"}),
+        "2026-10-29T12:00:02Z",
+        None,
+        Some(&pinned),
+    )
+    .unwrap();
+    let statement = header_of(&capsules, &response.record_id)["statement"].clone();
+    assert_eq!(statement["outcome"], "refusal_nonconformant");
+    assert!(statement.get("key_id").is_none(), "{statement}");
+    assert!(statement.get("reason").is_none(), "{statement}");
 }
