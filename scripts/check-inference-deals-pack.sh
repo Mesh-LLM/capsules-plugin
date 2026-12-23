@@ -30,8 +30,9 @@ unreadable() { echo "check-inference-deals-pack: could not read $url ($*); nothi
 sha=$(cat "$pinned_file")
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "$pinned_file holds no full commit SHA"
 
-# The digest is the hex string on the line after the constant's name, or on it.
-digest=$(grep -A1 'const INFERENCE_DEALS_DIGEST' "$rust" | grep -oE '[0-9a-f]{64}') || fail "no INFERENCE_DEALS_DIGEST in $rust"
+# The digest is the whole quoted string on the line after the constant's name,
+# or on it.
+digest=$(grep -A1 'const INFERENCE_DEALS_DIGEST' "$rust" | grep -oE '"[0-9a-f]{64}"' | tr -d '"') || fail "no INFERENCE_DEALS_DIGEST in $rust"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/inference-deals-pack.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
