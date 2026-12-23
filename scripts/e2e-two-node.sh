@@ -161,7 +161,8 @@ EOF
   # Another plugin for this node (the Ollama leg's adapter), after the
   # capsules plugin's settings table.
   if [ -n "${EXTRA_PLUGIN:-}" ]; then printf '\n%s\n' "$EXTRA_PLUGIN" >> "$home/config.toml"; fi
-  env ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
+  # The caller's own console URL would hide whether the host's is used.
+  env -u CAPSULES_HOST_CONSOLE_URL ${NODE_ENV[@]+"${NODE_ENV[@]}"} HOME="$home" XDG_DATA_HOME="$home/.local/share" \
     MESH_LLM_CONFIG="$home/config.toml" \
     "$mesh_llm" serve --config "$home/config.toml" \
     --port "$api" --console "$console" --headless \
@@ -783,14 +784,15 @@ service_history_unbound() {
 # A mesh-llm that sets MESH_LLM_CONSOLE_URL (mesh-llm#3468, after v0.81.0)
 # lets each plugin read its peers' announced keys, on any console port and with
 # no override: the provider names the requester without a pin (#706).
+# Only a period-boundary checkpoint is answered with the history.
 service_history_announced() {
   local pin at
-  read -r pin at < <(checkpoint_pin newest) || return 1
+  read -r pin at < <(checkpoint_pin boundary) || return 1
   service_history_at "$pin" "$out/service-history-announced.json" \
     && jq -e '.verification.state == "artifact"' "$out/service-history-announced.json"
 }
 if grep -qa MESH_LLM_CONSOLE_URL "$mesh_llm"; then
-  wait_for 120 "the provider answers a Service History to the key the requester announced" service_history_announced
+  wait_for $((E2E_PERIOD_S + 120)) "the provider answers a Service History to the key the requester announced" service_history_announced
 else
   echo "skipped: this mesh-llm does not set MESH_LLM_CONSOLE_URL, so the provider learns no announced key (mesh-llm#3468)"
   wait_for 60 "the provider refuses a Service History to a key bound to no node" service_history_unbound
