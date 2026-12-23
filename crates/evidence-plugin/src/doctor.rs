@@ -327,22 +327,20 @@ fn controller_binding(
     }
 }
 
-/// The crate's view of this node's log; the rest is filled in by whoever
-/// asks it.
-fn facts(key_id: &str, anchors: &[String], entries: u64, covered: u64) -> Facts {
+/// The crate's view of this node's log: its latest checkpoint, the one the
+/// crate reads, and what it covers. The rest is filled in by whoever asks it.
+fn facts(key_id: &str, latest: Option<&String>, entries: u64, covered: u64) -> Facts {
     Facts {
         signer: key_id.to_string(),
         records: entries as usize,
         log: Log::Checkpointed(
-            anchors
-                .iter()
+            latest
                 .map(|anchor| CheckpointFact {
                     anchor: anchor.clone(),
                     entries: covered,
-                    // Only tells one checkpoint's deliveries from another's,
-                    // and only the latest checkpoint's are passed.
-                    tree_size: anchors.len() as u64,
+                    tree_size: covered,
                 })
+                .into_iter()
                 .collect(),
         ),
         witnesses: None,
@@ -353,6 +351,17 @@ fn facts(key_id: &str, anchors: &[String], entries: u64, covered: u64) -> Facts 
         derivations: Vec::new(),
         recipient_derivations: 0,
         standard_history: false,
+    }
+}
+
+/// The sharing switches the crate has, of this node's policy.
+fn crate_policy(policy: &Policy) -> SharePolicy {
+    let on = |on: bool, value: &str| if on { value } else { "off" }.to_string();
+    SharePolicy {
+        record_at_completion: on(policy.record_at_completion, "counterparty"),
+        history_segments: policy.history_segments.to_string(),
+        adjudications: on(policy.adjudications_delivered, "deliver_to_subjects"),
+        witness: String::new(),
     }
 }
 
@@ -375,7 +384,8 @@ pub fn findings(
     let mut out = evidencebook::doctor::findings(&Facts {
         controller_binding: Some(controller_binding),
         standard_history: policy.share_standard_history,
-        ..facts(&key_id, &book.anchors, book.leaves as u64, book.covered)
+        policy: crate_policy(policy),
+        ..facts(&key_id, latest, book.leaves as u64, book.covered)
     })
     .map_err(|e| format!("doctor: {e}"))?
     .into_iter()
@@ -573,25 +583,20 @@ fn witness(latest_signed: Option<&str>, witnesses: &Witnesses, checkpoints: usiz
         Some(held) => (held, true),
         None => (&witnesses.configured, false),
     };
-    let anchors = vec![
-        String::new();
-        if latest_signed.is_some() {
-            checkpoints
-        } else {
-            0
-        }
-    ];
+    // The size only pairs these deliveries with this checkpoint.
+    let latest = latest_signed.map(String::from);
+    let size = checkpoints as u64;
     let deliveries = urls
         .iter()
         .map(|url| Witness {
             witness: url.clone(),
-            tree_size: anchors.len() as u64,
+            tree_size: size,
             receipt,
         })
         .collect();
     let rows = evidencebook::doctor::findings(&Facts {
         witnesses: Some(deliveries),
-        ..facts("", &anchors, 0, 0)
+        ..facts("", latest.as_ref(), size, size)
     });
     let mut row = rows
         .ok()
@@ -659,7 +664,7 @@ fn probe_one(
     let outcome = probe_outcome(request, responder, &key_id, advertised, &mut own);
     let facts = facts(
         &commitment::key_id(responder.signing_key),
-        &book.anchors,
+        book.anchors.last(),
         book.leaves as u64,
         book.covered,
     );
@@ -674,16 +679,38 @@ fn probe_one(
         })
         .remove(0),
     );
-    match (&outcome, found.state) {
-        (_, STATE_MATCH) => {
+    // The crate decides the state; the words are this node's.
+    match &outcome {
+        Probed::Artifact { .. } if found.state == STATE_MATCH => {
             found.detail = format!(
                 "a stranger asking {asked} gets an artifact that verifies under {under} {key_id} \
                  and is anchored at a checkpoint of this book, as the advertised policy answers a \
                  stranger"
             )
         }
-        (Probed::Refusal { reason, .. }, _) if reason == "policy_declined" => {
-            found.detail.push_str(&long_log_note(book))
+        Probed::Artifact { anchor } if !anchors.contains(anchor) => {
+            found.records.clear();
+            found.detail = format!(
+                "the {asked} artifact verifies but is anchored at {anchor}, no checkpoint of \
+                 this book"
+            )
+        }
+        Probed::Refusal { reason, .. } => {
+            let note = if reason == "policy_declined" {
+                long_log_note(book)
+            } else {
+                String::new()
+            };
+            found.detail = format!(
+                "a stranger asking {asked} is refused {reason}, though the policy answers it to \
+                 anyone{note}"
+            )
+        }
+        Probed::Unanswered { why } => {
+            found.detail = format!("the responder did not answer {asked}: {why}")
+        }
+        Probed::Unverified { why } => {
+            found.detail = format!("the {asked} answer does not verify under {under}: {why}")
         }
         _ => {}
     }

@@ -897,3 +897,27 @@ fn an_inactive_price_rule_is_the_first_finding_in_plain_words() {
     let priced = json!({"host_sends_prices": true, "operator_profile": true});
     assert_eq!(price_rule_first(other(), &priced), other());
 }
+
+#[test]
+fn a_probe_that_fails_says_so_in_this_nodes_words() {
+    let dir = corpus();
+    with(dir.path(), &defaults(), |r| {
+        let book = read_book(r).unwrap();
+        // A request the responder refuses: the reason, in this node's words.
+        let request = serde_json::to_vec(&json!({
+            "coverage": {"min_freshness": 1},
+            "profile": evidence_request::envelope::PROFILE,
+            "subject": {"full_history": null},
+        }))
+        .unwrap();
+        let (check, _) = &probe_requests()[0];
+        let f = probe_one(check, "checkpoints", &request, r, &book, None);
+        assert_eq!(f.state, STATE_MISMATCH);
+        assert!(
+            f.detail
+                .starts_with("a stranger asking checkpoints is refused "),
+            "{}",
+            f.detail
+        );
+    });
+}
