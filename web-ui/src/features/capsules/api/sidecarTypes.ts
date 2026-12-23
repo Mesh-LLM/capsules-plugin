@@ -648,6 +648,8 @@ export type VerdictWire = string
 
 export type DeliveredAdjudication = {
   verdict: VerdictWire
+  /** Why a `not_comparable` verdict was given, as the referee sealed it. */
+  not_comparable_because?: string
   verdict_capsule_id: string
   referee_node_id: string
   received_at: string
@@ -663,6 +665,7 @@ export type DeliveredAdjudication = {
 
 export type IssuedAdjudication = {
   verdict: VerdictWire
+  not_comparable_because?: string
   verdict_capsule_id: string
   bracket_id?: string
   halves: string[]

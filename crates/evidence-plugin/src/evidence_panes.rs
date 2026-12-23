@@ -3256,6 +3256,7 @@ pub(crate) fn build_pane_json(
             mark_claims_refused(&mut pane, &our_records, &read_claim_refusals(ledger_dir));
             attach_requester_keys_now(&mut pane, &our_records);
             crate::referee::request::attach_rows(&mut pane, ledger_dir);
+            crate::adjudication_records::attach_reasons(&mut pane, ledger_dir);
             // With no session kept, a half that cites one still says it is
             // not evaluated here rather than reading as "no agreement".
             let sessions = crate::agreement_bridge::session_views(ledger_dir);

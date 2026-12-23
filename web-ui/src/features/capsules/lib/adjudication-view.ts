@@ -28,6 +28,15 @@ export function parseVerdict(wire: VerdictWire | null | undefined): ParsedVerdic
   return null
 }
 
+/** The reason a `not_comparable` verdict seals, in words (#724); `null` for
+ *  none and for one this page doesn't know. */
+function notComparableReason(because: unknown): string | null {
+  if (because === 'sampled') return 'at least one of them was sampled'
+  if (because === 'weights_differ') return 'their records name different model weights'
+  if (because === 'weights_unknown') return 'at least one of their records doesn’t say which model weights were used'
+  return null
+}
+
 /** Never a full 64-hex id on the page face: the first 10 characters. */
 export function shortId(id: string): string {
   return id.length > 10 ? `${id.slice(0, 10)}…` : id
@@ -40,7 +49,10 @@ export function deliveredVerdictLine(adjudication: DeliveredAdjudication): strin
   const referee = `A referee (node ${shortId(adjudication.referee_node_id)})`
   if (verdict.kind === 'corroborated') return `${referee} found this answer corroborated.`
   if (verdict.kind === 'inconclusive') return `${referee} couldn’t decide between the two answers.`
-  if (verdict.kind === 'not_comparable') return `${referee} found the two answers can’t be compared: they were sampled.`
+  if (verdict.kind === 'not_comparable') {
+    const reason = notComparableReason(adjudication.not_comparable_because)
+    return `${referee} found the two answers can’t be compared${reason ? `: ${reason}` : ''}.`
+  }
   return adjudication.about_this_node
     ? `${referee} found your answer contradicted.`
     : `${referee} found the other answer (node ${shortId(verdict.party)}) contradicted.`
@@ -58,8 +70,10 @@ export function issuedVerdictLine(issued: IssuedAdjudication): string | null {
       return `You judged ${answers}: node ${shortId(verdict.party)}'s answer contradicted.`
     case 'inconclusive':
       return `You judged ${answers}: inconclusive.`
-    case 'not_comparable':
-      return `You judged ${answers}: not comparable, because they were sampled.`
+    case 'not_comparable': {
+      const reason = notComparableReason(issued.not_comparable_because)
+      return `You judged ${answers}: not comparable${reason ? `, because ${reason}` : ''}.`
+    }
   }
 }
 
@@ -67,6 +81,7 @@ export type VerdictRecordFacts = {
   verdict: ParsedVerdict | null
   halves: string[]
   refereeCapsuleId: string | null
+  notComparableBecause?: string | null
 }
 
 /** The facts the verdict record itself holds, read off its sealed block. */
@@ -78,6 +93,7 @@ export function verdictRecordFacts(record: VerdictRecordJson): VerdictRecordFact
   const halves = [text('half_a_capsule_id'), text('half_b_capsule_id')].filter((id): id is string => id !== null)
   return {
     verdict: parseVerdict(text('verdict')),
+    ...(text('not_comparable_because') === null ? {} : { notComparableBecause: text('not_comparable_because') }),
     halves,
     refereeCapsuleId: text('referee_capsule_id')
   }
@@ -148,7 +164,7 @@ export function verdictSignatureText(record: VerdictRecordJson): string {
 }
 
 /** The verdict in one sentence, for the record dialog. */
-export function verdictSentence(verdict: ParsedVerdict | null): string {
+export function verdictSentence(verdict: ParsedVerdict | null, notComparableBecause?: string | null): string {
   if (verdict === null) return 'The record holds no verdict this page can read.'
   switch (verdict.kind) {
     case 'corroborated':
@@ -157,7 +173,9 @@ export function verdictSentence(verdict: ParsedVerdict | null): string {
       return `Verdict: contradicted. The referee found node ${shortId(verdict.party)}’s answer wrong.`
     case 'inconclusive':
       return 'Verdict: inconclusive. The referee couldn’t decide between the answers.'
-    case 'not_comparable':
-      return 'Verdict: not comparable. The answers were sampled, so they can’t be compared; this is never a disagreement.'
+    case 'not_comparable': {
+      const reason = notComparableReason(notComparableBecause)
+      return `Verdict: not comparable. The answers can’t be compared${reason ? ` because ${reason}` : ''}; this is never a disagreement.`
+    }
   }
 }
