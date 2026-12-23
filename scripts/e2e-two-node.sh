@@ -203,19 +203,20 @@ report_death() {
 
 have_gdb() {
   command -v gdb > /dev/null \
-    || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1
+    || { sudo -n timeout -k 10 60 apt-get -qq update && sudo -n timeout -k 10 120 apt-get -qq install -y gdb; } > /dev/null 2>&1
 }
 
 # dump_hang WHAT: a request got no answer. The threads of every live node, of
 # the plugins it started and of the Ollama server, and the Ollama server's log
 # (the e2e job's, when it started one). Like report_death: on a GitHub-hosted
-# runner only, with no argument values.
+# runner only, with no argument values. Nothing in it can fail the run, and the
+# thread dumps stop after four minutes.
 dump_hang() {
-  local pid pids_now
+  local pid pids_now stop
   echo "no answer: $1" >&2
   if [ -n "${RUNNER_TEMP:-}" ] && [ -s "$RUNNER_TEMP/ollama.log" ]; then
     echo "::group::Ollama server log (last 80 lines)" >&2
-    tail -n 80 "$RUNNER_TEMP/ollama.log" >&2
+    tail -n 80 "$RUNNER_TEMP/ollama.log" >&2 || true
     echo "::endgroup::" >&2
   fi
   [ -n "$cores" ] || { echo "no thread dump: not a GitHub-hosted Linux runner" >&2; return 0; }
@@ -223,11 +224,13 @@ dump_hang() {
   pids_now=$({
     for pid in ${pids[@]+"${pids[@]}"}; do echo "$pid"; pgrep -P "$pid" || true; done
     pgrep -x ollama || true
-  } | sort -u)
+  } | sort -u) || true
+  stop=$((SECONDS + 240))
   for pid in $pids_now; do
+    [ "$SECONDS" -lt "$stop" ] || { echo "thread dumps stopped: four minutes used" >&2; break; }
     kill -0 "$pid" 2>/dev/null || sudo -n kill -0 "$pid" 2>/dev/null || continue
     echo "::group::threads of $(cat "/proc/$pid/comm" 2>/dev/null) ($pid)" >&2
-    sudo -n timeout 120 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
+    sudo -n timeout -k 10 60 gdb -batch -iex 'set print frame-arguments none' -ex 'thread apply all bt' \
       -p "$pid" 2>&1 | tail -n 200 >&2 || true
     echo "::endgroup::" >&2
   done
@@ -412,11 +415,12 @@ ask_type() {
     --data-binary "$body" "http://127.0.0.1:$REQUESTER_API$path") || code=curl-failed
   local sealed_within=60 served_within=30
   if [ "$code" = curl-failed ]; then
-    dump_hang "$id ($path)"
-    # The host still holds the request: it drops the backend attempt after
-    # 300 s and retries. Waiting past that keeps its halves in this case,
-    # not the next one's.
-    sealed_within=180 served_within=180
+    # Into the node logs too: the stock run's output is kept only there.
+    dump_hang "$id ($path)" 2>&1 | tee -a "$logs/hang.log" >&2 || true
+    # The host still holds the request: it gives a backend attempt 300 s and
+    # makes two. Waiting past both keeps its halves in this case, not the
+    # next one's.
+    sealed_within=480
   fi
   if [ "$code" = 200 ] && [ "$streamed" = true ]; then
     if stream_complete "$path" "$out/request-$id.txt"; then complete=yes; else complete=no; fi
@@ -688,7 +692,7 @@ args = []"
     -H 'content-type: application/json' \
     -d '{"model":"e2e-virtual","messages":[{"role":"user","content":"Reply with the word virtual and nothing else."}],"max_tokens":8,"temperature":0}' \
     "http://127.0.0.1:$REQUESTER_API/v1/chat/completions") || code=curl-failed
-  [ "$code" != curl-failed ] || dump_hang "the virtual-model request"
+  [ "$code" != curl-failed ] || { dump_hang "the virtual-model request" 2>&1 | tee -a "$logs/hang.log" >&2 || true; }
   [ "$code" = 200 ] || { echo "the virtual-model request answered $code:" >&2; head -c 2000 "$out/virtual-response.json" >&2; exit 1; }
   echo "virtual model: HTTP 200, usage $(jq -c .usage "$out/virtual-response.json")"
   nested_sealed() { [ "$(halves requester requested)" -ge 1 ] && [ "$(halves provider served)" -ge 1 ]; }
