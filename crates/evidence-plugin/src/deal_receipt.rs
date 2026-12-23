@@ -916,6 +916,11 @@ const DEAL_CHANGED: &str = "the deal changed while it was read; ask again";
 /// journal lacks or that kept changing while it was read is left out and says
 /// so on `diagnostics`.
 ///
+/// A sealed deal that gets no bundle for another reason (its payload not kept,
+/// records that kept changing) is a `{"exchange_capsule_id", "refused": why}`
+/// line (evidencebook#2481): the report builder refuses the page and names it,
+/// instead of reading the exchange as one with no deal.
+///
 /// A deal that has a report but no covering checkpoint *yet* and is on or
 /// before `through` (a `YYYY-MM-DD`; none means every deal) fails the call and
 /// is named: the next checkpoint clears it, and a page built without it would
@@ -923,8 +928,7 @@ const DEAL_CHANGED: &str = "the deal changed while it was read; ask again";
 /// to mean the page was built wrong (Sherlock2, #337). A deal after `through`
 /// is not on the report's page and is left out. A deal that has no report
 /// (not closed: waiting for one could block every later report) is a
-/// `not_closed` line. Any other refusal is left out and says why on
-/// `diagnostics`. Any other failure to read the ledger or
+/// `not_closed` line. Any other failure to read the ledger or
 /// build the bundle fails the call too, so a report is never sealed silently
 /// missing a deal's receipt. A receipt is never built by cutting a
 /// checkpoint: the route does that, this reads what exists.
@@ -984,6 +988,10 @@ pub(crate) fn receipt_lines(
                     diagnostics,
                     "deal-receipts: exchange {exchange}: the payload of deal record {id} is not kept; no receipt"
                 )?;
+                lines.push(refused(
+                    &exchange,
+                    &format!("the payload of deal record {id} is not kept"),
+                ));
             }
             Err(Error::Refused(Refusal::NotCheckpointed)) => {
                 let day = exchanges[&exchange].get(..10).unwrap_or("");
@@ -997,6 +1005,7 @@ pub(crate) fn receipt_lines(
                     "deal-receipts: exchange {exchange}: {}; no receipt",
                     other.why()
                 )?;
+                lines.push(refused(&exchange, &other.why()));
             }
             // The deal kept moving under a running node: left out, said so.
             Err(Error::Failed(why)) if why == DEAL_CHANGED => {
@@ -1004,6 +1013,7 @@ pub(crate) fn receipt_lines(
                     diagnostics,
                     "deal-receipts: exchange {exchange}: {why}; no receipt"
                 )?;
+                lines.push(refused(&exchange, &why));
             }
             // The ledger could not be read or the bundle not built: never seal
             // a report that is silently missing this deal's receipt.
@@ -1019,6 +1029,193 @@ pub(crate) fn receipt_lines(
         )));
     }
     Ok(lines)
+}
+
+fn refused(exchange: &str, why: &str) -> Value {
+    json!({"exchange_capsule_id": exchange, "refused": why})
+}
+
+/// The exchanges that already have a deal line.
+fn with_a_line(deals: &[Value]) -> std::collections::HashSet<String> {
+    deals
+        .iter()
+        .filter_map(|line| line["exchange_capsule_id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// What the command prints: without `--unsealed`, only the lines a reader from
+/// before evidencebook#2481 takes, since it refuses the whole file otherwise.
+fn printed(mut deals: Vec<Value>, undealt: Vec<Value>, unsealed: bool) -> Vec<Value> {
+    if unsealed {
+        deals.extend(undealt);
+    } else {
+        deals.retain(|line| line.get("refused").is_none());
+    }
+    deals
+}
+
+/// The first plugin version that seals a deal for every exchange it pays for
+/// (#472 and #550): a paid exchange without one before it is expected, from it
+/// on is a fault.
+const SEALS_EVERY_PAID_DEAL: (u64, u64, u64) = (0, 1, 27);
+
+/// One `{"exchange_capsule_id", "no_deal": true}` line per exchange record of
+/// `chain` that this node sealed no deal for (`dealt` are the ones it did), in
+/// chain order, up to `through` (evidencebook#2481). No receipt can exist for
+/// it, and `reason` says why where the records show it: `served` (this node
+/// served the request), `no_invoice`, or `paid` (every invoice this node
+/// received is settled by its wallet's report in the same amount), which
+/// reads `missed` when the record was sealed by a version that seals every
+/// such deal. A missed one is also named on `diagnostics`.
+pub(crate) fn no_deal_lines(
+    chain: &[Value],
+    dealt: &std::collections::HashSet<String>,
+    through: Option<&str>,
+    diagnostics: &mut dyn std::io::Write,
+) -> std::io::Result<Vec<Value>> {
+    // What a record is, as the report's evaluator classifies it: an
+    // observation, else a settlement leg, else an exchange record.
+    let block = |record: &Value, name: &str| {
+        record["model_attestation"]["compute_attestation"]
+            .get(name)
+            .filter(|b| b.is_object())
+            .cloned()
+    };
+    // Neither an exchange nor an observation after `through` is the report's.
+    let later = |record: &Value| {
+        let day = record["timestamp"].as_str().unwrap_or("");
+        through.is_some_and(|through| day.get(..10).unwrap_or("") > through)
+    };
+    let mut observations: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for record in chain.iter().filter(|record| !later(record)) {
+        if let Some(seen) = block(record, "x-mesh-settlement-v1") {
+            if let Some(exchange) = seen["exchange_id"].as_str() {
+                observations
+                    .entry(exchange.to_string())
+                    .or_default()
+                    .push(seen);
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    for record in chain {
+        if record["settlement"].is_object() || block(record, "x-mesh-settlement-v1").is_some() {
+            continue;
+        }
+        let Some(exchange) = block(record, "x-mesh-poc-v1") else {
+            continue;
+        };
+        let Some(id) = record["capsule_id"].as_str() else {
+            continue;
+        };
+        if dealt.contains(id) || later(record) {
+            continue;
+        }
+        let seen = exchange["serving_provenance"]["exchange_id"]
+            .as_str()
+            .and_then(|x| observations.get(x))
+            .map_or(&[][..], Vec::as_slice);
+        let reason = match exchange["role"].as_str() {
+            Some("served") => Some("served"),
+            Some("requested") => {
+                let payer: Vec<&Value> = seen
+                    .iter()
+                    .filter(|o| o["observed_by"] == "payer")
+                    .collect();
+                if !payer.iter().any(|o| is_invoice(o)) {
+                    Some("no_invoice")
+                } else if !paid_as_agreed(&payer) {
+                    None
+                } else {
+                    match sealed_by(record) {
+                        Some(version) if version >= SEALS_EVERY_PAID_DEAL => Some("missed"),
+                        Some(_) => Some("paid"),
+                        None => None,
+                    }
+                }
+            }
+            _ => None,
+        };
+        if reason == Some("missed") {
+            writeln!(
+                diagnostics,
+                "deal-receipts: exchange {id}: paid, and no deal was sealed for it; this version should have sealed one"
+            )?;
+        }
+        let mut line = json!({"exchange_capsule_id": id, "no_deal": true});
+        if let Some(reason) = reason {
+            line["reason"] = json!(reason);
+        }
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+fn is_invoice(observation: &Value) -> bool {
+    observation["phase"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("_invoice_issued"))
+}
+
+/// Whether the report's `paid_as_agreed` rule would read these payer
+/// observations as met: every invoice settled by a wallet-reported settlement
+/// joined to it (by payment hash, else by segment), every amount present and
+/// each settlement equal to its invoice.
+fn paid_as_agreed(observations: &[&Value]) -> bool {
+    let settlements: Vec<&&Value> = observations
+        .iter()
+        .filter(|o| {
+            o["source"] == "wallet_reported"
+                && o["phase"]
+                    .as_str()
+                    .is_some_and(|p| p.ends_with("_settlement_observed"))
+        })
+        .collect();
+    let hash = |o: &Value| {
+        o["payment_hash"]
+            .as_str()
+            .filter(|h| !h.is_empty())
+            .map(str::to_string)
+    };
+    let mut invoices = observations.iter().filter(|o| is_invoice(o)).peekable();
+    invoices.peek().is_some()
+        && invoices.all(|invoice| {
+            let mut joined = settlements
+                .iter()
+                .filter(|s| match (hash(invoice), hash(s)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => invoice["segment"] == s["segment"],
+                })
+                .peekable();
+            let amount = invoice["amount_msat"].as_u64();
+            joined.peek().is_some()
+                && amount.is_some()
+                && joined.all(|s| s["amount_msat"].as_u64() == amount)
+        })
+}
+
+/// The plugin version that sealed the record, from its `developer` member
+/// (`capsule-emit-mesh/<major>.<minor>.<patch>`).
+fn sealed_by(record: &Value) -> Option<(u64, u64, u64)> {
+    let version = record["developer"]
+        .as_str()?
+        .strip_prefix("capsule-emit-mesh/")?;
+    let (release, suffix) = match version.split_once(['-', '+']) {
+        Some((release, suffix)) => (release, Some(suffix)),
+        None => (version, None),
+    };
+    let tag = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+    if suffix.is_some_and(|s| s.is_empty() || !s.chars().all(tag)) {
+        return None;
+    }
+    match release
+        .split('.')
+        .map(|n| n.parse::<u64>().ok())
+        .collect::<Vec<_>>()[..]
+    {
+        [Some(major), Some(minor), Some(patch)] => Some((major, minor, patch)),
+        _ => None,
+    }
 }
 
 /// The node's own key id, read from `<data_dir>/keys/node-key.pem` without
@@ -1044,7 +1241,13 @@ pub(crate) fn read_node_key_id(data_dir: &Path) -> Result<String, String> {
 const HELP: &str = "Feeds the settlement report (scripts/settlement-report.sh --with-receipts): \
 prints one JSON line per deal on the chain snapshot FILE, either its receipt \
 bundle, {\"held\": true}, or {\"not_closed\": true} for a deal with no report \
-yet (nothing to carry or hold back, whatever the setting). A receipt is carried only when this node's \
+yet (nothing to carry or hold back, whatever the setting). With --unsealed it \
+also prints {\"refused\": why} for a deal the node gives no receipt for, and one \
+{\"no_deal\": true} line per exchange on the chain with no sealed deal, so no \
+receipt can exist, with a \"reason\" (served, no_invoice, paid or missed) where \
+the records show one; only a capsulectl and evidencebook from evidencebook#2481 on \
+read those lines. A paid exchange that should have a deal and has none is named \
+on stderr either way. A receipt is carried only when this node's \
 share_settlement_receipts setting is on (and share_record_at_completion is not \
 off); otherwise every deal with a report is held and each says why on stderr. There is no \
 flag to override that. A deal on or before --through (a day, YYYY-MM-DD) whose \
@@ -1055,7 +1258,8 @@ Your own copy of a receipt is not affected by the setting: the node's local \
 deal-receipt-bundle route has no share gate.";
 
 /// `capsules deal-receipts --chain FILE [--data-dir DIR]`: write one
-/// [`receipt_lines`] line per deal whose exchange capsule is on the chain
+/// [`receipt_lines`] line per deal, then one [`no_deal_lines`] line per
+/// exchange without a deal, whose exchange capsule is on the chain
 /// snapshot `FILE` (the `capsules chain-lines` output the settlement report
 /// reads), to stdout. Reads the ledger without the node's writer lock, so it
 /// runs beside a running node. Whether receipts may be carried is this
@@ -1064,13 +1268,14 @@ deal-receipt-bundle route has no share gate.";
 /// usage error, 1 when the ledger or key cannot be read.
 pub fn cli(args: &[String]) -> i32 {
     const USAGE: &str =
-        "usage: capsules deal-receipts --chain FILE [--data-dir DIR] [--through YYYY-MM-DD]";
+        "usage: capsules deal-receipts --chain FILE [--data-dir DIR] [--through YYYY-MM-DD] [--unsealed]";
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}\n\n{HELP}");
         return 0;
     }
     let (mut chain, mut data_dir, mut through) = (None, None, None::<String>);
-    let mut rest = args.iter();
+    let unsealed = args.iter().any(|a| a == "--unsealed");
+    let mut rest = args.iter().filter(|a| *a != "--unsealed");
     while let Some(arg) = rest.next() {
         match (arg.as_str(), rest.next()) {
             ("--chain", Some(v)) if !v.is_empty() => chain = Some(std::path::PathBuf::from(v)),
@@ -1088,22 +1293,24 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("deal-receipts: {USAGE}");
         return 2;
     };
-    let exchanges: std::collections::HashMap<String, String> = match std::fs::read_to_string(&chain)
-    {
+    let records: Vec<Value> = match std::fs::read_to_string(&chain) {
         Ok(text) => text
             .lines()
             .filter_map(|l| crate::producer::jcs::decode_record(l.as_bytes()).ok())
-            .filter_map(|v| {
-                let id = v.get("capsule_id").and_then(Value::as_str)?;
-                let at = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
-                Some((id.to_string(), at.to_string()))
-            })
             .collect(),
         Err(e) => {
             eprintln!("deal-receipts: {}: {e}", chain.display());
             return 1;
         }
     };
+    let exchanges: std::collections::HashMap<String, String> = records
+        .iter()
+        .filter_map(|v| {
+            let id = v.get("capsule_id").and_then(Value::as_str)?;
+            let at = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
+            Some((id.to_string(), at.to_string()))
+        })
+        .collect();
     let data_dir = match data_dir.map_or_else(crate::data_dir::data_dir, Ok) {
         Ok(dir) => dir,
         Err(e) => {
@@ -1133,9 +1340,24 @@ pub fn cli(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // Excluded by the lines just written, not by a second read of the ledger: a
+    // deal sealed in between would otherwise give its exchange two lines,
+    // which the reader refuses.
+    let undealt = match no_deal_lines(
+        &records,
+        &with_a_line(&lines),
+        through.as_deref(),
+        &mut std::io::stderr(),
+    ) {
+        Ok(undealt) => undealt,
+        Err(e) => {
+            eprintln!("deal-receipts: {e}");
+            return 1;
+        }
+    };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    for line in lines {
+    for line in printed(lines, undealt, unsealed) {
         if writeln!(out, "{line}").is_err() {
             return 1;
         }
@@ -1505,7 +1727,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_missing_deal_payload_leaves_the_deal_out_and_says_so() {
+    fn a_missing_deal_payload_is_a_refused_line_and_says_so() {
         let (_dir, state) = node(true);
         cut(&state);
         // Drop one deal record that is not a report from the payload journal.
@@ -1526,7 +1748,15 @@ pub(crate) mod tests {
         );
         std::fs::write(&journal, kept.join("\n") + "\n").unwrap();
         let (lines, diagnostics) = lines_for(&state, &[exchange_capsule()], None);
-        assert!(lines.is_empty());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["exchange_capsule_id"], exchange_capsule());
+        assert!(
+            lines[0]["refused"]
+                .as_str()
+                .unwrap()
+                .contains("is not kept"),
+            "{lines:?}"
+        );
         assert!(
             diagnostics.contains("not kept; no receipt"),
             "{diagnostics}"
@@ -2410,5 +2640,207 @@ pub(crate) mod tests {
         let mut record = plain.clone();
         record["references"] = json!([{"capsule_id": "a".repeat(64), "relation": "cites"}]);
         assert!(!eligible(&record, "e-1"));
+    }
+
+    fn exchange_record(id: &str, role: &str, version: &str, at: &str) -> Value {
+        json!({"capsule_id": id, "timestamp": at, "developer": format!("capsule-emit-mesh/{version}"),
+            "model_attestation": {"compute_attestation": {"x-mesh-poc-v1": {
+                "role": role, "serving_provenance": {"exchange_id": id}}}}})
+    }
+
+    fn seen(exchange: &str, phase: &str, source: &str, hash: &str, amount: Value) -> Value {
+        json!({"capsule_id": format!("obs-{exchange}-{phase}"), "timestamp": AT,
+            "model_attestation": {"compute_attestation": {"x-mesh-settlement-v1": {
+                "exchange_id": exchange, "observed_by": "payer", "phase": phase,
+                "source": source, "payment_hash": hash, "segment": 0, "amount_msat": amount}}}})
+    }
+
+    fn invoice(x: &str) -> Value {
+        seen(x, "input_invoice_issued", "seller_stated", "h", json!(10))
+    }
+
+    fn settlement(x: &str, source: &str, hash: &str, amount: Value) -> Value {
+        seen(x, "input_settlement_observed", source, hash, amount)
+    }
+
+    fn reasons(chain: &[Value]) -> (Vec<(String, Option<String>)>, String) {
+        let mut diagnostics = Vec::new();
+        let lines = no_deal_lines(chain, &Default::default(), None, &mut diagnostics).unwrap();
+        let reasons = lines
+            .iter()
+            .map(|l| {
+                assert_eq!(l["no_deal"], true);
+                (
+                    l["exchange_capsule_id"].as_str().unwrap().to_string(),
+                    l["reason"].as_str().map(str::to_string),
+                )
+            })
+            .collect();
+        (reasons, String::from_utf8(diagnostics).unwrap())
+    }
+
+    /// evidencebook#2481: each exchange without a deal says why, where the
+    /// records show it.
+    #[test]
+    fn an_exchange_with_no_deal_gets_a_line_with_its_reason() {
+        let paid = |x: &str, version: &str| {
+            vec![
+                exchange_record(x, "requested", version, AT),
+                invoice(x),
+                settlement(x, "wallet_reported", "h", json!(10)),
+            ]
+        };
+        let mut chain = paid("old", "0.1.26");
+        chain.extend(paid("new", "0.1.27"));
+        chain.push(exchange_record("served", "served", "0.1.28", AT));
+        chain.push(exchange_record("free", "requested", "0.1.28", AT));
+        for (x, source, hash, amount) in [
+            ("unmatched", "wallet_reported", "other", json!(10)),
+            ("stated", "seller_stated", "h", json!(10)),
+            ("partial", "wallet_reported", "h", json!(9)),
+            ("no-amount", "wallet_reported", "h", Value::Null),
+        ] {
+            chain.push(exchange_record(x, "requested", "0.1.28", AT));
+            chain.push(invoice(x));
+            chain.push(settlement(x, source, hash, amount));
+        }
+        let (got, diagnostics) = reasons(&chain);
+        let want = [
+            ("old", Some("paid")),
+            ("new", Some("missed")),
+            ("served", Some("served")),
+            ("free", Some("no_invoice")),
+            ("unmatched", None),
+            ("stated", None),
+            ("partial", None),
+            ("no-amount", None),
+        ];
+        assert_eq!(
+            got,
+            want.map(|(x, r)| (x.to_string(), r.map(str::to_string)))
+        );
+        assert!(diagnostics.contains("exchange new: paid, and no deal was sealed"));
+        assert!(!diagnostics.contains("exchange old"));
+    }
+
+    #[test]
+    fn a_dealt_or_later_exchange_and_other_records_get_no_no_deal_line() {
+        let chain = [
+            exchange_record("dealt", "requested", "0.1.28", AT),
+            exchange_record("later", "requested", "0.1.28", "2999-01-01T00:00:00Z"),
+            invoice("dealt"),
+            json!({"capsule_id": "leg", "timestamp": AT, "settlement": {}}),
+        ];
+        let dealt = ["dealt".to_string()].into_iter().collect();
+        let lines = no_deal_lines(&chain, &dealt, Some("2998-01-01"), &mut Vec::new()).unwrap();
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn the_new_lines_are_printed_only_with_unsealed() {
+        let deals = vec![
+            json!({"exchange_capsule_id": "a", "held": true}),
+            refused("b", "padding"),
+        ];
+        let undealt = vec![json!({"exchange_capsule_id": "c", "no_deal": true})];
+        assert_eq!(
+            printed(deals.clone(), undealt.clone(), false),
+            deals[..1].to_vec()
+        );
+        assert_eq!(printed(deals.clone(), undealt.clone(), true).len(), 3);
+    }
+
+    /// The evaluator's rule: every invoice settled, by hash else by segment,
+    /// every settlement joined to it in its amount.
+    #[test]
+    fn paid_needs_every_invoice_settled_in_full() {
+        let paid_of = |records: &[Value]| {
+            let mut chain = vec![exchange_record("x", "requested", "0.1.28", AT)];
+            chain.extend_from_slice(records);
+            reasons(&chain).0[0].1.clone()
+        };
+        let wallet = |hash: &str, amount| settlement("x", "wallet_reported", hash, json!(amount));
+        let missed = Some("missed".to_string());
+        let second = seen(
+            "x",
+            "output_invoice_issued",
+            "seller_stated",
+            "h2",
+            json!(10),
+        );
+        assert_eq!(
+            paid_of(&[invoice("x"), second.clone(), wallet("h", 10)]),
+            None
+        );
+        assert_eq!(
+            paid_of(&[invoice("x"), second, wallet("h", 10), wallet("h2", 10)]),
+            missed
+        );
+        assert_eq!(
+            paid_of(&[invoice("x"), wallet("h", 10), wallet("h", 9)]),
+            None
+        );
+        // No hash on the settlement: the segment joins them.
+        assert_eq!(paid_of(&[invoice("x"), wallet("", 10)]), missed);
+        let mut other_segment = wallet("", 10);
+        other_segment["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"]
+            ["segment"] = json!(1);
+        assert_eq!(paid_of(&[invoice("x"), other_segment]), None);
+    }
+
+    #[test]
+    fn a_settlement_after_through_and_an_unreadable_version_do_not_count() {
+        let mut late = settlement("x", "wallet_reported", "h", json!(10));
+        late["timestamp"] = json!("2999-01-01T00:00:00Z");
+        let chain = [
+            exchange_record("x", "requested", "0.1.28", AT),
+            invoice("x"),
+            late,
+        ];
+        let lines = no_deal_lines(
+            &chain,
+            &Default::default(),
+            Some("2998-01-01"),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            lines,
+            [json!({"exchange_capsule_id": "x", "no_deal": true})]
+        );
+        for version in [
+            "0.1",
+            "0.1.27.invalid",
+            "0.x.27",
+            "",
+            "0.1.27-",
+            "0.1.27+",
+            "0.1.27- x",
+        ] {
+            assert_eq!(
+                sealed_by(&exchange_record("x", "requested", version, AT)),
+                None,
+                "{version}"
+            );
+        }
+        assert_eq!(
+            sealed_by(&exchange_record("x", "requested", "0.1.27-rc1", AT)),
+            Some((0, 1, 27))
+        );
+    }
+
+    /// An exchange gets one line: a deal line, whatever it says, or no_deal.
+    #[test]
+    fn an_exchange_with_a_deal_line_gets_no_no_deal_line() {
+        let chain = [
+            exchange_record("a", "requested", "0.1.28", AT),
+            exchange_record("b", "requested", "0.1.28", AT),
+        ];
+        let deals = [refused("a", "padding")];
+        let lines = no_deal_lines(&chain, &with_a_line(&deals), None, &mut Vec::new()).unwrap();
+        assert_eq!(
+            lines,
+            [json!({"exchange_capsule_id": "b", "no_deal": true, "reason": "no_invoice"})]
+        );
     }
 }

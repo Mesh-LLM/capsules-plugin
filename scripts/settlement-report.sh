@@ -34,6 +34,7 @@
 #   scripts/settlement-report.sh --report-dir DIR --capsulectl PATH --skills DIR \
 #       [--capsules PATH] [--data-dir DIR] [--date YYYY-MM-DD] [--period-policy FILE] [--now TIME]
 #       [--wording FILE --wording-digest SHA256] [--with-receipts]
+#       [--accept-refused-receipt EXCHANGE_CAPSULE_ID]...
 #
 #   --report-dir   the reporting book's directory; the node's "Settlement report folder"
 #                  setting (Configuration > Plugins > Capsules > Reports, or CAPSULES_SETTLEMENT_REPORT_DIR)
@@ -54,7 +55,14 @@
 #   --with-receipts hand report.sh the deal receipts (needs a capsulectl whose
 #                  `book report build --receipts` takes `not_closed` (evidencebook#786) and an
 #                  evidencebook whose judge/report.sh takes --receipts FILE, a JSON list of
-#                  {"exchange_capsule_id", "receipt" | "held": true | "not_closed": true})
+#                  {"exchange_capsule_id", "receipt" | "held": true | "not_closed": true}).
+#                  With a capsulectl and an evidencebook that also take "no_deal" and "refused" lines
+#                  (evidencebook#2481), and a `capsules` with `deal-receipts --unsealed`, the page says
+#                  which exchanges have no deal and why, and a deal the node refuses a receipt for fails
+#                  the run, naming it; otherwise the report is built as before.
+#   --accept-refused-receipt
+#                  with --with-receipts: let the deal of this refused exchange through (its line
+#                  then reads "Receipt not carried with this page"); repeatable
 set -euo pipefail
 
 # The 9b wording pack (action-state-group/evidencebook compiler/wording, as e8877aaf9 (#2151) left it)
@@ -67,7 +75,7 @@ fail() { echo "settlement-report: $*" >&2; exit 1; }
 
 REPORT_DIR=${CAPSULES_SETTLEMENT_REPORT_DIR:-}
 CAPSULECTL=${CAPSULES_CAPSULECTL:-}
-SKILLS="" CAPSULES=capsules DATA_DIR=${CAPSULES_DATA_DIR:-} DATE="" WORDING="" WORDING_DIGEST="" PERIOD_POLICY="" NOW="" WITH_RECEIPTS=0
+SKILLS="" CAPSULES=capsules DATA_DIR=${CAPSULES_DATA_DIR:-} DATE="" WORDING="" WORDING_DIGEST="" PERIOD_POLICY="" NOW="" WITH_RECEIPTS=0 ACCEPT_REFUSED=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --report-dir) REPORT_DIR=$2; shift 2 ;;
@@ -81,12 +89,16 @@ while [ "$#" -gt 0 ]; do
     --period-policy) PERIOD_POLICY=$2; shift 2 ;;
     --now) NOW=$2; shift 2 ;;
     --with-receipts) WITH_RECEIPTS=1; shift ;;
+    --accept-refused-receipt) ACCEPT_REFUSED+=("$2"); shift 2 ;;
     *) usage ;;
   esac
 done
 [ -n "$REPORT_DIR" ] && [ -n "$CAPSULECTL" ] && [ -n "$SKILLS" ] || usage
 if { [ -n "$WORDING" ] && [ -z "$WORDING_DIGEST" ]; } || { [ -z "$WORDING" ] && [ -n "$WORDING_DIGEST" ]; }; then
   fail "--wording and --wording-digest go together"
+fi
+if [ "${#ACCEPT_REFUSED[@]}" -gt 0 ] && [ "$WITH_RECEIPTS" != 1 ]; then
+  fail "--accept-refused-receipt goes with --with-receipts"
 fi
 if [ -z "$WORDING" ]; then
   WORDING="$SKILLS/$PACK_REL" WORDING_DIGEST=$PACK_DIGEST
@@ -292,17 +304,33 @@ extra+=(--wording "$WORDING" --wording-digest "$WORDING_DIGEST")
 [ -z "$NOW" ] || extra+=(--now "$NOW")
 if [ "$WITH_RECEIPTS" = 1 ]; then
   # One line per deal on the chain read above: the bundle if the node allows it,
-  # else `held`; a deal on or before --date with no report is `not_closed`. A deal
-  # on or before --date whose report no checkpoint covers yet fails the run,
-  # naming it: the page would otherwise say "Receipt not carried with this page", the viewer's line for a
-  # page built wrong. Run again later. No line at all passes no file.
-  "$CAPSULES" deal-receipts --data-dir "$DATA_DIR" --chain "$WORK/chain.jsonl" --through "$DATE" >"$WORK/receipts.jsonl" \
+  # else `held`; a deal on or before --date with no report is `not_closed`; a deal
+  # the node gives no receipt for is `refused`; an exchange with no deal is
+  # `no_deal`. A deal on or before --date whose report no checkpoint covers yet
+  # fails the run, naming it: the page would otherwise say "Receipt not carried
+  # with this page", the viewer's line for a page built wrong. Run again later.
+  # A capsulectl, evidencebook or `capsules` from before no_deal and refused
+  # lines (evidencebook#2481) does not take them: ask for them only when all do.
+  unsealed=()
+  build_help=$("$CAPSULECTL" book report build --help 2>&1) || build_help=""
+  receipts_help=$("$CAPSULES" deal-receipts --help 2>&1) || receipts_help=""
+  if grep -q no_deal <<<"$build_help" && grep -q -e '--unsealed' <<<"$receipts_help" \
+      && grep -q no_deal "$SKILLS/compiler/evaluators/inference_deals.py" 2>/dev/null; then
+    unsealed=(--unsealed)
+  fi
+  "$CAPSULES" deal-receipts --data-dir "$DATA_DIR" --chain "$WORK/chain.jsonl" --through "$DATE" ${unsealed[@]+"${unsealed[@]}"} >"$WORK/receipts.jsonl" \
     || fail "capsules deal-receipts failed (its message is above); no page was built"
-  if [ -s "$WORK/receipts.jsonl" ]; then
-    python3 -c 'import json,sys; json.dump([json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()], open(sys.argv[2], "w"), sort_keys=True)' \
-      "$WORK/receipts.jsonl" "$WORK/receipts.json"
+  python3 -c 'import json,sys; json.dump([json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()], open(sys.argv[2], "w"), sort_keys=True)' \
+    "$WORK/receipts.jsonl" "$WORK/receipts.json"
+  # With readers that take the new lines the file is passed even when empty: every
+  # deal on the page must then have a state, or be one the records show no
+  # exchange of. Older ones get no file, as before.
+  if [ "${#unsealed[@]}" -gt 0 ] || [ -s "$WORK/receipts.jsonl" ]; then
     extra+=(--receipts "$WORK/receipts.json")
   fi
+  for id in ${ACCEPT_REFUSED[@]+"${ACCEPT_REFUSED[@]}"}; do
+    extra+=(--accept-refused-receipt "$id")
+  done
 fi
 bash "$SKILLS/judge/report.sh" --spec "$SPEC" --profile "$PROFILE" --date "$DATE" \
   --out "$WORK/settlement.html" --capsulectl "$CAPSULECTL" --work "$WORK/report" --seal ${extra[@]+"${extra[@]}"} \
