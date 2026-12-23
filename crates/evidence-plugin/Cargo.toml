@@ -209,12 +209,9 @@ evidencebook-deal = { git = "https://github.com/action-state-group/evidencebook"
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
 # with, so the plugin runs no second one. Its admission evaluator
-# (`capsule_engine::admission`) decides the base pack (#178). The engine moved
-# from the archived capsule-engine repository to evidencebook's
-# `engine/rust/capsule-engine`; this is the merge commit of evidencebook#1957 (the
-# two peer-verdict rows, #1954). No crates.io release carries the engine yet
-# (Mesh-LLM/capsules-plugin#464 takes the released crate), so it stays a pin.
-capsule-engine = { git = "https://github.com/action-state-group/evidencebook", rev = "0ba373f501538a0e65ea6612f7a1f1033e730dca" }
+# (`capsule_engine::admission`) decides the base pack (#178). Pinned exactly:
+# a new engine can change what an admission record states.
+capsule-engine = "=0.1.0"
 # Class 1 verification of a received half (capsule-evidence main moved it here),
 # and, with `inference-history`, the Service History's derivation and checks
 # (`service_history`, evidencebook#322). 0.14.0 adds Evidence Bundle -03 History
