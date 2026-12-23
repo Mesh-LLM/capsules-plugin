@@ -61,7 +61,7 @@ const witnessName = (name: string): string =>
   name.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[./]+$/, '')
 
 /** The host of the one witness the node's own list marks as the directory's
- *  (#679): the page says it beside "your directory's witness", so a reader is
+ *  (#679): the page says it beside "a witness your directory lists as its own", so a reader is
  *  told which witness that is. None when no listed own witness has a parseable
  *  host, or when the own witnesses sit on more than one host (a mark we are not
  *  sure of is not made). */
