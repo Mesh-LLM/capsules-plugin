@@ -47,13 +47,7 @@ mkdir -p "$out/logs" "$out/nodes"
 out=$(realpath "$out")
 logs=$out/logs
 pids=()
-# Where the nodes' core files go. Only on a GitHub runner: it sets the whole
-# machine's core pattern, which is thrown away with the runner.
-cores=""
-if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(uname)" = Linux ]; then
-  cores=$(mktemp -d)
-  sudo -n sysctl -qw "kernel.core_pattern=$cores/core.%p" && ulimit -c unlimited || cores=""
-fi
+cores="" # where core files go, set below
 token=
 
 node_home() { echo "$out/nodes/$1"; }
@@ -89,6 +83,10 @@ on_exit() {
   status=$?
   stop_nodes
   redact_logs
+  if [ -n "$cores" ]; then
+    sudo -n sysctl -qw "kernel.core_pattern=$old_core_pattern" || true
+    rm -rf "$cores"
+  fi
   if [ "$status" -ne 0 ]; then
     for log in "$logs"/*.log; do
       echo "::group::$(basename "$log") (last 80 lines)"
@@ -103,6 +101,14 @@ trap on_exit EXIT
 # log tails print before scripts/e2e.sh removes the output folder.
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Where the nodes' core files go. Only on a GitHub-hosted runner, which is
+# thrown away afterwards: the core pattern is the whole machine's. on_exit puts
+# the old one back.
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(uname)" = Linux ] && ulimit -c unlimited; then
+  old_core_pattern=$(cat /proc/sys/kernel/core_pattern)
+  cores=$(mktemp -d) && sudo -n sysctl -qw "kernel.core_pattern=$cores/core.%p" || cores=""
+fi
 
 # cargo with the dependencies optimised. A debug build runs every dependency
 # unoptimised, and `capsules chain-lines` verifies each record's Ed25519
@@ -185,7 +191,7 @@ report_death() {
   local pid=$1 status=0
   wait "$pid" 2>/dev/null || status=$?
   if [ "$status" -le 128 ]; then echo "it exited with status $status" >&2; return 0; fi
-  echo "it died on signal $((status - 128))" >&2
+  echo "it ended with status $status: signal $((status - 128)), unless it exited with that status" >&2
   if [ -z "$cores" ] || [ ! -s "$cores/core.$pid" ]; then echo "no backtrace: no core file was kept" >&2; return 0; fi
   command -v gdb > /dev/null \
     || { sudo -n apt-get -qq update && sudo -n apt-get -qq install -y gdb; } > /dev/null 2>&1 \
