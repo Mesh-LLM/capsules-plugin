@@ -26,6 +26,7 @@ import meshProviderSelected from '@/features/capsules/lib/receipt-fixtures/mesh-
 // bundle `provider_receipt::tests::a_paid_failed_exchange_roots_its_bundle_at_the_failed_record`
 // writes with PROVIDER_FAILED_BUNDLE_OUT set (#399): its failed record and two payee legs.
 import meshProviderFailed from '@/features/capsules/lib/receipt-fixtures/mesh-provider-failed.bundle.json'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const EXCHANGE_RECORD = 'ab'.repeat(32)
 
@@ -411,4 +412,11 @@ describe('receiptRequest', () => {
     expect(receiptRequest({ ...payerRow, role_tag: 'FAILED' } as unknown as PaneCRow)).toBeNull()
     expect(receiptPath({ side: 'provider', exchangeId: 'a b' })).toBe('http/provider-receipt-bundle?exchange_id=a%20b')
   })
+})
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+// The pure-function cases render nothing, so they pin nothing.
+afterEach(() => {
+  if (document.body.textContent) expect(paneSnapshot(document.body)).toMatchSnapshot()
 })

@@ -38,7 +38,6 @@ Copied as-is except for these files:
 | `pages/LedgerPage.tsx` | router `navigate` → `navigateHost`; the pane-error copy names the plugin (503) and adds the 404 "this plugin build doesn't serve its evidence panes yet" case |
 | `components/ExchangeIdCell.tsx` | router `navigate` → `navigateHost('/logs?focusExchangeId=…')` |
 | `lib/peer-mesh-status.ts` | calls the peers-only status adapter (below) |
-| `lib/ledger-logs-non-overlap.test.ts` | the console's Logs column keys are pinned (they are console code) instead of imported |
 | `retired-copy.test.ts` | scans every shipped source of the bundle and the plugin's Rust panes |
 | `pages/EvidencePage.tsx` | **new**: the providers the console app supplied (query client, data mode fixed to live, tooltip provider) + `?focusExchangeKey=` |
 | `pages/AccountabilityPage.tsx`, `pages/CapsulesExchangeRedirectPage.tsx` (+ test) | **removed**: console router glue; the deep link is `?focusExchangeKey=` on the plugin page |

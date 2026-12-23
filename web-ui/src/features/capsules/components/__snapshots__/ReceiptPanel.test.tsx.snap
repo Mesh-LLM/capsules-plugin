@@ -1,0 +1,290 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ReceiptPanel > a provider row the wallet received on never says no payment was noted (#386) 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="provider" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="paid-no-record"
+     "Your wallet received this payment. There is no receipt for it here.""
+`;
+
+exports[`ReceiptPanel > checks a failed exchange's provider receipt on a FAILED row, asked by the host exchange id (#399) 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="provider" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "3 of 3 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;
+
+exports[`ReceiptPanel > does not call a tampered bundle a receipt 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="did-not-verify"
+     "the receipt did not verify: do not rely on it. ✗ This bundle did not verify: do not rely on it"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel > keeps "no record" where an invoice was seen and no wallet report matches it 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="no record"
+     "Receipt: "
+     "no record"
+    span class="text-fg-dim"
+     "this node holds no record that this request was paid for""
+`;
+
+exports[`ReceiptPanel > never says "no record" on a row whose wallet reported the payment (#387) 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="paid-no-record"
+     "Your wallet made this payment. There is no receipt for it here: this node holds no record that this request was paid for""
+`;
+
+exports[`ReceiptPanel > says it cannot check the receipt in a browser without Ed25519, with no verdict 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="cannot-check"
+     "this browser can't check the receipt. Open the bundle in the offline viewer (capsule-viewer) to check it; this page shows no verdict for it."
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel > shows "no record" for a refusal from the route, not an error 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="no record"
+     "Receipt: "
+     "no record"
+    span class="text-fg-dim"
+     "this node holds no record that this request was paid for""
+`;
+
+exports[`ReceiptPanel > shows "your receipt only" for the payer receipt, with every count over its denominator 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "4 of 4 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;
+
+exports[`ReceiptPanel > shows "your receipt only" for the provider receipt, asked by the host exchange id 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="provider" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "3 of 3 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;
+
+exports[`ReceiptPanel > shows a route failure as a load error, never as a case 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="error"
+     "The receipt could not be loaded here: "
+     "plugin route failed: HTTP 500 (http/deal-receipt-bundle?capsule_id=abababababababababababababababababababababababababababababababab)""
+`;
+
+exports[`ReceiptPanel > shows the not-drawn lines for a generic producer-selected bundle on a provider row, with "Save bundle" 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="provider" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="not-drawn"
+     "There is no receipt for this request here. This page checked the bundle: it is unchanged. Save bundle keeps it, with any payment record it holds."
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel > shows the not-drawn lines for two agreeing copies that are no receipt, with "Save bundle" 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="not-drawn"
+     "There is no receipt for this request here. This page checked the bundle: it is unchanged. Save bundle keeps it, with any payment record it holds."
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel states > announces its result in a live status region and keeps the button mounted 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="no-receipt-yet"
+     "no receipt yet:"
+     " "
+     "the payment record has no report yet""
+`;
+
+exports[`ReceiptPanel states > does not offer "Save bundle" for a receipt that checked 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "4 of 4 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;
+
+exports[`ReceiptPanel states > lets the owner ask again after a load error 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "4 of 4 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;
+
+exports[`ReceiptPanel states > offers "Save bundle" in the can't-check and did-not-verify states, saving the bundle served 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="did-not-verify"
+     "the receipt did not verify: do not rely on it. ✗ This bundle did not verify: do not rely on it"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel states > reads a bundle the runtime cannot read as did-not-verify, not a load error 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="did-not-verify"
+     "the receipt did not verify: do not rely on it. ✗ This bundle did not verify: do not rely on it"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel states > reads text that is not JSON as did-not-verify, not a load error 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="did-not-verify"
+     "the receipt did not verify: do not rely on it. ✗ This bundle did not verify: do not rely on it"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Save bundle""
+`;
+
+exports[`ReceiptPanel states > shows a bundle served as an object, not as its text, as a load error 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="error"
+     "The receipt could not be loaded here: "
+     "the receipt route answered something this page does not know""
+`;
+
+exports[`ReceiptPanel states > shows a refusal that is not "no record" as "no receipt yet:" with the route's reason word for word 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-fg-dim" data-receipt-case="no-receipt-yet"
+     "no receipt yet:"
+     " "
+     "no signed checkpoint covers the payment record yet""
+`;
+
+exports[`ReceiptPanel states > shows the provider route's own refusal, with no payer-only sentence 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="provider" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="no record"
+     "Receipt: "
+     "no record"
+    span class="text-fg-dim"
+     "this node holds no single served record for that request""
+`;
+
+exports[`the receipt check (capsule-viewer's receipt export, #376) > shows the payer's deal receipt on the row in the viewer's words 1`] = `
+"body
+ div
+  div aria-label="receipt" class="flex flex-wrap items-center gap-2 text-xs" data-receipt-side="payer" role="group"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
+    "Check again"
+   span aria-live="polite" class="contents" role="status"
+    span class="text-foreground" data-receipt-case="your receipt only"
+     "Receipt: "
+     "your receipt only"
+    span class="text-fg-dim"
+     "4 of 4 records in the receipt are tied to a signed checkpoint. None of the bundle's checks failed, but two can't be run on this file: whether anything was left out, because the producer chose which records it holds, and whether the records they link to are included, because this receipt does not follow links.""
+`;

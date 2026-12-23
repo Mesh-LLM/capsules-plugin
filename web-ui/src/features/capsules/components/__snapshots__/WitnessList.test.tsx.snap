@@ -1,0 +1,52 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`WitnessList draws > a note or a problem with no witness 1`] = `
+"div
+ div class="flex flex-col gap-1.5" data-testid="witness-list"
+  span class="type-label text-fg-faint"
+   "Witnesses"
+  ul class="flex flex-col gap-1"
+  p class="type-caption text-fg-faint" data-testid="witness-restart-note"
+   "a restart note"
+  p class="type-caption" data-testid="witness-key-problem" style="color: var(--color-bad-text);"
+   "a key problem""
+`;
+
+exports[`WitnessList draws > each tone, detail, key, note and problem 1`] = `
+"div
+ div class="flex flex-col gap-1.5" data-testid="witness-list"
+  span class="type-label text-fg-faint"
+   "Witnesses"
+  ul class="flex flex-col gap-1"
+   li class="flex min-w-0 flex-wrap items-baseline gap-x-2"
+    span class="font-medium text-foreground" title="https://good.example"
+     "witness good"
+    span style="color: var(--color-good-text);"
+     "status good"
+    span class="type-caption text-fg-faint"
+     "why"
+    span class="type-caption text-fg-faint"
+     "· "
+     "a key"
+   li class="flex min-w-0 flex-wrap items-baseline gap-x-2"
+    span class="font-medium text-foreground" title="https://pending.example"
+     "witness pending"
+    span style="color: var(--color-warn);"
+     "status pending"
+   li class="flex min-w-0 flex-wrap items-baseline gap-x-2"
+    span class="font-medium text-foreground" title="https://bad.example"
+     "witness bad"
+    span style="color: var(--color-bad-text);"
+     "status bad"
+   li class="flex min-w-0 flex-wrap items-baseline gap-x-2"
+    span class="font-medium text-foreground" title="https://muted.example"
+     "witness muted"
+    span style="color: var(--color-fg-faint);"
+     "status muted"
+  p class="type-caption text-fg-faint" data-testid="witness-restart-note"
+   "a restart note"
+  p class="type-caption" data-testid="witness-key-problem" style="color: var(--color-bad-text);"
+   "a key problem""
+`;
+
+exports[`WitnessList draws > nothing with nothing to say 1`] = `"div"`;

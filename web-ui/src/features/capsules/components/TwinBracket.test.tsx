@@ -4,10 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TwinBracket } from '@/features/capsules/components/TwinBracket'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
+import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 const fetchVerdictRecord = vi.hoisted(() => vi.fn())
 vi.mock('@/features/capsules/api/verdictClient', () => ({ fetchVerdictRecord }))
@@ -194,6 +196,7 @@ describe('TwinBracket — the group card', () => {
     const first = renderCard([twinRow('a', { twin }), twinRow('b', { twin })])
     expect(await screen.findByText('not confirmed here')).toBeInTheDocument()
     expect(screen.queryByText('signature does not check')).not.toBeInTheDocument()
+    expect(paneSnapshot(document.body, [formatExchangeTimestamp('2026-09-14T00:00:00Z')])).toMatchSnapshot('not confirmed here')
     first.unmount()
     fetchVerdictRecord.mockResolvedValue({
       capsule: {},
@@ -259,6 +262,7 @@ describe('TwinBracket — the byte-for-byte line', () => {
   it('says same or different from the pane’s fingerprint comparison, and never as a verdict', () => {
     const { unmount } = renderCard([twinRow('a', { twin: facts(true) }), twinRow('b', { twin: facts(true) })])
     expect(document.querySelector('[data-twin-compare-line]')).toHaveTextContent('answers: same.')
+    expect(paneSnapshot(document.body, [formatExchangeTimestamp('2026-09-14T00:00:00Z')])).toMatchSnapshot('same answers')
     unmount()
     renderCard([twinRow('a', { twin: facts(false) }), twinRow('b', { twin: facts(false) })])
     expect(document.querySelector('[data-twin-compare-line]')).toHaveTextContent('answers: different.')
@@ -268,6 +272,18 @@ describe('TwinBracket — the byte-for-byte line', () => {
 })
 
 describe('TwinBracket — what the card still offers', () => {
+  it('says a legacy record is unverified, and names the settings compared', async () => {
+    fetchVerdictRecord.mockResolvedValue({ capsule: {}, legacy: true, verify_ok: false })
+    const twin = pairFacts({
+      verdict_capsule_id: 'a9a0ca66822384be1f73188ca010620f',
+      referee_row: adjudicated('corroborated')
+    })
+    const comparison = { temperature: 0, seed: 7, model_identity_hash: 'abc', settings_label: 'default' }
+    renderCard([twinRow('a', { twin, twin_comparison: comparison }), twinRow('b', { twin })])
+    expect(await screen.findByText('legacy, unverified')).toBeInTheDocument()
+    expect(screen.getByText(/temp 0/)).toBeInTheDocument()
+  })
+
   it('says a client marked the pair', () => {
     renderCard([twinRow('a'), twinRow('b')])
     expect(screen.getByText('A client marked these two requests as one pair.')).toBeInTheDocument()
@@ -297,4 +313,14 @@ describe('TwinBracket — what the card still offers', () => {
     expect(text).not.toMatch(/\bchain\b/i)
     expect(text).not.toMatch(/\bscore\b|\bgrade\b|%/i)
   })
+})
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+// The answer diff is a third-party component that stays the plugin's, so its
+// table is left out.
+afterEach(() => {
+  const body = document.body.cloneNode(true) as HTMLElement
+  body.querySelectorAll('table').forEach((table) => table.remove())
+  expect(paneSnapshot(body, [formatExchangeTimestamp('2026-09-14T00:00:00Z')])).toMatchSnapshot()
 })

@@ -1,0 +1,127 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ReportsPanel draws > a failed save 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" role="status"
+   "Could not save the page: nobody answered."
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > buttons disabled while saving, and a reason said once > refused 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" role="status"
+   "no report yet"
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > buttons disabled while saving, and a reason said once > saving 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button aria-describedby="report-status-line" class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" disabled="" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" disabled="" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" id="report-status-line"
+   "no report yet"
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > no status 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > not ready 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button aria-describedby="report-status-line" class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" id="report-status-line"
+   "no report yet"
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > ready with a seal time 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button aria-describedby="report-status-line" class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" id="report-status-line"
+   "A report is ready: sealed (locale time), reporting up to 2026-12-10. It is checked against its seal when you save it."
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > ready without a seal time 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button aria-describedby="report-status-line" class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" id="report-status-line"
+   "A report is ready; when it was sealed is not recorded. It is checked against its seal when you save it."
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;
+
+exports[`ReportsPanel draws > the reason when a press is refused 1`] = `
+"div
+ section aria-labelledby="reports-heading" class="flex flex-col gap-1.5" data-testid="reports-panel"
+  div class="flex flex-wrap items-center gap-2"
+   h2 class="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading"
+    "Reports"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "EvidenceBook report (sealed and checked)"
+   button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]" type="button"
+    "Stamped: History page"
+  p class="text-xs text-fg-faint" role="status"
+   "the seal does not match"
+  p class="text-xs text-fg-faint"
+   "For a narrated report, ask your own agent, with the evidencebook-report skill, to read your sealed records. This dashboard has no agent.""
+`;

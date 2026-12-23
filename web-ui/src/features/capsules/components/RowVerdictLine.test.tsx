@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { RowVerdictLine } from '@/features/capsules/components/RowVerdictLine'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
 
 vi.mock('@/features/capsules/api/verdictClient', () => ({
   fetchVerdictRecord: vi.fn().mockResolvedValue({
@@ -55,6 +56,7 @@ describe('RowVerdictLine -- a verdict on the exchange it is about', () => {
     }
     const { rerender } = render(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 2 } })} />, { wrapper })
     expect(screen.getByText('2 verdicts in all')).toBeInTheDocument()
+    expect(paneSnapshot(document.body)).toMatchSnapshot('two, no split')
     rerender(
       <RowVerdictLine
         row={row({
@@ -70,6 +72,7 @@ describe('RowVerdictLine -- a verdict on the exchange it is about', () => {
       />
     )
     expect(screen.getByText('3 verdicts in all: 1 contradicted · 2 corroborated')).toBeInTheDocument()
+    expect(paneSnapshot(document.body)).toMatchSnapshot('three, split')
     rerender(<RowVerdictLine row={row({ adjudication: { ...delivered, verdict_count: 1 } })} />)
     expect(screen.queryByText(/verdicts in all/)).not.toBeInTheDocument()
   })
@@ -109,3 +112,7 @@ describe('RowVerdictLine -- a verdict on the exchange it is about', () => {
     expect(screen.getByText('You judged the two answers: corroborated.')).toBeInTheDocument()
   })
 })
+
+// The facts each case above drew, pinned as markup before the pane moves to a
+// viewer module (#733): the module must reproduce it unchanged.
+afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())
