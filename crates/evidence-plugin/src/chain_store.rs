@@ -367,34 +367,51 @@ fn connect(path: &Path, create: bool) -> io::Result<Connection> {
     Ok(conn)
 }
 
-/// The id of the one CLL log the shelf at `path` holds, `None` when it holds
-/// none yet. The node's shelf holds exactly one: its chain (§7.1).
+/// The id of the chain's CLL log on the shelf, `None` when it holds none
+/// yet. The chain is the log the shelf records as its host log (§7.1); beside
+/// it may be x-deal-v1's journal, deal books and cadence log
+/// (Mesh-LLM/capsules-plugin#450). A shelf older than that record holds the
+/// chain alone. A recorded host log the file no longer holds is refused, so
+/// it is never started again as an empty chain.
 fn chain_log_id(conn: &Connection) -> io::Result<Option<String>> {
-    let has_meta: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cll_meta'",
-            [],
+    let has_table = |name: &str| -> io::Result<bool> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?",
+            [name],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(other)?
-        > 0;
-    if !has_meta {
-        return Ok(None);
-    }
-    let mut statement = conn
-        .prepare("SELECT log_id FROM cll_meta ORDER BY log_id")
-        .map_err(other)?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(other)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(other)?;
-    match ids.as_slice() {
-        [] => Ok(None),
-        [id] => Ok(Some(id.clone())),
+        .map(|n| n > 0)
+        .map_err(other)
+    };
+    let column = |sql: &str| -> io::Result<Vec<String>> {
+        let mut statement = conn.prepare(sql).map_err(other)?;
+        let values = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(other)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(other)?;
+        Ok(values)
+    };
+    let ids = if has_table("cll_meta")? {
+        column("SELECT log_id FROM cll_meta ORDER BY log_id")?
+    } else {
+        Vec::new()
+    };
+    let (hosts, others) = if has_table("shelf_logs")? {
+        (
+            column("SELECT log_id FROM shelf_logs WHERE kind = 'host'")?,
+            column("SELECT log_id FROM shelf_logs WHERE kind != 'host'")?,
+        )
+    } else {
+        Default::default()
+    };
+    match (hosts.as_slice(), ids.as_slice()) {
+        ([host], _) if ids.contains(host) => Ok(Some(host.clone())),
+        ([], []) => Ok(None),
+        ([], [id]) if !others.contains(id) => Ok(Some(id.clone())),
         _ => Err(other(format!(
-            "the shelf holds {} logs ({}); a node's shelf holds only its chain",
-            ids.len(),
+            "the shelf's chain cannot be told: it records the host log(s) [{}] and holds [{}]",
+            hosts.join(", "),
             ids.join(", ")
         ))),
     }
@@ -692,6 +709,19 @@ impl ChainStores {
     /// id; a new one starts it under `log_id`, the node's log id. In this
     /// process a second open shares these stores.
     pub fn open(ledger_dir: &Path, log_id: &str, keys: &[SigningKey]) -> anyhow::Result<Self> {
+        Self::open_receiving(ledger_dir, log_id, keys, Default::default())
+    }
+
+    /// [`Self::open`], the shelf reading what the other side pushes with
+    /// `receive` (x-deal-v1's profile, Mesh-LLM/capsules-plugin#450; the
+    /// running plugin passes none yet). A shelf takes it only when it opens,
+    /// so stores this process already holds refuse one.
+    pub(crate) fn open_receiving(
+        ledger_dir: &Path,
+        log_id: &str,
+        keys: &[SigningKey],
+        receive: evidencebook::shelf::ReceiveConfig,
+    ) -> anyhow::Result<Self> {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         let open = open.get_or_insert_with(HashMap::new);
         open.retain(|_, (log, artifacts)| log.strong_count() > 0 && artifacts.strong_count() > 0);
@@ -701,6 +731,12 @@ impl ChainStores {
         let key = fs::canonicalize(ledger_dir)?;
         if let Some((log, artifacts)) = open.get(&key) {
             if let (Some(log), Some(artifacts)) = (log.upgrade(), artifacts.upgrade()) {
+                if receive.profile.is_some() {
+                    anyhow::bail!(
+                        "{} is already open with no receive profile",
+                        ledger_dir.display()
+                    );
+                }
                 return Ok(Self {
                     log,
                     artifacts,
@@ -708,7 +744,7 @@ impl ChainStores {
                 });
             }
         }
-        let stores = Self::open_new(ledger_dir, log_id, keys)?;
+        let stores = Self::open_new(ledger_dir, log_id, keys, receive)?;
         open.insert(
             key,
             (
@@ -719,7 +755,12 @@ impl ChainStores {
         Ok(stores)
     }
 
-    fn open_new(ledger_dir: &Path, log_id: &str, keys: &[SigningKey]) -> anyhow::Result<Self> {
+    fn open_new(
+        ledger_dir: &Path,
+        log_id: &str,
+        keys: &[SigningKey],
+        receive: evidencebook::shelf::ReceiveConfig,
+    ) -> anyhow::Result<Self> {
         fs::create_dir_all(ledger_dir)?;
         let path = ledger_dir.join(SHELF_FILE);
         // The node's own shelf, on the data directory's lock; anything else is
@@ -775,11 +816,21 @@ impl ChainStores {
                 trusted_checkpoint_keys: Vec::new(),
                 originals: artifacts.clone(),
                 now: None,
-                authenticated_indexes: None,
+                // The other side recomputes a deal book's checkpoint from
+                // the records it receives, so that log holds no index
+                // record besides them. Every other book keeps the defaults.
+                authenticated_indexes: Some(Arc::new(|log_id| {
+                    if log_id.starts_with(crate::deal_v1::BOOK_LOG_PREFIX) {
+                        evidencebook::shelf::Indexes::None
+                    } else {
+                        evidencebook::shelf::Indexes::Defaults
+                    }
+                })),
                 // A host log carries no book headers to correlate.
                 correlation_members: Vec::new(),
-                // This node receives nothing into its host log.
-                receive: Default::default(),
+                // Nothing is received into the host log; a deal's pushed
+                // records are held beside it.
+                receive,
             })
             .map_err(|e| anyhow::anyhow!("shelf {}: {e}", path.display()))?;
             let stores = shelf
@@ -821,6 +872,13 @@ impl ChainStores {
             crate::producer::index::record_index_keys,
             &producer_keys,
         )
+    }
+
+    /// The node's shelf, `None` for one this process does not hold: where
+    /// x-deal-v1's journal and deal books go, beside the chain.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn shelf(&self) -> Option<&evidencebook::shelf::Shelf> {
+        self.log._shelf.as_ref()
     }
 
     /// The CLL backend the checkpoint state is kept in: the chain's log.
