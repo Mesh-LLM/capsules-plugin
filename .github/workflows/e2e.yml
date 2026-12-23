@@ -42,6 +42,10 @@ concurrency:
 env:
   RUST_TOOLCHAIN: "1.97.1"
   CARGO_TERM_COLOR: always
+  # A node can segfault at start: ggml sets this variable while another thread
+  # reads the environment (Mesh-LLM/mesh-llm#3520). Set here, it never does.
+  # Remove once a mesh-llm release carries the fix.
+  KMP_BLOCKTIME: "200"
 
 jobs:
   # Whether the two-node run is needed: always except on a pull request, where
