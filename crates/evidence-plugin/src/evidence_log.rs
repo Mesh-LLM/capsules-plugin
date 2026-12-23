@@ -1419,9 +1419,15 @@ mod tests {
                 .map(|&p| index.nodes.node(p))
                 .collect()
         };
-        let cose =
-            cll::checkpoint::checkpoint_to_cose(&heartbeat, &key, &peaks, Some(&peaks), None, None)
-                .unwrap();
+        let cose = cll::checkpoint::checkpoint_to_cose_legacy(
+            &heartbeat,
+            &key,
+            &peaks,
+            Some(&peaks),
+            None,
+            None,
+        )
+        .unwrap();
         let mut line = serde_json::to_value(&heartbeat).unwrap();
         line["checkpoint_cose"] = serde_json::json!(hex::encode(cose));
 

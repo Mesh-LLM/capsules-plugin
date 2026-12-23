@@ -19,7 +19,7 @@ fn tree(leaves: &[&str]) -> MemoryNodeStore {
 
 /// The signed statement of `nodes` at its size, after the one at `prev_size`.
 fn cut(nodes: &MemoryNodeStore, prev_size: u64, minute: u8) -> Stated {
-    let cut = cll::checkpoint::cut_checkpoint(
+    let cut = cll::checkpoint::cut_checkpoint_legacy(
         nodes,
         nodes.size(),
         prev_size,
@@ -200,7 +200,7 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
     let before = stated(&statement, &key().verifying_key()).expect("it verifies");
     let mut fork_peaks = before.cp.new_peak_hashes.clone();
     fork_peaks[0][0] ^= 1;
-    let mut fork = cll::checkpoint::cut_checkpoint(
+    let mut fork = cll::checkpoint::cut_checkpoint_legacy(
         &nodes,
         nodes.size(),
         nodes.size(),
@@ -214,7 +214,7 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
     fork.prev_size = before.cp.mmr_size;
     fork.root = hex::encode(cll::mmr::root_from_peaks(&fork_peaks));
     fork.prev_root = fork.root.clone();
-    let fork = cll::checkpoint::checkpoint_to_cose(
+    let fork = cll::checkpoint::checkpoint_to_cose_legacy(
         &fork,
         &key(),
         &fork_peaks,

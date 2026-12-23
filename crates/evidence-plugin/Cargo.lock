@@ -10,7 +10,7 @@ checksum = "00598481144dc39681166caf804aefcfaed43bef2eea78c75cf4b39e2bfa2a0e"
 dependencies = [
  "agent-action-capsule 0.20.0",
  "boon",
- "capsule-evidence-store",
+ "capsule-evidence-store 0.0.4",
  "hex",
  "hmac",
  "icu_casemap",
@@ -40,7 +40,7 @@ dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log 0.9.0",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
  "hex",
  "ml-dsa",
  "p256",
@@ -59,7 +59,25 @@ dependencies = [
  "checkpointed-local-log 0.10.0",
  "curve25519-dalek",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
+ "hex",
+ "ml-dsa",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "agent-action-capsule"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8df65ac98fe5632fff12968cf77128148709ccf375a1f00270e3ed626c21758"
+dependencies = [
+ "base64 0.22.1",
+ "checkpointed-local-log 0.13.0",
+ "ed25519-dalek",
+ "evidence-request 0.12.0",
  "hex",
  "ml-dsa",
  "p256",
@@ -361,15 +379,16 @@ dependencies = [
 
 [[package]]
 name = "capsule-evidence"
-version = "0.0.19"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=e51c77c9ae82c1e6a82bfc77cd217983bf11c883#e51c77c9ae82c1e6a82bfc77cd217983bf11c883"
+version = "0.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dae2adde119fa5c4b1c85916a2db98a72b97f949ca52ad57f59b8716a931af3"
 dependencies = [
- "agent-action-capsule 0.18.0",
+ "agent-action-capsule 0.22.0",
  "anyhow",
  "aws-lc-rs",
  "base64 0.22.1",
- "capsule-evidence-artifact",
- "checkpointed-local-log 0.9.0",
+ "capsule-evidence-artifact 0.0.8",
+ "checkpointed-local-log 0.13.0",
  "chrono",
  "coset",
  "ed25519-dalek",
@@ -388,9 +407,26 @@ dependencies = [
 [[package]]
 name = "capsule-evidence-artifact"
 version = "0.0.7"
-source = "git+https://github.com/action-state-group/capsule-evidence?rev=e51c77c9ae82c1e6a82bfc77cd217983bf11c883#e51c77c9ae82c1e6a82bfc77cd217983bf11c883"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc641436bdd7e2ff458845eb516167261742780a8be7d823548a3fb4567f88e8"
 dependencies = [
  "agent-action-capsule 0.18.0",
+ "base64 0.22.1",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "capsule-evidence-artifact"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b69e1298f83cd2f04e50a2e1bcdf5ce94fa7f308e16aad848358011d21ec3cc"
+dependencies = [
+ "agent-action-capsule 0.22.0",
  "base64 0.22.1",
  "hex",
  "rusqlite",
@@ -408,11 +444,34 @@ checksum = "02b4cff8fea1c3e1dd1dfc092b1a0b064ef860c56b200dcb0fb63dfc2c89a9f3"
 dependencies = [
  "agent-action-capsule 0.18.0",
  "base64 0.22.1",
- "capsule-evidence-artifact",
+ "capsule-evidence-artifact 0.0.7",
  "checkpointed-local-log 0.9.0",
  "ciborium",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.8.1",
+ "hex",
+ "libc",
+ "rand_core 0.6.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "capsule-evidence-store"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "537ae3d0b580c7bddf97a171edc947948ed707972f4d9bd55a93c8fcc2dcc5f2"
+dependencies = [
+ "agent-action-capsule 0.22.0",
+ "base64 0.22.1",
+ "capsule-evidence-artifact 0.0.8",
+ "checkpointed-local-log 0.13.0",
+ "ciborium",
+ "ed25519-dalek",
+ "evidence-request 0.12.0",
  "hex",
  "libc",
  "rand_core 0.6.4",
@@ -495,6 +554,28 @@ dependencies = [
  "flate2",
  "hex",
  "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "checkpointed-local-log"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83b095023b76c3c6eeef4b8ee3d373f8e320f443421880d16ca6803631e94abf"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "coset",
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "libc",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -939,21 +1020,20 @@ name = "evidence-plugin"
 version = "0.1.28"
 dependencies = [
  "actionstate-deal",
- "agent-action-capsule 0.18.0",
- "agent-action-capsule 0.20.0",
+ "agent-action-capsule 0.22.0",
  "anyhow",
  "axum",
  "base64 0.22.1",
  "capsule-engine",
  "capsule-evidence",
- "capsule-evidence-artifact",
- "capsule-evidence-store",
- "checkpointed-local-log 0.9.0",
+ "capsule-evidence-artifact 0.0.8",
+ "capsule-evidence-store 0.0.6",
+ "checkpointed-local-log 0.13.0",
  "chrono",
  "ciborium",
  "coset",
  "ed25519-dalek",
- "evidence-request",
+ "evidence-request 0.12.0",
  "getrandom 0.2.17",
  "hex",
  "k256",
@@ -994,10 +1074,29 @@ dependencies = [
  "base64 0.22.1",
  "checkpointed-local-log 0.6.3",
  "ciborium",
+ "ed25519-dalek",
+ "hex",
+ "k256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "evidence-request"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fcb4e1b804e318314e6f3bceeb18a36d325f029bd46157b80e7f90169903ba16"
+dependencies = [
+ "base64 0.22.1",
+ "checkpointed-local-log 0.13.0",
+ "ciborium",
  "coset",
  "ed25519-dalek",
  "hex",
  "k256",
+ "p256",
  "serde",
  "serde_json",
  "sha2 0.10.9",

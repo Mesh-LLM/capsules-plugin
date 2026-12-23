@@ -1659,6 +1659,33 @@ mod tests {
         );
     }
 
+    /// A received half is verified again on every read, and since
+    /// agent-action-capsule 0.21 a `decision_id` that is not a string fails it
+    /// (§5.1): such a half, sealed and signed, no longer counts as verified.
+    #[test]
+    fn a_half_with_a_decision_id_that_is_not_a_string_is_not_verified() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[3; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::capsule_evidence::CapsuleState::open(dir.path(), "peer").unwrap();
+        let sealed_with = |decision_id: Value| {
+            let mut half = peer.ml_dsa_exchange_record_for_test("node-a", &key);
+            let fields = half.as_object_mut().unwrap();
+            fields.remove("signature");
+            fields.remove("key_id");
+            fields.remove("capsule_id");
+            fields.insert("decision_id".into(), decision_id);
+            let id = capsule_evidence_lib::jcs::compute_capsule_id(&half).unwrap();
+            half["capsule_id"] = json!(id);
+            capsule_evidence_lib::capsule::attach_producer_envelope(&mut half, &key).unwrap();
+            half
+        };
+        let own = OwnKeys::new(None, vec![key.public_key().to_vec()]);
+        assert!(issuer_under(&sealed_with(json!("d-1")), None, &own).is_some());
+        assert_eq!(issuer_under(&sealed_with(json!(1)), None, &own), None);
+    }
+
     /// [`verified_issuer_in`] under `registry` and this node's keys `own`.
     fn issuer_under(half: &Value, registry: Option<&str>, own: &OwnKeys) -> Option<String> {
         let index = SettlementIndex::default();

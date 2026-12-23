@@ -6691,7 +6691,7 @@ mod record_signer_tests {
         fn kid(&self) -> Vec<u8> {
             self.key.kid()
         }
-        fn cose_key(&self) -> agent_action_capsule_ce::cosekey::Key {
+        fn cose_key(&self) -> agent_action_capsule::cosekey::Key {
             self.key.cose_key()
         }
         fn sign(&self, message: &[u8]) -> Result<Vec<u8>, capsule_evidence_lib::cose::SignError> {

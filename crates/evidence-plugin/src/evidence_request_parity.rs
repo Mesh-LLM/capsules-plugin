@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cll::checkpoint::{
-    checkpoint_to_cose, sign_checkpoint_digest, CheckpointRecord, WitnessRecord,
+    checkpoint_to_cose_legacy, sign_checkpoint_digest, CheckpointRecord, WitnessRecord,
 };
 use cll::mmr::{
     add_leaf, consistency_proof, leaf_hash, peaks, root_from_peaks, MemoryNodeStore, NodeReader,
@@ -307,7 +307,7 @@ pub(crate) fn checkpoints_cut_at(
             let prev_peaks = (cp.prev_size > 0).then(|| peak_hashes(cp.prev_size));
             let consistency =
                 (cp.prev_size > 0).then(|| consistency_proof(&nodes, cp.prev_size, size).unwrap());
-            let statement = checkpoint_to_cose(
+            let statement = checkpoint_to_cose_legacy(
                 &cp,
                 key,
                 &peak_hashes(size),
