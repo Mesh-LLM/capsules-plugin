@@ -121,7 +121,7 @@ describe('historyViewInput', () => {
       const input = draw(own, ['https://witness.example/path'], [0])
       expect(input.sharing.own_witness_domain).toBe('witness.example')
       expect(input.chain?.witness).toMatchObject({ own: true, own_witness_domain: 'witness.example' })
-      expect(historyViewHtml(input)).toMatch(/your directory's witness<\/data><data[^>]*key="witness\.domain">\s*\(<data[^>]*>witness\.example</)
+      expect(historyViewHtml(input)).toMatch(/a witness your directory lists as its own<\/data><data[^>]*key="witness\.domain">\s*\(<data[^>]*>witness\.example</)
       // A host the view would refuse (trailing dot, IP address) names no domain and does not break the page.
       // A host of exactly n characters, in labels of 50.
       const hostOf = (n: number) => `${('a'.repeat(49) + '.').repeat(Math.ceil(n / 50)).slice(0, n - 1)}z`

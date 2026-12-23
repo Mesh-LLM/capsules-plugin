@@ -104,7 +104,7 @@ describe('the History page, opened offline', () => {
     for (let opened = 0; opened < 2; opened++) {
       const doc = (await open(html)).dom.window.document
       apply(doc, witnessList())
-      await shows(doc, 'your directory’s witness'.replace('’', "'"))
+      await shows(doc, 'a witness your directory lists as its own')
     }
     // Another key under the same name is not marked.
     const other = historyPage(witnessed(), SAVED, { ...NODE, ownWitnessKey: '22'.repeat(32) })
@@ -307,6 +307,9 @@ describe('the receipt page, opened offline', () => {
     )
     expect(drawn?.textContent).toContain('1,990 msat')
     expect(drawn?.textContent).toContain('Oct 30, 2026, 19:50 UTC')
+    // Closure depth 0 (#679): the walk the file does not ask for is counted as not run, never as passed.
+    expect(text).toContain('whether the records they link to are included, because this receipt does not follow links.')
+    expect(drawn?.textContent).toContain('✓ 3 passed · 2 reported by this node · 2 not checked here')
     expect(doc.querySelector('#result .receipt h1, #result .receipt h2')).toBeNull()
     // A page for anyone: no owner's words.
     for (const owner of ['PRIVATE', 'Do not forward', 'your receipt']) expect(text).not.toContain(owner)
@@ -341,9 +344,14 @@ describe('the receipt page, opened offline', () => {
     // The viewer's receipt is drawn under the lines, its L0 region first.
     const top = doc.querySelector('#result .receipt [data-region="L0"]')?.textContent ?? ''
     expect(top).toContain(
-      "Checked in this browser by the page's verifier (agent-action-capsule): Every record another record links to is included (verified), No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
+      "Checked in this browser by the page's verifier (agent-action-capsule): Linked records were not followed, so this page did not check whether every record another record links to is included, No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
+    // Closure depth 0 (#679): the closure walk is not checked, and no line says it passed.
+    expect(text).toContain('✓ 3 passed · 2 not checked here')
+    expect(text).toContain('graph closure (not checked)')
+    expect(text).not.toContain('every record another record links to is included (verified)')
+    expect(text).not.toContain('Every record another record links to is included (verified)')
     // A page for anyone: the viewer's "page" carrier, not the owner's copy
     // (capsule-viewer#395, #396; Sherlock2 on #378).
     expect(text).toContain(
