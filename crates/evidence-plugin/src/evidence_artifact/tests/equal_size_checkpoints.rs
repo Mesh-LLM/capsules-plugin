@@ -192,3 +192,72 @@ fn the_history_card_1_of_a_log_with_an_equal_size_checkpoint_is_the_golden_fixtu
         "the golden reply changed; CAPSULES_WRITE_ANSWER_FIXTURE=1 rewrites it"
     );
 }
+
+/// The two readers that carry a proof between neighbours read a list holding
+/// a checkpoint of the same size, and still need that proof.
+#[test]
+fn the_card_and_range_readers_read_a_checkpoint_of_the_same_size() {
+    let nodes = tree(&["a", "b"]);
+    let first = cut(&nodes, 0, 1);
+    let heartbeat = cut(&nodes, nodes.size(), 2);
+    let mut proof = Vec::new();
+    ciborium::into_writer(
+        &ciborium::Value::Array(vec![
+            first.cp.mmr_size.into(),
+            heartbeat.cp.mmr_size.into(),
+            ciborium::Value::Array(vec![
+                ciborium::Value::Array(vec![]);
+                first.cp.new_peak_hashes.len()
+            ]),
+            ciborium::Value::Array(vec![]),
+        ]),
+        &mut proof,
+    )
+    .expect("encode the proof");
+    let history = |second: Value| {
+        json!([
+            {"position": 0, "checkpoint": hex::encode(&first.statement),
+             "consistency_from_previous": null},
+            {"position": 1, "checkpoint": hex::encode(&heartbeat.statement),
+             "consistency_from_previous": second},
+        ])
+    };
+    let card = |second: Value| {
+        let mut card = art(&heartbeat);
+        card.insert("history".into(), history(second));
+        card
+    };
+    let range = |second: Value| Envelope {
+        profile: String::new(),
+        request_digest: String::new(),
+        subject: Subject::CheckpointRange(0, 1),
+        derivation: None,
+        anchor: evidence_request::envelope::Anchor {
+            digest: heartbeat.digest.clone(),
+            freshness: None,
+        },
+        artifact_digest: String::new(),
+        verification: vec![evidence_request::envelope::VerificationEntry {
+            kind: KIND_CHECKPOINT.into(),
+            digest: heartbeat.digest.clone(),
+        }],
+        responder: String::new(),
+        issued_at: String::new(),
+        sig: String::new(),
+        artifact: serde_json::to_vec(&json!({
+            "history": history(second),
+            "consistency_to_anchor": null,
+        }))
+        .expect("encode the artifact"),
+        verification_content: vec![heartbeat.statement.clone()],
+    };
+    let verifying = key().verifying_key();
+    let proof = json!(hex::encode(proof));
+    let (served, listed) = card_chain(&card(proof.clone()), &verifying).expect("the card is read");
+    assert_eq!((served.digest, listed.len()), (heartbeat.digest.clone(), 2));
+    let (_, listed) =
+        checkpoint_range(&range(proof), (0, 1), &verifying).expect("the range is read");
+    assert_eq!(listed.len(), 2);
+    assert!(card_chain(&card(Value::Null), &verifying).is_err());
+    assert!(checkpoint_range(&range(Value::Null), (0, 1), &verifying).is_err());
+}

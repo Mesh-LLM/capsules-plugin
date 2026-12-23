@@ -60,9 +60,9 @@ describe('a checkpoint of the same size as the one before', () => {
   it('refuses a list that shrinks', async () => {
     const v = await verifyChanged((artifact) => {
       const list = entries(artifact)
-      artifact.history = [list[2], list[1]]
+      artifact.history = [list[0], list[2], list[1]]
     })
-    expect(v.verified).toBe(false)
+    expect(failed(v)).toBe('chain')
   })
 })
 
