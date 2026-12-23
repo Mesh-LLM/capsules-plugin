@@ -20,14 +20,24 @@ pub const CURRENCY: &str = "BTC";
 /// The most one request authorizes before the payer changes it: the wallet's
 /// own limit, or the daily budget when that is lower.
 const WALLET_LIMIT_MSAT: u64 = 15_000 * 1_000;
-/// A deposit invoice and a final one.
-const MAX_INVOICES: usize = 2;
+/// Begins a deal book's log id.
+pub const BOOK_LOG_PREFIX: &str = "x-deal-v1/";
 
-/// The most one request's approvals may add up to.
-pub fn request_max_msat(daily_budget_msat: Option<u64>, chosen_msat: Option<u64>) -> u64 {
-    chosen_msat.unwrap_or_else(|| {
-        daily_budget_msat.map_or(WALLET_LIMIT_MSAT, |b| b.min(WALLET_LIMIT_MSAT))
-    })
+/// The one maximum of a request: both its invoices together. Never above the
+/// wallet limit, 15,000 sat or the daily budget, whichever is lower; the
+/// payer may choose less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestMax(u64);
+
+impl RequestMax {
+    pub fn new(daily_budget_msat: Option<u64>, chosen_msat: Option<u64>) -> Self {
+        let limit = daily_budget_msat.map_or(WALLET_LIMIT_MSAT, |b| b.min(WALLET_LIMIT_MSAT));
+        Self(chosen_msat.map_or(limit, |c| c.min(limit)))
+    }
+
+    pub fn msat(self) -> u64 {
+        self.0
+    }
 }
 
 fn record(record_type: &str, deal_id: &str, at: &str, body: Body) -> Record {
@@ -50,6 +60,10 @@ pub struct Offer<'a> {
     pub deal_id: &'a str,
     pub at: &'a str,
     pub agree_by: &'a str,
+    /// When the answer is due, and until when the requester may state whether
+    /// it arrived: the caller's decisions, apart from `agree_by`.
+    pub deliver_by: &'a str,
+    pub statement_window_end: &'a str,
     /// The requester's record key.
     pub to: &'a str,
     pub model: &'a str,
@@ -78,8 +92,8 @@ impl Offer<'_> {
     }
 
     pub fn record(&self) -> Record {
-        let by = v1::Date {
-            at: self.agree_by.into(),
+        let on = |at: &str| v1::Date {
+            at: at.into(),
             ..Default::default()
         };
         record(
@@ -98,8 +112,8 @@ impl Offer<'_> {
                         id: RESPONSE_ROW.into(),
                         owed_by: v1::ROLE_SELLER.into(),
                         owed: serde_json::json!({"model": self.model}),
-                        due: by.clone(),
-                        window_end: by,
+                        due: on(self.deliver_by),
+                        window_end: on(self.statement_window_end),
                         kind: "delivery".into(),
                         ..Default::default()
                     }],
@@ -210,28 +224,31 @@ pub struct Authorization {
     pub approval: Record,
 }
 
-/// The authorizations of one request's invoices, made before dispatch once
-/// the price rule allowed the advertised rates: one per invoice, each with its
-/// own maximum, adding up to no more than `request_max_msat`. No external
-/// rules checker is pinned, so the verdict records none; `pack_id` names the
-/// price rule's pack.
+/// The authorizations of one request's invoices, once the price rule allowed
+/// the advertised rates. With a deposit: one for the deposit at its actual
+/// amount, then one for the final invoice at most the request's maximum less
+/// the deposit. Without one: one at the maximum. `pack_id` names the price
+/// rule's pack.
 pub fn authorize(
     deal_id: &str,
     at: &str,
     terms: &Terms,
-    invoice_max_msat: &[u64],
-    request_max_msat: u64,
+    max: RequestMax,
+    deposit_msat: Option<u64>,
     pack_id: &str,
 ) -> Result<Vec<Authorization>, Error> {
-    let total = invoice_max_msat
-        .iter()
-        .try_fold(0u64, |sum, m| sum.checked_add(*m));
-    if invoice_max_msat.len() > MAX_INVOICES || total.is_none_or(|t| t > request_max_msat) {
-        return Err(Error::Invalid(format!(
-            "one request's {MAX_INVOICES} invoices at most may not be authorized above \
-             {request_max_msat} msat"
-        )));
-    }
+    let invoice_max_msat = match deposit_msat {
+        None => vec![max.msat()],
+        Some(deposit) => {
+            let rest = max.msat().checked_sub(deposit).ok_or_else(|| {
+                Error::Invalid(format!(
+                    "a deposit of {deposit} msat is above the request's maximum of {} msat",
+                    max.msat()
+                ))
+            })?;
+            vec![deposit, rest]
+        }
+    };
     let rel = |rel: &str, to: &Record| -> Result<Option<Vec<RelRef>>, Error> {
         Ok(Some(vec![RelRef {
             rel: rel.into(),
@@ -241,8 +258,8 @@ pub fn authorize(
         }]))
     };
     invoice_max_msat
-        .iter()
-        .map(|&max| {
+        .into_iter()
+        .map(|max| {
             let max =
                 i64::try_from(max).map_err(|_| Error::Invalid("an amount past i64".into()))?;
             let check = record(
@@ -268,6 +285,9 @@ pub fn authorize(
                 Body::Verdict(v1::VerdictBody {
                     v0: evidencebook_deal::VerdictBody {
                         result: "pass".into(),
+                        // No external rules checker is pinned. This says
+                        // that nothing was checked by one: it must never be
+                        // shown or read as a passed check.
                         rules: Some(evidencebook_deal::VerdictBodyRules {
                             status: "not_configured".into(),
                             ..Default::default()

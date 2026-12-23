@@ -142,6 +142,8 @@ impl Node {
         journal
             .records()
             .iter()
+            // The journal keeps its index records; they carry no deal record.
+            .filter(|r| r.header["record_type"] != "index_root")
             .map(|r| {
                 let digest = r.header["payload_commitments"][0].as_str().unwrap();
                 v1::decode(&journal.resolve_payload(&r.record_id, digest).unwrap()).unwrap()
@@ -150,7 +152,9 @@ impl Node {
     }
 
     fn book(&self) -> ShelfBook {
-        self.shelf.open(&format!("x-deal-v1/{DEAL}")).unwrap()
+        self.shelf
+            .open(&format!("{BOOK_LOG_PREFIX}{DEAL}"))
+            .unwrap()
     }
 
     fn seal(&self, record: Record, prev: Option<&Sealed>) -> Sealed {
@@ -207,6 +211,8 @@ fn offer<'a>(to: &'a str, at: &'a str, agree_by: &'a str, pack: &'a str) -> Offe
         deal_id: DEAL,
         at,
         agree_by,
+        deliver_by: agree_by,
+        statement_window_end: agree_by,
         to,
         model: "m",
         input_msat_per_million: 500,
@@ -245,16 +251,9 @@ fn one_paid_exchange_both_roles() {
     payer.journal(&payer_admit);
     provider.journal(&provider_admit);
     payer.journal(&intent);
-    let max = request_max_msat(None, None);
-    let auth = authorize(
-        DEAL,
-        &at,
-        &offered.terms(),
-        &[max / 3, max - max / 3],
-        max,
-        PACK,
-    )
-    .unwrap();
+    let max = RequestMax::new(None, None);
+    let deposit = 4_000_000;
+    let auth = authorize(DEAL, &at, &offered.terms(), max, Some(deposit), PACK).unwrap();
     for a in &auth {
         for r in [&a.check, &a.verdict, &a.approval] {
             payer.journal(r);
@@ -347,6 +346,23 @@ fn one_paid_exchange_both_roles() {
         .unwrap();
     let got = payer.seal(got, Some(&pay));
 
+    // Each invoice's maximum, read back from the payer's journal.
+    let checked: Vec<(i64, String)> = payer
+        .journal_records()
+        .into_iter()
+        .filter_map(|r| match r.body {
+            v1::Body::Check(c) => Some((c.v0.authorized_max_minor?, c.v0.currency?)),
+            _ => None,
+        })
+        .collect();
+    let deposit = i64::try_from(deposit).unwrap();
+    let total = i64::try_from(max.msat()).unwrap();
+    assert_eq!(
+        checked,
+        [(deposit, "BTC".into()), (total - deposit, "BTC".into())]
+    );
+    assert_eq!(checked.iter().map(|c| c.0).sum::<i64>(), total);
+
     // Authorization, over what each node's shelf holds.
     let authorized =
         v1::check_authorizations(&payer.journal_records(), std::slice::from_ref(&pay.record))
@@ -408,6 +424,18 @@ fn one_paid_exchange_both_roles() {
         );
     }
 
+    // Only the deal book goes without index records.
+    for (book, indexed) in [
+        (payer.book(), false),
+        (payer.shelf.journal().unwrap(), true),
+    ] {
+        let has = book
+            .records()
+            .iter()
+            .any(|r| r.header["record_type"] == "index_root");
+        assert_eq!(has, indexed, "{}", book.id());
+    }
+
     // The chain's writer and the journal's share one file and one lock.
     let before = chain_len(&payer.data);
     std::thread::scope(|scope| {
@@ -439,26 +467,61 @@ fn one_paid_exchange_both_roles() {
         let state = CapsuleState::open(&data, "again").unwrap();
         seal_chain(&state, "reopened");
         assert_eq!(chain_len(&data), held + 1);
+        drop(state);
+        // A shelf that lost the chain's log among others is refused, never
+        // started again as an empty chain.
+        let shelf = rusqlite::Connection::open(data.join("ledger/shelf.db")).unwrap();
+        for table in ["cll_meta", "cll_entries", "cll_nodes"] {
+            shelf
+                .execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE log_id IN \
+                         (SELECT log_id FROM shelf_logs WHERE kind = 'host')"
+                    ),
+                    [],
+                )
+                .unwrap();
+        }
+        drop(shelf);
+        assert!(crate::chain_store::chain_lines(&data.join("ledger")).is_err());
+        assert!(CapsuleState::open(&data, "lost").is_err());
     }
 }
 
 #[test]
 fn authorizations_hold_the_maximum_and_one_act_each() {
-    assert_eq!(request_max_msat(None, None), 15_000_000);
-    assert_eq!(request_max_msat(Some(2_000_000), None), 2_000_000);
-    assert_eq!(request_max_msat(Some(99_000_000), None), 15_000_000);
-    assert_eq!(
-        request_max_msat(Some(2_000_000), Some(40_000_000)),
-        40_000_000
-    );
+    let max = |daily, chosen| RequestMax::new(daily, chosen).msat();
+    assert_eq!(max(None, None), 15_000_000);
+    assert_eq!(max(Some(2_000_000), None), 2_000_000);
+    assert_eq!(max(Some(99_000_000), None), 15_000_000);
+    assert_eq!(max(None, Some(100)), 100);
+    assert_eq!(max(None, Some(40_000_000)), 15_000_000);
+    assert_eq!(max(Some(2_000_000), Some(40_000_000)), 2_000_000);
 
     let (at, pack) = (now_at(0), digest_of('a'));
     let terms = offer("k", &at, &at, &pack).terms();
-    let run = |maxima: &[u64]| authorize(DEAL, &at, &terms, maxima, 100, PACK);
-    for over in [&[60, 41][..], &[101], &[1, 1, 1], &[u64::MAX, 2]] {
-        assert!(run(over).is_err(), "{over:?}");
-    }
-    let auth = run(&[60, 40]).unwrap();
+    let run = |deposit| {
+        authorize(
+            DEAL,
+            &at,
+            &terms,
+            RequestMax::new(None, Some(100)),
+            deposit,
+            PACK,
+        )
+    };
+    let maxima = |auth: Vec<Authorization>| -> Vec<i64> {
+        auth.into_iter()
+            .map(|a| match a.check.body {
+                v1::Body::Check(c) => c.v0.authorized_max_minor.unwrap(),
+                _ => unreachable!(),
+            })
+            .collect()
+    };
+    assert!(run(Some(101)).is_err());
+    assert_eq!(maxima(run(None).unwrap()), [100]);
+    assert_eq!(maxima(run(Some(100)).unwrap()), [100, 0]);
+    let auth = run(Some(60)).unwrap();
 
     let agreement = Agreement {
         at: &at,
