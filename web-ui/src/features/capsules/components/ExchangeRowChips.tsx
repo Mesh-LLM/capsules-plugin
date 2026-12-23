@@ -37,7 +37,7 @@ function chipTooltip(
   served: boolean,
   weights: WeightsStanding | undefined
 ): string {
-  if (chip === 'registered' && witnessCoverage && (mark === '○' || mark === '◐')) return witnessCoverageLine(witnessCoverage)
+  if (chip === 'registered' && witnessCoverage && (mark === '○' || (mark === '◐' && witnessCoverage.kind === 'covered'))) return witnessCoverageLine(witnessCoverage)
   if (chip === 'theirs' && mark === '✓') return theirsConfirmed(served, weights)
   const byMark: Partial<Record<EntryRowChipMark, string>> = ENTRY_CHIP_RESULT_TOOLTIPS[chip]
   return byMark[mark] ?? ENTRY_CHIP_RESULT_TOOLTIPS[chip]['○']

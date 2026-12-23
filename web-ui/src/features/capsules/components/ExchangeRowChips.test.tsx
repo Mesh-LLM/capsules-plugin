@@ -30,7 +30,7 @@ function checks(state: Record<string, string>): ChecksRow[] {
     key,
     label: key,
     group: 'yours',
-    yours: { state: wire, label: wire.toLowerCase(), detail: '' },
+    yours: { state: wire, label: wire.toLowerCase(), detail: '', recomputed: wire === 'PASS' },
     theirs: null
   })) as ChecksRow[]
 }
@@ -85,6 +85,19 @@ describe('ExchangeRowChips -- one tooltip per result, not one per chip', () => {
     renderChips(checks({ outcome_corroboration: 'PASS' }), false, null, true)
     expect(screen.getByLabelText('their record: jump to that check')).toHaveAccessibleDescription(theirsConfirmed(true))
     expect(theirsConfirmed(true)).toContain('signed a record, with the key it announced, naming you as the node that served it')
+  })
+
+  it('#424: a PASS this node only reported is a neutral ◐, never a green ✓', () => {
+    const reported = checks({ outcome_corroboration: 'PASS' }).map((row) => ({
+      ...row,
+      yours: { ...row.yours!, recomputed: false }
+    }))
+    renderChips(reported)
+    const chip = screen.getByLabelText('their record: jump to that check')
+    expect(chip).toHaveTextContent('◐')
+    expect(chip).not.toHaveTextContent('✓')
+    expect(screen.getByText('◐').style.color).toBe('var(--color-fg-dim)')
+    expect(chip).toHaveAccessibleDescription(ENTRY_CHIP_RESULT_TOOLTIPS.theirs['◐'])
   })
 
   it('with the witness off, no "Witnessed" chip: it could only ever read ○', () => {

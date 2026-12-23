@@ -53,14 +53,14 @@ export const CHIP_GLYPH: Record<string, string> = {
 
 // The words a person reads, never the wire vocabulary (`PASS`/`FAIL`/...) the
 // sidecar's `assurance_map.py` emits. #424: a check reads `passed`, `reported,
-// not checked here`, `not checked here` or `failed`; `not present` and
-// `inconclusive` stay for results that are none of those.
+// not checked here`, `not checked here` or `failed`, and nothing else; why a
+// check was not made is its detail text.
 export const CHIP_LABEL: Record<string, string> = {
   PASS: 'passed',
   FAIL: 'failed',
-  NOT_PRESENT: 'not present',
+  NOT_PRESENT: 'not checked here',
   NOT_CHECKED: 'not checked here',
-  INCONCLUSIVE: 'inconclusive'
+  INCONCLUSIVE: 'not checked here'
 }
 
 export const REPORTED_LABEL = 'reported, not checked here'
@@ -70,5 +70,5 @@ export const REPORTED_LABEL = 'reported, not checked here'
 export function labelForState(state: string | null | undefined, recomputed = false): string {
   if (!state) return CHIP_LABEL.NOT_CHECKED
   if (state === 'PASS' && !recomputed) return REPORTED_LABEL
-  return CHIP_LABEL[state] ?? state.toLowerCase().replace(/_/g, ' ')
+  return CHIP_LABEL[state] ?? CHIP_LABEL.NOT_CHECKED
 }

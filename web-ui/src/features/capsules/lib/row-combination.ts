@@ -50,13 +50,15 @@ export function ownRecordMissing(input: {
 
 export const WITNESS_HOLDS_IT = ' A witness you don’t run also holds your checkpoint.'
 
+export const WITNESS_REPORTED = ' This node says a witness you don’t run also holds your checkpoint.'
+
 export function rowCombinationText(input: RowCombinationInput): string {
   const { state, marks } = input
   if (!input.yoursHeld) return 'Only their record exists; there is nothing of yours to compare it with.'
   if (marks.content === '✗' || marks.sig === '✗') {
     return 'Your own copy fails its checks, so neither side can rely on it, whatever the badge says. Save the evidence file and check this node’s storage.'
   }
-  const witnessed = marks.registered === '✓' ? WITNESS_HOLDS_IT : ''
+  const witnessed = marks.registered === '✓' ? WITNESS_HOLDS_IT : marks.registered === '◐' ? WITNESS_REPORTED : ''
   if (marks.content === '○' && marks.sig === '○') {
     return input.ownRecordMissing
       ? OWN_RECORD_MISSING

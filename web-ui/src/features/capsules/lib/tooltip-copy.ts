@@ -234,11 +234,13 @@ export const ENTRY_CHIP_RESULT_TOOLTIPS = {
   registered: {
     '✓': 'A witness you don’t run holds a checkpoint covering this record. The witness’s receipt isn’t checked on this page.',
     '✗': 'The node reports that no witness holds a checkpoint covering this record.',
-    '○': 'No witness you don’t run holds a checkpoint covering this record.'
+    '○': 'No witness you don’t run holds a checkpoint covering this record.',
+    '◐': 'This node says a witness you don’t run holds a checkpoint covering this record. Not checked here.'
   },
   theirs: {
     '✗': 'Their signed record disagrees with yours, or doesn’t match its own id. The state on the right says more.',
-    '○': 'No confirmed record from them yet; the state on the right says why.'
+    '○': 'No confirmed record from them yet; the state on the right says why.',
+    '◐': 'This node says their record matches yours. Your browser did not check all of it; the state on the right says more.'
   }
 } as const
 

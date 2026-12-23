@@ -20,7 +20,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge'
 import type { RecordsStatus } from '@/features/capsules/api/recordsClient'
 import type { RecordKey } from '@/features/capsules/lib/producer-signature'
 import { InfoHover } from '@/features/capsules/components/InfoHover'
-import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
+import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 import {
   NEW_LOG_PENDING,
   SHARING_GOVERNS,
@@ -142,7 +142,7 @@ export function YourRecordsDialog({
 
           {(status?.ledger_repairs ?? []).length > 0 ? (
             <p className="text-[var(--color-bad-text)]" data-testid="torn-write" role="status">
-              {`This log's last line was cut short (a write that did not finish) ${status?.ledger_repairs?.length === 1 ? 'once' : `${status?.ledger_repairs?.length} times`}, most recently at ${formatExchangeTimestamp(status?.ledger_repairs?.at(-1)?.at ?? null)}; each time it was removed back to the last whole record, and every record before it still checks.`}
+              {`This log's last line was cut short (a write that did not finish) ${status?.ledger_repairs?.length === 1 ? 'once' : `${status?.ledger_repairs?.length} times`}, most recently at ${formatExchangeTimestampFull(status?.ledger_repairs?.at(-1)?.at ?? null)}; each time it was removed back to the last whole record, and every record before it still checks.`}
             </p>
           ) : null}
 

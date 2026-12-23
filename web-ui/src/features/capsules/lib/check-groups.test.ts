@@ -25,6 +25,18 @@ describe('summarizeMarks — every count over its total, no score', () => {
   })
 })
 
+describe('a row mixing passed and reported (#424)', () => {
+  it('counts as reported, never passed', () => {
+    const cell = (recomputed: boolean) => ({ state: 'PASS', label: '', detail: '', recomputed })
+    const [group] = buildCheckGroups({
+      row: { properties: null, mine: {}, theirs: {} } as never,
+      checks: [{ key: 'producer_signature', label: '', group: '', yours: cell(true), theirs: cell(false) }],
+      commits: []
+    })
+    expect(group.lines.find((l) => l.id === 'producer_signature')?.mark).toBe('node')
+  })
+})
+
 describe('markOfCell', () => {
   const cell = (state: string, recomputed: boolean) => ({ state, label: state, detail: '', recomputed })
   it('separates passed from reported, and never turns an unchecked cell into a pass', () => {
@@ -89,9 +101,9 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     expect(refereeOf(pair('peer-2'))).toMatchObject(none)
   })
 
-  it('a row carrying no node id at all reads not checked when the pair is unmatched', () => {
+  it('a row carrying no node id at all reads not checked here when the pair is unmatched', () => {
     const bare = { mine: {}, theirs: {}, twin: (pair('x') as never as { twin: unknown }).twin } as never
-    expect(refereeOf(bare, pair('peer-3'))).toMatchObject({ text: 'not checked', mark: 'none' })
+    expect(refereeOf(bare, pair('peer-3'))).toMatchObject({ text: 'not checked here', mark: 'none' })
   })
 
   it('a node id carried only by the ledger counterparty counts, and the group card agrees', () => {
@@ -155,7 +167,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     expect(text(['peer-2', null], ['peer-9', null])).toBe('agreed')
     expect(text(['peer-9', null], ['peer-9', null])).toBe('contradicted · not matched to a machine')
     expect(text([null, null], ['peer-9', null])).toBe('agreed')
-    expect(text([null, null], ['peer-3', null])).toBe('not checked')
+    expect(text([null, null], ['peer-3', null])).toBe('not checked here')
     expect(text(['peer-2', null], ['peer-3', null])).toBe('contradicted · not matched to a machine')
     expect(text([null, 'peer-9'], [null, 'peer-2'])).toBe('wrong answer')
   })

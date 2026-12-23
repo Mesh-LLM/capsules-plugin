@@ -46,9 +46,9 @@ function marks(row: PaneCRow, identity: RecomputedIdentity, gateKind?: RightCell
 }
 
 describe('entryRowChipMark -- reads the SAME check results as the checks panel (look finding 1)', () => {
-  it('PASS -> ✓, FAIL -> ✗, from the panel rows', () => {
+  it('a PASS this node only reported -> ◐, FAIL -> ✗, from the panel rows', () => {
     const row = rowWithProperties({ local_inclusion: { state: 'PASS' }, external_registration: { state: 'FAIL' } })
-    expect(marks(row, NOT_RUN)).toBe('○ ○ ✓ ✗ ○')
+    expect(marks(row, NOT_RUN)).toBe('○ ○ ◐ ✗ ○')
   })
 
   it.each(['NOT_PRESENT', 'NOT_CHECKED', 'INCONCLUSIVE'])(
@@ -78,7 +78,7 @@ describe('entryRowChipMark -- reads the SAME check results as the checks panel (
 
   it('the theirs chip follows the ONE gate: CLOSED -> ✓, CONTRADICTED -> ✗, OPEN -> ○', () => {
     const row = rowWithProperties(null)
-    expect(marks(row, RECOMPUTED_OK, 'closed')).toBe('✓ ✓ ○ ○ ✓')
+    expect(marks(row, RECOMPUTED_OK, 'closed')).toBe('✓ ✓ ○ ○ ◐')
     expect(marks(row, RECOMPUTED_OK, 'contradicted')).toBe('✓ ✓ ○ ○ ✗')
     expect(marks(row, RECOMPUTED_OK, 'open_not_held')).toBe('✓ ✓ ○ ○ ○')
   })

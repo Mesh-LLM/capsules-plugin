@@ -22,7 +22,7 @@ import { peerFetchJoinKey } from '@/features/capsules/lib/recompute-identity'
 import { NINE_PROPERTY_LABELS, PROPERTY_GROUP, RECOMPUTED_PROPERTIES } from '@/features/capsules/lib/nine-properties'
 import { recordAlgorithmLabel } from '@/features/capsules/lib/producer-signature'
 import { labelForState } from '@/features/capsules/lib/assurance-tone'
-import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
+import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 import { isDigestShaped } from '@/features/capsules/lib/canonical'
 import { OWNER_LINKED_PHRASE, OWNER_NOT_LINKED_PHRASE } from '@/features/capsules/lib/tooltip-copy'
 import { witnessCoverageLine, type WitnessCoverage } from '@/features/capsules/lib/integrity-view'
@@ -171,8 +171,8 @@ export function buildHeaderRows(
   return [
     {
       label: 'sealed at',
-      yours: { value: formatExchangeTimestamp(row.timestamp, timeZone) },
-      theirs: heldCell(held, peerTimestamp ? formatExchangeTimestamp(peerTimestamp, timeZone) : null)
+      yours: { value: formatExchangeTimestampFull(row.timestamp, timeZone) },
+      theirs: heldCell(held, peerTimestamp ? formatExchangeTimestampFull(peerTimestamp, timeZone) : null)
     },
     {
       label: 'algorithm',
@@ -437,6 +437,7 @@ function yoursDetailFor(key: string, state: string, text: string | undefined, ac
   if (text) return text
   if (actuallyRecomputed) return 'checked in your browser'
   if (RECOMPUTED_PROPERTIES.has(key)) return 'not yet checked in your browser'
+  if (state === 'INCONCLUSIVE') return 'the result was inconclusive'
   if (state === 'NOT_PRESENT') {
     // once-per-node checkpoint/registration
     // facts live on the Integrity section, never repeated per row -- this
@@ -444,6 +445,7 @@ function yoursDetailFor(key: string, state: string, text: string | undefined, ac
     if (key === 'local_inclusion') return 'No checkpoint covers this record — see Integrity.'
     if (CHECKPOINT_DEPENDENT.has(key)) return 'no checkpoint covers this record'
     if (key === 'external_registration') return 'no receipt covers this record'
+    return 'not present in the record'
   }
   return 'from the record'
 }
@@ -604,6 +606,11 @@ export function buildChecksRows(
   const gateOutcome = gateOutcomeCell(gateKind)
   const held = theirsHeld(row, theirsRecompute)
   const checkpointSignatureState = row.properties?.checkpoint_signature?.state ?? 'NOT_PRESENT'
+  // The pushed half arrives as evidence too, but its signature was checked by
+  // this node's door, not here.
+  const fromDoor = row.theirs.signature_ok !== undefined && theirsRecompute?.peerRecord === row.theirs.record
+  const verifiedHere =
+    !fromDoor && theirsActuallyRecomputed(theirsRecompute) && theirsRecompute?.signatureOk === true
 
   return Object.keys(NINE_PROPERTY_LABELS).map((key) => {
     const label = NINE_PROPERTY_LABELS[key]
@@ -611,10 +618,12 @@ export function buildChecksRows(
 
     if (key === 'capture_coverage') {
       const cell = row.properties?.[key] ?? null
-      const singleLine =
-        cell && cell.state !== 'NOT_PRESENT'
-          ? (cell.text ?? 'captured by the plugin at this node’s serving boundary (rule: every served request)')
-          : labelForState('NOT_PRESENT')
+      const singleLine = !cell || cell.state === 'NOT_PRESENT'
+        ? `${labelForState('NOT_PRESENT')}: no capture record`
+        : (cell.text ??
+          (cell.state === 'FAIL'
+            ? labelForState('FAIL')
+            : 'captured by the plugin at this node’s serving boundary (rule: every served request)'))
       return { key, label, group, yours: null, theirs: null, singleLine }
     }
 
@@ -661,7 +670,9 @@ export function buildChecksRows(
     // recompute actually produced a value -- not merely because its key
     // is recomputable while the recompute hasn't run yet (idMatch/
     // signatureOk still null, so yoursState is NOT_CHECKED).
-    const actuallyRecomputed = recomputable && yoursState !== 'NOT_CHECKED'
+    const actuallyRecomputed = recomputable
+      ? yoursState !== 'NOT_CHECKED'
+      : key === 'outcome_corroboration' && gateOutcome?.state === 'PASS' && verifiedHere
 
     const yours: ChecksSideCell = {
       state: yoursState,
@@ -677,7 +688,7 @@ export function buildChecksRows(
       // (`pushedHalfRecompute`): its id was redone in this browser (checked
       // here); its signature was checked by this node's door when it arrived
       // (node says).
-      const pushed = theirsActuallyRecomputed(theirsRecompute) ? null : pushedHalfRecompute(row)
+      const pushed = !fromDoor && theirsActuallyRecomputed(theirsRecompute) ? null : pushedHalfRecompute(row)
       if (recomputable && pushed && pushed.status === 'found' && pushed.idMatch !== null) {
         const pushedState = boolToWireState(key === 'content_binding' ? pushed.idMatch : pushed.signatureOk)
         theirs = {
@@ -700,8 +711,8 @@ export function buildChecksRows(
             result !== null
               ? theirsDetailFor(key, theirsRecompute)
               : key === 'producer_signature'
-                ? 'not checked: no announced signing key is available'
-                : 'not checked',
+                ? 'not checked here: no announced signing key is available'
+                : 'not checked here',
           recomputed: result !== null
         }
       } else {

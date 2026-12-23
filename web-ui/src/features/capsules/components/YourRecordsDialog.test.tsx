@@ -3,7 +3,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { YourRecordsDialog } from '@/features/capsules/components/YourRecordsDialog'
-import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
+import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 import type { RecordsStatus } from '@/features/capsules/api/recordsClient'
 import type { RecordKey } from '@/features/capsules/lib/producer-signature'
 
@@ -88,7 +88,8 @@ describe('YourRecordsDialog repaired log', () => {
     const at = '2026-11-28T02:21:00Z'
     open({ status: { ...status('5f51dfeada3e'), ledger_repairs: [{ at, torn_write_cut_at: 1 }] } })
     const note = screen.getByTestId('torn-write')
-    expect(note).toHaveTextContent(`most recently at ${formatExchangeTimestamp(at)};`)
+    expect(note).toHaveTextContent(`most recently at ${formatExchangeTimestampFull(at)};`)
+    expect(note).toHaveTextContent('2026')
     expect(note).not.toHaveTextContent(at)
   })
 })

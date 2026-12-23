@@ -13,6 +13,7 @@ describe('rowCombinationText -- what the badge and the chips say together', () =
     expect(rowCombinationText(input({}))).toMatch(/^Both records agree and check out/)
     expect(rowCombinationText(input({ marks: { ...ALL_OK, inclusion: '○' } }))).toMatch(/next one will cover it/)
     expect(rowCombinationText(input({ marks: { ...ALL_OK, registered: '✓' } }))).toContain(WITNESS_HOLDS_IT.trim())
+    expect(rowCombinationText(input({ marks: { ...ALL_OK, registered: '◐' } }))).toContain('This node says a witness')
   })
 
   it('#388: a confirmed SERVED row says the other record names you as its server, never "the node that served you"', () => {

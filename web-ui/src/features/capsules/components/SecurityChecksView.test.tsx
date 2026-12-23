@@ -436,11 +436,11 @@ describe('SecurityChecksView — capture_coverage: sentence or not present, neve
     ).toBeInTheDocument()
   })
 
-  it('renders "not present" when the sidecar sends nothing for it', async () => {
+  it('says there is no capture record when the sidecar sends nothing for it', async () => {
     renderView({ properties: null })
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Captured in full"]') as HTMLElement
-    expect(line.textContent).toContain('not present')
+    expect(line.textContent).toContain('not checked here: no capture record')
     expect(line.querySelector('[data-check-mark]')).toHaveAttribute('data-check-mark', 'not_set_up')
   })
 })
@@ -593,11 +593,11 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
     )
   })
 
-  it('a pair with no ruling reads "not checked", never an inferred mismatch', async () => {
+  it('a pair with no ruling reads "not checked here", never an inferred mismatch', async () => {
     renderView({ twin: twin({ state: 'not_adjudicated', reason: 'off' }) })
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Referee verdict on this pair"]') as HTMLElement
-    expect(within(line).getByText('not checked')).toBeInTheDocument()
+    expect(within(line).getByText('not checked here')).toBeInTheDocument()
   })
 
   it('a missing model id on our side is never a difference: theirs reads not checked, nothing fails', async () => {
@@ -615,7 +615,7 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
     await openAllGroups()
     const line = document.querySelector('[data-check-line="Same model identity"]') as HTMLElement
     expect(within(line).queryByText(/differs/)).not.toBeInTheDocument()
-    expect(within(line).getByText('not checked')).toBeInTheDocument()
+    expect(within(line).getByText('not checked here')).toBeInTheDocument()
   })
 
   it('a failed coverage cell is a failure, not a check: it opens its group', () => {
@@ -663,5 +663,13 @@ describe('SecurityChecksView — chip colour (#424)', () => {
     const passed = chips('passed')
     expect(passed.length).toBeGreaterThan(0)
     for (const chip of passed) expect(chip.style.color).toBe('var(--color-good-text)')
+  })
+})
+
+describe('SecurityChecksView — a capture failure keeps its colour (#424)', () => {
+  it('shows it red, not grey', async () => {
+    renderView({ properties: { capture_coverage: { state: 'FAIL', text: 'capture was cut short' } } })
+    await openAllGroups()
+    expect(screen.getByText('capture was cut short').style.color).toBe('var(--color-bad-text)')
   })
 })

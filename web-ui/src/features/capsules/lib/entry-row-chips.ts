@@ -7,8 +7,8 @@ import type { WitnessCoverage } from '@/features/capsules/lib/integrity-view'
 import type { ChecksRow } from '@/features/capsules/lib/security-checks-view'
 
 export type EntryRowChipKey = 'content' | 'sig' | 'inclusion' | 'registered' | 'theirs'
-/** `◐` only on the checkpoint chip: a checkpoint covers the record by the
- *  node's count, which this row hasn't checked for itself. */
+/** `◐`: reported by this node (a result, or checkpoint or witness coverage by
+ *  its count), not checked here. */
 export type EntryRowChipMark = '✓' | '✗' | '○' | '◐'
 
 export const ENTRY_ROW_CHIP_ORDER: readonly EntryRowChipKey[] = ['content', 'sig', 'inclusion', 'registered', 'theirs']
@@ -40,7 +40,7 @@ export function entryRowChipPropertyKey(chip: EntryRowChipKey): string {
   return CHIP_PROPERTY_KEY[chip]
 }
 
-/** PASS -> green check, FAIL -> red cross, everything else (NOT_PRESENT /
+/** PASS recomputed here -> green check, a reported PASS -> neutral ◐, FAIL -> red cross, everything else (NOT_PRESENT /
  *  NOT_CHECKED / INCONCLUSIVE, or a property the checks don't carry) -> the
  *  neutral ○. Finding 1 (look 2026-09-26): the strip reads the SAME check
  *  results the `▸ checks` panel renders (`buildChecksRows`, this node's side)
@@ -58,9 +58,9 @@ export function entryRowChipMark(
   checkpointCovered: boolean | null = null,
   witnessCoverage: WitnessCoverage | null = null
 ): EntryRowChipMark {
-  const state = checks.find((row) => row.key === CHIP_PROPERTY_KEY[chip])?.yours?.state
-  if (state === 'PASS') return '✓'
-  if (state === 'FAIL') return '✗'
+  const cell = checks.find((row) => row.key === CHIP_PROPERTY_KEY[chip])?.yours
+  if (cell?.state === 'PASS') return cell.recomputed ? '✓' : '◐'
+  if (cell?.state === 'FAIL') return '✗'
   if (chip === 'inclusion' && checkpointCovered === true) return '◐'
   if (chip === 'registered' && witnessCoverage?.kind === 'covered') return '◐'
   return '○'

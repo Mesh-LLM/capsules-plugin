@@ -57,7 +57,7 @@ export function markOfCell(cell: ChecksSideCell | null): CheckMark {
 
 function worst(...marks: CheckMark[]): CheckMark {
   if (marks.includes('failed')) return 'failed'
-  for (const mark of ['here', 'node', 'not_set_up'] as const) if (marks.includes(mark)) return mark
+  for (const mark of ['node', 'here', 'not_set_up'] as const) if (marks.includes(mark)) return mark
   return 'none'
 }
 
@@ -83,7 +83,7 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
   const row = commits.find((r) => r.label === label)
   const digestShaped = row !== undefined && /^[0-9a-f]{64}$/i.test(row.yours)
   const yours: LineSide = !row
-    ? { kind: 'text', text: 'not checked', mark: 'none' }
+    ? { kind: 'text', text: 'not checked here', mark: 'none' }
     : digestShaped
       ? { kind: 'digest', value: row.yours }
       : { kind: 'text', text: row.yours === 'unavailable' ? 'not recorded' : row.yours, mark: 'none' }
@@ -97,7 +97,7 @@ function comparedLine(commits: readonly CommitsToRow[], label: string, id: strin
           ? ({ text: 'differs', mark: 'failed' } as const)
           : null
     // Nothing of ours to compare against: not a difference.
-    if (!compared || row.yours === 'unavailable') theirs = { kind: 'text', text: 'not checked', mark: 'none' }
+    if (!compared || row.yours === 'unavailable') theirs = { kind: 'text', text: 'not checked here', mark: 'none' }
     else if (/^[0-9a-f]{64}$/i.test(value)) theirs = { kind: 'digest', value, compared }
     else theirs = { kind: 'text', text: compared.text === 'same' ? 'same' : `differs: ${value}`, mark: compared.mark }
   }
@@ -157,7 +157,7 @@ function refereeLine(
   const asked = askedVerdict([row])
   let yours: LineSide
   if (!asked) {
-    yours = { kind: 'text', text: row.twin ? 'not checked' : 'not a pair', mark: 'none' }
+    yours = { kind: 'text', text: row.twin ? 'not checked here' : 'not a pair', mark: 'none' }
   } else if (asked.verdict.kind === 'contradicted') {
     // The ruling names one node. This row reads wrong answer only when it
     // names that node, and agreed only when the other row of the pair does;
@@ -169,7 +169,7 @@ function refereeLine(
         : mark === 'agreed'
           ? { kind: 'text', text: 'agreed', mark: 'node' }
           : rowNodeIds(row, ownIds).length === 0
-            ? { kind: 'text', text: 'not checked', mark: 'none' }
+            ? { kind: 'text', text: 'not checked here', mark: 'none' }
             : { kind: 'text', text: 'contradicted · not matched to a machine', mark: 'none' }
   } else {
     const kind = asked.verdict.kind
@@ -206,13 +206,14 @@ export function buildCheckGroups(input: {
   const present = (lines: (CheckLine | null)[]): CheckLine[] => lines.filter((l): l is CheckLine => l !== null)
 
   const coverage = checks.find((r) => r.key === 'capture_coverage')
+  const captured = captureMark(row.properties?.capture_coverage?.state)
   const captureLine: CheckLine | null = coverage
     ? {
         propertyKey: 'capture_coverage',
         id: 'capture_coverage',
         name: 'Captured in full',
-        mark: captureMark(row.properties?.capture_coverage?.state),
-        yours: { kind: 'text', text: coverage.singleLine ?? 'not checked', mark: 'none' },
+        mark: captured,
+        yours: { kind: 'text', text: coverage.singleLine ?? 'not checked here', mark: captured },
         theirs: null
       }
     : null
@@ -223,7 +224,7 @@ export function buildCheckGroups(input: {
     id: 'served_by',
     name: 'Served by (as the record names it)',
     mark: served && served.yours !== 'not recorded' ? 'node' : 'none',
-    yours: { kind: 'text', text: served?.yours ?? 'not checked', mark: 'none' },
+    yours: { kind: 'text', text: served?.yours ?? 'not checked here', mark: 'none' },
     theirs: null
   }
 
@@ -235,7 +236,7 @@ export function buildCheckGroups(input: {
     id: 'hardware_attestation',
     name: 'Hardware attestation',
     mark: tee ? worst(sideMark(teeYours), sideMark(teeTheirs)) : 'none',
-    yours: tee ? teeYours : { kind: 'text', text: 'not checked', mark: 'none' },
+    yours: tee ? teeYours : { kind: 'text', text: 'not checked here', mark: 'none' },
     theirs: teeTheirs
   }
 
