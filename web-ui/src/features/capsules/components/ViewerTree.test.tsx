@@ -16,6 +16,13 @@ describe('ViewerTree', () => {
     expect(container.innerHTML).toBe('<p class="text-bad" tabindex="0" data-row="x">ab</p>')
   })
 
+  it('draws no element or attribute a pane does not use', () => {
+    const forged = { tag: 'a', attrs: [['href', 'https://example.invalid']], children: ['x'] }
+    const node = part('p', 'line', { href: '#x', style: 'x', onclick: 'x' }, 'ok', forged as never)
+    const { container } = render(<ViewerTree node={node} />)
+    expect(container.innerHTML).toBe('<p>ok</p>')
+  })
+
   it('puts the page’s control in its slot', () => {
     const { container } = render(
       <ViewerTree node={part('p', 'line', {}, slot('control'))} views={{ 'slot:control': () => <b>go</b> }} />

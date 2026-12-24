@@ -19,6 +19,12 @@ export type PanePart = {
 export type PaneViews = Readonly<Record<string, (part: PanePart) => ReactNode>>
 
 const HINTS = new Set(['data-part', 'data-tone', 'data-tip', 'data-tip-key', 'data-dot', 'data-slot', 'data-records', 'data-answer', 'data-chip', 'data-highlighted'])
+// A pane's inputs can carry text read from a signed record, and the module
+// takes an object with a `tag` for an element. Draw only what its panes use, so
+// nothing that slips through can become a link, a script or an outside request.
+const TAGS = new Set(['button', 'dd', 'div', 'dl', 'dt', 'h2', 'h3', 'li', 'p', 'pre', 'section', 'span', 'time', 'ul'])
+const ATTRIBUTE = /^(data-[a-z-]+|aria-[a-z]+|role|id|title|tabindex|datetime|type)$/
+
 const REACT_NAMES: Record<string, string> = { tabindex: 'tabIndex', datetime: 'dateTime' }
 
 const attrsOf = (node: PaneNode): Record<string, string> => Object.fromEntries(node.attrs ?? [])
@@ -52,10 +58,11 @@ function drawAll(children: readonly (PaneNode | string)[], views: PaneViews): Re
 function draw(node: PaneNode, views: PaneViews, key: string): ReactNode {
   const attrs = attrsOf(node)
   const name = attrs['data-part'] === 'slot' ? `slot:${attrs['data-slot']}` : attrs['data-part']
+  if (!TAGS.has(node.tag)) return null
   const view = views[name]
   const props = Object.fromEntries(
     Object.entries(attrs)
-      .filter(([attr]) => !HINTS.has(attr))
+      .filter(([attr]) => !HINTS.has(attr) && ATTRIBUTE.test(attr))
       .map(([attr, value]) => [REACT_NAMES[attr] ?? attr, value])
   )
   const children = drawAll(node.children ?? [], views)
