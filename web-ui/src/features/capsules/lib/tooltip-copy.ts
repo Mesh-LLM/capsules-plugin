@@ -430,7 +430,7 @@ export const REFEREE_VERDICTS_ABOUT_THEM = {
   bucketTooltip: {
     corroborated: 'The referee’s answer matched this peer’s answer.',
     contradicted: 'The referee’s answer matched the other peer’s answer, not this one’s.',
-    inconclusive: 'The referee named no one: its own word matched neither answer, or it wasn’t sure enough there.',
+    inconclusive: 'The referee named no one: it couldn’t reproduce the words both answers share, its word matched neither answer where they part, or it had too little or no confidence data there.',
     not_comparable: 'The referee ruled that the two answers can’t be compared, so it named no one.'
   }
 } as const
