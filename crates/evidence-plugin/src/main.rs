@@ -43,6 +43,8 @@ mod failure_window;
 mod flat_export;
 mod history_page;
 mod host_status;
+#[cfg(test)]
+mod interop_profile_run;
 mod ledger_checkpoints;
 mod ledger_fetch_bridge;
 mod ledger_format;
