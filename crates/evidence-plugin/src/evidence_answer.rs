@@ -1468,6 +1468,12 @@ fn verify_response_inner(
             Err(why) => not_evidence(why),
         };
     }
+    // An `evidence-interop/3` ask is read by the crate that implements it.
+    let asked_v3 = serde_json::from_slice::<Value>(sent)
+        .is_ok_and(|r| r["profile"] == evidence_artifact::v3::PROFILE_V3);
+    if asked_v3 {
+        return evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key);
+    }
     let Ok(req) = request::parse_json(sent) else {
         return not_evidence("the request sent is not a -00 request".into());
     };

@@ -553,6 +553,17 @@ async fn send_evidence_request_as(
     asks: Option<&std::sync::Arc<crate::capsule_evidence::CapsuleState>>,
     this_node: Option<&str>,
 ) -> Result<Answered, SendError> {
+    // A plain record ask goes out under /3 first; refused, once more as
+    // every other ask goes.
+    let mut retry = None;
+    if let Some(v3) = under_v3(request) {
+        let answered = send_once(context, peer_id, &v3, asks, this_node, None).await?;
+        match fallback_from_v3(&v3, &answered.answer) {
+            Some(v1) => retry = Some(v1),
+            None => return Ok(answered),
+        }
+    }
+    let request = retry.as_ref().unwrap_or(request);
     let v1 = under_v1(request);
     let request = v1.as_ref().unwrap_or(request);
     // Before the request is signed, so its default deadline starts after.
@@ -571,6 +582,7 @@ async fn send_evidence_request_as(
     let answered = send_once(context, peer_id, request, asks, this_node, fetched).await?;
     match v1
         .as_ref()
+        .or(retry.as_ref())
         .and_then(|v1| fallback_to_v0(v1, &answered.answer))
     {
         Some(v0) => send_once(context, peer_id, &v0, asks, this_node, None).await,
@@ -684,47 +696,76 @@ pub(crate) fn under_v1(request: &serde_json::Value) -> Option<serde_json::Value>
     Some(serde_json::Value::Object(v1))
 }
 
+/// `request` asking under `evidence-interop/3`: a plain `record` ask only,
+/// the one answer this node reads under /3, and otherwise as [`under_v1`].
+pub(crate) fn under_v3(request: &serde_json::Value) -> Option<serde_json::Value> {
+    let mut v3 = under_v1(request)?;
+    let plain_record = v3["subject"].get("record").is_some() && v3.get("derivation").is_none();
+    v3["profile"] = serde_json::json!(crate::evidence_artifact::v3::PROFILE_V3);
+    plain_record.then_some(v3)
+}
+
 /// The `evidence-interop/0` retry of `asked`, a request this node sent under
-/// `evidence-interop/1`, when `answer` refuses it `request_malformed`: the
-/// refusal a /0-only responder gives an identifier it does not implement.
-/// The retry names /0 and, so the book of asks takes it as a new request,
-/// carries a new nonce: the nonce with `/evidence-interop-0` appended, or,
-/// where that would pass [`requester_auth::MAX_NONCE_BYTES`], the nonce's
-/// SHA-256 in hex with it. `None` for any other answer.
+/// `evidence-interop/1` ([`fallback`]).
 pub(crate) fn fallback_to_v0(
     asked: &serde_json::Value,
     answer: &serde_json::Value,
 ) -> Option<serde_json::Value> {
+    use evidence_request::envelope::{PROFILE, PROFILE_V1};
+    fallback(asked, answer, PROFILE_V1, PROFILE, "/evidence-interop-0")
+}
+
+/// The `evidence-interop/1` retry of `asked`, a request this node sent under
+/// `evidence-interop/3` ([`fallback`]).
+pub(crate) fn fallback_from_v3(
+    asked: &serde_json::Value,
+    answer: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    use crate::evidence_artifact::v3::PROFILE_V3;
+    use evidence_request::envelope::PROFILE_V1;
+    fallback(asked, answer, PROFILE_V3, PROFILE_V1, "/evidence-interop-1")
+}
+
+/// The retry of `asked`, sent under `from`, under `to`, when `answer` refuses
+/// it `request_malformed`: the refusal a responder gives an identifier it does
+/// not implement. So the book of asks takes it as a new request, it carries a
+/// new nonce: the nonce with `suffix` appended, or, where that would pass
+/// [`requester_auth::MAX_NONCE_BYTES`], the nonce's SHA-256 in hex with it.
+/// `None` for any other answer.
+fn fallback(
+    asked: &serde_json::Value,
+    answer: &serde_json::Value,
+    from: &str,
+    to: &str,
+    suffix: &str,
+) -> Option<serde_json::Value> {
     let refused_malformed = answer.get("reason").and_then(serde_json::Value::as_str)
         == Some(evidence_request::registry::Reason::RequestMalformed.token())
         && answer.get("artifact_digest").is_none();
-    if !refused_malformed
-        || asked.get("profile").and_then(serde_json::Value::as_str)
-            != Some(evidence_request::envelope::PROFILE_V1)
+    if !refused_malformed || asked.get("profile").and_then(serde_json::Value::as_str) != Some(from)
     {
         return None;
     }
-    let mut v0 = asked.clone();
-    v0["profile"] = serde_json::json!(evidence_request::envelope::PROFILE);
+    let mut next = asked.clone();
+    next["profile"] = serde_json::json!(to);
     if let Some(nonce) = asked.get("nonce").and_then(serde_json::Value::as_str) {
-        const SUFFIX: &str = "/evidence-interop-0";
-        let retry = if nonce.len() + SUFFIX.len() <= crate::requester_auth::MAX_NONCE_BYTES {
-            format!("{nonce}{SUFFIX}")
+        let retry = if nonce.len() + suffix.len() <= crate::requester_auth::MAX_NONCE_BYTES {
+            format!("{nonce}{suffix}")
         } else {
             use sha2::Digest as _;
             format!(
-                "{}{SUFFIX}",
+                "{}{suffix}",
                 hex::encode(sha2::Sha256::digest(nonce.as_bytes()))
             )
         };
-        v0["nonce"] = serde_json::json!(retry);
+        next["nonce"] = serde_json::json!(retry);
     }
     // `send_once` signs what it sends; a signature carried over from the
-    // caller covers the /1 profile and nonce, so it goes.
-    if let Some(map) = v0.as_object_mut() {
+    // caller covers the earlier profile and nonce, so it goes.
+    if let Some(map) = next.as_object_mut() {
         map.remove(crate::requester_auth::MEMBER);
     }
-    Some(v0)
+    Some(next)
 }
 
 async fn send_once(
@@ -2305,6 +2346,35 @@ mod tests {
     }
 
     /// What is sent as given, and what asks under /1.
+    /// A plain record ask goes out under /3 and falls back once to /1, then
+    /// as before to /0; no other ask names /3.
+    #[test]
+    fn a_plain_record_ask_tries_v3_then_v1_then_v0() {
+        use serde_json::json;
+        let ask = json!({"subject": {"record": "a".repeat(64)}, "nonce": "n"});
+        let v3 = under_v3(&ask).unwrap();
+        assert_eq!(v3["profile"], "evidence-interop/3");
+        let refused = json!({"reason": "request_malformed"});
+        let v1 = fallback_from_v3(&v3, &refused).unwrap();
+        assert_eq!(v1["profile"], "evidence-interop/1");
+        assert_eq!(v1["nonce"], "n/evidence-interop-1");
+        let v0 = fallback_to_v0(&v1, &refused).unwrap();
+        assert_eq!(v0["profile"], "evidence-interop/0");
+        assert_eq!(fallback_to_v0(&v3, &refused), None);
+        assert_eq!(fallback_from_v3(&v1, &refused), None);
+        assert_eq!(
+            fallback_from_v3(&v3, &json!({"reason": "not_authorized"})),
+            None
+        );
+        for other in [
+            json!({"subject": {"full_history": null}}),
+            json!({"subject": {"record": "a"}, "derivation": "history_card/2"}),
+            json!({"subject": {"record": "a"}, "profile": "evidence-interop/1"}),
+        ] {
+            assert_eq!(under_v3(&other), None, "{other}");
+        }
+    }
+
     #[test]
     fn only_an_unsigned_map_naming_no_profile_is_asked_under_v1() {
         use serde_json::json;
