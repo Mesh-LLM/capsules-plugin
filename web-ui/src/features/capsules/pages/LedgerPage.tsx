@@ -528,6 +528,10 @@ function ExchangesSection({
     refetchInterval: 15_000,
     retry: false
   })
+  // The proofs of the Evidence Result last saved. Held from that click: a
+  // later refetch may prove under a newer checkpoint, whose digests the saved
+  // Result does not name.
+  const [savedResultProofs, setSavedResultProofs] = useState<Record<string, unknown>>()
   // Same queryKey + queryFn SHAPE as PeersSection's own pane-b query (both
   // branch on harness mode identically) -- a symmetric pair shares one
   // cache entry safely; an asymmetric pair is a race (it once hit the
@@ -1003,7 +1007,10 @@ function ExchangesSection({
           {query.data?.evidence_result ? (
             <Button
               className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-              onClick={() => saveTextFile('evidence-result.json', JSON.stringify(query.data?.evidence_result, null, 2), 'application/json')}
+              onClick={() => {
+                saveTextFile('evidence-result.json', JSON.stringify(query.data?.evidence_result, null, 2), 'application/json')
+                setSavedResultProofs(query.data?.evidence_result_proofs)
+              }}
               size="sm"
               type="button"
               variant="outline"
@@ -1012,10 +1019,10 @@ function ExchangesSection({
             </Button>
           ) : null}
           {/* Its own click: a browser may block a second download from one. */}
-          {query.data?.evidence_result_proofs ? (
+          {savedResultProofs ? (
             <Button
               className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-              onClick={() => saveTextFile('evidence-result-proofs.json', JSON.stringify(query.data?.evidence_result_proofs, null, 2), 'application/json')}
+              onClick={() => saveTextFile('evidence-result-proofs.json', JSON.stringify(savedResultProofs, null, 2), 'application/json')}
               size="sm"
               type="button"
               variant="outline"

@@ -123,10 +123,13 @@ vi.mock('@/features/network/api/use-status-query', () => ({
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeWrapper() {
-  const queryClient = new QueryClient({
+function newClient() {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } }
   })
+}
+
+function makeWrapper(queryClient = newClient()) {
   function Wrapper({ children }: { children: React.ReactNode }) {
     return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   }
@@ -608,12 +611,21 @@ describe('LedgerPageContent', () => {
     const saved: Blob[] = []
     vi.stubGlobal('URL', { ...URL, createObjectURL: (b: Blob) => (saved.push(b), 'blob:x'), revokeObjectURL: vi.fn() })
     const user = userEvent.setup()
-    render(<LedgerPageContent />, { wrapper: makeWrapper() })
+    const client = newClient()
+    render(<LedgerPageContent />, { wrapper: makeWrapper(client) })
     await user.click(screen.getByRole('tab', { name: /requests/i }))
 
     await user.click(await screen.findByRole('button', { name: 'Save Evidence Result' }))
 
     expect(saved).toHaveLength(1)
+
+    // A refetch after the save proves under a newer checkpoint: the proofs
+    // saved are still those of the Result on disk.
+    const calls = vi.mocked(fetchPaneCList).mock.calls.length
+    const served = await vi.mocked(fetchPaneCList).mock.results[calls - 1]!.value
+    vi.mocked(fetchPaneCList).mockResolvedValue({ ...served, evidence_result_proofs: { checkpoint: 'newer' } })
+    await client.refetchQueries({ queryKey: ['ledger', 'pane-c'] })
+    expect(vi.mocked(fetchPaneCList).mock.calls.length).toBeGreaterThan(calls)
     await user.click(screen.getByRole('button', { name: 'Save Result proofs' }))
     expect(await Promise.all(saved.map(async (b) => JSON.parse(await b.text())))).toEqual([evidenceResult, proofs])
     vi.unstubAllGlobals()
