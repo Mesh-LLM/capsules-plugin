@@ -22,7 +22,7 @@ export type MachineColumn = {
   id: string | null
   /** "37 → 18 tokens · sealed · confirmed by them" */
   facts: string
-  /** "Referee: wrong answer" / "Referee: agreed" / ...; `null` when no ruling is held. */
+  /** "Referee: did not match" / "Referee: agreed" / ...; `null` when no ruling is held. */
   pill: { text: string; tone: CardTone } | null
 }
 
@@ -30,7 +30,7 @@ export type TwinGroupCard = {
   model: string | null
   machines: MachineColumn[]
   referee: { id: string | null; capsuleId: string | null; asked: boolean }
-  /** "Swap caught" only when a ruling this node asked for contradicted one answer. */
+  /** "Contradicted by referee" only when a ruling this node asked for contradicted one answer. */
   swapCaught: boolean
   answerState: TwinAnswerState
   /** "Byte-for-byte compare of the two answers: ..." */
@@ -97,7 +97,7 @@ export function buildTwinGroupCard(rows: readonly ExchangeLedgerRow[]): TwinGrou
     if (kind === 'not_comparable') return { text: 'Referee: not comparable', tone: 'muted' }
     // Contradicted: marked only when exactly one row names the party.
     const mark = marks?.[row === rowA ? 0 : 1]
-    if (mark === 'wrong') return { text: 'Referee: wrong answer', tone: 'bad' }
+    if (mark === 'wrong') return { text: 'Referee: did not match', tone: 'bad' }
     return mark === 'agreed' ? { text: 'Referee: agreed', tone: 'good' } : null
   }
 

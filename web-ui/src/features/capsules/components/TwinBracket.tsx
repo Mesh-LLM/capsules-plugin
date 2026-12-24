@@ -120,7 +120,7 @@ export function TwinBracket({ bracketId, rows, children }: TwinBracketProps) {
           </p>
           {card.swapCaught ? (
             <StatusBadge dot size="caption" tone="bad">
-              Swap caught
+              Contradicted by referee
             </StatusBadge>
           ) : !card.referee.asked ? (
             <span className="inline-flex items-center gap-1">
@@ -133,8 +133,8 @@ export function TwinBracket({ bracketId, rows, children }: TwinBracketProps) {
         </div>
 
         <p className="text-xs text-fg-dim" data-twin-sentence="true">
-          {card.model ? `${card.model} asked for on both. ` : ''}Any difference in the answers means one machine isn’t
-          serving what it says.
+          {card.model ? `${card.model} asked for on both. ` : ''}A difference alone doesn’t show which machine is
+          wrong, or that either is.
         </p>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" data-twin-columns="true">

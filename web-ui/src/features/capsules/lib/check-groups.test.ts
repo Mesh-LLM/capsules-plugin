@@ -199,7 +199,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     const ledger = (raw: never, counterparty: string) =>
       ({ raw, counterparty, rightCellState: { kind: 'open_not_held', date: null } }) as never
     const card = buildTwinGroupCard([ledger(a, 'peer-9'), ledger(b, 'peer-2')])
-    expect(card.machines.map((m) => m.pill?.text)).toEqual(['Referee: wrong answer', 'Referee: agreed'])
+    expect(card.machines.map((m) => m.pill?.text)).toEqual(['Referee: did not match', 'Referee: agreed'])
   })
 
   // Each case: [ids of row A, ids of row B] as [raw counterparty, ledger counterparty].
@@ -231,7 +231,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     ]
     panels.forEach((panel, i) => {
       const pill = card.machines[i]?.pill?.text ?? null
-      if (panel.text === 'wrong answer') expect(pill).toBe('Referee: wrong answer')
+      if (panel.text === 'wrong answer') expect(pill).toBe('Referee: did not match')
       else if (panel.text === 'agreed') expect(pill).toBe('Referee: agreed')
       else expect(pill).toBeNull()
     })

@@ -80,7 +80,7 @@ describe('TwinBracket — the group card', () => {
     expect(screen.getByText('row a')).toBeInTheDocument()
     expect(screen.getByText('row b')).toBeInTheDocument()
     expect(document.querySelector('[data-twin-sentence]')).toHaveTextContent(
-      'Any difference in the answers means one machine isn’t serving what it says.'
+      'A difference alone doesn’t show which machine is wrong, or that either is.'
     )
   })
 
@@ -118,9 +118,9 @@ describe('TwinBracket — the group card', () => {
       twinRow('b', { twin: pairFacts({ same_answer: false }) })
     ])
     expect(screen.getByText('not adjudicated')).toBeInTheDocument()
-    expect(screen.queryByText('Swap caught')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contradicted by referee')).not.toBeInTheDocument()
     expect(screen.queryByText(/Referee: /)).not.toBeInTheDocument()
-    expect(screen.queryByText(/wrong answer/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/did not match/)).not.toBeInTheDocument()
     expect(screen.getByText('No ruling yet.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open the verdict' })).not.toBeInTheDocument()
     expect(document.querySelector('[data-twin-footnote]')).toBeNull()
@@ -133,7 +133,7 @@ describe('TwinBracket — the group card', () => {
       }),
       twinRow('b')
     ])
-    expect(screen.queryByText('Swap caught')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contradicted by referee')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open the verdict' })).not.toBeInTheDocument()
   })
 
@@ -145,11 +145,11 @@ describe('TwinBracket — the group card', () => {
       referee_row: adjudicated('contradicted:node-a-0001')
     })
     renderCard([twinRow('a', { twin }, 'node-a-0001'), twinRow('b', { twin }, 'node-b-0002')])
-    expect(screen.getByText('Swap caught')).toBeInTheDocument()
+    expect(screen.getByText('Contradicted by referee')).toBeInTheDocument()
     expect(screen.getByTestId('twin-bracket-twin-xyz')).toHaveAttribute('data-swap-caught', 'true')
     const a = document.querySelector('[data-twin-column="Machine A"]') as HTMLElement
     const b = document.querySelector('[data-twin-column="Machine B"]') as HTMLElement
-    expect(within(a).getByText('Referee: wrong answer')).toBeInTheDocument()
+    expect(within(a).getByText('Referee: did not match')).toBeInTheDocument()
     expect(within(b).getByText('Referee: agreed')).toBeInTheDocument()
     const referee = document.querySelector('[data-twin-column="Referee"]') as HTMLElement
     expect(referee).toHaveTextContent('b9979a730e')
@@ -169,8 +169,8 @@ describe('TwinBracket — the group card', () => {
     })
     fetchVerdictRecord.mockResolvedValue({ capsule: {}, signed_by_key_id: null, verify_ok: true })
     renderCard([twinRow('a', { twin }, 'node-a-0001'), twinRow('b', { twin }, 'node-b-0002')])
-    expect(screen.getByText('Swap caught')).toBeInTheDocument()
-    expect(screen.queryByText(/Referee: wrong answer/)).not.toBeInTheDocument()
+    expect(screen.getByText('Contradicted by referee')).toBeInTheDocument()
+    expect(screen.queryByText(/Referee: did not match/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Referee: agreed/)).not.toBeInTheDocument()
   })
 
@@ -184,7 +184,7 @@ describe('TwinBracket — the group card', () => {
     expect(await screen.findByText('signature not checked')).toBeInTheDocument()
     expect(screen.queryByText('signature checks here')).not.toBeInTheDocument()
     expect(screen.getAllByText('Referee: agreed')).toHaveLength(2)
-    expect(screen.queryByText('Swap caught')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contradicted by referee')).not.toBeInTheDocument()
   })
 
   it('a verdict the log does not record is "not confirmed here", not a bad signature; only a reported signature error is', async () => {
@@ -232,7 +232,7 @@ describe('TwinBracket — the group card', () => {
     renderCard([twinRow('a', { twin }), twinRow('b', { twin })])
     expect(screen.getAllByText('Referee: not comparable')).toHaveLength(2)
     expect(screen.queryByText('not adjudicated')).not.toBeInTheDocument()
-    expect(screen.queryByText('Swap caught')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contradicted by referee')).not.toBeInTheDocument()
     expect(screen.queryByText(/contradicted/)).not.toBeInTheDocument()
   })
 
@@ -266,7 +266,7 @@ describe('TwinBracket — the byte-for-byte line', () => {
     unmount()
     renderCard([twinRow('a', { twin: facts(false) }), twinRow('b', { twin: facts(false) })])
     expect(document.querySelector('[data-twin-compare-line]')).toHaveTextContent('answers: different.')
-    expect(screen.queryByText('Swap caught')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contradicted by referee')).not.toBeInTheDocument()
     expect(screen.queryByText(/\bPASS\b|\bFAIL\b|identical/i)).not.toBeInTheDocument()
   })
 })
