@@ -1,5 +1,8 @@
 # Threat model (pointer)
 
+What each guarantee of the evidence shows and does not show is in
+[EVIDENCE-GUARANTEES.md](EVIDENCE-GUARANTEES.md).
+
 The threat model these documents cite ("TRUST-MODEL.md §…") is not in this
 repository yet. Until it moves here, it is published in the capsule-emit-mesh
 repository at

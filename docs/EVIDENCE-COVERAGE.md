@@ -5,6 +5,8 @@ Answers [#610](https://github.com/Mesh-LLM/capsules-plugin/issues/610) (evidence
 
 Read at: capsules-plugin `main` @ `054fb09a`; mesh-llm `origin/main` @ `8b7f118` (host code is read-only here). As of 2026-12-15 CST.
 
+A record's coverage is not its meaning: [EVIDENCE-GUARANTEES.md](EVIDENCE-GUARANTEES.md) says what a sealed record shows and does not show.
+
 ## How to read a cell
 
 - **yes**: a test or run asserts that side's sealed record for exactly that case. The link is the proof.
