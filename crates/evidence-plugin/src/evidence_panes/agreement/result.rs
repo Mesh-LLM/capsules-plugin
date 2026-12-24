@@ -396,6 +396,52 @@ mod tests {
         assert!(verified_receipts(line, &[url.to_string()], &keys, dir.path()).is_empty());
     }
 
+    /// Through `Proofs::of` on a ledger whose latest checkpoint, or only an
+    /// earlier one, carries a receipt that verifies.
+    #[test]
+    fn only_the_latest_checkpoints_receipt_grades_a_proven_record_witnessed() {
+        let service = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
+        let node =
+            ed25519_dalek::SigningKey::from_bytes(&crate::evidence_request_parity::NODE_KEY_SEED);
+        let node_key_id = hex::encode(node.verifying_key().to_bytes());
+        let url = "scrapi+https://ts.example";
+        for (witnessed, grade) in [(1, "witnessed"), (0, "self-attested")] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::evidence_request_parity::corpus_ledger_dir(dir.path(), &node);
+            let path = dir.path().join(crate::evidence_log::CHECKPOINTS_FILE);
+            let mut lines: Vec<Value> = std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(lines.len(), 2);
+            let line = &mut lines[witnessed];
+            let statement = hex::decode(line["checkpoint_cose"].as_str().unwrap()).unwrap();
+            let entry: [u8; 32] = Sha256::digest(statement).into();
+            line["witnesses"] = json!([{
+                "ts_url": url, "entry_hash": hex::encode(entry),
+                "receipt_b64": crate::evidence_answer::tests::mint_receipt(&entry, &service),
+                "leaf_index": 0, "tree_size": 1,
+            }]);
+            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            std::fs::write(&path, text).unwrap();
+            let pin = json!({crate::witness_status::normalize_url(url): {
+                "pubkey_hex": hex::encode(service.verifying_key().to_bytes()),
+                "key_id": "test", "pinned_at": "t",
+            }});
+            std::fs::write(dir.path().join("witness-keys.json"), pin.to_string()).unwrap();
+
+            let record = crate::evidence_request_parity::corpus_ledger()[0]["capsule_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let proofs = Proofs::of(dir.path(), &node_key_id, std::slice::from_ref(&record));
+            let (graded, refs) = proofs.grade(&[DigestRef::sha256(record)]);
+            assert_eq!(serde_json::to_value(graded).unwrap(), json!(grade));
+            assert_eq!(refs.len(), 1 + witnessed);
+        }
+    }
+
     #[test]
     fn a_claim_is_witnessed_only_when_every_record_it_cites_is_proven() {
         let proofs = Proofs {
@@ -476,6 +522,9 @@ mod tests {
         let named = hex::encode(Sha256::digest([3, 4]));
         assert_eq!(result["claims"][0]["proofs"][0]["kind"], "inclusion_proof");
         assert_eq!(result["claims"][0]["proofs"][0]["digest"], named);
+        // Proven without a receipt: not witnessed.
+        assert_eq!(result["claims"][1]["grade"], "self-attested");
+        assert_eq!(result["claims"][1]["proofs"].as_array().unwrap().len(), 1);
         // The agreement record has no proof here, so the third claim names
         // only the served half's.
         assert_eq!(result["claims"][2]["proofs"].as_array().unwrap().len(), 1);
