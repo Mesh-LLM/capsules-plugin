@@ -178,6 +178,10 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 # (`receipt`). The artifact is built by evidencebook (below).
 # Pinned exactly: a new release may change what verifies.
 evidence-request = { version = "=0.12.0", features = ["cll", "receipt", "acceptance"] }
+# The `evidence-interop/3` reader (#771): the same crate at the commit that
+# reads /3, beside the released one that reads and writes /0 and /1. A branch
+# pin until the release; no released binary is built from it.
+evidence-request-v3 = { package = "evidence-request", git = "https://github.com/action-state-group/agent-action-capsule", rev = "9afefb444e4c4c55f7cc5bc77a7b400e3a8a6ee9", features = ["cll", "receipt"] }
 # The "asked of you" log (`evidence_answer::log_received`) is evidencebook's
 # `received` (evidencebook#35), and a ledger line is read into its
 # `served_summary` facts (`evidence_log::leaf_facts`), whose model Service

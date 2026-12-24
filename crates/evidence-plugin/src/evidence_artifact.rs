@@ -94,6 +94,7 @@ use crate::evidence_log::{ChainCheckpoint, LogView};
 
 pub(crate) mod cll_proofs;
 mod own_octets;
+pub(crate) mod v3;
 pub use own_octets::{ProducerSignature, PRODUCER_ENVELOPE};
 
 use cll_proofs::{consistent, inclusion_leaf, proves};
