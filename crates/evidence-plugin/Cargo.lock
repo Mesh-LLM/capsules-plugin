@@ -87,6 +87,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-action-capsule"
+version = "0.22.0"
+source = "git+https://github.com/action-state-group/agent-action-capsule?rev=c3ca1bfb#c3ca1bfb080f40abf6c17818cf3ba0006b12b2db"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "hex",
+ "ml-dsa",
+ "p256",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -383,7 +397,7 @@ version = "0.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2dae2adde119fa5c4b1c85916a2db98a72b97f949ca52ad57f59b8716a931af3"
 dependencies = [
- "agent-action-capsule 0.22.0",
+ "agent-action-capsule 0.22.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "anyhow",
  "aws-lc-rs",
  "base64 0.22.1",
@@ -426,7 +440,7 @@ version = "0.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b69e1298f83cd2f04e50a2e1bcdf5ce94fa7f308e16aad848358011d21ec3cc"
 dependencies = [
- "agent-action-capsule 0.22.0",
+ "agent-action-capsule 0.22.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "base64 0.22.1",
  "hex",
  "rusqlite",
@@ -465,7 +479,7 @@ version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "537ae3d0b580c7bddf97a171edc947948ed707972f4d9bd55a93c8fcc2dcc5f2"
 dependencies = [
- "agent-action-capsule 0.22.0",
+ "agent-action-capsule 0.22.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "base64 0.22.1",
  "capsule-evidence-artifact 0.0.8",
  "checkpointed-local-log 0.13.0",
@@ -1020,7 +1034,8 @@ name = "evidence-plugin"
 version = "0.1.28"
 dependencies = [
  "actionstate-deal",
- "agent-action-capsule 0.22.0",
+ "agent-action-capsule 0.22.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "agent-action-capsule 0.22.0 (git+https://github.com/action-state-group/agent-action-capsule?rev=c3ca1bfb)",
  "anyhow",
  "axum",
  "base64 0.22.1",
