@@ -1003,7 +1003,11 @@ function ExchangesSection({
           {query.data?.evidence_result ? (
             <Button
               className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
-              onClick={() => saveTextFile('evidence-result.json', JSON.stringify(query.data?.evidence_result, null, 2), 'application/json')}
+              onClick={() => {
+                saveTextFile('evidence-result.json', JSON.stringify(query.data?.evidence_result, null, 2), 'application/json')
+                const proofs = query.data?.evidence_result_proofs
+                if (proofs) saveTextFile('evidence-result-proofs.json', JSON.stringify(proofs, null, 2), 'application/json')
+              }}
               size="sm"
               type="button"
               variant="outline"

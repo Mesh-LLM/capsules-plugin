@@ -3,13 +3,20 @@
 //! The rows' requirement results as one Evidence Result v0 document
 //! (capsules-plugin#732): three claims for each row judged under a session,
 //! read from the row's `agreement` object. No verdict is decided here; this
-//! adds each claim's sufficiency and the records it cites.
+//! adds each claim's sufficiency, the records it cites and, for a cited
+//! record under this node's latest checkpoint, the digest of its inclusion
+//! proof. The proof and checkpoint octets travel beside the Result, never in
+//! it (spec section 5).
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use evidence_result::document::{
     Aggregate, Buckets, Claim, ClaimBody, Coverage, DigestRef, DisclosedStatus, Extensions, Grade,
-    Presentation, ResultDocument, ResultVersion, Sufficiency, Tier, Verdict,
+    Presentation, ProofKind, ProofRef, ResultDocument, ResultVersion, Sufficiency, Tier, Verdict,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::{EVALUATION_FAILED, SERVED_HALF_NOT_HELD, SERVED_SIGNATURE_DID_NOT_VERIFY};
 use crate::agreement::CONTRACT_REF;
@@ -19,14 +26,101 @@ const BAD_SIGNATURE_REASON: &str = "capsule_signature_did_not_verify";
 /// The extension member (section 8a) saying what `reason` has no token for.
 const NOTE: &str = "x-capsules-note";
 
+/// The inclusion proofs of the cited records under one checkpoint.
+#[derive(Default)]
+pub(super) struct Proofs {
+    /// The checkpoint's digest and COSE statement.
+    checkpoint: Option<(String, Vec<u8>)>,
+    /// Cited record id to its `cll-inclusion-proof` item.
+    items: BTreeMap<String, Vec<u8>>,
+}
+
+impl Proofs {
+    /// The proofs of `records` under the latest checkpoint of the ledger at
+    /// `ledger_dir`, signed by `node_key_id`. A record the ledger does not
+    /// hold under that checkpoint has none.
+    pub(super) fn of(ledger_dir: &Path, node_key_id: &str, records: &[String]) -> Proofs {
+        let found = crate::evidence_log::with_index(ledger_dir, node_key_id, |index| {
+            let mut proofs = Proofs::default();
+            let (Some(latest), Ok(view)) = (index.chain.last(), index.view()) else {
+                return proofs;
+            };
+            let size = latest.record.mmr_size;
+            let Ok(leaves) = cll::mmr::leaf_count(size) else {
+                return proofs;
+            };
+            proofs.checkpoint = Some((latest.anchor_digest(), latest.statement.clone()));
+            for record in records {
+                let Some(leaf) = index.leaf_index_of(record).filter(|leaf| *leaf < leaves) else {
+                    continue;
+                };
+                if let Ok(item) = crate::evidence_artifact::inclusion(&view, leaf, size) {
+                    proofs.items.insert(record.clone(), item);
+                }
+            }
+            proofs
+        });
+        found.unwrap_or_else(|error| {
+            tracing::warn!(%error, "evidence result carries no proofs: the ledger is not readable");
+            Proofs::default()
+        })
+    }
+
+    fn digest_of(&self, record: &str) -> Option<String> {
+        self.items
+            .get(record)
+            .map(|item| hex::encode(Sha256::digest(item)))
+    }
+
+    /// The companion of a Result whose claims cite `cited`: the octets its
+    /// `proofs` digests name, and the records that have none.
+    fn companion(&self, cited: &[String]) -> Value {
+        let (with, without): (Vec<&String>, Vec<&String>) =
+            cited.iter().partition(|r| self.items.contains_key(*r));
+        json!({
+            "checkpoint": self.checkpoint.as_ref().map(|(digest, statement)| {
+                json!({"digest": digest, "statement": hex::encode(statement)})
+            }),
+            "proofs": with.iter().map(|record| json!({
+                "record": record,
+                "digest": self.digest_of(record),
+                "proof": self.items.get(*record).map(hex::encode),
+            })).collect::<Vec<_>>(),
+            "without_proof": without,
+        })
+    }
+}
+
+/// The records the claims of `rows` cite, each once, in order.
+pub(super) fn cited_records(rows: &[(String, Value)]) -> Vec<String> {
+    let cited: std::collections::BTreeSet<String> = rows
+        .iter()
+        .flat_map(|(id, agreement)| claims(id, agreement))
+        .flat_map(|claim| claim.evidence.into_iter().map(|e| e.digest))
+        .collect();
+    cited.into_iter().collect()
+}
+
 /// The Result over every judged row of `rows` (each `(exchange record id,
-/// agreement)`), or `None` when none is judged. A document the gate refuses
-/// is logged and not served.
-pub(super) fn document(rows: &[(String, Value)], generated_at: String) -> Option<Value> {
-    let claims: Vec<Claim> = rows
+/// agreement)`) and its proofs' companion, or `None` when no row is judged. A
+/// document the gate refuses is logged and not served.
+pub(super) fn document(
+    rows: &[(String, Value)],
+    generated_at: String,
+    proofs: &Proofs,
+) -> Option<(Value, Value)> {
+    let mut claims: Vec<Claim> = rows
         .iter()
         .flat_map(|(id, agreement)| claims(id, agreement))
         .collect();
+    for claim in &mut claims {
+        claim.proofs = claim
+            .evidence
+            .iter()
+            .filter_map(|e| proofs.digest_of(&e.digest))
+            .map(|digest| ProofRef::sha256(ProofKind::InclusionProof, digest))
+            .collect();
+    }
     if claims.is_empty() {
         return None;
     }
@@ -63,7 +157,7 @@ pub(super) fn document(rows: &[(String, Value)], generated_at: String) -> Option
     }
     .to_value();
     match evidence_result::validate(&document, &[]) {
-        Ok(_) => Some(document),
+        Ok(_) => Some((document, proofs.companion(&cited_records(rows)))),
         Err(error) => {
             tracing::warn!(%error, "evidence result not served");
             None
@@ -203,8 +297,36 @@ mod tests {
     }
 
     fn built(agreement: Value) -> Value {
-        document(&[(digest('c'), agreement)], "2026-12-23T00:00:00Z".into())
-            .expect("a judged row makes a Result the gate accepts")
+        document(
+            &[(digest('c'), agreement)],
+            "2026-12-23T00:00:00Z".into(),
+            &Proofs::default(),
+        )
+        .expect("a judged row makes a Result the gate accepts")
+        .0
+    }
+
+    #[test]
+    fn a_proven_record_is_named_by_its_proofs_digest() {
+        let rows = [(
+            digest('c'),
+            row(json!("accepted_before_action"), None, ["met"; 3]),
+        )];
+        let proofs = Proofs {
+            checkpoint: Some((digest('d'), vec![1, 2])),
+            items: [(digest('b'), vec![3, 4])].into(),
+        };
+        let (result, companion) = document(&rows, "2026-12-23T00:00:00Z".into(), &proofs).unwrap();
+        let named = hex::encode(Sha256::digest([3, 4]));
+        assert_eq!(result["claims"][0]["proofs"][0]["kind"], "inclusion_proof");
+        assert_eq!(result["claims"][0]["proofs"][0]["digest"], named);
+        // The agreement record has no proof here, so the third claim names
+        // only the served half's.
+        assert_eq!(result["claims"][2]["proofs"].as_array().unwrap().len(), 1);
+        assert_eq!(companion["checkpoint"]["statement"], "0102");
+        assert_eq!(companion["proofs"][0]["digest"], named);
+        assert_eq!(companion["proofs"][0]["proof"], "0304");
+        assert_eq!(companion["without_proof"], json!([digest('a')]));
     }
 
     fn sufficiencies(result: &Value) -> Vec<&str> {
@@ -279,11 +401,87 @@ mod tests {
         );
     }
 
+    /// A verifier holding only the companion checks every proof: the
+    /// statement verifies and states the size and peaks, and each item's path
+    /// climbs from the record's id to them. A record the ledger does not hold
+    /// is listed without a proof.
+    #[test]
+    fn every_proof_verifies_from_the_companion_alone() {
+        use cll::mmr::{pos_to_leaf_index, root_from_peaks, InclusionProof};
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[0x5e; 32]);
+        crate::evidence_request_parity::corpus_ledger_dir(dir.path(), &key);
+        let key_id = hex::encode(key.verifying_key().to_bytes());
+        let mut records: Vec<String> = crate::evidence_request_parity::corpus_ledger()
+            .iter()
+            .map(|r| r["capsule_id"].as_str().unwrap().to_string())
+            .collect();
+        records.push(digest('a'));
+        let companion = Proofs::of(dir.path(), &key_id, &records).companion(&records);
+
+        let statement =
+            hex::decode(companion["checkpoint"]["statement"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            companion["checkpoint"]["digest"],
+            hex::encode(Sha256::digest(&statement))
+        );
+        let verified = cll::checkpoint::verify_checkpoint_cose_offline(&statement);
+        assert!(verified.ok, "{:?}", verified.errors);
+        let checkpoint = verified.decoded.unwrap();
+        let peaks = &checkpoint.new_peak_hashes;
+        let proofs = companion["proofs"].as_array().unwrap();
+        assert!(!proofs.is_empty(), "{companion:#}");
+        for proven in proofs {
+            let item = hex::decode(proven["proof"].as_str().unwrap()).unwrap();
+            assert_eq!(proven["digest"], hex::encode(Sha256::digest(&item)));
+            let (index, path): (u64, Vec<ciborium::Value>) =
+                ciborium::from_reader(item.as_slice()).unwrap();
+            let leaf = pos_to_leaf_index(index).unwrap();
+            let k = cll::mmr::peaks(checkpoint.mmr_size)
+                .unwrap()
+                .iter()
+                .position(|&peak| peak >= index)
+                .unwrap();
+            let hex_of = |hashes: &[cll::mmr::Hash]| hashes.iter().map(hex::encode).collect();
+            let proof = InclusionProof {
+                v: 1,
+                kind: "inclusion".into(),
+                size: checkpoint.mmr_size,
+                leaf_index: leaf,
+                witness: path
+                    .iter()
+                    .map(|h| hex::encode(h.as_bytes().unwrap()))
+                    .collect(),
+                peaks_left: hex_of(&peaks[..k]),
+                peaks_right: hex_of(&peaks[k + 1..]),
+            };
+            let entry: [u8; 32] = hex::decode(proven["record"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            assert!(cll::mmr::verify_inclusion(
+                &root_from_peaks(peaks),
+                checkpoint.mmr_size,
+                leaf,
+                &entry,
+                &proof
+            ));
+        }
+        let without = companion["without_proof"].as_array().unwrap();
+        assert!(without.contains(&json!(digest('a'))));
+        assert_eq!(proofs.len() + without.len(), records.len());
+    }
+
     #[test]
     fn rows_not_judged_make_no_result() {
         let unjudged = json!({"coverage": "no_agreement"});
         assert_eq!(
-            document(&[(digest('c'), unjudged)], "2026-12-23T00:00:00Z".into()),
+            document(
+                &[(digest('c'), unjudged)],
+                "2026-12-23T00:00:00Z".into(),
+                &Proofs::default()
+            ),
             None
         );
     }

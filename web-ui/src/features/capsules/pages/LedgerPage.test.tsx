@@ -581,6 +581,7 @@ describe('LedgerPageContent', () => {
 
   it('saves the Evidence Result the pane carries, as served', async () => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    const proofs = { checkpoint: null, proofs: [], without_proof: ['a'] }
     const evidenceResult = { result_version: 'evidence-result-v0', claims: [{ id: 'h:R-prior' }] }
     vi.mocked(fetchPaneCList).mockResolvedValue({
       rows: [
@@ -601,17 +602,18 @@ describe('LedgerPageContent', () => {
       filters: [],
       next_after_seq: null,
       archived_segments: [],
-      evidence_result: evidenceResult
+      evidence_result: evidenceResult,
+      evidence_result_proofs: proofs
     })
-    let saved: Blob | undefined
-    vi.stubGlobal('URL', { ...URL, createObjectURL: (b: Blob) => ((saved = b), 'blob:x'), revokeObjectURL: vi.fn() })
+    const saved: Blob[] = []
+    vi.stubGlobal('URL', { ...URL, createObjectURL: (b: Blob) => (saved.push(b), 'blob:x'), revokeObjectURL: vi.fn() })
     const user = userEvent.setup()
     render(<LedgerPageContent />, { wrapper: makeWrapper() })
     await user.click(screen.getByRole('tab', { name: /requests/i }))
 
     await user.click(await screen.findByRole('button', { name: 'Save Evidence Result' }))
 
-    expect(JSON.parse(await saved!.text())).toEqual(evidenceResult)
+    expect(await Promise.all(saved.map(async (b) => JSON.parse(await b.text())))).toEqual([evidenceResult, proofs])
     vi.unstubAllGlobals()
   })
 

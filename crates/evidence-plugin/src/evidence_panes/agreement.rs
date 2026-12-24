@@ -86,6 +86,8 @@ pub(super) struct OwnKeys {
     ml_dsa: Vec<Vec<u8>>,
     /// The `key_id` values those keys are known by (their thumbprints).
     ml_dsa_ids: Vec<String>,
+    /// The ledger those keys sign, for the proofs a Result names.
+    ledger_dir: Option<std::path::PathBuf>,
 }
 
 impl OwnKeys {
@@ -95,10 +97,12 @@ impl OwnKeys {
         let ed25519 = ledger_dir
             .parent()
             .and_then(|data_dir| crate::deal_receipt::read_node_key_id(data_dir).ok());
-        OwnKeys::new(
+        let mut keys = OwnKeys::new(
             ed25519,
             crate::chain_store::ml_dsa_publics_beside(ledger_dir),
-        )
+        );
+        keys.ledger_dir = Some(ledger_dir.to_path_buf());
+        keys
     }
 
     fn new(ed25519: Option<String>, ml_dsa: Vec<Vec<u8>>) -> OwnKeys {
@@ -110,6 +114,7 @@ impl OwnKeys {
             ed25519,
             ml_dsa,
             ml_dsa_ids,
+            ledger_dir: None,
         }
     }
 
@@ -166,8 +171,16 @@ pub(super) fn attach_rows(pane: &mut Value, records: &[Value], ctx: &Context<'_>
             row["agreement"] = value;
         }
     }
-    if let Some(document) = result::document(&judged, agreement::profile_time(ctx.now)) {
+    let proofs = match (&ctx.own.ledger_dir, &ctx.own.ed25519) {
+        (Some(ledger_dir), Some(key)) if !judged.is_empty() => {
+            result::Proofs::of(ledger_dir, key, &result::cited_records(&judged))
+        }
+        _ => result::Proofs::default(),
+    };
+    let generated_at = agreement::profile_time(ctx.now);
+    if let Some((document, companion)) = result::document(&judged, generated_at, &proofs) {
         pane["evidence_result"] = document;
+        pane["evidence_result_proofs"] = companion;
     }
 }
 

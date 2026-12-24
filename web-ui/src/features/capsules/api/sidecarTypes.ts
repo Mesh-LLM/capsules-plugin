@@ -734,6 +734,9 @@ export type PaneCListJson = {
    *  (capsules-plugin#732). Absent when no request was judged under a session.
    *  The page only saves it. */
   evidence_result?: Record<string, unknown>
+  /** The proof and checkpoint octets the Result's `proofs` digests name, and the
+   *  cited records that have none. The page only saves it, beside the Result. */
+  evidence_result_proofs?: Record<string, unknown>
 }
 
 export type PaneCDrilldownJson =
