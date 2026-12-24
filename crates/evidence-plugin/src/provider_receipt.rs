@@ -195,7 +195,7 @@ pub fn bundle(ledger_dir: &Path, node_key_id: &str, exchange_id: &str) -> Result
     let unreadable =
         |e: std::io::Error| Failure::Failed(format!("the ledger is not readable: {e}"));
     let noted = legs_of(ledger_dir, exchange_id).map_err(unreadable)?;
-    evidence_log::with_index(ledger_dir, node_key_id, |index| {
+    let built = evidence_log::with_index(ledger_dir, node_key_id, |index| {
         let legs: Vec<String> = noted
             .into_iter()
             .filter(|id| index.leaf_index_of(id).is_some())
@@ -206,7 +206,7 @@ pub fn bundle(ledger_dir: &Path, node_key_id: &str, exchange_id: &str) -> Result
         let exchange = exchange_record(index, exchange_id).ok_or(Refusal::NoExchange)?;
         let mut ids = vec![exchange.clone()];
         ids.extend(legs);
-        Ok(selected_bundle(
+        let bundle = selected_bundle(
             index,
             node_key_id,
             Selection {
@@ -215,9 +215,19 @@ pub fn bundle(ledger_dir: &Path, node_key_id: &str, exchange_id: &str) -> Result
                 disclosures: BTreeMap::new(),
                 extensions: Map::new(),
             },
-        )?)
+        )?;
+        Ok::<_, Failure>((bundle, exchange))
     })
-    .map_err(unreadable)?
+    .map_err(unreadable)?;
+    built.map(|(mut bundle, exchange)| {
+        crate::other_side::attach(
+            &mut bundle,
+            ledger_dir,
+            &exchange,
+            crate::other_side::Holder::Provider,
+        );
+        bundle
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
