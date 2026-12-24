@@ -15,16 +15,13 @@
 //! here and carried through its `Derive`. The
 //! artifact forms, evidencebook's (and the Go responder's):
 //!
-//! - `record`, no derivation: the record's line in the ledger, proven by the
-//!   anchor's `cll-checkpoint`, its `cll-inclusion-proof` and, when the
-//!   checkpoint extends another, its `cll-consistency-proof` (profile
-//!   §6.2.1). The entry the proof covers is the record's `capsule_id`, which
-//!   is not the SHA-256 of the line (that is the line without its
-//!   `capsule_id` and producer envelope), so a profile verifier reports this
-//!   check `NOT_CHECKED` (§6.2.1 step 5), never `FAIL`; this node's
-//!   requester recomputes the `capsule_id` and checks the proof itself. The
-//!   line is served whole so the requester keeps the producer's signature
-//!   over it;
+//! - `record`, no derivation: the record's `capsule_id` preimage (its ledger
+//!   line without `capsule_id` and producer envelope), proven by the anchor's
+//!   `cll-checkpoint`, its `cll-inclusion-proof` and, when the checkpoint
+//!   extends another, its `cll-consistency-proof` (profile §6.2.1), with the
+//!   producer envelope beside the envelope ([`PRODUCER_ENVELOPE`]). A
+//!   requester also takes an earlier responder's whole line, whose check it
+//!   makes itself (a profile verifier reports that one `NOT_CHECKED`);
 //! - `full_history`, `range`, `correlation`, `exchange`: RFC 8785 of
 //!   `{anchor, evidence_stream, records, subject}`, each record
 //!   `{body, digest, leaf_index}` with `body` in hex;
@@ -96,6 +93,8 @@ use sha2::{Digest, Sha256};
 use crate::evidence_log::{ChainCheckpoint, LogView};
 
 pub(crate) mod cll_proofs;
+mod own_octets;
+pub use own_octets::{ProducerSignature, PRODUCER_ENVELOPE};
 
 use cll_proofs::{consistent, inclusion_leaf, proves};
 
@@ -164,8 +163,25 @@ pub fn build(b: &Build<'_>, view: &LogView<'_>) -> Result<Value, Reason> {
     } else {
         signed_envelope(b, view, served)?
     };
+    // Only the plain `record` answer is its own octets.
+    let (signed, producer) = match (&b.request.derivation, &b.request.subject) {
+        (None, Subject::Record(_)) => own_octets::answer(
+            &profile_of(b.request_bytes),
+            b.request_bytes,
+            signed,
+            b.signing_key,
+        )
+        .map_err(|e| {
+            tracing::warn!(error = %e, "a record answer could not be signed -- declining");
+            Reason::CapacityExceeded
+        })?,
+        _ => (signed, None),
+    };
     let mut reply: Value = serde_json::from_slice(&signed.encode(Binding::Json))
         .map_err(|_| Reason::CapacityExceeded)?;
+    if let Some(producer) = producer {
+        reply[PRODUCER_ENVELOPE] = producer;
+    }
     // The checkpoints whose receipts go with the answer: every one listed
     // for a checkpoint list and a `/1` card (embedded or not), only the
     // listed ones for a `/2` card or a ranged list, else the serving one.
@@ -541,6 +557,9 @@ pub struct Checked {
     /// period boundary: the anchor a Service History can be asked for (it is
     /// answered only under an `expected_pin` on one). `None` when none is.
     pub boundary_anchor: Option<String>,
+    /// The producer's signature over the record of a plain `record` answer.
+    /// `None` for any other answer.
+    pub producer_signature: Option<ProducerSignature>,
 }
 
 /// What became of one witness receipt.
@@ -713,6 +732,7 @@ pub fn check_with(
 
     let mut halves = Vec::new();
     let mut held = Vec::new();
+    let mut producer_signature = None;
     let mut history = None;
     // Receipts ride beside the signed envelope of an `inference-service-history/3`
     // History, which the node did not sign (ISH §5.2).
@@ -756,6 +776,16 @@ pub fn check_with(
                 }
                 _ => return fail(format!("anchor_inclusion: {}", report.detail)),
             };
+            let registry = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
+            producer_signature = Some(
+                own_octets::check(
+                    &env.artifact,
+                    digest,
+                    response.get(PRODUCER_ENVELOPE),
+                    &crate::peer_keys::ml_dsa_keys_in(registry.as_deref()),
+                )
+                .map_err(CheckError::Answer)?,
+            );
             (served, vec![leaf], Vec::new())
         }
         (Some(t), _) if t == DERIVATION_HISTORY_CARD => {
@@ -930,6 +960,7 @@ pub fn check_with(
             .rev()
             .find(|s| crate::service_history::is_boundary(&s.cp.timestamp))
             .map(|s| s.digest.clone()),
+        producer_signature,
     })
 }
 
@@ -1801,13 +1832,12 @@ mod tests {
         evidence_request::jcs::to_string(v).unwrap().into_bytes()
     }
 
-    /// A record answer carries the record's line and the profile's
-    /// Checkpointed Local Log material for its `capsule_id`. A profile
-    /// verifier cannot tie that name to the line and reports `NOT_CHECKED`,
-    /// never `FAIL`; this node's requester checks it, for every record under
-    /// either anchor.
+    /// A record answer carries the record's `capsule_id` preimage and the
+    /// profile's Checkpointed Local Log material for that id, so the
+    /// profile's own inclusion check passes, for every record under either
+    /// anchor.
     #[test]
-    fn a_record_answer_is_checked_here_and_never_failed_by_the_profile() {
+    fn a_record_answer_is_its_own_octets_and_passes_the_profile() {
         let node = node();
         let ledger = corpus_ledger();
         for (i, record) in ledger.iter().enumerate().take(300) {
@@ -1819,14 +1849,10 @@ mod tests {
             let (sent, reply) =
                 node.ask(&json!({"subject": {"record": id}, "coverage": node.pin(at)}));
             let env = envelope_of(&reply);
-            assert_eq!(
-                env.artifact,
-                record.to_string().into_bytes(),
-                "the line, whole"
-            );
+            assert_eq!(hex::encode(Sha256::digest(&env.artifact)), id, "{i}");
             let report =
                 cll_material::check_anchor_inclusion(&env, &ResponderLogKey(key().verifying_key()));
-            assert_eq!(report.status, cll_material::Status::NotChecked, "{i}");
+            assert_eq!(report.status, cll_material::Status::Pass, "{i}");
             assert_eq!(
                 env.verification
                     .iter()
@@ -1844,6 +1870,75 @@ mod tests {
                 (node.anchors[at].as_str(), &[i as u64][..])
             );
         }
+    }
+
+    /// The producer's signature travels beside the envelope and is checked
+    /// against the record's id: verified, said to be missing, or an error.
+    /// An earlier responder's whole line is still accepted, its own
+    /// signature checked.
+    #[test]
+    fn a_record_answers_producer_signature_is_checked_against_its_id() {
+        let key = key();
+        let mut record = corpus_ledger()[17].clone();
+        let id = record["capsule_id"].as_str().unwrap().to_string();
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut record, &key).unwrap();
+        let mut ledger = corpus_ledger();
+        ledger[17] = record.clone();
+        let dir = tempfile::tempdir().unwrap();
+        let cuts = crate::evidence_request_parity::corpus_checkpoints(&ledger, &key);
+        crate::evidence_request_parity::write_jsonl(
+            &dir.path().join(crate::evidence_log::CAPSULES_FILE),
+            &ledger,
+        );
+        crate::evidence_request_parity::write_jsonl(
+            &dir.path().join("checkpoints.jsonl"),
+            &cuts.iter().map(|c| c.line()).collect::<Vec<_>>(),
+        );
+        let (checked, reply) = ask_ledger(
+            dir.path(),
+            &key,
+            &json!({"subject": {"record": id}, "coverage": {"min_freshness": 1}}),
+        );
+        assert_eq!(
+            checked.unwrap().producer_signature,
+            Some(ProducerSignature::Verified {
+                key_id: hex::encode(key.verifying_key().to_bytes())
+            })
+        );
+        assert_eq!(reply[PRODUCER_ENVELOPE]["signature"], record["signature"]);
+        let artifact: Value = serde_json::from_slice(&envelope_of(&reply).artifact).unwrap();
+        for local in ["capsule_id", "signature", "key_id"] {
+            assert!(artifact.get(local).is_none(), "{local}");
+        }
+        let check = |own: &[u8], beside: Option<&Value>| own_octets::check(own, &id, beside, &[]);
+        let own = envelope_of(&reply).artifact;
+        assert_eq!(check(&own, None), Ok(ProducerSignature::Missing));
+        assert!(matches!(
+            check(record.to_string().as_bytes(), None),
+            Ok(ProducerSignature::Verified { .. })
+        ));
+        // A CBOR reply keeps the member beside the envelope.
+        let request = json!({"subject": {"record": id}, "coverage": {"min_freshness": 1}});
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&request, &mut cbor).unwrap();
+        let octets =
+            crate::request_binding::reply_octets(&cbor, serde_json::to_vec(&reply).unwrap())
+                .unwrap();
+        envelope::parse_reply(&octets, Binding::Cbor).expect("still a reply");
+        let carried: ciborium::Value = ciborium::from_reader(octets.as_slice()).unwrap();
+        let (_, beside) = carried
+            .as_map()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| k.as_text() == Some(PRODUCER_ENVELOPE))
+            .expect("the producer envelope");
+        assert_eq!(beside.as_map().unwrap().len(), 2);
+        // Another record's signature does not cover this one.
+        let mut other = corpus_ledger()[18].clone();
+        capsule_evidence_lib::capsule::attach_producer_envelope(&mut other, &key).unwrap();
+        let why = check(&own, Some(&other)).unwrap_err();
+        assert!(why.contains("does not verify"), "{why}");
+        assert!(check(&own, Some(&json!({"signature": "00"}))).is_err());
     }
 
     /// The same material proves the record's `capsule_id` preimage, a record
@@ -2547,7 +2642,7 @@ mod tests {
         );
         assert_eq!(
             report.status,
-            cll_material::Status::NotChecked,
+            cll_material::Status::Pass,
             "{}",
             report.detail
         );
@@ -2826,12 +2921,13 @@ mod tests {
     /// code alone never does. `served_summary`, `served_summary_first` and
     /// `refused_unknown_derivation` are asked unsigned, so they hold the
     /// `policy_declined` an unsigned asker gets for any derivation but the
-    /// History card (Mesh-LLM/capsules-plugin#532).
+    /// History card (Mesh-LLM/capsules-plugin#532). Rewritten since for the
+    /// plain `record` answer becoming its own octets (actionstate#131).
     #[test]
     fn every_answer_form_is_byte_for_byte_the_baseline() {
         const FIXTURE: &str = "tests/fixtures/evidence_answers_5d2d102.json";
         const FIXTURE_SHA256: &str =
-            "8715461eb86672e24329e824b2e4c5ba269e29bb79a39be2000db3a9fde08751";
+            "6f058e0fdc24af0cc802f25cc2ec1604dfc8b63827c2a07ea36fa0adc52b8175";
         let node = node();
         let last = node.anchors.len() - 1;
         let half = hex::encode(Sha256::digest(b"the counterparty's own half"));

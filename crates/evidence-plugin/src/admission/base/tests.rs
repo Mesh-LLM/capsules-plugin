@@ -1374,6 +1374,7 @@ fn only_the_anchors_registered_receipts_are_counted() {
         ],
         history: None,
         boundary_anchor: None,
+        producer_signature: None,
     };
     assert_eq!(
         AnchorReceipts::of(&checked),

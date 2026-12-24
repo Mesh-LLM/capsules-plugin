@@ -59,6 +59,37 @@ pub(crate) fn members(request: &[u8]) -> Option<Value> {
     }
 }
 
+/// `envelope`, the CBOR envelope of the JSON `reply`, with the unsigned
+/// producer envelope a plain `record` answer carries beside it, in core
+/// deterministic key order.
+fn with_producer(reply: &[u8], envelope: Vec<u8>) -> Option<Vec<u8>> {
+    use ciborium::Value as Cbor;
+    let name = crate::evidence_artifact::PRODUCER_ENVELOPE;
+    let json: Value = serde_json::from_slice(reply).ok()?;
+    let Some(producer) = json.get(name) else {
+        return Some(envelope);
+    };
+    let Cbor::Map(mut members) = ciborium::from_reader(envelope.as_slice()).ok()? else {
+        return None;
+    };
+    // Text keys sort by their length first, then their bytes.
+    let order = |key: &str| (key.len(), key.to_string());
+    let at = members
+        .iter()
+        .position(|(k, _)| k.as_text().is_some_and(|k| order(k) > order(name)))
+        .unwrap_or(members.len());
+    let mut inner: Vec<(&String, &Value)> = producer.as_object()?.iter().collect();
+    inner.sort_by_key(|(k, _)| order(k));
+    let inner = inner
+        .into_iter()
+        .map(|(k, v)| Some((Cbor::Text(k.clone()), Cbor::Text(v.as_str()?.into()))))
+        .collect::<Option<Vec<_>>>()?;
+    members.insert(at, (Cbor::Text(name.into()), Cbor::Map(inner)));
+    let mut out = Vec::new();
+    ciborium::into_writer(&Cbor::Map(members), &mut out).ok()?;
+    Some(out)
+}
+
 /// `reply`, the JSON reply to `request`, in the request's encoding. `None`
 /// when it cannot be written so: nothing is sent, never the other encoding.
 pub(crate) fn reply_octets(request: &[u8], reply: Vec<u8>) -> Option<Vec<u8>> {
@@ -66,7 +97,7 @@ pub(crate) fn reply_octets(request: &[u8], reply: Vec<u8>) -> Option<Vec<u8>> {
         return Some(reply);
     }
     match envelope::parse_reply(&reply, Binding::Json).ok()? {
-        Reply::Envelope(envelope) => Some(envelope.encode(Binding::Cbor)),
+        Reply::Envelope(envelope) => with_producer(&reply, envelope.encode(Binding::Cbor)),
         Reply::Refusal(refusal) => {
             let text = |name: &str| refusal.get(name)?.as_str().map(str::to_string);
             Some(

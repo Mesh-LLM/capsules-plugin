@@ -1513,6 +1513,13 @@ fn verify_response_inner(
                 "records": v.records,
                 "checkpoints": v.checkpoints,
             });
+            if let Some(signature) = &v.producer_signature {
+                out["producer_signature"] = json!(signature.token());
+                if let crate::evidence_artifact::ProducerSignature::Verified { key_id } = &signature
+                {
+                    out["producer_key_id"] = json!(key_id);
+                }
+            }
             if let Some(history) = &v.history {
                 let statuses: Vec<ReceiptStatus> = v.receipts.iter().map(|r| r.status).collect();
                 out["lines"] = json!(crate::service_history::render(
