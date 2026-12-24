@@ -1,5 +1,5 @@
 // Shared in-browser recompute for `content_binding` (capsule_id) and
-// `producer_signature`, factored out of `CapsuleCard.tsx`'s effect so the
+// `producer_signature`, so the
 // Ledger Panes section (build item 2) can apply
 // the SAME rule to sidecar-served rows: "the live tab keeps recomputing
 // capsule_id + signature itself and must never trust a chip it did not

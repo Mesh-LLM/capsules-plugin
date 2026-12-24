@@ -1,7 +1,4 @@
-// The Ledger's exchange_id column cell: the short id
-// plus the "open in Logs" affordance the request rows use (`SeeInLogsLink`).
-import { ArrowUpRight } from 'lucide-react'
-import { navigateHost } from '@/plugin-host/host'
+// The "see in Logs" note on a request row (`SeeInLogsLink`).
 import { SEE_IN_LOGS_NOT_ON_THIS_PAGE } from '@/features/capsules/lib/tooltip-copy'
 
 /** Whether a row key is a host request id, the one thing a Logs row carries:
@@ -20,29 +17,6 @@ export function SeeInLogsLink({ exchangeKey }: { exchangeKey: string }) {
   return (
     <span className="text-fg-faint" data-see-in-logs="plain">
       {SEE_IN_LOGS_NOT_ON_THIS_PAGE}
-    </span>
-  )
-}
-
-export function ExchangeIdCell({ exchangeKey }: { exchangeKey: string }) {
-  return (
-    <span className="flex items-center gap-1.5">
-      <span className="font-mono text-foreground" title={exchangeKey}>
-        {exchangeKey.slice(0, 8)}
-      </span>
-      {isRealExchangeId(exchangeKey) ? (
-        <button
-          aria-label={`Open request ${exchangeKey} in Logs`}
-          className="ui-control-ghost rounded-[var(--radius)] p-0.5 text-fg-dim hover:text-foreground"
-          onClick={(event) => {
-            event.stopPropagation()
-            navigateHost(`/logs?focusExchangeId=${encodeURIComponent(exchangeKey)}`)
-          }}
-          type="button"
-        >
-          <ArrowUpRight aria-hidden="true" className="size-3" />
-        </button>
-      ) : null}
     </span>
   )
 }
