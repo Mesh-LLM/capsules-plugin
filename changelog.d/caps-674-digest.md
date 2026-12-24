@@ -1,3 +1,0 @@
-### Changed
-
-- **Agreement terms cite the inference-deals 0.1.4 pack (Mesh-LLM/capsules-plugin#674).** `INFERENCE_DEALS_DIGEST` is now `678aac6674049c5ad06a4fafb0c244068d6fbf0c4f30e40f2945da4d17e214d7`, the `pack_source_digest` of `packs/inference-deals/compiled/compiled.json` at evidencebook main `3805ff83cd768349bd17c6fe6008b0a5ae784540`, in place of 0.1.3's `f110746c…d958` (#459). **A node on this build and a node on an older one refuse each other's inference-deals proposals until both run it** (`Refusal::PackDigest`); the lab nodes roll together. Records sealed under the old digest are still judged: the 0.1.4 pack accepts 0.1.3's digest.
