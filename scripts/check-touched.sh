@@ -134,6 +134,9 @@ while IFS= read -r -d '' f; do
     scripts/e2e-scope*.sh) add script_tests e2e-scope.test.sh ;;
   esac
   case "$f" in
+    scripts/serve-vllm*.sh) add script_tests serve-vllm.test.sh ;;
+  esac
+  case "$f" in
     scripts/package.sh | scripts/check.sh | scripts/package-cleanup.test.sh) add script_tests package-cleanup.test.sh ;;
   esac
   case "$f" in

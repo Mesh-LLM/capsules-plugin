@@ -150,6 +150,7 @@ step_repo() {
   bash scripts/e2e-cleanup.test.sh
   bash scripts/e2e-chain-read.test.sh
   bash scripts/e2e-scope.test.sh
+  bash scripts/serve-vllm.test.sh
   bash scripts/package-cleanup.test.sh
   bash scripts/check-touched.test.sh
   bash scripts/check-mesh-base-pack.test.sh
