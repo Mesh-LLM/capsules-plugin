@@ -69,7 +69,8 @@ can't serve live transcription (`/v1/realtime`) while capsules is on; on 0.79.0
 and 0.80.0 that cost buys nothing. `mesh-llm plugins disable capsules` gets it
 back and turns off all of capsules. From the release after 0.81.0, capsules
 blocks it only if your own grant allows admission or sets
-`failure_policy = "required"`; change that grant to get it back.
+`failure_policy = "required"`; change that grant and restart the node to get it
+back.
 It refuses no peer unless you grant admission. See
 [the grant](INSTALL.md#the-grant-the-install-carries).
 

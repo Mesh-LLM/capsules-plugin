@@ -717,8 +717,9 @@ be matched with the other node's.
   This turns off all of capsules, including its records.
 - **To get it back, from the release after 0.81.0:** if your own capsules grant
   is what blocks it, remove that grant to return to the install's, or set
-  `admission = false` and `failure_policy = "best_effort"` in it. Capsules and
-  its records stay on, but admission is no longer enforced.
+  `admission = false` and `failure_policy = "best_effort"` in it, then restart
+  the node. Capsules and its records stay on, but admission is no longer
+  enforced.
 - **Peers:** It does not refuse any peer unless you grant admission. On macOS and
   Windows, also set `MESH_LLM_CONFIG` to the node's config file; without it, some
   records can miss the nonce.
