@@ -19,16 +19,21 @@ echo "start \$\$"
 echo x >> "$dir/starts"
 # Ready only from the start named by READY_ON.
 [ "\$(wc -l < "$dir/starts")" -ge "\${READY_ON:-2}" ] && : > "$dir/ready"
-exec sleep 600
+# Stands in for Python's fault handler.
+trap 'echo "stacks faulthandler=\$PYTHONFAULTHANDLER"; exit 134' ABRT
+sleep 600 &
+wait
 SERVER
 chmod +x "$dir/bin/curl" "$dir/server"
-export PATH="$dir/bin:$PATH" SERVE_WAIT=2 SERVE_GRACE=0
+export PATH="$dir/bin:$PATH" SERVE_WAIT=4 SERVE_GRACE=0 SERVE_DUMP=1
 
 fail() { echo "serve-vllm.test.sh: $1" >&2; exit 1; }
 
 "$here/serve-vllm.sh" "$dir/log" http://x m "$dir/server" 2> "$dir/err" || fail "the second try should answer"
 [ "$(wc -l < "$dir/starts")" -eq 2 ] || fail "expected two starts"
 grep -q '^start ' "$dir/log.first" || fail "the first try's log is not kept"
+grep -q '^stacks faulthandler=1' "$dir/log.first" || fail "the hung server was not asked for its stacks"
+grep -q '^stacks' "$dir/err" || fail "the stacks are not printed"
 first=$(sed -n 's/^start //p' "$dir/log.first")
 second=$(sed -n 's/^start //p' "$dir/log")
 kill -0 "$first" 2> /dev/null && fail "the hung server still runs"

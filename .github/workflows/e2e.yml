@@ -362,10 +362,13 @@ jobs:
           pip install -q "$RUNNER_TEMP/$ASSET" --extra-index-url https://download.pytorch.org/whl/cpu
           iomp=$(find "$VIRTUAL_ENV" -name libiomp5.so | head -1)
           test -n "$iomp"
-          # Two bounded tries within the 10 minutes one start had (#745).
+          # Two bounded tries within the 10 minutes one start had (#745). Both
+          # hangs there stopped in the CPU engine's optional kernel warmup, so
+          # it is off; the first request compiles the kernels instead.
           LD_PRELOAD="$iomp" VLLM_CPU_OMP_THREADS_BIND=nobind \
             scripts/serve-vllm.sh "$RUNNER_TEMP/vllm.log" http://127.0.0.1:8000/v1/models "$MODEL" \
             vllm serve "$MODEL" --revision "$REVISION" --dtype bfloat16 --max-model-len 2048 \
+            --kernel-config '{"enable_jit_warmup":false}' \
             --kv-cache-memory-bytes 1G --host 127.0.0.1 --port 8000
 
       - name: The vLLM leg (scripts/e2e.sh)
