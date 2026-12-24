@@ -48,7 +48,7 @@
 #   --now          report.sh's clock (default: the wall clock); for tests
 #   --wording, --wording-digest
 #                  the 9b wording pack and its sha256, given together. Default: the
-#                  pack evidencebook last changed in 824f802e9 (#2990), at
+#                  pack evidencebook last changed in 99013f904 (#3134), at
 #                  <skills>/compiler/wording/inference-deals-settlement-en.json, pinned by
 #                  the digest below. The pack's digest is checked before the run
 #                  touches the book, so a checkout whose pack differs is refused.
@@ -65,10 +65,10 @@
 #                  then reads "Receipt not carried with this page"); repeatable
 set -euo pipefail
 
-# The 9b wording pack (action-state-group/evidencebook compiler/wording, as 824f802e9 (#2990) left it)
+# The 9b wording pack (action-state-group/evidencebook compiler/wording, as 99013f904 (#3134) left it)
 # the sealed report renders in (Mesh-LLM/capsules-plugin#96, button 2).
 PACK_REL=compiler/wording/inference-deals-settlement-en.json
-PACK_DIGEST=2bd47dc0ecfe631060243246e20a314d86fecb030fe46c89a0e78c871cddc4d3
+PACK_DIGEST=3d6ee326ace0dab9f7d66fa25b30edd4cbfe71fea557291002d134300b16f662
 
 usage() { sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "settlement-report: $*" >&2; exit 1; }
@@ -107,9 +107,9 @@ fi
 [ -f "$SKILLS/judge/report.sh" ] || fail "$SKILLS is not an evidencebook checkout (no judge/report.sh)"
 SPEC="$SKILLS/packs/inference-deals/compiled/compiled.json"
 [ -f "$SPEC" ] || fail "$SKILLS has no inference-deals pack ($SPEC)"
-[ -f "$WORDING" ] || fail "no wording pack at $WORDING (the pack is evidencebook's $PACK_REL, last changed in 824f802e9 (#2990); check out evidencebook at that commit or later with the pack, or pass --wording FILE --wording-digest SHA256 for another pack)"
+[ -f "$WORDING" ] || fail "no wording pack at $WORDING (the pack is evidencebook's $PACK_REL, last changed in 99013f904 (#3134); check out evidencebook at that commit or later with the pack, or pass --wording FILE --wording-digest SHA256 for another pack)"
 ACTUAL=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$WORDING")
-[ "$ACTUAL" = "$WORDING_DIGEST" ] || fail "the wording pack $WORDING has sha256 $ACTUAL, not the expected $WORDING_DIGEST (this script pins the pack last changed in evidencebook 824f802e9 (#2990), sha256 $PACK_DIGEST: check out that pack, or pass --wording FILE --wording-digest SHA256 for another)"
+[ "$ACTUAL" = "$WORDING_DIGEST" ] || fail "the wording pack $WORDING has sha256 $ACTUAL, not the expected $WORDING_DIGEST (this script pins the pack last changed in evidencebook 99013f904 (#3134), sha256 $PACK_DIGEST: check out that pack, or pass --wording FILE --wording-digest SHA256 for another)"
 DATE=${DATE:-$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).date())')}
 
 [ -n "$DATA_DIR" ] || fail "set --data-dir (or CAPSULES_DATA_DIR) to the node's data directory"

@@ -1,3 +1,0 @@
-### Changed
-
-- **Docs and console wording claim no more than the code does (Mesh-LLM/capsules-plugin#782).** `README.md`: not every exchange gets a record, and mesh-llm 0.78 or newer is needed. `docs/TWIN-REFEREE-SELECTION.md`: the referee margin default is 4.41 nats. `docs/RECEIPT-AUDIT.md`: failed-audit evidence is kept on mesh-llm main, not up to 0.81.0. `docs/VERIFICATION-CHAIN.md`: what a witness receipt shows, and the sealed `weights_digest`. On the Evidence page, the contradicted and inconclusive tooltips and the model-swap card say what the referee compares, and the security checks view reads “did not match” where it read “wrong answer”.

@@ -898,8 +898,8 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   a capsulectl book under the node's own key in `DIR`, and runs evidencebook's
   `judge/report.sh --seal` over the inference-deals pack. It keeps the page as `DIR/settlement.html`.
   The page is worded with the 9b wording pack, `compiler/wording/inference-deals-settlement-en.json` in
-  the evidencebook checkout (last changed in evidencebook 824f802e9, #2990), pinned by
-  its sha256 `2bd47dc0ecfe631060243246e20a314d86fecb030fe46c89a0e78c871cddc4d3`; the script
+  the evidencebook checkout (last changed in evidencebook 99013f904, #3134), pinned by
+  its sha256 `3d6ee326ace0dab9f7d66fa25b30edd4cbfe71fea557291002d134300b16f662`; the script
   refuses a checkout whose pack differs, before it touches the book. `--wording FILE
   --wording-digest SHA256` name another pack.
   It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later), an evidencebook
