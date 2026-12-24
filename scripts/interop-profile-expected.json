@@ -1,0 +1,59 @@
+{
+  "why": "This node's record artifact is its ledger line and the inclusion proof covers the record's capsule_id, not the SHA-256 of that line, so the profile's verifier cannot check inclusion (interop-profile-v0 6.2.1 step 5). These cases do not pass. Under /1 the declined case passes the verifier, which does not compare refusal reasons, but this node refuses record bodies its sharing policy withholds as not_authorized where the vector says policy_declined: it does not pass either.",
+  "differences": {
+    "not_checked": [
+      "replies.properties.anchor_inclusion: NOT_CHECKED for PASS"
+    ],
+    "not_checked_row": [
+      "replies.properties.anchor_inclusion: NOT_CHECKED for PASS",
+      "replies.requirements.r-record.row: envelope-4 for envelope-7"
+    ],
+    "forged_proof": [
+      "replies.properties.anchor_inclusion: NOT_CHECKED for FAIL",
+      "replies.requirements.r-record.row: envelope-4 for envelope-2",
+      "replies.requirements.r-record.status: UNKNOWN for INSUFFICIENT",
+      "replies.requirements.r-record.sufficiency: UNKNOWN for INSUFFICIENT"
+    ]
+  },
+  "profiles": {
+    "v0": {
+      "counts": {
+        "vectors": 55,
+        "replies": 4,
+        "mutations": 9,
+        "skipped": 35,
+        "differing": 7
+      },
+      "differing": {
+        "valid-exchange": "not_checked_row",
+        "invariance-two-nonces-two-transports": "not_checked_row",
+        "wrong-request-digest": "not_checked",
+        "envelope-untrusted-responder": "not_checked",
+        "envelope-subject-mismatch": "not_checked",
+        "envelope-anchor-not-the-pin": "not_checked",
+        "inclusion-proof-forged-and-signed": "forged_proof"
+      }
+    },
+    "v1": {
+      "counts": {
+        "vectors": 62,
+        "replies": 5,
+        "mutations": 9,
+        "skipped": 41,
+        "differing": 7
+      },
+      "differing": {
+        "valid-exchange": "not_checked_row",
+        "invariance-two-nonces-two-transports": "not_checked_row",
+        "wrong-request-digest": "not_checked",
+        "envelope-untrusted-responder": "not_checked",
+        "envelope-subject-mismatch": "not_checked",
+        "envelope-anchor-not-the-pin": "not_checked",
+        "inclusion-proof-forged-and-signed": "forged_proof"
+      },
+      "reasons": {
+        "declined": "not_authorized for policy_declined"
+      }
+    }
+  }
+}

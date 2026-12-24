@@ -3,8 +3,8 @@
 # minutes. See CONTRIBUTING.md for what each tier covers.
 #
 # Each job runs a step of scripts/check.sh, so a local `scripts/check.sh` runs
-# what these jobs run (settlement-report apart: it needs tools built from other
-# repositories). The pre-push check, scripts/check-touched.sh, runs only
+# what these jobs run (settlement-report and interop-profile apart: they need
+# other repositories). The pre-push check, scripts/check-touched.sh, runs only
 # what a change touches and leaves the rest to these jobs.
 #
 # Every action is pinned to a full commit SHA (the tag it was taken from is in
@@ -249,6 +249,54 @@ jobs:
       # and tests (the scan itself is neutrality.yml); the mutant shards.
       - name: Repository checks
         run: scripts/check.sh repo
+
+  # This node's replies to the evidence interoperability profile's requests,
+  # judged by the profile's reference verifier. The verifier and the vectors
+  # are read at pinned commits and not changed; what this node does not pass
+  # is recorded case by case in scripts/interop-profile-expected.json.
+  interop-profile:
+    name: evidence interop profile (this node's replies, reference verifier)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/actionstate
+          ref: f6876a539d20c4c9ae0d6f7e3db4eece9ebc9246
+          path: .deps/actionstate
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/agent-action-capsule
+          ref: f99ebf58172d58566944e4a65c2778422cf20d44
+          path: .deps/agent-action-capsule
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12 (the action publishes no release tags)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      # The plain test build's cache.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/evidence-plugin/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-rust-${{ hashFiles('crates/evidence-plugin/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-rust-
+
+      - name: Answer the profile's requests and verify every reply
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==51.0.1
+          PYTHON="$RUNNER_TEMP/venv/bin/python" \
+            scripts/interop-profile.sh .deps/actionstate .deps/agent-action-capsule
 
   # settlement-report.sh against the real tools: interrupted and repeated
   # publishing, and the sealed page as headless Chrome shows it. capsulectl,
