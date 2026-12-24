@@ -190,7 +190,7 @@ describe('SecurityChecksView — the headline: legend once, columns once', () =>
     await openAllGroups()
     expect(document.querySelectorAll('[data-check-source-legend]')).toHaveLength(1)
     expect(screen.getByText(/✓ passed: your browser redid it just now/)).toBeInTheDocument()
-    expect(screen.getByText(/◐ reported, not checked here: only this node says so; your browser did not redo it\. ○ not checked here\. ✗ failed\./)).toBeInTheDocument()
+    expect(screen.getByText(/◐ reported, not checked here: only this node says so; your browser did not redo it\. ○ not checked here, or checked on one record only\. ✗ failed\./)).toBeInTheDocument()
   })
 
   it('names the two columns once', async () => {
