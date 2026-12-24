@@ -1150,9 +1150,129 @@ pub async fn push_capsule_to_peer(
         None => gated_send(context, peer_id, self_peer_id, capsule_json, gate).await?,
     };
     if response.get("reason").is_some() {
-        anyhow::bail!("peer {peer_id} refused record-push: {response}");
+        return Err(Refused {
+            peer_id: peer_id.to_string(),
+            reply: response,
+        }
+        .into());
     }
     Ok(response)
+}
+
+/// A receiver's signed refusal of a push.
+#[derive(Debug)]
+struct Refused {
+    peer_id: String,
+    reply: serde_json::Value,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { peer_id, reply } = self;
+        write!(f, "peer {peer_id} refused record-push: {reply}")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// The pushes to send again when the receiver refused them
+/// `signature_unverified`: what it answers while it has not learned this
+/// node's key yet, which it reads from its host every 30 s
+/// (Mesh-LLM/capsules-plugin#775). The same reason covers a signature that
+/// does not verify and a sender it cannot tell; only its own log says which,
+/// so those are sent again too, within the same limits. A restart drops the
+/// ones still waiting.
+struct Resend {
+    /// The wait before each further attempt.
+    after: &'static [std::time::Duration],
+    /// How many pushes may wait at once; one refused beyond that is not sent again.
+    most_waiting: usize,
+    waiting: std::sync::atomic::AtomicUsize,
+}
+
+static RESEND: Resend = Resend {
+    after: &[
+        std::time::Duration::from_secs(35),
+        std::time::Duration::from_secs(60),
+        std::time::Duration::from_secs(120),
+    ],
+    most_waiting: 64,
+    waiting: std::sync::atomic::AtomicUsize::new(0),
+};
+
+/// One push's place among those waiting, given back when it ends.
+struct Place(&'static Resend);
+
+impl Resend {
+    fn place(&'static self) -> Option<Place> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.waiting
+            .fetch_update(SeqCst, SeqCst, |n| (n < self.most_waiting).then_some(n + 1))
+            .ok()
+            .map(|_| Place(self))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0
+            .waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// [`queue_push`] for a push the receiver may refuse only because it does not
+/// know this node's key yet: `attempt` runs again, later, up to three times.
+/// Each attempt takes its turn in the peer's queue, so it covers the record
+/// under the checkpoint of that moment, and the wait holds back no other push.
+/// `allowed` is asked before every attempt.
+pub fn queue_push_resending<F, Fut>(
+    peer_id: &str,
+    allowed: impl Fn() -> bool + Send + 'static,
+    attempt: F,
+) where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    queue_attempt(&RESEND, peer_id.to_string(), allowed, attempt, 0, None);
+}
+
+fn queue_attempt<F, Fut>(
+    resend: &'static Resend,
+    peer_id: String,
+    allowed: impl Fn() -> bool + Send + 'static,
+    mut attempt: F,
+    tried: usize,
+    place: Option<Place>,
+) where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    queue_push(&peer_id.clone(), async move {
+        if !allowed() {
+            return;
+        }
+        let Err(error) = attempt().await else {
+            return;
+        };
+        let unverified = error
+            .downcast_ref::<Refused>()
+            .is_some_and(|refused| refused.reply["reason"] == "signature_unverified");
+        let next = resend
+            .after
+            .get(tried)
+            .filter(|_| unverified)
+            .and_then(|after| Some((*after, place.or_else(|| resend.place())?)));
+        let Some((after, place)) = next else {
+            tracing::warn!(%error, %peer_id, "record push failed");
+            return;
+        };
+        tracing::warn!(%error, %peer_id, seconds = after.as_secs(), "record push refused; sending it again later");
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            queue_attempt(resend, peer_id, allowed, attempt, tried + 1, Some(place));
+        });
+    });
 }
 
 /// The bundle with what it carries beside the half. A receiver that reads
@@ -2279,6 +2399,126 @@ pub(crate) mod tests {
             .join("../../vectors/record_push_bundle_rust.json");
         std::fs::write(&out, serde_json::to_string_pretty(&body).unwrap() + "\n").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod resend_tests {
+    use super::{queue_attempt, queue_push, Refused, Resend};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    const SHORT: [Duration; 3] = [Duration::from_millis(20); 3];
+
+    fn resend(most_waiting: usize) -> &'static Resend {
+        Box::leak(Box::new(Resend {
+            after: &SHORT,
+            most_waiting,
+            waiting: AtomicUsize::new(0),
+        }))
+    }
+
+    fn refused(reason: &str) -> anyhow::Error {
+        Refused {
+            peer_id: "p".into(),
+            reply: serde_json::json!({ "reason": reason }),
+        }
+        .into()
+    }
+
+    /// Queue a push that fails with `reason` its first `failures` times; the
+    /// count of attempts made once everything has settled.
+    async fn attempts(peer: &str, reason: &'static str, failures: usize) -> usize {
+        let resend = resend(8);
+        let made = Arc::new(AtomicUsize::new(0));
+        let count = made.clone();
+        queue_attempt(
+            resend,
+            peer.into(),
+            || true,
+            move || {
+                let n = count.fetch_add(1, SeqCst);
+                async move {
+                    if n < failures {
+                        Err(refused(reason))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            0,
+            None,
+        );
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(resend.waiting.load(SeqCst), 0);
+        made.load(SeqCst)
+    }
+
+    #[tokio::test]
+    async fn only_an_unverified_signature_is_sent_again_and_at_most_three_times() {
+        assert_eq!(attempts("r-ok", "signature_unverified", 0).await, 1);
+        assert_eq!(attempts("r-two", "signature_unverified", 2).await, 3);
+        assert_eq!(attempts("r-all", "signature_unverified", 99).await, 4);
+        assert_eq!(attempts("r-stale", "checkpoint_stale", 99).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_newer_push_goes_during_the_wait_and_the_older_one_after_it() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (older, newer) = (sent.clone(), sent.clone());
+        let mut first = true;
+        queue_attempt(
+            resend(8),
+            "r-order".into(),
+            || true,
+            move || {
+                older.lock().unwrap().push("older");
+                let refuse = std::mem::replace(&mut first, false);
+                async move {
+                    if refuse {
+                        Err(refused("signature_unverified"))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            0,
+            None,
+        );
+        queue_push(
+            "r-order",
+            async move { newer.lock().unwrap().push("newer") },
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(*sent.lock().unwrap(), ["older", "newer", "older"]);
+    }
+
+    #[tokio::test]
+    async fn a_push_no_longer_allowed_is_not_sent_again_and_the_wait_is_capped() {
+        let resend = resend(1);
+        let allowed = Arc::new(AtomicBool::new(true));
+        let made = Arc::new(AtomicUsize::new(0));
+        for peer in ["r-cap-a", "r-cap-b"] {
+            let (count, gate) = (made.clone(), allowed.clone());
+            queue_attempt(
+                resend,
+                peer.into(),
+                move || gate.load(SeqCst),
+                move || {
+                    count.fetch_add(1, SeqCst);
+                    async { Err(refused("signature_unverified")) }
+                },
+                0,
+                None,
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert_eq!(resend.waiting.load(SeqCst), 1);
+        allowed.store(false, SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(made.load(SeqCst), 2);
+        assert_eq!(resend.waiting.load(SeqCst), 0);
     }
 }
 

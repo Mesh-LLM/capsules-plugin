@@ -1448,35 +1448,40 @@ async fn push_at_completion_if_configured(
     else {
         return;
     };
-    let (mut context, capsules) = (context.owned(), capsules.clone());
+    let (context, capsules) = (context.owned(), capsules.clone());
     let (checkpoints, peer_id) = (checkpoints.cloned(), peer_id.to_string());
     let (self_id, split_stage_records) = (self_id.to_string(), split_stage_records.to_vec());
-    record_push_bridge::queue_push(&peer_id.clone(), async move {
-        let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
-        // Decided after the coverage wait, just before the bytes go out.
-        if !push_allowed(&capsules, &capsule_json) {
-            return;
-        }
-        match record_push_bridge::push_capsule_to_peer(
-            &mut context,
-            &peer_id,
-            &self_id,
-            &capsule_json,
-            coverage.as_ref(),
-            &split_stage_records,
-            record_push_bridge::own_binding(&capsules).as_ref(),
-            &|| push_allowed(&capsules, &capsule_json),
-        )
-        .await
-        {
-            Ok(_) => {
+    let (gate_capsules, gate_json) = (capsules.clone(), capsule_json.clone());
+    record_push_bridge::queue_push_resending(
+        &peer_id.clone(),
+        move || push_allowed(&gate_capsules, &gate_json),
+        move || {
+            let mut context = context.owned();
+            let (capsules, capsule_json) = (capsules.clone(), capsule_json.clone());
+            let (checkpoints, peer_id) = (checkpoints.clone(), peer_id.clone());
+            let (self_id, split_stage_records) = (self_id.clone(), split_stage_records.clone());
+            async move {
+                let coverage = push_coverage(checkpoints.as_ref(), &capsule_json, &peer_id).await;
+                // Decided after the coverage wait, just before the bytes go out.
+                if !push_allowed(&capsules, &capsule_json) {
+                    return Ok(());
+                }
+                record_push_bridge::push_capsule_to_peer(
+                    &mut context,
+                    &peer_id,
+                    &self_id,
+                    &capsule_json,
+                    coverage.as_ref(),
+                    &split_stage_records,
+                    record_push_bridge::own_binding(&capsules).as_ref(),
+                    &|| push_allowed(&capsules, &capsule_json),
+                )
+                .await?;
                 tracing::info!(%peer_id, "pushed sealed capsule to counterparty at completion");
+                Ok(())
             }
-            Err(error) => {
-                tracing::warn!(%error, %peer_id, "record-push at completion failed");
-            }
-        }
-    });
+        },
+    );
 }
 
 /// The shared split state: the collector, and main records sealed on the
