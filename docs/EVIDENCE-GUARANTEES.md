@@ -18,17 +18,22 @@ only if its key is one this node accepts and its signature verifies.
 
 **Does not show:** who holds the key, or that what the record says is true. A
 node's key is a file on its disk. Keys are accepted from the host's peer
-announcements or the operator's own list.
+announcements or the operator's own list. A pushed record is checked in
+[record_push_receive.rs](../crates/evidence-plugin/src/record_push_receive.rs).
 
 ## Append-only history and checkpoints
 
 **Shows:** that a copy is the whole file, or an exact range of it, at one signed
 checkpoint ([LEDGER-CHECKPOINTS.md](LEDGER-CHECKPOINTS.md)). A receiver refuses a
-checkpoint that contradicts one it already holds.
+peer's checkpoint that signs a different root, at a tree size it already holds
+for that key and log
+([record_push_receive.rs](../crates/evidence-plugin/src/record_push_receive.rs)).
 
 **Does not show:** that the history is the only one or the latest, since an
-older reply still checks a shorter copy. It says nothing about an exchange that
-was never appended. An owner can archive a history and start a new one.
+older reply still checks a shorter copy. Two checkpoints with no size in common
+are not compared, so accepting both does not show one history continues the
+other. It says nothing about an exchange that was never appended. An owner can
+archive a history and start a new one.
 
 ## Sequence numbers
 
@@ -42,29 +47,34 @@ record is written, so two cases differ:
   exchange shows that it happened.
 
 The plugin does not check for gaps itself. A lost last record leaves no gap.
-Records without an authenticated counterparty share one `unknown` sequence, and
-failed exchanges use numbers but are not pushed, so a counterparty can see holes
-for harmless reasons.
+A counterparty can also see holes for harmless reasons: a requester's records,
+whichever node served them, and served records with no authenticated asker
+share one `unknown` sequence, and failed exchanges use numbers but are not
+pushed.
 
-Some exchanges are not sealed, among them: a host-served success with no model
-identity in the host's event; failures past
-20 per peer per hour, which are summarised in one record; and a record whose
-sealing failed. [EVIDENCE-COVERAGE.md](EVIDENCE-COVERAGE.md) lists the paths.
+Some exchanges are not sealed, among them a host-served success with no model
+identity in the host's event, a record whose sealing failed, and a provider's
+failures past its per-peer cap, whose summary record can itself be lost to a
+restart or a write failure ([FAILED-EXCHANGES.md](FAILED-EXCHANGES.md)).
+[EVIDENCE-COVERAGE.md](EVIDENCE-COVERAGE.md) lists the paths.
 
 ## Agreement between the two sides
 
 **Confirmed** shows that two accepted keys signed matching request and response
-digests for one exchange, from the node that served it or asked for it, with no
-conflict between the model weights or ids the records name. A missing digest
-never confirms and is never read as disagreement. Weights are compared only when
-both records name them, and the page says when they were not.
+digests for one exchange, from the node that served it or asked for it, and that
+the console found no conflict between the model file digests the records name
+([exchange-row-state.ts](../web-ui/src/features/capsules/lib/exchange-row-state.ts)).
+A missing digest never confirms and is never read as disagreement. Model names
+are not compared. When this node's own record names two different weights, a
+peer record matching one can still be Confirmed, and the page says yours differ.
+Weights are compared only when both records name them.
 
 **It does not show** that the answer is right, that the named model ran, or that
 the two keys belong to independent parties.
 
 A *service evidence agreement* is something else: a signed record that opens a
 bounded paid session. Its spend terms are the requester's own assertion and
-authorize nothing.
+authorize nothing ([AGREEMENTS.md](AGREEMENTS.md)).
 
 ## Signed refusal, recorded absence, missing evidence
 
@@ -73,16 +83,20 @@ authorize nothing.
 | `signed_refusal` | the peer declined and gave a reason | the peer |
 | `one_sided` | the peer answered that it has no such record (`no_such_subject`); that is its claim, not proof that it never had the exchange | the peer |
 | `recorded_absence` | nothing arrived before the asker's window closed | the asker only |
-| `unverifiable` | something arrived and failed its checks | nobody whose signature can be used |
-| `not_joinable`, `not_asked` | no question was put | |
+| `unverifiable` | something arrived and failed a check: a signature, a proof, or a refusal reason that does not fit the request | |
+| `not_joinable` | the two records could not be paired, before or after an answer (for example two records under one nonce) | |
+| `not_asked` | no question was put to the second peer | |
 
-If nobody asks, silence leaves no record at all.
+If nobody asks, silence leaves no record at all
+([exchange_corroboration.rs](../crates/evidence-plugin/src/exchange_corroboration.rs),
+[ask_book.rs](../crates/evidence-plugin/src/ask_book.rs)).
 
 ## Model and runtime claims
 
 The model, quantization, hardware and token counts in a record are what the host
 reported, signed by this node. The plugin does not check them.
-`weights_digest` is the host's hash of a file; revision and quantization are
+`weights_digest` is a hash the serving node computed of a file: on a record of
+another node's work it is that peer's statement. Revision and quantization are
 self-reported; a plugin backend's model is the provider's statement. The runtime
 measurement covers the **capsules plugin binary**, not the program that served
 the model, and `os_measured` (macOS) is not rooted in hardware.
@@ -108,40 +122,53 @@ The three states are separate, and each value names its source
 | State | What the records hold | What they do not show |
 |---|---|---|
 | authorized | no such state; `terms_accepted` records that terms were accepted | that funds were authorized or held |
-| delivered | the payer's `delivered` leg with the response digest, sealed once the bill is accounted; the provider's leg is not sealed. The host's provider-side `delivered` phase is a token watermark | that the payer received a correct or complete answer |
+| delivered | the payer's `delivered` leg with the response digest, sealed once the bill is accounted; the provider's leg is not sealed. The provider-side `delivered` event of the payment plugin is a token watermark | that the payer received a correct or complete answer |
 | settled | what that side's own wallet reported | what the other side's wallet saw |
 
 No record means nothing was observed, never that nothing was paid. A check of
 both books fails when they contradict each other and is `INCONCLUSIVE` when a
-payment is in one book only or lacks its hash.
+payment is in one book only or lacks its hash
+([settlement_counterparty.rs](../crates/evidence-plugin/src/settlement_counterparty.rs)).
+
+The payment events come from the payment plugin, relayed by the host; they are
+its statements, not the host's observations. A missing record can also mean an
+event was refused or could not be written
+([settlement_channel.rs](../crates/evidence-plugin/src/settlement_channel.rs)).
 
 ## Receipt audit
 
-The host draws and runs the audit; the plugin records its verdict (`passed`,
-`failed`, `not_drawn`, `not_audited` or `unverified`) and does not repeat it
-([RECEIPT-AUDIT.md](RECEIPT-AUDIT.md)). `not_audited` and `unverified` are
-inconclusive: neither says anything good or bad about the peer. A status the
-plugin does not know, or no verdict within 12 minutes, is recorded as
-`unverified`. Sharing an audit result about yourself is implemented on the
-receiving side; **sending it is proposed**.
+The host draws and runs the audit; the plugin records its verdict and does not
+repeat it ([RECEIPT-AUDIT.md](RECEIPT-AUDIT.md); what each verdict means is in
+the host's
+[inference evidence](https://github.com/Mesh-LLM/mesh-llm/blob/main/mesh/docs/plugins/inference-evidence.md#receipts-and-receipt-audit)).
+`not_audited` and `unverified` are inconclusive. A status the plugin does not
+know, or no verdict in time, is recorded as `unverified`. Sharing an audit
+result about yourself is implemented on the receiving side; **sending it is
+proposed** ([SERVICE-HISTORY.md](SERVICE-HISTORY.md)).
 
 ## Twin referee
 
-Off by default, and only for two requests a client marked as a pair.
+Off by default, and only for two requests a client marked as a pair
+([TWIN-REFEREE-SELECTION.md](TWIN-REFEREE-SELECTION.md),
+[verdict.rs](../crates/evidence-plugin/src/referee/verdict.rs)).
 
-- `corroborated`: both twins gave the same words. No referee is asked, so two
-  identical wrong answers corroborate.
+- Twins that gave the same words are recorded as not adjudicated
+  (`twins_agree`): no referee is asked, so two identical wrong answers pass
+  unnoticed.
 - `contradicted`: at the first word where they differ, the referee's token
-  matched one twin and not the other, by at least the margin (4.41 nats by
-  default). It is one comparison, not proof of cheating or of a swapped model.
-- `inconclusive`: among others, the referee matched both or neither, the margin
-  was too small or unavailable, or the referee's text departed earlier. It names
-  no one.
-- Not adjudicated, with a reason: among others, no eligible referee or an
-  unreachable one, or twins that cannot be compared. It counts against neither.
+  matched one twin and not the other, and its own top two candidates there were
+  at least the configured margin apart
+  ([measurement](../vectors/parity/referee/margin-measurement/README.md), on the
+  backends measured only). It is one comparison, not proof of cheating or of a
+  swapped model.
+- `inconclusive`: among others, the referee matched both or neither, its margin
+  was too small or unavailable, or its text departed earlier. It names no one.
+- Other pairs are not adjudicated, with a reason, such as no eligible or
+  reachable referee. That counts against neither.
 
-That the twins and the referee ran the same weights rests on each record's own
-claim, and the referee does not check that its prompt is the twins' prompt.
+The referee is chosen as running the twins' weights from its earlier records;
+its answer is not itself checked for the weights, nor that its prompt is the
+twins' prompt.
 
 **Statistical audits** with calibrated thresholds and published false alarms are
 a draft in MeshLLM
@@ -152,12 +179,14 @@ not implemented here.
 
 None is contacted unless the operator names one. A checked receipt shows that a
 witness held that checkpoint, so a later rewrite can be detected by someone who
-compares. It does not show that the records are true or complete.
+compares ([witness_status.rs](../crates/evidence-plugin/src/witness_status.rs)). It does not show that the
+records are true or complete.
 
 ## Adjudication
 
 A verdict is one referee's signed ruling on one pair. A node counts a received
-verdict only if it asked that referee about that pair. A node can leave a
+verdict only if it asked that referee about that pair
+([verdict_counts.rs](../crates/evidence-plugin/src/verdict_counts.rs)). A node can leave a
 delivered verdict out of its history, which the count does not show; a referee
 can ask for it and receive a signed `no_such_subject`. There is no dispute or
 appeal process. A verdict's local effects are the referee bar and, where the
@@ -191,11 +220,8 @@ Feature limits:
 
 ## Open work
 
-This document does not complete the evidence roadmap:
-[mesh-llm#1233](https://github.com/Mesh-LLM/mesh-llm/issues/1233) (proof of
-inference), [mesh-llm#1332](https://github.com/Mesh-LLM/mesh-llm/issues/1332)
-(qualifying this plugin),
-[#620](https://github.com/Mesh-LLM/capsules-plugin/issues/620) (split-stage
-records, proposed) and
+Still open here: [#620](https://github.com/Mesh-LLM/capsules-plugin/issues/620)
+(split-stage records, proposed) and
 [#621](https://github.com/Mesh-LLM/capsules-plugin/issues/621) (paid exchanges,
-not yet proven).
+not yet proven). The rest of the evidence roadmap is listed in the host's
+[inference evidence](https://github.com/Mesh-LLM/mesh-llm/blob/main/mesh/docs/plugins/inference-evidence.md#open-work).
