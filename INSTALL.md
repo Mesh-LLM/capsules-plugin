@@ -385,8 +385,8 @@ capsules` shows what was installed.
 **4. Restart the node.** An installed, enabled plugin starts with the node; no
 config entry is needed. On mesh-llm 0.79.0 or later the install also carries
 a request-header grant, so that the two sides' records of an exchange can be
-matched (from 0.81.0); the cost, from 0.79.0, is that this node can't serve live
-transcription (`/v1/realtime`) while capsules is on. [The grant](#the-grant-the-install-carries)
+matched (from 0.81.0); the cost, on 0.79.0 up to 0.81.0, is that this node can't
+serve live transcription (`/v1/realtime`) while capsules is on. [The grant](#the-grant-the-install-carries)
 says what it allows and how to turn it off.
 
 **5. Open the console.** The plugin adds a page labelled **Evidence**. After
@@ -707,12 +707,19 @@ never admits a peer you meant to refuse.
 Capsules asks mesh-llm for two request headers, so your record of a request can
 be matched with the other node's.
 
-- **The cost:** on mesh-llm 0.79.0 or later, this node can't serve live
+- **The cost:** on mesh-llm 0.79.0 up to 0.81.0, this node can't serve live
   transcription (`/v1/realtime`) while capsules is on. On 0.79.0 and 0.80.0 the
   cost buys nothing, because the host's envelope still carries the nonce there;
-  the match needs 0.81.0.
-- **To get it back:** run `mesh-llm plugins disable capsules`. This turns off all
-  of capsules, including its records.
+  the match needs 0.81.0. From the release after 0.81.0, the node refuses live
+  transcription only under a grant that can stop an exchange, such as one that
+  allows admission. Live sessions are not recorded.
+- **To get it back, up to 0.81.0:** run `mesh-llm plugins disable capsules`.
+  This turns off all of capsules, including its records.
+- **To get it back, from the release after 0.81.0:** if your own capsules grant
+  is what blocks it, remove that grant to return to the install's, or set
+  `admission = false` and `failure_policy = "best_effort"` in it, then restart
+  the node. Capsules and its records stay on, but admission is no longer
+  enforced.
 - **Peers:** It does not refuse any peer unless you grant admission. On macOS and
   Windows, also set `MESH_LLM_CONFIG` to the node's config file; without it, some
   records can miss the nonce.
@@ -737,16 +744,25 @@ the host's `best_effort`. With no admission in the grant the plugin refuses no
 peer and answers no admission decision; the price caps and the allow and deny
 lists then do nothing until you grant admission (below).
 
-**While the grant is active, this node can't serve live transcription
-(`/v1/realtime`).** mesh-llm refuses a live session on any node where a plugin
-holds an exchange grant (`ingress/realtime_relay.rs`, `admit()`), even one that
-cannot admit or refuse (Mesh-LLM/mesh-llm#3467 asks for a host-side fix). This
-holds from mesh-llm 0.79.0, the first host that applies an installed package's
-grant. There the only supported way to switch the grant off is to switch capsules off:
-set `enabled = false` on its `[[plugin]]` entry (or `mesh-llm plugins disable
-capsules`), then restart. That turns the whole plugin off, not only the grant:
-no records, no Evidence page. An empty grant is rejected by the host, so there
-is no supported way to keep the plugin without the grant.
+**Live transcription (`/v1/realtime`) and the grant.** What the host does
+depends on its version:
+
+- **mesh-llm 0.79.0 up to 0.81.0:** mesh-llm refuses a live session on any node
+  where a plugin holds an exchange grant, even one that cannot admit or refuse.
+  The host rejects an empty grant, so the only supported way to switch the grant
+  off is to switch capsules off: set `enabled = false` on its `[[plugin]]` entry
+  (or `mesh-llm plugins disable capsules`), then restart. That turns the whole
+  plugin off, not only the grant: no records, no Evidence page. 0.79.0 is the
+  first host that applies an installed package's grant.
+- **From the release after 0.81.0** (Mesh-LLM/mesh-llm#3566): a live session is
+  refused only when a plugin can stop an exchange: its grant allows admission,
+  its failure policy is `required`, or the grant withholds a permission that the
+  plugin declares as required. The installed grant does none of these, so the
+  node serves live transcription with capsules on. Live sessions send the plugin
+  no events, so they are not recorded. An empty `[plugin.openai_exchange_grant]`
+  table now means no grant: capsules keeps running with its hook off, and the
+  nonce and the twin bracket id no longer reach it. Remove that empty table
+  before you go back to an older mesh-llm, which refuses it.
 
 The plugin reads which grant it runs under from mesh-llm's config file, found as
 described under [What it sends, and where it listens](#what-it-sends-and-where-it-listens)
