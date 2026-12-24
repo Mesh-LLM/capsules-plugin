@@ -66,9 +66,11 @@ upgrading.
 Capsules asks mesh-llm for two request headers (from 0.81.0, so records can be
 matched across nodes). The cost, on mesh-llm 0.79.0 up to 0.81.0: this node
 can't serve live transcription (`/v1/realtime`) while capsules is on; on 0.79.0
-and 0.80.0 that cost buys nothing. From the release after 0.81.0 it serves live
-transcription unless you grant admission. `mesh-llm plugins disable capsules` gets it back
-and turns off all of capsules. It refuses no peer unless you grant admission. See
+and 0.80.0 that cost buys nothing. `mesh-llm plugins disable capsules` gets it
+back and turns off all of capsules. From the release after 0.81.0, capsules
+blocks it only if your own grant allows admission or sets
+`failure_policy = "required"`; change that grant to get it back.
+It refuses no peer unless you grant admission. See
 [the grant](INSTALL.md#the-grant-the-install-carries).
 
 ## What works today

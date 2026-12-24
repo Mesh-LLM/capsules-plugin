@@ -713,8 +713,12 @@ be matched with the other node's.
   the match needs 0.81.0. From the release after 0.81.0, the node refuses live
   transcription only under a grant that can stop an exchange, such as one that
   allows admission. Live sessions are not recorded.
-- **To get it back:** run `mesh-llm plugins disable capsules`. This turns off all
-  of capsules, including its records.
+- **To get it back, up to 0.81.0:** run `mesh-llm plugins disable capsules`.
+  This turns off all of capsules, including its records.
+- **To get it back, from the release after 0.81.0:** if your own capsules grant
+  is what blocks it, remove that grant to return to the install's, or set
+  `admission = false` and `failure_policy = "best_effort"` in it. Capsules and
+  its records stay on, but admission is no longer enforced.
 - **Peers:** It does not refuse any peer unless you grant admission. On macOS and
   Windows, also set `MESH_LLM_CONFIG` to the node's config file; without it, some
   records can miss the nonce.
