@@ -14,8 +14,7 @@
 //     `bilateral` -- have LEGITIMATE, currently-live uses elsewhere in this
 //     feature outside this task's scope (e.g. `row.unilateral` the field,
 //     ordinary prose like "recomputed and verified in your browser" in
-//     `ExchangeInspector.tsx`, ordinary English "verified" in
-//     `CapsuleCard.tsx`). A blanket file-wide ban on those three words
+//     `ExchangeInspector.tsx`). A blanket file-wide ban on those three words
 //     would fail on files this task does not touch and has no mandate to
 //     rewrite. Scoping this gate to the files this task actually authored
 //     lets it enforce the full list precisely where it applies, without
