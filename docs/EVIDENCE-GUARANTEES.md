@@ -67,7 +67,9 @@ the console found no conflict between the model file digests the records name
 A missing digest never confirms and is never read as disagreement. Model names
 are not compared. When this node's own record names two different weights, a
 peer record matching one can still be Confirmed, and the page says yours differ.
-Weights are compared only when both records name them.
+Weights are compared when both records name them; when only the peer's does and
+it names no model id, its weights are held against the digest in this node's
+model id.
 
 **It does not show** that the answer is right, that the named model ran, or that
 the two keys belong to independent parties.
@@ -125,7 +127,8 @@ The three states are separate, and each value names its source
 | delivered | the payer's `delivered` leg with the response digest, sealed once the bill is accounted; the provider's leg is not sealed. The provider-side `delivered` event of the payment plugin is a token watermark | that the payer received a correct or complete answer |
 | settled | what that side's own wallet reported | what the other side's wallet saw |
 
-No record means nothing was observed, never that nothing was paid. A check of
+No record means only that no sealed evidence is available, never that nothing
+was paid. A check of
 both books fails when they contradict each other and is `INCONCLUSIVE` when a
 payment is in one book only or lacks its hash
 ([settlement_counterparty.rs](../crates/evidence-plugin/src/settlement_counterparty.rs)).
@@ -157,12 +160,13 @@ Off by default, and only for two requests a client marked as a pair
   unnoticed.
 - `contradicted`: at the first word where they differ, the referee's token
   matched one twin and not the other, and its own top two candidates there were
-  at least the configured margin apart
+  at least the configured margin apart, as at every token of that word
   ([measurement](../vectors/parity/referee/margin-measurement/README.md), on the
   backends measured only). It is one comparison, not proof of cheating or of a
   swapped model.
 - `inconclusive`: among others, the referee matched both or neither, its margin
   was too small or unavailable, or its text departed earlier. It names no one.
+- `not_comparable`: a signed ruling that the twins cannot be compared.
 - Other pairs are not adjudicated, with a reason, such as no eligible or
   reachable referee. That counts against neither.
 
