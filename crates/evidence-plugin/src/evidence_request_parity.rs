@@ -1757,7 +1757,7 @@ fn the_resolution_vectors_resolve_against_the_log_view() {
 const EXPECTED: &[(&str, &str)] = &[
     (
         "record_to_its_counterparty",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","requester_id":"node-a","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[1]","checkpoints":0,"records":[0],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","requester_id":"node-a","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[1]","checkpoints":0,"producer_signature":"missing","records":[0],"state":"artifact"}}}"#,
     ),
     (
         "record_to_another_node",
@@ -1829,7 +1829,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_counterparties_tier",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"86f14770b6f56d58727d65f274104d73ecf947c2e0ed1330d09818fad8b8fa05","principal_node_id":"node-b","replay":"checked","requester_id":"node-b","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[1],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"86f14770b6f56d58727d65f274104d73ecf947c2e0ed1330d09818fad8b8fa05","principal_node_id":"node-b","replay":"checked","requester_id":"node-b","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"producer_signature":"missing","records":[1],"state":"artifact"}}}"#,
     ),
     (
         "record_local_block_never_leaves",
@@ -1853,7 +1853,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_under_first_anchor",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"records":[3],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[0]","checkpoints":0,"producer_signature":"missing","records":[3],"state":"artifact"}}}"#,
     ),
     (
         "range_under_peers",
@@ -2029,7 +2029,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "record_to_its_counterparty_under_prospective",
-        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","requester_id":"node-a","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[1]","checkpoints":0,"records":[0],"state":"artifact"}}}"#,
+        r#"{"log":{"audience":"node-r","principal_binding":"bound","principal_key_id":"3e7d04d3813a4c90546bf2dec79da711152dbdc5f927f152485c6555887f2dde","principal_node_id":"node-a","replay":"checked","requester_id":"node-a","subject_kind":"record"},"reply":{"answered":"record","verification":{"anchor":"checkpoints[1]","checkpoints":0,"producer_signature":"missing","records":[0],"state":"artifact"}}}"#,
     ),
     (
         "record_to_another_node_under_prospective",
