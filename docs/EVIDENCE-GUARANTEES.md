@@ -201,8 +201,10 @@ operator turns it on, stopping routing to a peer.
 | On the page | What it means | What it does not mean |
 |---|---|---|
 | Confirmed | the two records agree as described above | a correct answer |
-| "N/M unchanged" | how many of this node's records are inside its own latest checkpoint | that each was checked again just now |
-| "caught · checked" | twin rulings; an `inconclusive` one counts as checked | that the checked answers were right |
+| "N/M unchanged" | how many of this node's records are inside its own latest checkpoint | that each was checked again just now, or that the owner could not have rewritten them; only a copy held by someone else can show that |
+| "caught · checked" | twin rulings; an `inconclusive` one counts as checked, a `not_comparable` one does not | that the checked answers were right, or that a caught peer cheated or swapped its model |
+| "Corroborated by referee", "Referee: agreed" | the two answers had the same words, or the referee's answer matched this peer's where they split | that the answer is right |
+| "Disagree" | their record differs from this node's, or does not match its own id | which side is wrong |
 | Held by an outside witness | a checkpoint receipt from a named witness | that the witness compared histories |
 
 ## Host and plugin versions
