@@ -168,13 +168,13 @@ function refereeLine(
   if (!asked) {
     yours = { kind: 'text', text: row.twin ? 'not checked here' : 'not a pair', mark: 'none' }
   } else if (asked.verdict.kind === 'contradicted') {
-    // The ruling names one node. This row reads wrong answer only when it
+    // The ruling names one node. This row reads did not match only when it
     // names that node, and agreed only when the other row of the pair does;
     // a party neither row carries marks no one.
     const [mark] = pairRulingMarks(row, ownIds, otherRow ?? null, otherIds, asked.verdict.party)
     yours =
       mark === 'wrong'
-        ? { kind: 'text', text: 'wrong answer', mark: 'failed' }
+        ? { kind: 'text', text: 'did not match', mark: 'failed' }
         : mark === 'agreed'
           ? { kind: 'text', text: 'agreed', mark: 'node' }
           : rowNodeIds(row, ownIds).length === 0

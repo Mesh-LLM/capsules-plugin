@@ -212,7 +212,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
     title: 'Swapped the model',
     summary:
       role === 'selling'
-        ? 'A buyer’s referee checks whether your answers came from the model you advertised.'
+        ? 'A buyer’s referee compares your answers with its own answer to the same request.'
         : 'A peer serves a cheaper model or quant than it advertised.',
     badge: checkedBadge,
     tone: caught > 0 ? 'bad' : checked === 0 ? 'muted' : 'good',

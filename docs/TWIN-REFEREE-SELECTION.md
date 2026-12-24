@@ -32,8 +32,8 @@ are nearly tied, temperature 0 can choose differently on two honest twins. So
 the referee asks its own server for the top-2 logprobs of every token of its
 re-answer, and its word names a twin only when its own margin (top-1 minus
 top-2 logprob, in nats) is at least the `split_margin_threshold` setting (section 6;
-**0 nats by default, which names a twin at any split, near-ties and exact ties included**; the rule is 4.41 nats,
-`referee/verdict.rs`) at every token from the space before the word where it
+**4.41 nats by default**, `referee/verdict.rs`; at 0 it names a twin at any margin it can
+read, exact ties included, when its word matches exactly one twin) at every token from the space before the word where it
 departs from the other twin through the token where they part: the other twin
 may cut the same text into other tokens, so any of them may be where it chose
 differently.

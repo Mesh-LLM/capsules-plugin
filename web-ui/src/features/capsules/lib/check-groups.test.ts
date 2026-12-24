@@ -164,8 +164,8 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     return found?.yours as { text: string; mark: string }
   }
 
-  it('this row names the party: wrong answer, failed', () => {
-    expect(refereeOf(pair('peer-9'), pair('peer-2'))).toMatchObject({ text: 'wrong answer', mark: 'failed' })
+  it('this row names the party: did not match, failed', () => {
+    expect(refereeOf(pair('peer-9'), pair('peer-2'))).toMatchObject({ text: 'did not match', mark: 'failed' })
   })
 
   it('the other row names the party: agreed', () => {
@@ -192,7 +192,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     const b = bare('b')
     const panel = (own: never, other: never, ownId: string, otherId: string) =>
       refereeOf(own, other, ownId, otherId)
-    expect(panel(a, b, 'peer-9', 'peer-2')).toMatchObject({ text: 'wrong answer', mark: 'failed' })
+    expect(panel(a, b, 'peer-9', 'peer-2')).toMatchObject({ text: 'did not match', mark: 'failed' })
     expect(panel(b, a, 'peer-2', 'peer-9')).toMatchObject({ text: 'agreed', mark: 'node' })
     expect(panel(a, b, 'peer-2', 'peer-3')).toMatchObject({ text: 'contradicted · not matched to a machine' })
 
@@ -231,7 +231,7 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
     ]
     panels.forEach((panel, i) => {
       const pill = card.machines[i]?.pill?.text ?? null
-      if (panel.text === 'wrong answer') expect(pill).toBe('Referee: did not match')
+      if (panel.text === 'did not match') expect(pill).toBe('Referee: did not match')
       else if (panel.text === 'agreed') expect(pill).toBe('Referee: agreed')
       else expect(pill).toBeNull()
     })
@@ -240,13 +240,13 @@ describe('buildCheckGroups — the referee line names a machine only when a row 
   it('the panel words for the table cases', () => {
     const text = (own: [string | null, string | null], other: [string | null, string | null]) =>
       refereeOf(raw(own[0]), raw(other[0]), own[1] ?? undefined, other[1] ?? undefined).text
-    expect(text(['peer-9', null], ['peer-2', null])).toBe('wrong answer')
+    expect(text(['peer-9', null], ['peer-2', null])).toBe('did not match')
     expect(text(['peer-2', null], ['peer-9', null])).toBe('agreed')
     expect(text(['peer-9', null], ['peer-9', null])).toBe('contradicted · not matched to a machine')
     expect(text([null, null], ['peer-9', null])).toBe('agreed')
     expect(text([null, null], ['peer-3', null])).toBe('not checked here')
     expect(text(['peer-2', null], ['peer-3', null])).toBe('contradicted · not matched to a machine')
-    expect(text([null, 'peer-9'], [null, 'peer-2'])).toBe('wrong answer')
+    expect(text([null, 'peer-9'], [null, 'peer-2'])).toBe('did not match')
   })
 })
 

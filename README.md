@@ -1,7 +1,8 @@
 # capsules
 
 A [mesh-llm](https://github.com/Mesh-LLM/mesh-llm) plugin that keeps a signed,
-hash-chained record of every exchange a node serves or asks for, on that
+hash-chained record of the exchanges a node serves or asks for (not every one:
+[which get a record](docs/EVIDENCE-COVERAGE.md)), on that
 node's own disk, and adds an **Evidence** page to the mesh-llm console. The
 page shows the peers this node exchanged with, each exchange, and whether the
 node's log still verifies.
@@ -33,8 +34,7 @@ it keeps its key and records: see "Upgrading from capsule-emit-mesh" in
 
 ## Install
 
-Needs a mesh-llm node (0.77 or newer; 0.78 or newer for exchanges confirmed by
-both sides), on macOS arm64, Linux x86_64/arm64 (glibc 2.35 or newer) or
+Needs a mesh-llm node (0.78 or newer), on macOS arm64, Linux x86_64/arm64 (glibc 2.35 or newer) or
 Windows x86_64 or ARM64. On macOS or Linux, from the download directory
 (`VERSION` is the release GitHub marks Latest, without the leading `v`, resolved
 here from the redirect of the Latest URL):
@@ -102,8 +102,8 @@ It refuses no peer unless you grant admission. See
 **An exchange confirmed by both sides** needs mesh-llm 0.78 or later, which
 tells the plugin which peer asked and which peer served (see
 [Host changes](#host-changes)), and record push turned on at both ends with
-each node's key configured (INSTALL.md). Push is on by default; on mesh-llm
-0.77, or with it off, each node holds only its own record.
+each node's key configured (INSTALL.md). Push is on by default; with it off,
+each node holds only its own record.
 
 ## Host changes
 
