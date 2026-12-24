@@ -1235,6 +1235,7 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
             "every push from the requester was refused before its key was known"
         );
         let sent = ids(&run.requester.halves("requested"));
+        assert!(!received.is_empty(), "a push sent again was taken");
         assert!(
             ids(&received).is_subset(&sent),
             "the provider holds only the requester's halves: {received:?}"

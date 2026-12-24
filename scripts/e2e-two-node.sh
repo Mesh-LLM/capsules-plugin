@@ -965,6 +965,12 @@ requester_key=$(node_key requester)
 provider_keys=$(jq -cn --argjson keys "$CAPSULES_PEER_KEYS" --arg r "$requester_id" \
   --arg rk "$requester_key" '$keys + {($r): $rk}')
 setting provider "peer_keys = '$provider_keys'"
+# A push refused before this pin is sent again, the last time 215 s after the
+# refusal, and is taken now (Mesh-LLM/capsules-plugin#775).
+provider_holds_a_record() { test -s "$(plugin_data provider)/ledger/received-capsules.jsonl"; }
+if [ "$host_announces" != 1 ]; then
+  wait_for 240 "the provider takes a record sent again after the pin" provider_holds_a_record
+fi
 wait_for 60 "the provider answered or declined a Service History at its newest checkpoint, signed" service_history_newest
 
 # A boundary comes within one period; the cadence cuts a checkpoint in its
