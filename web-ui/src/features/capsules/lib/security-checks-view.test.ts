@@ -628,12 +628,12 @@ describe('buildIdentityRow', () => {
   })
 
   // Finding 5: a peer-forwarded chat-completion id is not a capsule id.
-  it('MUTANT-GUARD: a non-digest-shaped peer-asserted id renders "not given", never the raw non-id value', () => {
+  it('MUTANT-GUARD: a non-digest-shaped peer-asserted id renders "not held", never the raw non-id value', () => {
     const row = paneCRow({
       theirs: { state: 'NOT_CHECKED', capsule_id: 'capsule-chatcmpl-1790147257740', peer_id: 'peer-1' }
     })
     const identityRow = buildIdentityRow(row, NOT_RECOMPUTED)
-    expect(identityRow.theirs?.value).toBe('not given')
+    expect(identityRow.theirs).toEqual({ value: 'not held', note: '' })
     expect(identityRow.theirs?.value).not.toBe('capsule-chatcmpl-1790147257740')
   })
 })

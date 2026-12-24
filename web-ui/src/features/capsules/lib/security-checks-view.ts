@@ -76,6 +76,8 @@ export const theirsFetchable = peerFetchJoinKey
 export type IdentityCell = { value: string; note: string }
 export type IdentityRow = { label: string; yours: IdentityCell; theirs: IdentityCell | null }
 
+const AS_GIVEN_NOTE = '◔ as given, not recomputed'
+
 /** Witness-level wording only -- "recomputed here", never second-party
  *  judgment wording such as "verified by" (a browser recompute is never
  *  rendered as someone else's judgment; the test lists the banned phrases).
@@ -91,7 +93,7 @@ function theirsIdentityNote(theirsRecompute: PeerRecomputeState | undefined): st
   if (theirsRecompute?.status === 'fetching') return 'fetching…'
   if (theirsRecompute?.status === 'not_found') return 'they have no such record'
   if (theirsRecompute?.status === 'error') return `fetch failed: ${theirsRecompute.errorMessage ?? 'unknown error'}`
-  return '◔ as given, not recomputed'
+  return AS_GIVEN_NOTE
 }
 
 export function buildIdentityRow(
@@ -116,12 +118,15 @@ export function buildIdentityRow(
   const heldId = held && typeof held.capsule_id === 'string' && isDigestShaped(held.capsule_id) ? held.capsule_id : null
   const paneId = row.theirs.capsule_id && isDigestShaped(row.theirs.capsule_id) ? row.theirs.capsule_id : null
   const theirsCapsuleId = held ? heldId : paneId
+  const theirsNote = theirsIdentityNote(theirsRecompute)
+  // No id held: "not held", as the rows below say; a fetch's own outcome still shows.
+  const theirsCell: IdentityCell = theirsCapsuleId
+    ? { value: theirsCapsuleId, note: theirsNote }
+    : { value: 'not held', note: theirsNote === AS_GIVEN_NOTE ? '' : theirsNote }
   return {
     label: 'record id',
     yours: { value: row.mine.capsule_id ?? '—', note: yoursNote },
-    theirs: theirsHeld(row, theirsRecompute)
-      ? { value: theirsCapsuleId ?? 'not given', note: theirsIdentityNote(theirsRecompute) }
-      : null
+    theirs: theirsHeld(row, theirsRecompute) ? theirsCell : null
   }
 }
 

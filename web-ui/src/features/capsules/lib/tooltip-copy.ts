@@ -516,7 +516,7 @@ export const CLOSE_CARD_COUNTS_TOOLTIP =
 /** Where a check result in the checks panel came from, in words. */
 export const CHECK_SOURCE_WORDS = { here: 'checked here', node: 'this node says' } as const
 export const CHECK_SOURCE_LEGEND =
-  '✓ passed: your browser redid it just now. ◐ reported, not checked here: only this node says so; your browser did not redo it. ○ not checked here. ✗ failed.'
+  '✓ passed: your browser redid it just now. ◐ reported, not checked here: only this node says so; your browser did not redo it. ○ not checked here, or checked on one record only. ✗ failed.'
 
 /** Said on the page, always, while this node keeps exchange text: where it
  *  is, how long, and that it is not shared. */
