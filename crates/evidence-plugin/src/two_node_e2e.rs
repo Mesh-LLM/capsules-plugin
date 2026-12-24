@@ -1196,8 +1196,9 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
     // A host that sets MESH_LLM_CONSOLE_URL (mesh-llm#3468) lets the provider
     // read the key the requester announced, so it takes the client's pushes
     // (Mesh-LLM/capsules-plugin#706). On an older host it knows no key for the
-    // client and refuses every one; that expectation goes when the oldest
-    // supported mesh-llm sets the variable.
+    // client and refuses every one; the script then pins that key, and a push
+    // sent again (#775) is taken. That branch goes when the oldest supported
+    // mesh-llm sets the variable.
     let received = read_jsonl(&run.provider.ledger_dir().join("received-capsules.jsonl"));
     let refused = read_jsonl(
         &run.provider
@@ -1222,14 +1223,22 @@ fn the_host_names_both_sides_and_the_requester_holds_the_providers_record() {
         }
         assert!(refused.is_empty(), "no push was refused: {refused:?}");
     } else {
-        assert!(
-            received.is_empty(),
-            "the provider holds nothing from a client node"
-        );
+        let ids = |records: &[Value]| -> std::collections::BTreeSet<String> {
+            records
+                .iter()
+                .filter_map(|record| record["capsule_id"].as_str().map(str::to_string))
+                .collect()
+        };
         assert_eq!(
-            refused.len(),
+            ids(&refused).len(),
             exchanges,
-            "every push from the requester was refused"
+            "every push from the requester was refused before its key was known"
+        );
+        let sent = ids(&run.requester.halves("requested"));
+        assert!(!received.is_empty(), "a push sent again was taken");
+        assert!(
+            ids(&received).is_subset(&sent),
+            "the provider holds only the requester's halves: {received:?}"
         );
         for line in &refused {
             assert_eq!(line["reason"], json!(REASON_SIGNATURE_UNVERIFIED), "{line}");
