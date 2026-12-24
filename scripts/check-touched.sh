@@ -150,6 +150,11 @@ while IFS= read -r -d '' f; do
       ;;
   esac
   case "$f" in
+    scripts/settlement-report.sh | scripts/check-settlement-pin*.sh | scripts/use-pinned-pack.sh)
+      add script_tests check-settlement-pin.test.sh
+      ;;
+  esac
+  case "$f" in
     scripts/check.sh | scripts/check-touched.sh | scripts/check-touched.test.sh | .asg-local-check) add script_tests check-touched.test.sh ;;
   esac
   case "$f" in

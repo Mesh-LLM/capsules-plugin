@@ -156,6 +156,7 @@ step_repo() {
   bash scripts/check-mesh-base-pack.test.sh
   bash scripts/check-disclosure-pack.test.sh
   bash scripts/check-inference-deals-pack.test.sh
+  bash scripts/check-settlement-pin.test.sh
   # Reads actionstate over the network; exit 3 is that read failing.
   bash scripts/check-mesh-base-pack.sh
   bash scripts/check-disclosure-pack.sh

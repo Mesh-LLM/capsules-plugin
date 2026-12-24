@@ -117,6 +117,9 @@ expect "the pack pin" no-keys "rust: all" "script: check-mesh-base-pack.sh"
 echo x > scripts/check-mesh-base-pack.sh
 expect "the pack check" no-keys "script: check-mesh-base-pack.test.sh" "script: check-mesh-base-pack.sh"
 
+echo x > scripts/use-pinned-pack.sh
+expect "the pinned pack step" no-keys "script: check-settlement-pin.test.sh"
+
 # ASG_CHECK_BASE narrows the change to what came after it.
 echo more >> crates/evidence-plugin/src/a/b.rs
 git commit -qam rust

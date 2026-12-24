@@ -67,7 +67,11 @@ set -euo pipefail
 
 # The 9b wording pack (action-state-group/evidencebook compiler/wording, as 99013f904 (#3134) left it)
 # the sealed report renders in (Mesh-LLM/capsules-plugin#96, button 2).
+# PACK_COMMIT is the evidencebook commit the pinned bytes are taken from: CI
+# fetches that one file from it (scripts/use-pinned-pack.sh), and
+# scripts/check-settlement-pin.sh says when main has reworded it.
 PACK_REL=compiler/wording/inference-deals-settlement-en.json
+PACK_COMMIT=99013f904d9e9676ad0a5ccdabc954c4ee065f46
 PACK_DIGEST=3d6ee326ace0dab9f7d66fa25b30edd4cbfe71fea557291002d134300b16f662
 
 usage() { sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
