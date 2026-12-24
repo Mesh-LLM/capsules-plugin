@@ -325,6 +325,11 @@ jobs:
           path: .deps/evidencebook
           persist-credentials: false
 
+      # The report code follows evidencebook main; the wording pack is the one
+      # settlement-report.sh pins (scripts/check-settlement-pin.sh watches it).
+      - name: Use the pinned wording pack
+        run: scripts/use-pinned-pack.sh .deps/evidencebook
+
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: .deps/evidencebook/report/go/go.mod

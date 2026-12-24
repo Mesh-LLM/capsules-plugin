@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Daily: has evidencebook main reworded the settlement wording pack that
+# scripts/settlement-report.sh pins? CI uses the pinned pack, so nothing turns
+# red; this opens one issue, or comments on the open one, with what to move.
+name: settlement pin
+
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time, so two cannot each find no issue and open one.
+concurrency:
+  group: settlement-pin
+
+jobs:
+  check:
+    name: settlement wording pin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The default branch's pin, whatever a run by hand was started from.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: action-state-group/evidencebook
+          ref: main
+          path: .deps/evidencebook
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare the pinned pack with main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: The settlement wording pin is behind evidencebook
+        run: |
+          status=0
+          scripts/check-settlement-pin.sh .deps/evidencebook > "$RUNNER_TEMP/pin.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/pin.txt"
+          # Only a changed pack is reported as one; a read failure just fails.
+          if [ "$status" = 1 ]; then
+            number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" \
+              --json number,title --jq "[.[] | select(.title == env.TITLE)][0].number // empty")
+            if [ -n "$number" ]; then
+              gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pin.txt"
+            else
+              gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/pin.txt"
+            fi
+          fi
+          exit "$status"
