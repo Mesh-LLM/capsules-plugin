@@ -228,6 +228,10 @@ None of these is a failed exchange.
   model id but a weights digest D (mesh-llm 0.78) states the local GGUF
   `local-gguf/sha256-D`; `stated_as` says which form the result rests on
   (`canonical_ref` or `weights_digest`), and `stated_weights_digest` gives D.
+  A digest cannot be compared with an alias or an `hf:` id: with no id and no
+  listed name, a session that names any such model and not D reads
+  `not_evaluable` (`not_compared`), and `not_met` only when every model it
+  names is another local GGUF id.
 
 ## What is kept
 

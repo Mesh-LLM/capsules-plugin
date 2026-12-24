@@ -626,12 +626,22 @@ fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
     })
 }
 
+/// `name` as the host writes a local GGUF's id, when it is a whole one
+/// (a truncated or non-hex digest is an alias like any other).
+fn local_gguf_id(name: &str) -> Option<String> {
+    name.strip_prefix("local-gguf/sha256-")
+        .and_then(crate::host_status::local_gguf_ref)
+}
+
 /// The contract's requirement results (R8). `R-prior` follows the finding;
 /// `R-served` needs the served half held and verifying (`served` pairs it
 /// with whether it verified, [`verified_issuer_in`]); `R-model-stated`
 /// needs the model that half states to be one the session's policy names,
 /// as stated, never verified: by its id, or with none, by the local GGUF its
-/// weights digest names. Each result names what it relies on.
+/// weights digest names. A digest alone cannot be compared with a session's
+/// alias or `hf:` id, so it reads not met only when every model the session
+/// names is a local GGUF id ([`local_gguf_id`], #794). Each result names what
+/// it relies on.
 fn requirements(
     session: &SessionView,
     served: Option<(&Value, bool)>,
@@ -670,10 +680,25 @@ fn requirements(
             .chain(listed.map(|l| (l.to_string(), "host_listing")))
             .collect(),
     };
-    let in_session = forms.iter().find(|(m, _)| session.models.contains(m));
+    let in_session = forms.iter().find(|(m, form)| {
+        session.models.iter().any(|named| match *form {
+            // A local GGUF id's digest reads the same in either case.
+            "weights_digest" => local_gguf_id(named).as_ref() == Some(m),
+            _ => named == m,
+        })
+    });
+    let not_compared = model.is_none()
+        && listed.is_none()
+        && digest
+            .and_then(crate::host_status::local_gguf_ref)
+            .is_some()
+        && in_session.is_none()
+        && !(!session.models.is_empty()
+            && session.models.iter().all(|m| local_gguf_id(m).is_some()));
     let stated_as = in_session.or(forms.first()).map(|(_, form)| *form);
     let model_result = match served_ok {
         Some(true) if in_session.is_some() => "met",
+        Some(true) if not_compared => "not_evaluable",
         Some(true) => "not_met",
         _ => "not_evaluable",
     };
@@ -693,6 +718,8 @@ fn requirements(
             "stated_weights_digest": if model.is_none() { digest } else { None },
             "listed_model": if model.is_none() { listed } else { None },
             "stated_as": stated_as,
+            // Why a held, verified half reads not evaluable.
+            "not_compared": (served_ok == Some(true) && not_compared).then_some("weights_digest"),
             "basis": "stated",
             "evidence": served_id,
         },
@@ -1641,6 +1668,50 @@ mod tests {
             .iter()
             .map(|r| r["result"].as_str().unwrap())
             .collect()
+    }
+
+    fn session_naming(models: &[&str]) -> SessionView {
+        SessionView {
+            models: models.iter().map(|m| m.to_string()).collect(),
+            ..session("aa", 0, None, 3_000)
+        }
+    }
+
+    fn half_stating_digest(digest: &str) -> Value {
+        json!({"capsule_id": "bb".repeat(32), "model_attestation": {"compute_attestation": {
+            "x-mesh-poc-v1": {"serving_provenance": {"model": {"weights_digest": digest}}}}}})
+    }
+
+    /// A digest the session does not name reads not met only against local
+    /// GGUF ids; against an alias or `hf:` id it cannot be compared (#794).
+    #[test]
+    fn a_digest_is_not_compared_with_an_alias() {
+        let (d, other) = ("74a4da8c".repeat(8), "0b".repeat(32));
+        let gguf = |d: &str| format!("local-gguf/sha256-{d}");
+        let requirement = |models: &[&str]| {
+            let session = session_naming(models);
+            let half = half_stating_digest(&d);
+            requirements(&session, Some((&half, true)), None, &[])[2].clone()
+        };
+        let reads = |models: &[&str]| requirement(models)["result"].clone();
+
+        for incomparable in [
+            vec!["e2e-model"],
+            vec!["hf:org/model:Q4"],
+            vec![gguf(&other).as_str(), "e2e-model"],
+            vec![gguf(&d[..63]).as_str()],
+            vec![gguf(&"z".repeat(64)).as_str()],
+        ] {
+            let r = requirement(&incomparable);
+            assert_eq!(r["result"], json!("not_evaluable"), "{incomparable:?}");
+            assert_eq!(r["not_compared"], json!("weights_digest"));
+        }
+        assert_eq!(reads(&[&gguf(&other)]), json!("not_met"));
+        assert_eq!(reads(&[&gguf(&d)]), json!("met"));
+        assert_eq!(
+            reads(&[&gguf(&d.to_uppercase()), "e2e-model"]),
+            json!("met")
+        );
     }
 
     /// A half that states no model id but the digest of the weights it
