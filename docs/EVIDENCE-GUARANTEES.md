@@ -68,7 +68,7 @@ A missing digest never confirms and is never read as disagreement. Model names
 are not compared. When this node's own record names two different weights, a
 peer record matching one can still be Confirmed, and the page says yours differ.
 Weights are compared when both records name them; when only the peer's does and
-it names no model id, its weights are held against the digest in this node's
+its model id holds no recognised digest, its weights are held against the digest in this node's
 model id.
 
 **It does not show** that the answer is right, that the named model ran, or that
@@ -160,7 +160,7 @@ Off by default, and only for two requests a client marked as a pair
   unnoticed.
 - `contradicted`: at the first word where they differ, the referee's token
   matched one twin and not the other, and its own top two candidates there were
-  at least the configured margin apart, as at every token of that word
+  at least the configured margin apart, at every token from the end of the previous word to the differing one
   ([measurement](../vectors/parity/referee/margin-measurement/README.md), on the
   backends measured only). It is one comparison, not proof of cheating or of a
   swapped model.
