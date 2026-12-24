@@ -473,6 +473,39 @@ mod tests {
         assert_eq!(proofs.len() + without.len(), records.len());
     }
 
+    /// The proofs are under the latest checkpoint: a record only it covers
+    /// is proven, and one past it is listed without a proof.
+    #[test]
+    fn the_latest_checkpoint_decides_which_records_are_proven() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[0x5e; 32]);
+        crate::evidence_request_parity::corpus_ledger_dir(dir.path(), &key);
+        let ledger = crate::evidence_request_parity::corpus_ledger();
+        let cuts = crate::evidence_request_parity::checkpoints_cut_at(
+            &ledger,
+            &key,
+            &[
+                (2, "2026-09-28T00:00:00Z"),
+                (ledger.len() - 1, "2026-09-28T12:00:00Z"),
+            ],
+        );
+        let lines: String = cuts.iter().map(|c| format!("{}\n", c.line())).collect();
+        std::fs::write(
+            dir.path().join(crate::evidence_log::CHECKPOINTS_FILE),
+            lines,
+        )
+        .unwrap();
+
+        let record = |i: usize| ledger[i]["capsule_id"].as_str().unwrap().to_string();
+        let records = [record(3), record(ledger.len() - 1)];
+        let key_id = hex::encode(key.verifying_key().to_bytes());
+        let companion = Proofs::of(dir.path(), &key_id, &records).companion(&records);
+        assert_eq!(companion["checkpoint"]["digest"], cuts[1].anchor());
+        assert_eq!(companion["proofs"].as_array().unwrap().len(), 1);
+        assert_eq!(companion["proofs"][0]["record"], records[0]);
+        assert_eq!(companion["without_proof"], json!([records[1]]));
+    }
+
     #[test]
     fn rows_not_judged_make_no_result() {
         let unjudged = json!({"coverage": "no_agreement"});

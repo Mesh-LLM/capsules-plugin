@@ -613,6 +613,8 @@ describe('LedgerPageContent', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Save Evidence Result' }))
 
+    expect(saved).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Save Result proofs' }))
     expect(await Promise.all(saved.map(async (b) => JSON.parse(await b.text())))).toEqual([evidenceResult, proofs])
     vi.unstubAllGlobals()
   })
