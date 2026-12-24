@@ -754,8 +754,18 @@ async fn seal_citing_record_waiting(
         .map(str::to_string);
     let accepted_via = accepted_key.map(|a| a.via.clone());
     let controller_binding = accepted_key.and_then(|a| a.binding.clone());
-    let tied = own_half_tie(capsules, &foreign, sender_peer_id, via, wait).await;
+    #[cfg(test)]
+    let waited = wait.waited.clone();
+    let looked = own_half_tie(capsules, &foreign, sender_peer_id, via, wait).await;
+    #[cfg(test)]
+    if let Some(waited) = waited {
+        waited();
+    }
     let capsules = capsules.clone();
+    let tied = match &looked {
+        Looked::Tied(id) => Some(id.clone()),
+        _ => None,
+    };
 
     let sealed = tokio::task::spawn_blocking(move || {
         let prov = ReceivedHalfProvenance {
@@ -783,11 +793,19 @@ async fn seal_citing_record_waiting(
             ),
             own_half_capsule_id: tied.as_deref(),
         };
+        let mut untied = None;
         capsules
-            .emit_citing_record_checked(&prov, |own| {
-                own_half(&capsules, &foreign, &received_from) == OwnHalf::Tied(own.to_string())
+            .emit_citing_record_checked(&prov, |_| {
+                let (own, why) = tie_at_seal(&capsules, &foreign, &received_from, looked);
+                untied = why;
+                own
             })
-            .map(|emitted| (foreign_capsule_id, received_from, emitted))
+            .map(|emitted| {
+                if let (Some(_), Some(why)) = (&emitted, untied) {
+                    tracing::info!(%foreign_capsule_id, %received_from, %why, "citing record names no own half");
+                }
+                (foreign_capsule_id, received_from, emitted)
+            })
     })
     .await
     .map_err(|join_error| {
@@ -845,21 +863,40 @@ pub(crate) fn same_controller_as_receiver(
 /// (`CAPSULES_MESH_REQUEST_TIMEOUT_MS`, 8 s by default).
 const OWN_HALF_WAIT: Duration = Duration::from_secs(2);
 const OWN_HALF_POLL: Duration = Duration::from_millis(50);
+/// How long, from the start of the wait, a look already running is awaited:
+/// reading a long ledger for the first time can take longer than
+/// [`OWN_HALF_WAIT`] (evidence-network/loop#721). The seal may look once
+/// more, so this aims to leave that inside the pusher's reply timeout.
+const OWN_HALF_LOOK_LIMIT: Duration = Duration::from_secs(3);
 
 /// How a pushed half waits for the own half. A node always uses the default;
 /// a test takes the clock out of it.
 struct OwnHalfWait {
-    /// `None` waits for as long as it takes.
+    /// No further look is started after this. `None` waits for as long as it
+    /// takes.
     limit: Option<Duration>,
+    /// A look still running after this is given up. `None` never is.
+    look_limit: Option<Duration>,
     /// Told after each look that found no own half yet.
     not_yet: Option<Arc<tokio::sync::Notify>>,
+    /// Makes each look take at least this long.
+    #[cfg(test)]
+    look_delay: Duration,
+    /// Runs between the end of the wait and the seal.
+    #[cfg(test)]
+    waited: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for OwnHalfWait {
     fn default() -> Self {
         Self {
             limit: Some(OWN_HALF_WAIT),
+            look_limit: Some(OWN_HALF_LOOK_LIMIT),
             not_yet: None,
+            #[cfg(test)]
+            look_delay: Duration::ZERO,
+            #[cfg(test)]
+            waited: None,
         }
     }
 }
@@ -878,28 +915,80 @@ enum OwnHalf {
     Untied,
 }
 
-/// This node's own half of `foreign`'s exchange with `sender`, for the
-/// citing record's `own_half_capsule_id`. A pushed half waits up to
-/// [`OWN_HALF_WAIT`] for the own half to seal; an asked one never waits (its
-/// exchange is over).
+/// How the wait for the own half ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Looked {
+    Tied(String),
+    /// The last look finished and no own half was there yet.
+    NotYet,
+    Ambiguous,
+    /// A look was still running at [`OWN_HALF_LOOK_LIMIT`].
+    TimedOut,
+    Failed,
+}
+
+/// The own half the citing record names, decided under the ledger lock, and
+/// why it names none. A tie found by the wait is checked again. After
+/// [`Looked::NotYet`] there is one more look, since the own half may have
+/// sealed since: the earlier looks found no own half, so they read no held
+/// record, and this one does only when it may tie. A look that did not finish
+/// is not repeated here, where it would stall every append. A half sealed
+/// after the citing record is never named: the record is not rewritten.
+fn tie_at_seal(
+    capsules: &CapsuleState,
+    foreign: &serde_json::Value,
+    sender: &str,
+    looked: Looked,
+) -> (Option<String>, Option<&'static str>) {
+    let why = match looked {
+        Looked::Tied(id) => match own_half(capsules, foreign, sender) {
+            OwnHalf::Tied(now) if now == id => return (Some(id), None),
+            _ => "ambiguous or unreadable at the seal",
+        },
+        Looked::NotYet => match own_half(capsules, foreign, sender) {
+            OwnHalf::Tied(now) => return (Some(now), None),
+            OwnHalf::NotYet => "no own half",
+            OwnHalf::Untied => "ambiguous or unreadable at the seal",
+        },
+        Looked::Ambiguous => "ambiguous, unreadable or no usable nonce",
+        Looked::TimedOut => "lookup timed out",
+        Looked::Failed => "lookup failed",
+    };
+    (None, Some(why))
+}
+
+/// Wait for this node's own half of `foreign`'s exchange with `sender`, for
+/// the citing record's `own_half_capsule_id`. A pushed half looks again for
+/// up to [`OWN_HALF_WAIT`] while the own half has not sealed; an asked one
+/// never waits for that (its exchange is over).
 async fn own_half_tie(
     capsules: &Arc<CapsuleState>,
     foreign: &serde_json::Value,
     sender: &str,
     via: &str,
     wait: OwnHalfWait,
-) -> Option<String> {
-    let deadline = wait.limit.map(|limit| tokio::time::Instant::now() + limit);
+) -> Looked {
+    let start = tokio::time::Instant::now();
+    let deadline = wait.limit.map(|limit| start + limit);
+    let give_up = wait.look_limit.map(|limit| start + limit);
     loop {
         let (capsules, foreign, sender) = (capsules.clone(), foreign.clone(), sender.to_string());
-        let look = tokio::task::spawn_blocking(move || own_half(&capsules, &foreign, &sender));
-        // The deadline bounds the look too: a tie found after it is not taken.
-        let looked = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, look).await.ok()?,
+        #[cfg(test)]
+        let delay = wait.look_delay;
+        let look = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            std::thread::sleep(delay);
+            own_half(&capsules, &foreign, &sender)
+        });
+        let looked = match give_up {
+            Some(give_up) => match tokio::time::timeout_at(give_up, look).await {
+                Ok(looked) => looked,
+                Err(_) => return Looked::TimedOut,
+            },
             None => look.await,
         };
         match looked {
-            Ok(OwnHalf::Tied(id)) => return Some(id),
+            Ok(OwnHalf::Tied(id)) => return Looked::Tied(id),
             Ok(OwnHalf::NotYet)
                 if via == "push"
                     && deadline.is_none_or(|d| tokio::time::Instant::now() + OWN_HALF_POLL < d) =>
@@ -909,7 +998,9 @@ async fn own_half_tie(
                 }
                 tokio::time::sleep(OWN_HALF_POLL).await;
             }
-            _ => return None,
+            Ok(OwnHalf::NotYet) => return Looked::NotYet,
+            Ok(OwnHalf::Untied) => return Looked::Ambiguous,
+            Err(_) => return Looked::Failed,
         }
     }
 }
@@ -2109,8 +2200,8 @@ pub(crate) mod tests {
             same_controller_as_receiver: None,
             own_half_capsule_id: Some(&tied),
         };
-        mine.emit_citing_record_checked(&prov, |own| {
-            own_half(&mine, &foreign, peer) == OwnHalf::Tied(own.to_string())
+        mine.emit_citing_record_checked(&prov, |_| {
+            tie_at_seal(&mine, &foreign, peer, Looked::Tied(tied.clone())).0
         })
         .unwrap()
         .expect("a new citing record");
@@ -2181,7 +2272,9 @@ pub(crate) mod tests {
         let not_yet = Arc::new(tokio::sync::Notify::new());
         let wait = OwnHalfWait {
             limit: None,
+            look_limit: None,
             not_yet: Some(not_yet.clone()),
+            ..OwnHalfWait::default()
         };
         let own = tokio::time::timeout(Duration::from_secs(600), async {
             let mut receiving = {
@@ -2203,6 +2296,133 @@ pub(crate) mod tests {
         let cited = received_halves(&mine);
         assert_eq!(cited.len(), 1, "{cited:?}");
         assert_eq!(cited[0]["own_half_capsule_id"], own["capsule_id"]);
+    }
+
+    /// A push whose wait ends with no own half yet: `between` runs before the
+    /// seal. Returns the citing record and the own half `between` sealed.
+    async fn pushed_after_the_wait(
+        peer: &str,
+        nonce: &'static str,
+        wait: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> OwnHalfWait,
+        own_before: bool,
+    ) -> (serde_json::Value, serde_json::Value) {
+        let (_t, _m, theirs, mine) = two_nodes(peer);
+        let foreign = half(&theirs, nonce, "e-theirs", "my-node");
+        let bytes = serde_json::to_vec(&foreign).unwrap();
+        let sealed = Arc::new(std::sync::Mutex::new(
+            own_before.then(|| half(&mine, nonce, "e-mine", peer)),
+        ));
+        let seal_late: Arc<dyn Fn() + Send + Sync> = {
+            let (mine, sealed, peer) = (mine.clone(), sealed.clone(), peer.to_string());
+            Arc::new(move || {
+                let mut sealed = sealed.lock().unwrap();
+                if sealed.is_some() {
+                    return;
+                }
+                // Other exchanges keep appending meanwhile.
+                let others = {
+                    let (mine, peer) = (mine.clone(), peer.clone());
+                    std::thread::spawn(move || {
+                        for n in 0..3 {
+                            half(&mine, &format!("other-{n}"), &format!("e-other-{n}"), &peer);
+                        }
+                    })
+                };
+                *sealed = Some(half(&mine, nonce, "e-mine", &peer));
+                others.join().unwrap();
+            })
+        };
+        seal_citing_record_waiting(&mine, peer, &bytes, "push", None, wait(seal_late))
+            .await
+            .unwrap();
+        let cited = received_halves(&mine);
+        assert_eq!(cited.len(), 1, "{cited:?}");
+        let own = sealed.lock().unwrap().clone();
+        (cited[0].clone(), own.unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn an_own_half_sealed_after_the_wait_but_before_the_seal_is_tied() {
+        let (cited, own) = pushed_after_the_wait(
+            "peer-own-half-after-wait",
+            "nonce-after-wait",
+            |seal_late| OwnHalfWait {
+                waited: Some(seal_late),
+                ..OwnHalfWait::default()
+            },
+            false,
+        )
+        .await;
+        assert_eq!(cited["own_half_capsule_id"], own["capsule_id"]);
+    }
+
+    /// The limit on polling does not cut short a look already running.
+    #[tokio::test]
+    async fn a_look_slower_than_the_polling_limit_still_ties() {
+        let started = std::time::Instant::now();
+        let (cited, own) = pushed_after_the_wait(
+            "peer-own-half-slow",
+            "nonce-slow",
+            |_| OwnHalfWait {
+                look_delay: OWN_HALF_WAIT + Duration::from_millis(200),
+                ..OwnHalfWait::default()
+            },
+            true,
+        )
+        .await;
+        assert_eq!(cited["own_half_capsule_id"], own["capsule_id"]);
+        assert!(
+            started.elapsed() < Duration::from_millis(requester_idle_timeout_ms()),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A look given up is not repeated under the ledger lock: untied, although
+    /// the own half is there.
+    #[tokio::test]
+    async fn a_look_past_its_limit_leaves_the_half_untied() {
+        let started = std::time::Instant::now();
+        let (cited, _) = pushed_after_the_wait(
+            "peer-own-half-given-up",
+            "nonce-given-up",
+            |_| OwnHalfWait {
+                look_limit: Some(Duration::from_millis(10)),
+                look_delay: Duration::from_secs(6),
+                ..OwnHalfWait::default()
+            },
+            true,
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(cited.get("own_half_capsule_id").is_none(), "{cited}");
+    }
+
+    #[tokio::test]
+    async fn an_own_half_sealed_after_the_citing_record_is_not_tied() {
+        let peer = "peer-own-half-after-seal";
+        let (_t, _m, theirs, mine) = two_nodes(peer);
+        let foreign = half(&theirs, "nonce-after-seal", "e-theirs", "my-node");
+        let bytes = serde_json::to_vec(&foreign).unwrap();
+        let wait = OwnHalfWait {
+            limit: Some(Duration::ZERO),
+            look_limit: None,
+            ..OwnHalfWait::default()
+        };
+        seal_citing_record_waiting(&mine, peer, &bytes, "push", None, wait)
+            .await
+            .unwrap();
+        half(&mine, "nonce-after-seal", "e-mine", peer);
+        seal_citing_record(&mine, peer, &bytes, "push", None)
+            .await
+            .unwrap();
+        let cited = received_halves(&mine);
+        assert_eq!(cited.len(), 1, "{cited:?}");
+        assert!(cited[0].get("own_half_capsule_id").is_none(), "{cited:?}");
     }
 
     /// After an ask, the held record is read back from disk like any other:
