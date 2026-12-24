@@ -2,11 +2,15 @@
 // explanation on click -- a popover anchored to the chip, never a modal
 // (same "inline, never a dialog" rule the rest of this view lives by).
 import { useId, type ReactNode } from 'react'
+import { checkExplanation } from '@action-state-group/capsule-viewer/panes'
+import { ViewerTree, styled, type PaneViews } from '@/features/capsules/components/ViewerTree'
 import { Tooltip } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { ChecksSideCell } from '@/features/capsules/lib/security-checks-view'
 import { explanationFor } from '@/features/capsules/lib/chip-explanation'
 import { CHECK_CHIP_TOOLTIPS, checkChipTooltipKey } from '@/features/capsules/lib/tooltip-copy'
+
+const EXPLANATION_VIEWS: PaneViews = { 'explanation-label': styled('font-medium text-fg-faint') }
 
 export function ChipExplanationPopover({
   propertyKey,
@@ -62,22 +66,17 @@ export function ChipExplanationPopover({
         ) : null}
       </span>
       <PopoverContent className="flex flex-col gap-2 text-xs" data-chip-explanation={propertyKey}>
-        <p>
-          <span className="font-medium text-fg-faint">What this means: </span>
-          {explanation.whatItMeans}
-        </p>
-        <p>
-          <span className="font-medium text-fg-faint">What this view found: </span>
-          {explanation.whatThisFound}
-        </p>
-        <p>
-          <span className="font-medium text-fg-faint">What it does not establish: </span>
-          {explanation.whatItDoesNotEstablish}
-        </p>
-        <p>
-          <span className="font-medium text-fg-faint">How to change it: </span>
-          {explanation.howToChange}
-        </p>
+        <ViewerTree
+          node={checkExplanation({
+            parts: [
+              { label: 'What this means: ', text: explanation.whatItMeans },
+              { label: 'What this view found: ', text: explanation.whatThisFound },
+              { label: 'What it does not establish: ', text: explanation.whatItDoesNotEstablish },
+              { label: 'How to change it: ', text: explanation.howToChange }
+            ]
+          })}
+          views={EXPLANATION_VIEWS}
+        />
       </PopoverContent>
     </Popover>
   )

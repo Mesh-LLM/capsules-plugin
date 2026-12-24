@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { RECEIPT_PAGE_SENTENCE } from '@/features/capsules/components/SaveReceiptPage'
 import { SecurityChecksView } from '@/features/capsules/components/SecurityChecksView'
+import { paneSnapshot } from '@/features/capsules/components/pane-snapshot'
+import { formatExchangeTimestampFull } from '@/features/capsules/lib/local-time'
 import { sharedTheirsDetail } from '@/features/capsules/lib/security-checks-view'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
@@ -671,5 +673,85 @@ describe('SecurityChecksView — a capture failure keeps its colour (#424)', () 
     renderView({ properties: { capture_coverage: { state: 'FAIL', text: 'capture was cut short' } } })
     await openAllGroups()
     expect(screen.getByText('capture was cut short').style.color).toBe('var(--color-bad-text)')
+  })
+})
+
+describe('SecurityChecksView — the toggles the pane module draws', () => {
+  it('a group opens from the keyboard and keeps the focus on its own toggle', async () => {
+    renderView()
+    const user = userEvent.setup()
+    const toggle = screen.getByRole('button', { name: /Could anyone have rewritten this/ })
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(toggle)
+    await user.keyboard(' ')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('a chip inside a group opens its explanation without closing the group, and focus returns to it', async () => {
+    renderView()
+    const user = await openAllGroups()
+    const chip = screen.getAllByText('passed')[0].closest('button')!
+    await user.click(chip)
+    expect(screen.getByText(/^What this means:/)).toBeInTheDocument()
+    expect(chip.closest('[data-check-group]')!.querySelector('[data-check-line]')).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByText(/^What this means:/)).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(chip)
+  })
+
+  it('a press inside the open record leaves it open', async () => {
+    renderView()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /The record itself/ }))
+    await user.click(screen.getByRole('button', { name: 'raw' }))
+    expect(screen.getByRole('button', { name: /The record itself/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'raw' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+// The facts the pane draws, pinned before its drawing moves to the viewer (#733).
+describe('SecurityChecksView — the drawn pane', () => {
+  const record = (response: string) => ({
+    effect: { request_digest: 'a'.repeat(64), response_digest: response },
+    model_attestation: { model_id: 'model-x' }
+  })
+  const localRecord = record('b'.repeat(64)) as never
+  const found = {
+    status: 'found' as const,
+    idMatch: true,
+    signatureOk: true,
+    peerRecord: record('c'.repeat(64)),
+    fetch: () => {}
+  }
+  const peerRow = { theirs: { state: 'NOT_CHECKED', capsule_id: 'a'.repeat(64), peer_id: 'peer-1' } }
+
+  it('closed, with their record still to fetch', () => {
+    renderView(peerRow, { localRecord })
+    expect(paneSnapshot(document.body, [formatExchangeTimestampFull(paneCRow().timestamp)])).toMatchSnapshot()
+  })
+
+  it('every group and the record open, before a fetch', async () => {
+    renderView({}, { localRecord })
+    const user = await openAllGroups()
+    await user.click(screen.getByRole('button', { name: /The record itself/ }))
+    expect(paneSnapshot(document.body, [formatExchangeTimestampFull(paneCRow().timestamp)])).toMatchSnapshot()
+  })
+
+  it('their record fetched and differing', async () => {
+    renderView(peerRow, { localRecord, theirsRecompute: found })
+    await openAllGroups()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /The record itself/ }))
+    expect(paneSnapshot(document.body, [formatExchangeTimestampFull(paneCRow().timestamp)])).toMatchSnapshot('readable')
+    await user.click(screen.getByRole('button', { name: 'raw' }))
+    expect(paneSnapshot(document.body, [formatExchangeTimestampFull(paneCRow().timestamp)])).toMatchSnapshot('raw')
+  })
+
+  it('a row with no properties and no record of theirs', async () => {
+    renderView({ properties: null, theirs: { state: 'absent', capsule_id: null } })
+    await openAllGroups()
+    expect(paneSnapshot(document.body, [formatExchangeTimestampFull(paneCRow().timestamp)])).toMatchSnapshot()
   })
 })

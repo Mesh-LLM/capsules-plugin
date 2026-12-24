@@ -1104,3 +1104,14 @@ describe('buildHeaderRows — sealed at (#424)', () => {
     expect(sealed?.yours.value).toContain('8:21')
   })
 })
+
+describe('buildCommitsToRows — a record field that is not text', () => {
+  it('is never handed to the pane as a value', () => {
+    const record = { model_attestation: { model_id: { tag: 'a', attrs: [] } } } as unknown as CapsuleRecord
+    const rows = buildCommitsToRows(
+      { role_tag: 'SERVED', properties: {}, mine: {}, theirs: {} } as unknown as PaneCRow,
+      record
+    )
+    expect(rows.find((row) => row.label === 'model identity')?.yours).toBe('unavailable')
+  })
+})

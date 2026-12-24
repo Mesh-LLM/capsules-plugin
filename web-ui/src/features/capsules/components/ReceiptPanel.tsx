@@ -3,6 +3,8 @@
 // click (the node may sign a checkpoint to serve it), checked in this browser
 // by the agent-action-capsule runtime, and placed in one of three cases.
 // Read-only: no score, no amount, nothing beyond what the runtime verified.
+import { receiptState } from '@action-state-group/capsule-viewer/panes'
+import { ViewerTree, styled, type PaneViews } from '@/features/capsules/components/ViewerTree'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
@@ -30,6 +32,11 @@ const BUTTON_CLASS = 'ui-control h-7 w-fit gap-1 rounded-[var(--radius)] px-2 te
  *  nothing sent. */
 function saveBundle(bundleText: string): void {
   saveTextFile('receipt-bundle.json', bundleText, 'application/json')
+}
+
+const VIEWS: PaneViews = {
+  'receipt-label': styled('text-foreground'),
+  'receipt-line': styled('text-fg-dim')
 }
 
 export function ReceiptPanel({ row }: { row: PaneCRow }) {
@@ -60,6 +67,20 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
   // The viewer's lines for the view (capsule-viewer's receipt words): for a
   // checked receipt the label line is drawn apart, then the rest.
   const lines = view ? receiptLines(view) : null
+  const stateLines: { case: string | null; text: string | readonly string[] }[] = []
+  if (view?.kind === 'checked') stateLines.push({ case: null, text: lines?.lines.slice(1).join(' ') ?? '' })
+  if (paidWithoutRecord && (view?.kind === 'no_record' || view?.kind === 'no_receipt_yet'))
+    stateLines.push({
+      case: 'paid-no-record',
+      text: paidNoReceiptLine(request.side, view.why === NO_PAYMENT_NOTED_WHY ? null : rowReason(view.why))
+    })
+  if (view?.kind === 'no_record' && !paidWithoutRecord) stateLines.push({ case: null, text: rowReason(view.why) })
+  if (view?.kind === 'no_receipt_yet' && !paidWithoutRecord)
+    stateLines.push({ case: 'no-receipt-yet', text: [RECEIPT_NOT_YET, ' ', rowReason(view.why)] })
+  if (view?.kind === 'cannot_check' || view?.kind === 'not_drawn' || view?.kind === 'did_not_verify')
+    stateLines.push({ case: view.kind.replace(/_/g, '-'), text: lines?.lines.join(' ') ?? '' })
+  if (view?.kind === 'error')
+    stateLines.push({ case: 'error', text: ['The receipt could not be loaded here: ', view.message] })
   return (
     <div
       aria-label="receipt"
@@ -80,45 +101,13 @@ export function ReceiptPanel({ row }: { row: PaneCRow }) {
       </Button>
       <span aria-live="polite" className="contents" role="status">
         {state.phase === 'checking' ? <span className="text-fg-dim">Checking the receipt…</span> : null}
-        {label ? (
-          <span className="text-foreground" data-receipt-case={label}>
-            Receipt: {label}
-          </span>
-        ) : null}
-        {view?.kind === 'checked' ? <span className="text-fg-dim">{lines?.lines.slice(1).join(' ')}</span> : null}
-        {paidWithoutRecord && (view?.kind === 'no_record' || view?.kind === 'no_receipt_yet') ? (
-          <span className="text-fg-dim" data-receipt-case="paid-no-record">
-            {paidNoReceiptLine(request.side, view.why === NO_PAYMENT_NOTED_WHY ? null : rowReason(view.why))}
-          </span>
-        ) : null}
-        {view?.kind === 'no_record' && !paidWithoutRecord ? (
-          <span className="text-fg-dim">{rowReason(view.why)}</span>
-        ) : null}
-        {view?.kind === 'no_receipt_yet' && !paidWithoutRecord ? (
-          <span className="text-fg-dim" data-receipt-case="no-receipt-yet">
-            {RECEIPT_NOT_YET} {rowReason(view.why)}
-          </span>
-        ) : null}
-        {view?.kind === 'cannot_check' ? (
-          <span className="text-fg-dim" data-receipt-case="cannot-check">
-            {lines?.lines.join(' ')}
-          </span>
-        ) : null}
-        {view?.kind === 'not_drawn' ? (
-          <span className="text-fg-dim" data-receipt-case="not-drawn">
-            {lines?.lines.join(' ')}
-          </span>
-        ) : null}
-        {view?.kind === 'did_not_verify' ? (
-          <span className="text-fg-dim" data-receipt-case="did-not-verify">
-            {lines?.lines.join(' ')}
-          </span>
-        ) : null}
-        {view?.kind === 'error' ? (
-          <span className="text-fg-dim" data-receipt-case="error">
-            The receipt could not be loaded here: {view.message}
-          </span>
-        ) : null}
+        <ViewerTree
+          node={receiptState({
+            label: label ? { case: label, text: ['Receipt: ', label] } : null,
+            lines: stateLines
+          })}
+          views={VIEWS}
+        />
       </span>
       {view?.kind === 'cannot_check' || view?.kind === 'did_not_verify' || view?.kind === 'not_drawn' ? (
         <Button

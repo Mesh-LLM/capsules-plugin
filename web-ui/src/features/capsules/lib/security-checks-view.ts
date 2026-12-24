@@ -305,7 +305,7 @@ export function buildCommitsToRows(
 ): CommitsToRow[] {
   const effect = (localRecord?.effect ?? null) as { request_digest?: string; response_digest?: string } | null
   const taskBindingCell = row.properties?.task_binding ?? null
-  const modelId = localRecord?.model_attestation?.model_id ?? null
+  const modelId = recordString(localRecord as Record<string, unknown> | null, ['model_attestation', 'model_id'])
   const held = theirsHeld(row, theirsRecompute)
   const peerRecord = peerRecordFor(theirsRecompute)
 
