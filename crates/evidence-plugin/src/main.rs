@@ -55,6 +55,8 @@ mod network_join;
 mod nostr_announce;
 mod nostr_ask;
 mod nostr_mailbox;
+#[cfg_attr(not(test), allow(dead_code))]
+mod operator_signature;
 mod other_side;
 mod owner_maintenance;
 mod peer_blocks_seen;

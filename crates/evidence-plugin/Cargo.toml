@@ -229,6 +229,10 @@ capsule-engine = "=0.1.0"
 # The lock holds older lines of this crate beside this one (the pinned deal
 # crate's among them). No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
+# The person-signature check (agent-action-capsule#1110): `operator_signature`
+# alone takes it, from the released line the lock already holds, beside the
+# crate above. No value of its types crosses between them.
+person-capsule = { package = "agent-action-capsule", version = "0.23.0", features = ["person-signature"] }
 # The Evidence Result v0 type and gate (capsules-plugin#732).
 evidence-result = "0.1.0"
 # The witness's own record of this log (`witness_status`): one blocking GET,
