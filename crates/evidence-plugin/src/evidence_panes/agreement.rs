@@ -86,6 +86,8 @@ pub(super) struct OwnKeys {
     ml_dsa: Vec<Vec<u8>>,
     /// The `key_id` values those keys are known by (their thumbprints).
     ml_dsa_ids: Vec<String>,
+    /// The ledger those keys sign, for the proofs a Result names.
+    ledger_dir: Option<std::path::PathBuf>,
 }
 
 impl OwnKeys {
@@ -95,10 +97,12 @@ impl OwnKeys {
         let ed25519 = ledger_dir
             .parent()
             .and_then(|data_dir| crate::deal_receipt::read_node_key_id(data_dir).ok());
-        OwnKeys::new(
+        let mut keys = OwnKeys::new(
             ed25519,
             crate::chain_store::ml_dsa_publics_beside(ledger_dir),
-        )
+        );
+        keys.ledger_dir = Some(ledger_dir.to_path_buf());
+        keys
     }
 
     fn new(ed25519: Option<String>, ml_dsa: Vec<Vec<u8>>) -> OwnKeys {
@@ -110,6 +114,7 @@ impl OwnKeys {
             ed25519,
             ml_dsa,
             ml_dsa_ids,
+            ledger_dir: None,
         }
     }
 
@@ -153,14 +158,29 @@ pub(super) fn attach_rows(pane: &mut Value, records: &[Value], ctx: &Context<'_>
     };
     let own: BTreeSet<String> = rows.iter().filter_map(|row| cell_id(row, "mine")).collect();
     let tally = Tally::new(records, &own, ctx);
+    let mut judged = Vec::new();
     for row in rows.iter_mut() {
         let Some(half) = cell_id(row, "mine").and_then(|id| by_id.get(id.as_str()).copied()) else {
             continue;
         };
         let theirs = cell_id(row, "theirs").and_then(|id| by_id.get(id.as_str()).copied());
         if let Some(value) = coverage(half, theirs, &tally, ctx) {
+            if let Some(id) = cell_id(row, "mine") {
+                judged.push((id, value.clone()));
+            }
             row["agreement"] = value;
         }
+    }
+    let proofs = match (&ctx.own.ledger_dir, &ctx.own.ed25519) {
+        (Some(ledger_dir), Some(key)) if !judged.is_empty() => {
+            result::Proofs::of(ledger_dir, key, &result::cited_records(&judged))
+        }
+        _ => result::Proofs::default(),
+    };
+    let generated_at = agreement::profile_time(ctx.now);
+    if let Some((document, companion)) = result::document(&judged, generated_at, &proofs) {
+        pane["evidence_result"] = document;
+        pane["evidence_result_proofs"] = companion;
     }
 }
 
@@ -327,6 +347,8 @@ fn amount_msat(amount: &Value) -> Option<u64> {
 /// node (the requester before it arrives), or the evaluation failed.
 const SERVED_HALF_NOT_HELD: &str = "served_half_not_held";
 const EVALUATION_FAILED: &str = "evaluation_failed";
+/// The row member set when the served half's signature was checked and failed.
+const SERVED_SIGNATURE_DID_NOT_VERIFY: &str = "served_signature_did_not_verify";
 
 fn coverage(
     half: &Value,
@@ -420,6 +442,9 @@ fn coverage(
         } else {
             SERVED_HALF_NOT_HELD
         });
+    }
+    if served.is_some_and(|h| signature_did_not_verify(h, ctx)) {
+        out[SERVED_SIGNATURE_DID_NOT_VERIFY] = json!(true);
     }
     let served = served.map(|h| (h, verified_issuer_in(h, ctx).is_some()));
     out["requirements"] = requirements(session, served, finding, &evidence);
@@ -542,13 +567,7 @@ fn verified_issuer_in(half: &Value, ctx: &Context<'_>) -> Option<String> {
     if !agent_action_capsule::verify::verify(half, None).ok {
         return None;
     }
-    let candidates: Vec<_> = crate::peer_keys::ml_dsa_keys_in(ctx.registry)
-        .iter()
-        .chain(&ctx.own.ml_dsa)
-        .filter_map(|k| capsule_evidence_lib::cose::ml_dsa_key(k))
-        .collect();
-    let verified =
-        capsule_evidence_lib::cose::verify_producer_envelope_with_keys(half, &candidates).ok()?;
+    let verified = envelope_of(half, ctx).ok()?;
     let key = ctx.own.session_key(&verified.key_id);
     if key != verified.key_id {
         return Some(key.to_string());
@@ -557,6 +576,54 @@ fn verified_issuer_in(half: &Value, ctx: &Context<'_>) -> Option<String> {
         ctx.registry,
         &verified.key_id,
     ))
+}
+
+/// The half's producer envelope, checked under every key the reader holds.
+fn envelope_of(
+    half: &Value,
+    ctx: &Context<'_>,
+) -> Result<
+    capsule_evidence_lib::cose::VerifiedEnvelope,
+    capsule_evidence_lib::cose::EnvelopeCheckError,
+> {
+    capsule_evidence_lib::cose::verify_producer_envelope_with_keys(
+        half,
+        &envelope_keys(ctx, capsule_evidence_lib::cose::ml_dsa_key),
+    )
+}
+
+/// Every ML-DSA key the reader holds, to resolve an envelope's `kid` among.
+/// `parse` is `cose::ml_dsa_key`, passed in so that its key type, from
+/// capsule-evidence's own agent-action-capsule, is not named here.
+fn envelope_keys<K>(ctx: &Context<'_>, parse: fn(&[u8]) -> Option<K>) -> Vec<K> {
+    crate::peer_keys::ml_dsa_keys_in(ctx.registry)
+        .iter()
+        .chain(&ctx.own.ml_dsa)
+        .filter_map(|k| parse(k))
+        .collect()
+}
+
+/// Whether the half's signature was checked and failed. A key the reader does
+/// not hold, a malformed envelope (a signature of the wrong length included)
+/// or one over another id is not that.
+fn signature_did_not_verify(half: &Value, ctx: &Context<'_>) -> bool {
+    let (Some(id), Some(envelope)) = (
+        half["capsule_id"].as_str(),
+        half["signature"].as_str().and_then(|s| hex::decode(s).ok()),
+    ) else {
+        return false;
+    };
+    let result = capsule_evidence_lib::cose::verify_envelope_with_keys(
+        id,
+        &envelope,
+        &envelope_keys(ctx, capsule_evidence_lib::cose::ml_dsa_key),
+    );
+    // The code alone also covers a signature of the wrong length, which is
+    // refused before anything is verified.
+    result.findings.first().is_some_and(|f| {
+        f.code == "envelope_signature_invalid"
+            && f.detail.starts_with("signature verification failed")
+    })
 }
 
 /// The contract's requirement results (R8). `R-prior` follows the finding;
@@ -631,6 +698,8 @@ fn requirements(
         },
     ])
 }
+
+mod result;
 
 #[cfg(test)]
 mod tests {
@@ -1551,6 +1620,17 @@ mod tests {
             }),
             "the payee leg as sealed is read: {pane:#}"
         );
+        // The same judgments, as one Result the gate accepts: a claim for
+        // each requirement, with the row's verdicts.
+        let claims = pane["evidence_result"]["claims"].as_array().unwrap();
+        let verdicts: Vec<&Value> = claims.iter().map(|c| &c["verdict"]).collect();
+        let results: Vec<&Value> = rows[0]["agreement"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["result"])
+            .collect();
+        assert_eq!(verdicts, results, "{pane:#}");
         (session.acceptance_digest, rows[0]["agreement"].clone())
     }
 
@@ -1710,6 +1790,64 @@ mod tests {
         let own = OwnKeys::new(None, vec![key.public_key().to_vec()]);
         assert!(issuer_under(&sealed_with(json!("d-1")), None, &own).is_some());
         assert_eq!(issuer_under(&sealed_with(json!(1)), None, &own), None);
+    }
+
+    /// Only a signature that was checked and failed is reported as one: not
+    /// a key the reader lacks, nor a half that is not what its id names.
+    #[test]
+    fn only_a_failed_signature_reads_as_one() {
+        use capsule_evidence_lib::mldsa::MlDsaSigningKey;
+        let key = MlDsaSigningKey::from_seed(agent_action_capsule::cosekey::ALG_MLDSA65, &[3; 32])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::capsule_evidence::CapsuleState::open(dir.path(), "peer").unwrap();
+        let half = peer.ml_dsa_exchange_record_for_test("node-a", &key);
+        let held = OwnKeys::new(None, vec![key.public_key().to_vec()]);
+        let failed = |half: &Value, own: &OwnKeys| {
+            let index = SettlementIndex::default();
+            signature_did_not_verify(
+                half,
+                &Context {
+                    sessions: &[],
+                    registry: None,
+                    legs: &[],
+                    settlements: &index,
+                    now: T0,
+                    own,
+                },
+            )
+        };
+        assert!(!failed(&half, &OwnKeys::default()), "an unknown signer");
+        // The COSE_Sign1 ends with its signature: a changed last byte fails
+        // it, and one byte fewer (the length lowered to match) leaves no
+        // signature to check.
+        let with_envelope = |half: &Value, edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = hex::decode(half["signature"].as_str().unwrap()).unwrap();
+            edit(&mut bytes);
+            let mut out = half.clone();
+            out["signature"] = json!(hex::encode(bytes));
+            out
+        };
+        let ed = peer.exchange_record_for_test("node-a");
+        for (record, signature_len) in [(&half, 3_309), (&ed, 64)] {
+            assert!(!failed(record, &held));
+            let changed = with_envelope(record, &|b| *b.last_mut().unwrap() ^= 1);
+            assert!(failed(&changed, &held), "{changed:#}");
+            let truncated = with_envelope(record, &|b| {
+                // The last byte of the signature's head is its length's low byte.
+                let low = b.len() - signature_len - 1;
+                b[low] -= 1;
+                b.pop();
+            });
+            assert!(!failed(&truncated, &held), "{truncated:#}");
+        }
+
+        let mut malformed = half.clone();
+        malformed["signature"] = json!("00");
+        assert!(!failed(&malformed, &held));
+        let mut renamed = half;
+        renamed["capsule_id"] = json!("0".repeat(64));
+        assert!(!failed(&renamed, &held), "the id does not recompute");
     }
 
     /// [`verified_issuer_in`] under `registry` and this node's keys `own`.

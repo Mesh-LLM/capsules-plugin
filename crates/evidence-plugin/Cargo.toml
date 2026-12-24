@@ -221,6 +221,8 @@ capsule-engine = "=0.1.0"
 # The lock holds older lines of this crate beside this one (the pinned deal
 # crate's among them). No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
+# The Evidence Result v0 type and gate (capsules-plugin#732).
+evidence-result = "0.1.0"
 # The witness's own record of this log (`witness_status`): one blocking GET,
 # no redirects, a capped body. Already in the tree through capsule-evidence.
 ureq = { version = "3.6", features = ["json"] }
