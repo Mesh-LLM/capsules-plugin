@@ -1019,7 +1019,8 @@ function ExchangesSection({
             </Button>
           ) : null}
           {/* Its own click: a browser may block a second download from one. */}
-          {savedResultProofs ? (
+          {/* Nothing to save when the node proves none of the cited records. */}
+          {savedResultProofs && (savedResultProofs.proofs as unknown[]).length > 0 ? (
             <Button
               className="ui-control h-8 gap-1.5 rounded-[var(--radius)] px-2.5 text-[length:var(--density-type-caption)]"
               onClick={() => saveTextFile('evidence-result-proofs.json', JSON.stringify(savedResultProofs, null, 2), 'application/json')}

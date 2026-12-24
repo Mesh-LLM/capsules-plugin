@@ -584,7 +584,7 @@ describe('LedgerPageContent', () => {
 
   it('saves the Evidence Result the pane carries, as served', async () => {
     const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
-    const proofs = { checkpoint: null, proofs: [], without_proof: ['a'] }
+    const proofs = { checkpoint: null, proofs: [{ record: 'b' }], without_proof: ['a'] }
     const evidenceResult = { result_version: 'evidence-result-v0', claims: [{ id: 'h:R-prior' }] }
     vi.mocked(fetchPaneCList).mockResolvedValue({
       rows: [
@@ -628,6 +628,47 @@ describe('LedgerPageContent', () => {
     expect(vi.mocked(fetchPaneCList).mock.calls.length).toBeGreaterThan(calls)
     await user.click(screen.getByRole('button', { name: 'Save Result proofs' }))
     expect(await Promise.all(saved.map(async (b) => JSON.parse(await b.text())))).toEqual([evidenceResult, proofs])
+    vi.unstubAllGlobals()
+  })
+
+
+  it('offers no proofs to save when the Result has none', async () => {
+    const { fetchPaneCList } = await import('@/features/capsules/api/sidecarClient')
+    const proofs = { checkpoint: null, proofs: [], without_proof: ['a'] }
+    const evidenceResult = { result_version: 'evidence-result-v0', claims: [{ id: 'h:R-prior' }] }
+    vi.mocked(fetchPaneCList).mockResolvedValue({
+      rows: [
+        {
+          exchange_key: 'exc-1',
+          role_tag: 'responder',
+          header_state: 'ok',
+          properties: null,
+          has_issue: false,
+          mine: { state: 'present', capsule_id: null },
+          theirs: { state: 'absent', capsule_id: null },
+          unilateral: true,
+          timestamp: null
+        }
+      ],
+      row_count: 1,
+      default_sort: '',
+      filters: [],
+      next_after_seq: null,
+      archived_segments: [],
+      evidence_result: evidenceResult,
+      evidence_result_proofs: proofs
+    })
+    const saved: Blob[] = []
+    vi.stubGlobal('URL', { ...URL, createObjectURL: (b: Blob) => (saved.push(b), 'blob:x'), revokeObjectURL: vi.fn() })
+    const user = userEvent.setup()
+    const client = newClient()
+    render(<LedgerPageContent />, { wrapper: makeWrapper(client) })
+    await user.click(screen.getByRole('tab', { name: /requests/i }))
+
+    await user.click(await screen.findByRole('button', { name: 'Save Evidence Result' }))
+
+    expect(saved).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Save Result proofs' })).toBeNull()
     vi.unstubAllGlobals()
   })
 
