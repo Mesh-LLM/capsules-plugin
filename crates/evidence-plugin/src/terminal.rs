@@ -49,7 +49,7 @@ options:
                       an existing file is never overwritten)
   --bundle            receipt: write the receipt bundle's JSON instead of the page
                       (default receipt-bundle.json)
-  --port N            doctor: the local node's API port (default 3131)
+  --port N            doctor: the local node's console port (default 3131)
 
 examples:
   capsules list
@@ -1231,7 +1231,7 @@ fn doctor(options: &Options) -> i32 {
                 options.json,
                 "failed",
                 &format!(
-                    "the running node did not answer doctor: {}",
+                    "the running node did not answer doctor (--port takes the node's console port, default 3131): {}",
                     String::from_utf8_lossy(&output.stderr).trim()
                 ),
                 EXIT_FAILED,
