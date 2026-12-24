@@ -1,3 +1,0 @@
-### Changed
-
-- **The node's shelf comes from `capsule-evidence-store` 0.0.4 (Mesh-LLM/capsules-plugin#464).** The plugin no longer takes the deprecated `evidencebook` 0.0.27 crate for its shelf; it takes the published store crate directly, with `capsule-evidence` 0.0.19 and `capsule-evidence-artifact` 0.0.7 (both from capsule-evidence commit 271d4062, which adds ML-DSA producer signing, until a release carries it) and `checkpointed-local-log` 0.9, so the ledger and the shelf share one artifact store. `agent-action-capsule` 0.20.0 now comes from crates.io. A data directory an earlier build wrote opens unchanged.

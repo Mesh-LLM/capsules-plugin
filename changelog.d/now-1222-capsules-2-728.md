@@ -1,3 +1,0 @@
-### Changed
-
-- **Replies are recorded through the evidence store crate (Mesh-LLM/capsules-plugin#728).** A reply signed under the key this node holds for the responder is now verified and recorded by `ask::record_response`: the response record gains the Go statement members (`key_id`, `checkpoint_key_id`, `artifact_digest`, `anchor`, `reason`, `witness`, `not_checked`, `failure`, as they apply) beside `response_digest` and `verification`. A reply the crate records nothing for (not signed under that key for this request, or no key announced) is still recorded as before, so it is never followed by an absence (action-state-group/capsule-evidence#1160).
