@@ -164,7 +164,7 @@ describe('the page speaks for its role (#388)', () => {
   it('a node that only sells reads the swapped-model card from the seller\'s side; titles stay', () => {
     const selling = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], role: 'selling' })
     const buying = buildAttackCards({ records: 1, covered: 1, witness: 'off', rows: [], role: 'buying' })
-    expect(selling[2].summary).toMatch(/your answers came from the model you advertised/)
+    expect(selling[2].summary).toMatch(/your answers with its own answer to the same request/)
     expect(buying[2].summary).toBe('A peer serves a cheaper model or quant than it advertised.')
     expect(selling.map((card) => card.title)).toEqual(buying.map((card) => card.title))
   })

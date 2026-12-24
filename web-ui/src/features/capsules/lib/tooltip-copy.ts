@@ -328,7 +328,7 @@ export const TWIN_TOOLTIPS = {
 /** The side-by-side check's verdict badge, per ruling the referee sealed. */
 export const TWIN_VERDICT_TOOLTIPS = {
   corroborated: 'A referee’s verdict, as this node recorded it: the two answers agree. Open it to see whether the referee’s signature checks here.',
-  contradicted: 'A referee’s verdict, as this node recorded it: one answer is wrong. Open it to see whether the referee’s signature checks here.',
+  contradicted: 'A referee’s verdict, as this node recorded it: one answer differs from the referee’s where the two part. Open it to see whether the referee’s signature checks here.',
   inconclusive: 'A referee compared the two answers and couldn’t decide between them. That is not a disagreement.',
   not_comparable: 'The referee ruled that the two answers can’t be compared. This is never a disagreement.'
 } as const
@@ -430,7 +430,7 @@ export const REFEREE_VERDICTS_ABOUT_THEM = {
   bucketTooltip: {
     corroborated: 'The referee’s answer matched this peer’s answer.',
     contradicted: 'The referee’s answer matched the other peer’s answer, not this one’s.',
-    inconclusive: 'The referee’s answer matched neither answer, so it named no one.',
+    inconclusive: 'The referee named no one: its own word matched neither answer, or it wasn’t sure enough there.',
     not_comparable: 'The referee ruled that the two answers can’t be compared, so it named no one.'
   }
 } as const

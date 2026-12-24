@@ -130,8 +130,8 @@ Standards this builds on: **RFC 8785** (JCS canonical JSON), **RFC 9052/9053** (
 
 - **Proves:** the checkpoint was recorded in a transparency log the node **does not
   operate**, at a time — so the node's history is tamper-evident against something
-  outside it, and it cannot show different histories to different parties without the
-  disagreement being detectable.
+  outside it. A receipt shows that one checkpoint was included; different histories
+  shown to different parties come out only when someone compares their checkpoints.
 - **Mechanism:** the checkpoint is `POST`ed (`application/cll-checkpoint+cbor`) to a
   **SCITT Transparency Service** (RFC 9943). With none named (the default), the plugin
   contacts no witness. Action State's witness, `witness.agentactioncapsule.org`, is the
@@ -189,8 +189,9 @@ tamper-evident.** It does **not**, by itself, make the account **true**:
 - **Identity is self-attested** (Link 3) — a node key, not a hardware root or a named
   party. Continuity, not identity.
 - **The hardware/model line is a signed *claim*** — `model_name_digest` is
-  `SHA-256(model_name)`, *named as a name hash*, never a weights or package binding. The
-  chain proves the node *said* it; consistency (sealed `latency_ms` vs. claimed
+  `SHA-256(model_name)`, *named as a name hash*, never a weights or package binding. A
+  record also seals the host's `weights_digest` when the host supplies one. The
+  chain proves the node *said* both; consistency (sealed `latency_ms` vs. claimed
   model+hardware) and behavioural/fingerprint checks — and, eventually, a real
   weights/TEE binding — are what test whether it's so.
 - **The record counts, it does not price** — units (tokens, compute time) are committed;

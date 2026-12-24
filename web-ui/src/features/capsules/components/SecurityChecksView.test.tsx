@@ -570,7 +570,7 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
     expect(within(line).queryByText('agreed')).not.toBeInTheDocument()
   })
 
-  it('on a caught swap, only the row naming the contradicted party reads wrong answer and opens as failed', async () => {
+  it('on a caught swap, only the row naming the contradicted party reads did not match and opens as failed', async () => {
     const naming = twin({ state: 'adjudicated', verdict: 'contradicted:peer-9', referee: 'ref-1', tier: 1 })
     renderView({ twin: naming, counterparty: 'peer-9' })
     expect(screen.getByRole('button', { name: /Was it the model they advertised/ })).toHaveAttribute(
@@ -578,7 +578,7 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
       'true'
     )
     const line = document.querySelector('[data-check-line="Referee verdict on this pair"]') as HTMLElement
-    expect(within(line).getByText('wrong answer')).toBeInTheDocument()
+    expect(within(line).getByText('did not match')).toBeInTheDocument()
     expect(within(line).queryByText('agreed')).not.toBeInTheDocument()
   })
 

@@ -9,11 +9,10 @@ record per verdict, beside the exchange record it audits, with the verdict in
 
 When an audit fails, a host that keeps the evidence of the audited turn names
 it on `exchange_finished` as `receipt_evidence_digest`, the SHA-256 of the
-file. An ordinary node does not keep it yet: mesh-llm 8b7f1186 has the fetch
-but the host stores no evidence there
-([mesh-llm#3345](https://github.com/Mesh-LLM/mesh-llm/issues/3345), being
-fixed), so until that lands its failed audits carry no digest and the record
-has no fetch members. The plugin copies the digest into the record and, when
+file. An ordinary node keeps it on mesh-llm main
+([mesh-llm#3408](https://github.com/Mesh-LLM/mesh-llm/pull/3408)), not yet in a
+release: up to 0.81.0 its failed audits carry no digest and the record has no
+fetch members. The plugin copies the digest into the record and, when
 the operator has granted it, fetches the file so the owner can hand it to
 someone else to check.
 
