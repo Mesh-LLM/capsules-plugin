@@ -4,6 +4,8 @@
 // (`settlement-report/status`); pressing checks the page against its seal and
 // saves it only on a match, else says why in words and saves nothing. Grade 3
 // saves the History page. Grade 1 is a line: the dashboard has no agent.
+import { reportStatus } from '@action-state-group/capsule-viewer/panes'
+import { ViewerTree, styled } from '@/features/capsules/components/ViewerTree'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
@@ -70,47 +72,48 @@ export function ReportsPanel() {
     [statusQuery]
   )
 
+  const described = statusLine && statusLine !== note ? 'report-status-line' : undefined
   return (
-    <section aria-labelledby="reports-heading" className="flex flex-col gap-1.5" data-testid="reports-panel">
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Its own line below sm, so wrapped buttons start under the first button's left edge, not the label (#601). */}
-        <h2 className="w-full text-xs font-medium text-fg-dim sm:w-auto" id="reports-heading">
-          Reports
-        </h2>
-        <Button
-          aria-describedby={statusLine && statusLine !== note ? 'report-status-line' : undefined}
-          className={BUTTON_CLASS}
-          disabled={saving !== null}
-          onClick={() => void save('settlement')}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {SEALED_LABEL}
-        </Button>
-        <Button
-          className={BUTTON_CLASS}
-          disabled={saving !== null}
-          onClick={() => void save('history')}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {STAMPED_LABEL}
-        </Button>
-      </div>
-      {/* Said once: after a press that gave the same reason, the note alone. */}
-      {statusLine && statusLine !== note ? (
-        <p className="text-xs text-fg-faint" id="report-status-line">
-          {statusLine}
-        </p>
-      ) : null}
-      {note ? (
-        <p className="text-xs text-fg-faint" role="status">
-          {note}
-        </p>
-      ) : null}
-      <p className="text-xs text-fg-faint">{NARRATION_NEEDS_AGENT}</p>
-    </section>
+    <ViewerTree
+      node={reportStatus({
+        heading: 'Reports',
+        headingId: 'reports-heading',
+        status: statusLine,
+        note,
+        unavailable: NARRATION_NEEDS_AGENT
+      })}
+      views={{
+        reports: styled('flex flex-col gap-1.5'),
+        'reports-bar': styled('flex flex-wrap items-center gap-2'),
+        // Its own line below sm, so wrapped buttons start under the first button's left edge, not the label (#601).
+        'reports-heading': styled('w-full text-xs font-medium text-fg-dim sm:w-auto'),
+        'reports-note': styled('text-xs text-fg-faint'),
+        'slot:buttons': () => (
+          <>
+            <Button
+              aria-describedby={described}
+              className={BUTTON_CLASS}
+              disabled={saving !== null}
+              onClick={() => void save('settlement')}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {SEALED_LABEL}
+            </Button>
+            <Button
+              className={BUTTON_CLASS}
+              disabled={saving !== null}
+              onClick={() => void save('history')}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {STAMPED_LABEL}
+            </Button>
+          </>
+        )
+      }}
+    />
   )
 }

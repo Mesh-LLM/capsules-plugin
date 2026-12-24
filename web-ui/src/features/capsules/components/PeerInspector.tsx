@@ -2,9 +2,11 @@
 // could cheat, one row each with its badge, a sentence and where to look next,
 // then the ids this peer uses and a routing line. Every figure is one the page
 // already holds (`peerFacts`); one with no source here reads "not checked".
+import { peerFactRows } from '@action-state-group/capsule-viewer/panes'
+import { ViewerTree, styled, type PaneViews } from '@/features/capsules/components/ViewerTree'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   SharedModal,
@@ -66,33 +68,18 @@ function historySentence(row: PaneBRow): string {
   }
 }
 
-function DrawerRow({
-  title,
-  badge,
-  detail,
-  action
-}: {
-  title: string
-  badge: PeerBadge
-  detail: ReactNode
-  action?: { label: string; onClick: () => void } | null
-}) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-1.5 border-b border-border-soft py-3 first:pt-0">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-foreground">{title}</h3>
-        <StatusBadge size="caption" tone={badge.tone}>
-          {badge.text}
-        </StatusBadge>
-      </div>
-      <p className="text-sm text-fg-dim">{detail}</p>
-      {action ? (
-        <Button className="self-start" onClick={action.onClick} size="sm" type="button" variant="outline">
-          {action.label}
-        </Button>
-      ) : null}
-    </section>
-  )
+const DRAWER_VIEWS: PaneViews = {
+  'peer-fact': styled('flex flex-col gap-1.5 border-b border-border-soft py-3 first:pt-0'),
+  'peer-fact-head': styled('flex items-center justify-between gap-2'),
+  'peer-fact-title': styled('text-sm font-medium text-foreground'),
+  badge: ({ attrs, children }) => (
+    <StatusBadge size="caption" tone={attrs['data-tone'] as PeerBadge['tone']}>
+      {children}
+    </StatusBadge>
+  ),
+  'peer-fact-detail': styled('text-sm text-fg-dim'),
+  'peer-footer': styled('flex flex-col gap-1 pt-3 text-xs text-fg-faint'),
+  'peer-ids': styled('font-mono')
 }
 
 function swappedSentence(facts: PeerFacts): string {
@@ -143,6 +130,38 @@ export function PeerInspector({
   }
   const askedNote = asked ? historyNote(asked) : null
   const actionFor = onOpenExchanges ? (label: string) => ({ label, onClick: onOpenExchanges }) : () => null
+  const rows = shown && row
+    ? [
+        {
+          title: PEER_DRAWER.rewroteTitle,
+          badge: shown.rewrote,
+          detail:
+            shown.leftOut.matched > 0
+              ? `${PEER_DRAWER.rewroteSealed} ${PEER_DRAWER.rewroteTheirs}`
+              : PEER_DRAWER.rewroteSealed,
+          action: actionFor(PEER_DRAWER.openExchanges)
+        },
+        {
+          title: PEER_DRAWER.leftOutTitle,
+          badge: shown.leftOut,
+          detail: `${
+            shown.leftOut.differ > 0
+              ? PEER_DRAWER.leftOutDiffer
+              : shown.leftOut.matched > 0
+                ? PEER_DRAWER.leftOutMatched
+                : PEER_DRAWER.leftOutNone
+          } ${asked?.kind === 'asking' ? 'Asking for their history…' : (askedNote?.text ?? historySentence(row))}`,
+          action:
+            askNodeId && asked?.kind !== 'asking' ? { label: PEER_DRAWER.askHistory, onClick: askHistory } : null
+        },
+        {
+          title: PEER_DRAWER.swappedTitle,
+          badge: shown.swapped,
+          detail: swappedSentence(shown),
+          action: shown.swapped.checked > 0 ? actionFor(PEER_DRAWER.openVerdict) : null
+        }
+      ]
+    : []
 
   return (
     <SharedModal
@@ -169,42 +188,27 @@ export function PeerInspector({
             </DialogPrimitive.Close>
           </SharedModalHeader>
           <SharedModalBody className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">
-            <DrawerRow
-              action={actionFor(PEER_DRAWER.openExchanges)}
-              badge={shown.rewrote}
-              detail={
-                shown.leftOut.matched > 0
-                  ? `${PEER_DRAWER.rewroteSealed} ${PEER_DRAWER.rewroteTheirs}`
-                  : PEER_DRAWER.rewroteSealed
-              }
-              title={PEER_DRAWER.rewroteTitle}
+            <ViewerTree
+              node={peerFactRows({
+                facts: rows.map(({ title, badge, detail }) => ({ title, badge, detail })),
+                ids: idsLine,
+                footnote: PEER_DRAWER.routing
+              })}
+              views={{
+                ...DRAWER_VIEWS,
+                ...Object.fromEntries(
+                  rows.map(({ action }, n) => [
+                    `slot:action:${n}`,
+                    () =>
+                      action ? (
+                        <Button className="self-start" onClick={action.onClick} size="sm" type="button" variant="outline">
+                          {action.label}
+                        </Button>
+                      ) : null
+                  ])
+                )
+              }}
             />
-            <DrawerRow
-              action={
-                askNodeId && asked?.kind !== 'asking'
-                  ? { label: PEER_DRAWER.askHistory, onClick: askHistory }
-                  : null
-              }
-              badge={shown.leftOut}
-              detail={`${
-                shown.leftOut.differ > 0
-                  ? PEER_DRAWER.leftOutDiffer
-                  : shown.leftOut.matched > 0
-                    ? PEER_DRAWER.leftOutMatched
-                    : PEER_DRAWER.leftOutNone
-              } ${asked?.kind === 'asking' ? 'Asking for their history…' : (askedNote?.text ?? historySentence(row))}`}
-              title={PEER_DRAWER.leftOutTitle}
-            />
-            <DrawerRow
-              action={shown.swapped.checked > 0 ? actionFor(PEER_DRAWER.openVerdict) : null}
-              badge={shown.swapped}
-              detail={swappedSentence(shown)}
-              title={PEER_DRAWER.swappedTitle}
-            />
-            <div className="flex flex-col gap-1 pt-3 text-xs text-fg-faint">
-              <p className="font-mono">{idsLine}</p>
-              <p>{PEER_DRAWER.routing}</p>
-            </div>
           </SharedModalBody>
         </SharedModalContent>
       ) : null}
