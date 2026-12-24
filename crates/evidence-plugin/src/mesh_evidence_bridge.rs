@@ -556,7 +556,9 @@ async fn send_evidence_request_as(
     // A plain record ask goes out under /3 first; refused, once more as
     // every other ask goes.
     let mut retry = None;
-    if let Some(v3) = under_v3(request) {
+    // Not one that is recorded: the book of asks (`capsule-evidence-store`
+    // 0.0.6) refuses to seal a request naming /3, so it would never be sent.
+    if let Some(v3) = under_v3(request).filter(|_| asks.is_none()) {
         let answered = send_once(context, peer_id, &v3, asks, this_node, None).await?;
         match fallback_from_v3(&v3, &answered.answer) {
             Some(v1) => retry = Some(v1),
