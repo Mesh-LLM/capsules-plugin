@@ -259,7 +259,9 @@ fn claim(record: &str, session: &str, agreement: &Value, requirement: &Value) ->
             Sufficiency::Insufficient
         }
     } else if requirement["not_compared"] == json!("weights_digest") {
-        note = Some("only a weights digest is stated, which cannot be compared with the session's model names");
+        note = Some(
+            "only a weights digest is stated, which cannot rule out the session's alias or hf: id",
+        );
         Sufficiency::Insufficient
     } else if !served_held {
         note = Some("served half not found");
@@ -596,22 +598,6 @@ mod tests {
         ));
         assert_eq!(result["claims"][0]["sufficiency"], "GAP");
         assert_eq!(result["claims"][0]["evidence"][0]["digest"], digest('a'));
-    }
-
-    #[test]
-    fn a_digest_that_cannot_be_compared_is_insufficient_and_has_no_reason() {
-        let mut agreement = row(
-            json!("accepted_before_action"),
-            None,
-            ["met", "met", "not_evaluable"],
-        );
-        agreement["requirements"][2]["not_compared"] = json!("weights_digest");
-        let result = built(agreement);
-        let claim = &result["claims"][2];
-        assert_eq!(claim["sufficiency"], "INSUFFICIENT");
-        assert_eq!(claim["verdict"], "not_evaluable");
-        assert!(claim[NOTE].as_str().unwrap().contains("weights digest"));
-        assert_eq!(claim["reason"], Value::Null);
     }
 
     #[test]

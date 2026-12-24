@@ -1714,6 +1714,30 @@ mod tests {
         );
     }
 
+    /// From a sealed, verified half stating only a digest under a session
+    /// naming an alias, the Result's claim is insufficient, with no
+    /// signature reason (#794).
+    #[test]
+    fn a_digest_against_an_alias_reads_insufficient_in_the_result() {
+        let d = "74a4da8c".repeat(8);
+        let (_, agreement) = sealed_stating(1020, true, "e2e-model", None, Some(&d));
+        assert_eq!(results(&agreement), ["met", "met", "not_evaluable"]);
+        let (document, _) = result::document(
+            &[("cc".repeat(32), agreement)],
+            "2026-12-24T00:00:00Z".into(),
+            &result::Proofs::default(),
+        )
+        .expect("a judged row makes a Result");
+        let claim = &document["claims"][2];
+        assert_eq!(claim["sufficiency"], "INSUFFICIENT", "{claim:#}");
+        assert_eq!(claim["verdict"], "not_evaluable");
+        assert_eq!(claim["reason"], Value::Null);
+        assert!(claim["x-capsules-note"]
+            .as_str()
+            .unwrap()
+            .contains("cannot rule out"));
+    }
+
     /// A half that states no model id but the digest of the weights it
     /// served (mesh-llm 0.78) states the local GGUF that digest names: met
     /// when the session names it, said to rest on the digest; not met when
