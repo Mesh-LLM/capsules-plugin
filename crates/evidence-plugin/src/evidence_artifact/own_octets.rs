@@ -75,6 +75,13 @@ fn split(line: &[u8]) -> Option<(Vec<u8>, Option<Value>)> {
     let signature = members.remove("signature");
     let key_id = members.remove("key_id");
     let preimage = evidence_request::jcs::to_string(&record).ok()?.into_bytes();
+    if signature.is_some() != key_id.is_some() {
+        // Half an envelope is not sent, so the requester reads "missing".
+        tracing::warn!(
+            capsule_id = %id,
+            "a ledger line holds only one of `signature` and `key_id`; neither is sent"
+        );
+    }
     let producer = signature
         .zip(key_id)
         .map(|(signature, key_id)| json!({"signature": signature, "key_id": key_id}));
@@ -118,6 +125,39 @@ pub(super) fn check(
         Err(EnvelopeCheckError::Unresolved(_)) => Ok(ProducerSignature::Unresolved),
         Err(EnvelopeCheckError::Invalid(why)) => {
             Err(format!("the producer's signature does not verify: {why}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_a_producer_envelope_is_logged_and_not_sent() {
+        let body = json!({"a": 1});
+        let preimage = evidence_request::jcs::to_string(&body).unwrap();
+        let id = hex::encode(Sha256::digest(preimage.as_bytes()));
+        for (signature, key_id) in [(true, false), (false, true), (true, true), (false, false)] {
+            let mut record = body.clone();
+            record["capsule_id"] = json!(id);
+            if signature {
+                record["signature"] = json!("00");
+            }
+            if key_id {
+                record["key_id"] = json!("11");
+            }
+            let line = record.to_string();
+            let mut got = None;
+            let log = crate::commitment::tests::logged(|| got = split(line.as_bytes()));
+            let (artifact, producer) = got.expect("the line is its own record");
+            assert_eq!(artifact, preimage.as_bytes());
+            assert_eq!(producer.is_some(), signature && key_id);
+            assert_eq!(
+                log.matches("holds only one of").count(),
+                usize::from(signature != key_id),
+                "{signature} {key_id}: {log}"
+            );
         }
     }
 }
