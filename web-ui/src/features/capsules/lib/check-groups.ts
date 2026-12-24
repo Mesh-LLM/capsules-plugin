@@ -308,21 +308,31 @@ export function buildCheckGroups(input: {
   ]
 }
 
-export type MarkCounts = Record<CheckMark, number> & { total: number }
+export type MarkCounts = Record<CheckMark, number> & {
+  /** Unchecked lines where one side was recomputed here and passed; also counted under its mark. */
+  oneRecord: number
+  total: number
+}
 
 export function countMarks(lines: readonly CheckLine[]): MarkCounts {
-  const counts: MarkCounts = { here: 0, node: 0, failed: 0, not_set_up: 0, none: 0, total: lines.length }
-  for (const line of lines) counts[line.mark] += 1
+  const counts: MarkCounts = { here: 0, node: 0, failed: 0, not_set_up: 0, none: 0, oneRecord: 0, total: lines.length }
+  for (const line of lines) {
+    counts[line.mark] += 1
+    const unchecked = line.mark === 'none' || line.mark === 'not_set_up'
+    if (unchecked && (sideMark(line.yours) === 'here' || sideMark(line.theirs) === 'here')) counts.oneRecord += 1
+  }
   return counts
 }
 
 /** What a set of checks found, in the four check states (#424), every count
- *  over its total: "2/15 passed · 4/15 reported, not checked here ·
- *  8/15 not checked here · 1/15 failed". Every ○ line is "not checked here",
- *  whether or not this node has it set up. */
+ *  over its total: "2/16 passed · 2/16 passed on one record only ·
+ *  4/16 reported, not checked here · 7/16 not checked here · 1/16 failed".
+ *  A ○ line is one or the other: passed on one record only, or not checked
+ *  here (whether or not this node has it set up). */
 export function summarizeMarks(counts: MarkCounts): string {
-  const notChecked = counts.not_set_up + counts.none
+  const notChecked = counts.not_set_up + counts.none - counts.oneRecord
   const parts = [`${counts.here}/${counts.total} passed`]
+  if (counts.oneRecord > 0) parts.push(`${counts.oneRecord}/${counts.total} passed on one record only`)
   if (counts.node > 0) parts.push(`${counts.node}/${counts.total} reported, not checked here`)
   if (notChecked > 0) parts.push(`${notChecked}/${counts.total} not checked here`)
   if (counts.failed > 0) parts.push(`${counts.failed}/${counts.total} failed`)

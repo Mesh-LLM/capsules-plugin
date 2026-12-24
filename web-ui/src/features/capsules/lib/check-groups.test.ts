@@ -26,6 +26,29 @@ describe('summarizeMarks — every count over its total, no score', () => {
   })
 })
 
+describe('a line passed on one record only is counted apart (#733)', () => {
+  const cell = (state: string, recomputed: boolean) => ({ state, label: '', detail: '', recomputed })
+  const summaryFor = (theirs: ReturnType<typeof cell> | null) => {
+    const [group] = buildCheckGroups({
+      row: { properties: null, mine: {}, theirs: {} } as never,
+      checks: [{ key: 'producer_signature', label: '', group: '', yours: cell('PASS', true), theirs }],
+      commits: []
+    })
+    return summarizeMarks(countMarks(group.lines.filter((l) => l.id === 'producer_signature')))
+  }
+
+  it.each([
+    ['one side only, theirs not checked', cell('NOT_CHECKED', false), '0/1 passed · 1/1 passed on one record only'],
+    ['one side only, theirs absent', cell('NOT_PRESENT', false), '0/1 passed · 1/1 passed on one record only'],
+    ['both sides', cell('PASS', true), '1/1 passed'],
+    ['a line with a single side', null, '1/1 passed'],
+    ['theirs reported', cell('PASS', false), '0/1 passed · 1/1 reported, not checked here'],
+    ['a failed side', cell('FAIL', false), '0/1 passed · 1/1 failed']
+  ])('%s', (_, theirs, summary) => {
+    expect(summaryFor(theirs)).toBe(summary)
+  })
+})
+
 describe('a row mixing passed and reported (#424)', () => {
   it('counts as reported, never passed', () => {
     const cell = (recomputed: boolean) => ({ state: 'PASS', label: '', detail: '', recomputed })
