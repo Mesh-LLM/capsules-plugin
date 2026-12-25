@@ -1092,7 +1092,7 @@ fn receipt_answer(
 /// Said when a served request's receipt leaves out a record the other side sent:
 /// confirming it needs the keys their node announced, which only the running
 /// node holds (#798).
-const OTHER_SIDE_NOT_JUDGED: &str = "This command cannot judge the other side's record of a served request, so this receipt does not name it. The receipt from the web view may.";
+const OTHER_SIDE_NOT_JUDGED: &str = "This command can't check the other side's record of a request you served, so this receipt doesn't list it. The web view's receipt may list it.";
 
 fn leaves_their_record_unjudged(row: &Value, target: &ReceiptTarget<'_>, bundle: &str) -> bool {
     matches!(target, ReceiptTarget::Provider(_))
