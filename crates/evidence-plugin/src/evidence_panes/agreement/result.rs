@@ -258,6 +258,11 @@ fn claim(record: &str, session: &str, agreement: &Value, requirement: &Value) ->
             }
             Sufficiency::Insufficient
         }
+    } else if requirement["not_compared"] == json!("weights_digest") {
+        note = Some(
+            "only a weights digest is stated, which cannot rule out the session's alias or hf: id",
+        );
+        Sufficiency::Insufficient
     } else if !served_held {
         note = Some("served half not found");
         Sufficiency::Gap
