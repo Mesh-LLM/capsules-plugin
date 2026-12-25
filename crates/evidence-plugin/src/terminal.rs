@@ -786,6 +786,7 @@ fn summary_text(summary: &Value) -> String {
         amount_text(summary["spent_msat"].as_u64().unwrap_or(0)),
         amount_text(summary["earned_msat"].as_u64().unwrap_or(0)),
     );
+    out.push_str("Counts only payments the host reported, not a wallet balance.\n");
     let unlisted = summary["earned_unlisted_msat"].as_u64().unwrap_or(0);
     if unlisted > 0 {
         out.push_str(&format!("Includes {}\n", unlisted_text(unlisted)));
@@ -1088,6 +1089,25 @@ fn receipt_answer(
     }
 }
 
+/// Said when a served request's receipt leaves out a record the other side sent:
+/// confirming it needs the keys their node announced, which only the running
+/// node holds (#798).
+const OTHER_SIDE_NOT_JUDGED: &str = "This command cannot judge the other side's record of a served request, so this receipt does not name it. The receipt from the web view may.";
+
+fn leaves_their_record_unjudged(
+    row: &Value,
+    target: &ReceiptTarget<'_>,
+    bundle: &str,
+) -> bool {
+    matches!(target, ReceiptTarget::Provider(_))
+        && row["theirs"]["capsule_id"].is_string()
+        && serde_json::from_str::<Value>(bundle).is_ok_and(|bundle| {
+            bundle["extensions"]
+                .get(crate::other_side::EXTENSION)
+                .is_none()
+        })
+}
+
 /// The `--json` line after a write: `--bundle` keeps its earlier shape
 /// (`{"written": path}`); a page also says which page it is.
 fn written_json(path: &Path, kind: &str) -> Value {
@@ -1125,6 +1145,7 @@ fn written_text(path: &Path, kind: &str, why: &str) -> String {
 fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
     let target = receipt_target(row);
     let mut why = String::new();
+    let mut unjudged = false;
     let (bytes, default_name, kind) = if options.bundle {
         // The bundle's exact bytes, as before: no page, and no note when there is none.
         let target = match &target {
@@ -1132,17 +1153,23 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
             Err(why) => return fail(options.json, "failed", why, EXIT_FAILED),
         };
         match receipt_answer(target, data_dir) {
-            Ok(Ok(bundle)) => (
-                bundle.into_bytes(),
-                "receipt-bundle.json".to_string(),
-                "bundle",
-            ),
+            Ok(Ok(bundle)) => {
+                unjudged = leaves_their_record_unjudged(row, target, &bundle);
+                (
+                    bundle.into_bytes(),
+                    "receipt-bundle.json".to_string(),
+                    "bundle",
+                )
+            }
             Ok(Err(why)) | Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
         }
     } else {
         let answer = match &target {
             Ok(target) => match receipt_answer(target, data_dir) {
-                Ok(Ok(bundle)) => Some(crate::receipt_page::Answer::Bundle(bundle)),
+                Ok(Ok(bundle)) => {
+                    unjudged = leaves_their_record_unjudged(row, target, &bundle);
+                    Some(crate::receipt_page::Answer::Bundle(bundle))
+                }
                 Ok(Err(why)) => Some(crate::receipt_page::Answer::Refused(why)),
                 Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
             },
@@ -1168,6 +1195,10 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         .unwrap_or_else(|| PathBuf::from(default_name));
     match write_new(&path, &bytes) {
         Ok(()) => {
+            // On stderr, so `--json` output stays one object.
+            if unjudged {
+                eprintln!("{OTHER_SIDE_NOT_JUDGED}");
+            }
             if options.json {
                 println!("{}", written_json(&path, kind));
             } else {
@@ -2026,6 +2057,31 @@ mod tests {
                 .map(|route| (route, case["asks"]["id"].as_str().unwrap().to_string()));
             assert_eq!(asked, want, "{}", case["name"]);
         }
+    }
+
+    /// #798: said only for a served request's receipt that leaves out a record
+    /// the other side sent.
+    #[test]
+    fn the_cannot_judge_line_is_for_a_served_receipt_without_their_record() {
+        let theirs = json!({"theirs": {"capsule_id": "ab"}});
+        let none = json!({"theirs": {"capsule_id": null}});
+        let without = r#"{"extensions":{}}"#;
+        let with = json!({"extensions": {crate::other_side::EXTENSION: {"statement": "confirmed"}}})
+            .to_string();
+        let served = ReceiptTarget::Provider("x");
+        let asked = ReceiptTarget::Payer("x");
+        assert!(leaves_their_record_unjudged(&theirs, &served, without));
+        assert!(!leaves_their_record_unjudged(&theirs, &served, &with));
+        assert!(!leaves_their_record_unjudged(&none, &served, without));
+        assert!(!leaves_their_record_unjudged(&theirs, &asked, without));
+    }
+
+    #[test]
+    fn a_summary_with_no_payment_still_says_what_it_counts() {
+        assert_eq!(
+            summary_text(&json!({})),
+            "Paid (all time): 0 msat · 0 sats\nReceived (all time): 0 msat · 0 sats\nCounts only payments the host reported, not a wallet balance.\n"
+        );
     }
 
     /// A provider's own ledger through the command, and an id the route
