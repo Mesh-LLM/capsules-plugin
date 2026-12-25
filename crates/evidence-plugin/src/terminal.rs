@@ -33,7 +33,8 @@ commands:
   ops                 list the plugin's operations, one line each
   list                paid requests: time, counterparty, model, tokens, amount,
                       whether both sides agree (yes, no or not checked), over-cap flag
-  summary             what this node's wallet paid and received, and each
+  summary             paid and received, counting only payments the host reported
+                      for a recorded request (not a wallet balance), and each
                       agreement's spend against its cap (over it flagged)
   show <id>           one request, by its shared id, request id, client nonce,
                       local alias, capsule id or payment hash
