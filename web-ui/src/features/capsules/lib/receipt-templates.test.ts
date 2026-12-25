@@ -47,6 +47,13 @@ describe('the receipt templates the terminal command embeds', () => {
     }
   })
 
+  // #799: a 64-hex id outside `code` must wrap on a phone.
+  it('let long words wrap anywhere on the page', () => {
+    for (const file of ['src/receipt-page.template.html', 'src/receipt-note-page.template.html']) {
+      expect(readFileSync(path.join(crate, file), 'utf8')).toMatch(/body\{[^}]*overflow-wrap:anywhere/)
+    }
+  })
+
   it('inline the production checker for a bundle and none for a note', () => {
     expect(receiptPageTemplate('receipt')).toContain('<script>')
     expect(receiptPageTemplate('receipt').length).toBeGreaterThan(receiptPageTemplate('receipt-note').length)

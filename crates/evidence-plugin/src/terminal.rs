@@ -38,7 +38,7 @@ commands:
                       and each agreement's spend against its cap (over it flagged)
   show <id>           one request, by its shared id, request id, client nonce,
                       local alias, capsule id or payment hash
-  receipt <id>        write that request's receipt page (the page the web view saves) to a file
+  receipt <id>        write that request's receipt page (as the web view saves it) to a file
   doctor              what is in place and what is not, in plain words
 
 options:
