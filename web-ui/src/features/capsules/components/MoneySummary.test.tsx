@@ -32,7 +32,7 @@ describe('what the Requests tab opens with', () => {
     expect(document.querySelector('[data-money-total]')).toHaveTextContent('3,100 msat · 3.1 sats')
     expect(screen.getAllByText('· 3.1 sats')[0]).toHaveClass('text-fg-faint')
     expect(screen.getByRole('alert')).toHaveTextContent('Spent 26,100 msat against a 3,000 msat cap')
-    expect(screen.getByText(/^Counts only payments the host reported/)).toBeInTheDocument()
+    expect(screen.getByText(/^Counts only payments the host reported, not/)).toBeInTheDocument()
   })
 
   it('draws nothing for a node with no payment', () => {

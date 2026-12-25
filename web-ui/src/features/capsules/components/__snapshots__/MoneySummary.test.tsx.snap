@@ -35,7 +35,7 @@ exports[`what else the summary says > received money, with what no request lists
     "Includes "
     "500 msat received that no request lists."
   p class="text-xs text-fg-dim" data-money-scope="true"
-   "Counts only payments the host reported for a recorded request, not a wallet balance.""
+   "Counts only payments the host reported, not a wallet balance.""
 `;
 
 exports[`what the Requests tab opens with > draws nothing for a node with no payment 1`] = `
@@ -69,5 +69,5 @@ exports[`what the Requests tab opens with > leads with paid totals and a loud ca
    p class="rounded-[var(--radius)] border border-destructive px-2 py-1 text-xs font-semibold text-destructive" data-over-cap-notice="true" role="alert"
     "Spent 26,100 msat against a 3,000 msat cap (the cap of agreement A, not this node's overall spending limit). This plugin does not stop spending at the cap."
   p class="text-xs text-fg-dim" data-money-scope="true"
-   "Counts only payments the host reported for a recorded request, not a wallet balance.""
+   "Counts only payments the host reported, not a wallet balance.""
 `;

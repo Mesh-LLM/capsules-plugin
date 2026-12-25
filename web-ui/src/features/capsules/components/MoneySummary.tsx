@@ -55,7 +55,7 @@ export function MoneySummary({
       />
       {shown.length > 0 && (
         <p className="text-xs text-fg-dim" data-money-scope>
-          Counts only payments the host reported for a recorded request, not a wallet balance.
+          Counts only payments the host reported, not a wallet balance.
         </p>
       )}
     </>
