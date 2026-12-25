@@ -41,16 +41,23 @@ export function MoneySummary({
   const shown = lines.filter(([, msat]) => msat > 0)
   const notices = overCapNotices(rows)
   return (
-    <ViewerTree
-      node={moneyTotals({
-        totals: shown.map(([label, msat]) => {
-          const [recorded, ...rest] = amountText(msat).split(' · ')
-          return { label, amount: recorded, also: rest.length > 0 ? [' · ', rest.join(' · ')] : null }
-        }),
-        unlisted: totals.unlistedWeek > 0 ? ['Includes ', unlistedReceivedText(totals.unlistedWeek)] : null,
-        notices
-      })}
-      views={MONEY_VIEWS}
-    />
+    <>
+      <ViewerTree
+        node={moneyTotals({
+          totals: shown.map(([label, msat]) => {
+            const [recorded, ...rest] = amountText(msat).split(' · ')
+            return { label, amount: recorded, also: rest.length > 0 ? [' · ', rest.join(' · ')] : null }
+          }),
+          unlisted: totals.unlistedWeek > 0 ? ['Includes ', unlistedReceivedText(totals.unlistedWeek)] : null,
+          notices
+        })}
+        views={MONEY_VIEWS}
+      />
+      {shown.length > 0 && (
+        <p className="text-xs text-fg-dim" data-money-scope>
+          Counts only payments the host reported, not a wallet balance.
+        </p>
+      )}
+    </>
   )
 }
