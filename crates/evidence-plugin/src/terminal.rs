@@ -1094,11 +1094,7 @@ fn receipt_answer(
 /// node holds (#798).
 const OTHER_SIDE_NOT_JUDGED: &str = "This command cannot judge the other side's record of a served request, so this receipt does not name it. The receipt from the web view may.";
 
-fn leaves_their_record_unjudged(
-    row: &Value,
-    target: &ReceiptTarget<'_>,
-    bundle: &str,
-) -> bool {
+fn leaves_their_record_unjudged(row: &Value, target: &ReceiptTarget<'_>, bundle: &str) -> bool {
     matches!(target, ReceiptTarget::Provider(_))
         && row["theirs"]["capsule_id"].is_string()
         && serde_json::from_str::<Value>(bundle).is_ok_and(|bundle| {
@@ -2066,8 +2062,9 @@ mod tests {
         let theirs = json!({"theirs": {"capsule_id": "ab"}});
         let none = json!({"theirs": {"capsule_id": null}});
         let without = r#"{"extensions":{}}"#;
-        let with = json!({"extensions": {crate::other_side::EXTENSION: {"statement": "confirmed"}}})
-            .to_string();
+        let with =
+            json!({"extensions": {crate::other_side::EXTENSION: {"statement": "confirmed"}}})
+                .to_string();
         let served = ReceiptTarget::Provider("x");
         let asked = ReceiptTarget::Payer("x");
         assert!(leaves_their_record_unjudged(&theirs, &served, without));
