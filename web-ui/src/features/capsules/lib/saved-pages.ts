@@ -45,7 +45,7 @@ const inlineScript = (code: string): string => code.replace(/<\/script/gi, '<\\/
 const STYLE = `
 :root{color-scheme:light dark;--fg:#1b1d21;--muted:#5b616b;--bg:#fff;--line:#d9dce1;--ok:#14663b;--bad:#a4281d;--warn:#7a5200}
 @media (prefers-color-scheme:dark){:root{--fg:#e8eaee;--muted:#a3a9b3;--bg:#16181c;--line:#33373e;--ok:#5fcf90;--bad:#ff8f84;--warn:#e6b85c}}
-body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
 main{max-width:46rem;margin:0 auto}h1{font-size:1.4rem;margin:0 0 .25rem}h2{font-size:1rem;margin:1.5rem 0 .5rem}
 p,li{margin:.25rem 0}.muted{color:var(--muted)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 ul{padding-left:1.25rem}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:.25rem .5rem;text-align:left}
