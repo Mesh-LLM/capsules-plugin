@@ -262,7 +262,7 @@ const RECEIPT_SHELL = {
     inside: 'This page carries the exact bytes the node served, below. Save them to check them with your own tools.'
   },
   'receipt-note': {
-    title: 'Receipt for one exchange',
+    title: 'No receipt for this exchange',
     kind: 'receipt-note',
     inside: 'Written when this page was saved, not by the node. It holds no evidence.'
   }
@@ -270,14 +270,16 @@ const RECEIPT_SHELL = {
 
 export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt: string): SavedPage {
   const name = `mesh-receipt-${exchangeKey.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)}-${stamp(savedAt)}`
-  const intro = `This node’s own receipt for exchange ${exchangeKey}. Saved ${formatUtcTimestamp(savedAt)}.`
   if (source.kind === 'bundle') {
+    const intro = `This node’s own receipt for exchange ${exchangeKey}. Saved ${formatUtcTimestamp(savedAt)}.`
     return {
       fileName: `${name}.html`,
       html: shell({ ...RECEIPT_SHELL.receipt, intro, bundleText: source.bundleText, jsonName: `${name}.json` })
     }
   }
   const note = `${JSON.stringify({ source: 'dashboard', case: source.kind, why: source.why })}\n`
+  // A page with no receipt never calls itself one (#813).
+  const intro = `Saved from this node for exchange ${exchangeKey}, ${formatUtcTimestamp(savedAt)}.`
   return {
     fileName: `${name}.html`,
     html: shell({ ...RECEIPT_SHELL['receipt-note'], intro, bundleText: note, jsonName: `${name}.json` })

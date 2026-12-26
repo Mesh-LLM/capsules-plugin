@@ -1927,7 +1927,7 @@ mod tests {
         );
         let page = std::fs::read_to_string(&out).unwrap();
         assert!(page.contains("data-kind=\"receipt-note\""));
-        assert!(page.contains("Receipt for one exchange"));
+        assert!(page.contains("No receipt for this exchange"));
         // A second receipt must not erase the first.
         assert_eq!(
             receipt(
