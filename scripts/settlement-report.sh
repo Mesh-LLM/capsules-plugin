@@ -194,7 +194,8 @@ fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w") as f:
     f.write(der[16:].hex())
 EOF
-NODE_PUB=$("$CAPSULECTL" key show-public "$WORK/node.seed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key"])')
+NODE_PUB=$("$CAPSULECTL" key show-public "$WORK/node.seed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key"])') \
+  || fail "capsulectl key show-public failed"
 BOOK_KEY=$(book get node_key)
 if [ -n "$BOOK_KEY" ] && [ "$BOOK_KEY" != "$NODE_PUB" ]; then
   fail "this reporting book is under key ${BOOK_KEY:0:12}, not this node's (${NODE_PUB:0:12}); use a new --report-dir"
@@ -223,7 +224,7 @@ fi
 # whether that record was published, by its ActionID, before going on.
 PENDING=$(book get pending)
 if [ -n "$PENDING" ]; then
-  python3 - "$CAPSULECTL" "$PROFILE" "$(book get book_sequence)" "$PENDING" "$WORK/resolved" <<'EOF' || exit 1
+  python3 - "$CAPSULECTL" "$PROFILE" "$(book get book_sequence)" "$PENDING" "$WORK/resolved" <<'EOF' || fail "could not tell whether the last record was published"
 import json, subprocess, sys
 ctl, profile, after, pending, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5]
 want = "urn:mesh-record:" + pending["capsule_id"]

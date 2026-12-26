@@ -633,6 +633,28 @@ struct Stated {
     statement: Vec<u8>,
 }
 
+/// What a witness receipt is checked against: one checkpoint the answer is
+/// served under, as either log crate reads it.
+struct Receipted {
+    /// SHA-256 of the statement, which a receipt names it by.
+    digest: String,
+    /// The statement's COSE octets.
+    statement: Vec<u8>,
+    /// The checkpoint record's digest, which a witness entry hashes. A `/3`
+    /// checkpoint has none, so only a SCRAPI receipt can be checked for it.
+    record: Option<String>,
+}
+
+impl Stated {
+    fn receipted(&self) -> Receipted {
+        Receipted {
+            digest: self.digest.clone(),
+            statement: self.statement.clone(),
+            record: Some(self.cp.to_checkpoint_record().digest()),
+        }
+    }
+}
+
 /// The profile identifiers this node answers and checks (`evidence-interop/0`
 /// and `/1`). evidence-request 0.5.0 implements `/2` as well, which this node
 /// does not: a request naming it is refused, and an answer to one is not
@@ -935,10 +957,10 @@ pub fn check_with(
     };
 
     check_coverage(&env, request, &served, &records)?;
-    let carried: Vec<&Stated> = if listed.is_empty() {
-        vec![&served]
+    let carried: Vec<Receipted> = if listed.is_empty() {
+        vec![served.receipted()]
     } else {
-        listed.iter().collect()
+        listed.iter().map(Stated::receipted).collect()
     };
     let receipts = check_receipts(
         response.get(WITNESS_RECEIPTS),
@@ -1464,7 +1486,7 @@ fn hex_member(value: &Value, member: &str) -> Result<Vec<u8>, CheckError> {
 /// revision's list is taken as it stands).
 fn check_receipts(
     carried: Option<&Value>,
-    checkpoints: &[&Stated],
+    checkpoints: &[Receipted],
     witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
     beside: bool,
 ) -> Result<Vec<ReceiptCheck>, CheckError> {
@@ -1551,7 +1573,7 @@ enum ReceiptFailure {
 /// in hex, else the witness's URL).
 fn check_receipt(
     item: &Value,
-    checkpoints: &[&Stated],
+    checkpoints: &[Receipted],
     witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
 ) -> Result<(String, ReceiptStatus, String), ReceiptFailure> {
     use base64::Engine as _;
@@ -1591,8 +1613,10 @@ fn check_receipt(
             crate::witness_status::Check::Failed(_) => Err(binding()),
         };
     }
-    let digest =
-        hex::decode(checkpoint.cp.to_checkpoint_record().digest()).map_err(|_| malformed())?;
+    let Some(record) = &checkpoint.record else {
+        return done(ReceiptStatus::Unverified);
+    };
+    let digest = hex::decode(record).map_err(|_| malformed())?;
     let entry: [u8; 32] = Sha256::digest(&digest).into();
     if w.entry_hash != hex::encode(entry) {
         return Err(binding());

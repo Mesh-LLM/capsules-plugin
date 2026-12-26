@@ -1474,7 +1474,22 @@ fn verify_response_inner(
     }
     // An `evidence-interop/3` ask is read by the crate that implements it.
     if asked_v3 {
-        return evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key);
+        let witness_key = |ts_url: &str| configured_witness_key(witness_keys, ts_url);
+        let verify = |witness_key: &dyn Fn(&str) -> Option<ed25519_dalek::VerifyingKey>| {
+            evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key, witness_key)
+        };
+        return match verify(&witness_key) {
+            Ok((mut out, receipts)) => {
+                if !witness_keys.is_empty() {
+                    report_receipts(&mut out, &receipts);
+                }
+                out
+            }
+            Err(e) if e.receipt && !witness_keys.is_empty() && verify(&|_| None).is_ok() => {
+                json!({"state": "not_evidence", "why": e.why, "reason": "witness_receipt_unverified"})
+            }
+            Err(e) => not_evidence(e.why),
+        };
     }
     let Ok(req) = request::parse_json(sent) else {
         return not_evidence("the request sent is not a -00 request".into());
@@ -1537,29 +1552,7 @@ fn verify_response_inner(
                 ));
             }
             if !witness_keys.is_empty() {
-                out["witnessed"] = json!(v
-                    .receipts
-                    .iter()
-                    .filter(|r| r.status == ReceiptStatus::Verified)
-                    .count());
-                out["receipts"] = v
-                    .receipts
-                    .iter()
-                    .map(|r| {
-                        json!({
-                            "checkpoint": r.checkpoint,
-                            "ts_url": r.ts_url,
-                            "status": match r.status {
-                                ReceiptStatus::Verified => "verified",
-                                ReceiptStatus::NoKey => "no_key",
-                                ReceiptStatus::Stub => "stub",
-                                ReceiptStatus::Unverified => "unverified",
-                                ReceiptStatus::NotForCard => "not_for_card",
-                                ReceiptStatus::Repeated => "repeated",
-                            },
-                        })
-                    })
-                    .collect();
+                report_receipts(&mut out, &v.receipts);
             }
             out
         }
@@ -1581,6 +1574,33 @@ fn verify_response_inner(
         }
         Err(e) => not_evidence(e.to_string()),
     }
+}
+
+/// `witnessed` (receipts verified) and each receipt's status, on a verified
+/// answer read with witness keys configured.
+fn report_receipts(out: &mut Value, receipts: &[evidence_artifact::ReceiptCheck]) {
+    use evidence_artifact::ReceiptStatus;
+    out["witnessed"] = json!(receipts
+        .iter()
+        .filter(|r| r.status == ReceiptStatus::Verified)
+        .count());
+    out["receipts"] = receipts
+        .iter()
+        .map(|r| {
+            json!({
+                "checkpoint": r.checkpoint,
+                "ts_url": r.ts_url,
+                "status": match r.status {
+                    ReceiptStatus::Verified => "verified",
+                    ReceiptStatus::NoKey => "no_key",
+                    ReceiptStatus::Stub => "stub",
+                    ReceiptStatus::Unverified => "unverified",
+                    ReceiptStatus::NotForCard => "not_for_card",
+                    ReceiptStatus::Repeated => "repeated",
+                },
+            })
+        })
+        .collect();
 }
 
 /// The key the operator configured for the witness at `ts_url`: the entry

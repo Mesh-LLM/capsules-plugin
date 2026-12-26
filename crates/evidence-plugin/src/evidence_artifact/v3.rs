@@ -18,7 +18,10 @@ use serde_json::{json, Value};
 use evidence_request::registry::Reason;
 use evidence_request::time::parse_utc;
 
-use super::{inclusion_leaf, own_octets, profile_time, PRODUCER_ENVELOPE};
+use super::{
+    check_receipts, inclusion_leaf, own_octets, sha256_hex, CheckError, ReceiptCheck, Receipted,
+    PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
+};
 
 /// The identifier a `/3` ask names.
 pub(crate) const PROFILE_V3: &str = envelope::PROFILE;
@@ -36,18 +39,50 @@ impl LogKeyPolicy for Responder {
     }
 }
 
-/// `verify_response`'s result for the reply `response` to the `/3` ask whose
-/// octets as sent are `sent`: an `artifact`, or why it is not evidence.
+/// Why an answer to a `/3` ask is not evidence.
+pub(crate) struct Rejected {
+    pub why: String,
+    /// It was a witness receipt that failed, not the answer itself.
+    pub receipt: bool,
+}
+
+impl<T: Into<String>> From<T> for Rejected {
+    fn from(why: T) -> Self {
+        Self {
+            why: why.into(),
+            receipt: false,
+        }
+    }
+}
+
+/// The `artifact` result and its witness receipts' standing for the reply
+/// `response` to the `/3` ask whose octets as sent are `sent`, or why it is
+/// not evidence. Receipts are checked under `witness_key`, as on every other
+/// answer.
 pub(crate) fn verify_record(
     sent: &[u8],
     response: &Value,
     key: &VerifyingKey,
     checkpoint_key: Option<&VerifyingKey>,
-) -> Value {
-    match check(sent, response, key, checkpoint_key.unwrap_or(key)) {
-        Ok(out) => out,
-        Err(why) => json!({"state": "not_evidence", "why": why}),
+    witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
+) -> Result<(Value, Vec<ReceiptCheck>), Rejected> {
+    let log_key = checkpoint_key.unwrap_or(key);
+    let (out, checkpoint) = check(sent, response, key, log_key)?;
+    let carried = response.get(WITNESS_RECEIPTS);
+    if carried.is_none() {
+        return Ok((out, Vec::new()));
     }
+    let checkpoint = Receipted {
+        digest: sha256_hex(&checkpoint),
+        statement: checkpoint,
+        record: None,
+    };
+    let receipts =
+        check_receipts(carried, &[checkpoint], witness_key, false).map_err(|e| Rejected {
+            receipt: matches!(e, CheckError::ReceiptBinding | CheckError::ReceiptMalformed),
+            why: e.to_string(),
+        })?;
+    Ok((out, receipts))
 }
 
 /// The reason of a refusal to a `/3` ask, checked under /3's signing rules: a
@@ -67,7 +102,7 @@ fn check(
     response: &Value,
     key: &VerifyingKey,
     log_key: &VerifyingKey,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<u8>), String> {
     let request: Value = serde_json::from_slice(sent).map_err(|e| e.to_string())?;
     let digest = request["subject"]["record"]
         .as_str()
@@ -95,11 +130,12 @@ fn check(
             .map(|i| env.verification_content[i].as_slice())
             .unwrap_or_default()
     };
+    let checkpoint = item(KIND_CHECKPOINT).to_vec();
     check_coverage(
         &request["coverage"],
         &env.anchor.digest,
         env.anchor.freshness.as_ref(),
-        item(KIND_CHECKPOINT),
+        &checkpoint,
     )?;
     let leaf = inclusion_leaf(item(KIND_INCLUSION)).ok_or("the inclusion proof is malformed")?;
     let registry = crate::settings::var(crate::peer_keys::ENV_PEER_KEYS).ok();
@@ -119,64 +155,132 @@ fn check(
     if let own_octets::ProducerSignature::Verified { key_id } = signature {
         out["producer_key_id"] = json!(key_id);
     }
-    Ok(out)
+    Ok((out, checkpoint))
 }
 
-/// The claims of a `cll-checkpoint` COSE_Sign1 that the coverage is judged on:
-/// `log_size` and `issued_at`.
-fn claims(checkpoint: &[u8]) -> Option<(u64, String)> {
+/// The `log_size` claim of a `cll-checkpoint` COSE_Sign1, which the coverage
+/// is judged on.
+fn log_size(checkpoint: &[u8]) -> Option<u64> {
     use ciborium::Value as Cbor;
     let Cbor::Tag(18, sign1) = ciborium::from_reader(checkpoint).ok()? else {
         return None;
     };
     let payload = sign1.as_array()?.get(2)?.as_bytes()?;
     let map: Cbor = ciborium::from_reader(payload.as_slice()).ok()?;
-    let claim = |name: &str| {
-        map.as_map()?
-            .iter()
-            .find(|(k, _)| k.as_text() == Some(name))
-            .map(|(_, v)| v)
-    };
-    Some((
-        u64::try_from(claim("log_size")?.as_integer()?).ok()?,
-        claim("issued_at")?.as_text()?.to_string(),
-    ))
+    let (_, size) = map
+        .as_map()?
+        .iter()
+        .find(|(k, _)| k.as_text() == Some("log_size"))?;
+    u64::try_from(size.as_integer()?).ok()
 }
 
-/// The pinned anchor, or one at least as fresh as asked, which the envelope
-/// states as the checkpoint attains it.
+/// The pinned anchor, or one at least as fresh as asked; a request asks for
+/// one of the two. `anchor_inclusion` has already held a stated time to the
+/// checkpoint's `issued_at`, in UTC.
 fn check_coverage(
     coverage: &Value,
     anchor: &str,
     freshness: Option<&AnchorFreshness>,
     checkpoint: &[u8],
 ) -> Result<(), String> {
-    if let Some(pin) = coverage.get("expected_pin") {
-        return match freshness {
+    match (coverage.get("expected_pin"), coverage.get("min_freshness")) {
+        (Some(pin), None) => match freshness {
             None if pin == anchor => Ok(()),
             _ => Err("the anchor is not the pinned one".into()),
-        };
+        },
+        (None, Some(asked)) => {
+            let fresh = match (asked.as_u64(), freshness) {
+                (Some(n), Some(AnchorFreshness::Size(size))) => log_size(checkpoint)
+                    .is_some_and(|at| at == *size && leaf_count(at).unwrap_or(0) >= n),
+                (None, Some(AnchorFreshness::Time(at))) => asked
+                    .as_str()
+                    .and_then(parse_utc)
+                    .zip(parse_utc(at))
+                    .is_some_and(|(asked, at)| at >= asked),
+                _ => false,
+            };
+            fresh
+                .then_some(())
+                .ok_or_else(|| "the anchor is not as fresh as asked".into())
+        }
+        _ => Err("the request does not ask for exactly one coverage".into()),
     }
-    let stale = || "the anchor is not as fresh as asked".to_string();
-    let (size, at) = claims(checkpoint).ok_or("the checkpoint's claims are unreadable")?;
-    let asked = &coverage["min_freshness"];
-    if let Some(n) = asked.as_u64() {
-        let covered = leaf_count(size).unwrap_or(0);
-        return (freshness == Some(&AnchorFreshness::Size(size)) && covered >= n)
-            .then_some(())
-            .ok_or_else(stale);
-    }
-    let asked = asked.as_str().and_then(parse_utc).ok_or_else(stale)?;
-    let at = profile_time(&at);
-    (freshness == Some(&AnchorFreshness::Time(at.clone()))
-        && parse_utc(&at).is_some_and(|at| at >= asked))
-    .then_some(())
-    .ok_or_else(stale)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The coverage a request asks for is one of the two, and a stated time
+    /// is compared as a time.
+    #[test]
+    fn coverage_is_one_of_pin_or_freshness() {
+        let time = AnchorFreshness::Time("2026-10-15T00:00:00Z".into());
+        let asked = json!({"min_freshness": "2026-10-15T00:00:00Z"});
+        assert!(check_coverage(&asked, "a", Some(&time), &[]).is_ok());
+        let later = json!({"min_freshness": "2026-10-15T00:00:01Z"});
+        assert!(check_coverage(&later, "a", Some(&time), &[]).is_err());
+        let pin = json!({"expected_pin": "a"});
+        assert!(check_coverage(&pin, "a", None, &[]).is_ok());
+        assert!(check_coverage(&pin, "b", None, &[]).is_err());
+        let both = json!({"expected_pin": "a", "min_freshness": "2026-10-15T00:00:00Z"});
+        assert!(check_coverage(&both, "a", None, &[]).is_err());
+    }
+
+    /// A receipt beside a /3 answer is checked against the checkpoint it is
+    /// served under: a stub is listed, one that cannot be bound to a /3
+    /// checkpoint counts nowhere, one for no such checkpoint refuses.
+    #[test]
+    fn witness_receipts_beside_a_v3_answer_are_checked() {
+        let file: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/interop_v3_record_answers.json"
+        ))
+        .unwrap();
+        let case = &file["cases"][0];
+        let policy = &case["pins"]["trust_policy"];
+        let key = |hex_key: &Value| {
+            let bytes = hex::decode(hex_key.as_str().unwrap()).unwrap();
+            VerifyingKey::from_bytes(&bytes.try_into().unwrap()).unwrap()
+        };
+        let (responder, log) = (
+            key(&policy["responder_keys"][0]),
+            key(&policy["log_keys"][0]["kid"]),
+        );
+        let sent = case["inputs"]["request"]["octets_text"].as_str().unwrap();
+        let reply: Value = serde_json::from_str(
+            case["inputs"]["replies"][0]["octets_text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let (out, _) = check(sent.as_bytes(), &reply, &responder, &log).unwrap();
+        let with = |checkpoint: &Value| {
+            let mut reply = reply.clone();
+            reply[WITNESS_RECEIPTS] = json!([{
+                "checkpoint": checkpoint,
+                "witness": {"ts_url": "https://witness.example", "leaf_index": 0,
+                    "tree_size": 1, "entry_hash": "", "receipt_b64": "",
+                    "statement_type": "", "is_stub": true, "registered_at": ""},
+            }]);
+            verify_record(sent.as_bytes(), &reply, &responder, Some(&log), &|_| None)
+        };
+        let listed = with(&out["anchor"]).map_err(|e| e.why).unwrap().1;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].status, super::super::ReceiptStatus::Stub);
+        assert!(with(&json!("0".repeat(64))).is_err_and(|e| e.receipt));
+        let mut reply = reply.clone();
+        reply[WITNESS_RECEIPTS] = json!([{
+            "checkpoint": out["anchor"],
+            "witness": {"ts_url": "https://witness.example", "leaf_index": 0,
+                "tree_size": 1, "entry_hash": "00", "receipt_b64": "",
+                "statement_type": "", "is_stub": false, "registered_at": ""},
+        }]);
+        let listed = verify_record(sent.as_bytes(), &reply, &responder, Some(&log), &|_| None)
+            .map_err(|e| e.why)
+            .unwrap()
+            .1;
+        assert_eq!(listed[0].status, super::super::ReceiptStatus::Unverified);
+    }
 
     /// A /3 refusal's `policy_digest` is signed with it: changing or adding one
     /// afterwards leaves no refusal.
@@ -235,12 +339,16 @@ mod tests {
             let reply = case["inputs"]["replies"][0]["octets_text"]
                 .as_str()
                 .unwrap();
-            let out = verify_record(
+            let out = match verify_record(
                 sent.as_bytes(),
                 &serde_json::from_str(reply).unwrap(),
                 &key(&policy["responder_keys"][0]),
                 Some(&key(&policy["log_keys"][0]["kid"])),
-            );
+                &|_| None,
+            ) {
+                Ok((out, _)) => out,
+                Err(e) => json!({"state": "not_evidence", "why": e.why}),
+            };
             let want = if id == "valid-exchange" {
                 "artifact"
             } else {
