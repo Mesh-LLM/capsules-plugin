@@ -833,7 +833,10 @@ fn seal_response(
         verification["state"].as_str(),
         Some("artifact" | "refusal" | "not_evidence")
     );
-    if let Some(pinned) = pinned.filter(|_| checked) {
+    // The /3 book checks a /3 refusal by /3's rules only; one that verifies
+    // by earlier rules is sealed below, as this node checked it.
+    let earlier_rules = verification["why"] == crate::evidence_answer::EARLIER_RULES;
+    if let Some(pinned) = pinned.filter(|_| checked && !earlier_rules) {
         let keys = ResponderKeys {
             signer: pinned.signer.clone(),
             checkpoint: pinned.checkpoint.clone(),

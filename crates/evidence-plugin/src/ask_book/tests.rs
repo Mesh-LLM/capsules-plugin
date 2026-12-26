@@ -1649,3 +1649,87 @@ fn a_derived_v3_ask_is_refused_and_not_recorded() {
     assert!(why.contains("evidence-interop/3"), "{why}");
     assert!(records(&capsules).is_empty());
 }
+
+/// A peer that lacks `/3` refuses a caller-named `/3` ask in an earlier
+/// version's terms: that is a refusal, recorded as one, and only
+/// `request_malformed` is read so (#771).
+#[test]
+fn an_earlier_refusal_of_a_v3_ask_is_recorded_as_a_refusal() {
+    use crate::evidence_answer::{verify_response, EARLIER_RULES};
+    use crate::evidence_artifact::v3::PROFILE_V3;
+    use evidence_request::envelope::PROFILE_V1;
+    use evidence_request_v3::{refusal, registry::Reason};
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    let key = signer.verifying_key();
+    let mut asked = request(None);
+    asked["profile"] = json!(PROFILE_V3);
+    asked["subject"] = json!({"record": "a".repeat(64)});
+    asked.as_object_mut().unwrap().remove("derivation");
+    let sent = evidence_request::jcs::to_string(&asked).unwrap();
+    let digest = evidence_request::digest::request_digest(sent.as_bytes());
+    let policy = "b".repeat(64);
+    // As a peer sends it: signed, then `policy_digest` beside it, unsigned.
+    let refused = |profile: &str, digest: &str, reason| {
+        let mut wire = refusal::sign_with_profile(
+            profile,
+            digest,
+            reason,
+            "2026-10-01T00:00:00Z",
+            None,
+            None,
+            &signer,
+        )
+        .unwrap()
+        .to_json();
+        wire["policy_digest"] = json!(policy);
+        wire
+    };
+    let checked =
+        |answer: &Value| verify_response(sent.as_bytes(), answer, &key, &Default::default());
+
+    let older = refused(PROFILE_V1, &digest, Reason::RequestMalformed);
+    let unsigned_added = refused(PROFILE_V3, &digest, Reason::RequestMalformed);
+    for answer in [&older, &unsigned_added] {
+        let verification = checked(answer);
+        assert_eq!(verification["state"], "refusal", "{verification}");
+        assert_eq!(verification["why"], EARLIER_RULES, "{verification}");
+    }
+
+    let mut bad_signature = older.clone();
+    bad_signature["sig"] = json!("0".repeat(128));
+    for answer in [
+        bad_signature,
+        refused(PROFILE_V1, &digest, Reason::PolicyDeclined),
+        refused(PROFILE_V1, &"c".repeat(64), Reason::RequestMalformed),
+    ] {
+        assert_eq!(checked(&answer)["state"], "not_evidence", "{answer}");
+    }
+
+    let (capsules, _dir) = state();
+    let now = "2026-10-01T00:00:00Z";
+    let ask = record_request(&capsules, &asked, PEER, None, now).unwrap();
+    let pinned = Pinned {
+        signer: hex::encode(key.to_bytes()),
+        checkpoint: hex::encode(key.to_bytes()),
+    };
+    let (_, verification) = record_response(
+        &capsules,
+        &ask.record_id,
+        &digest,
+        &reply(&older),
+        &checked(&older),
+        now,
+        None,
+        Some(&pinned),
+    )
+    .unwrap();
+    assert_eq!(verification["why"], EARLIER_RULES, "{verification}");
+    let sealed = records(&capsules);
+    let response = &sealed.last().unwrap().1;
+    let statement = &response["statement"];
+    assert_eq!(statement["outcome"], "refusal", "{response:?}");
+    assert_eq!(
+        statement["verification"]["why"], EARLIER_RULES,
+        "{response:?}"
+    );
+}

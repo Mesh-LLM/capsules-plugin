@@ -1485,6 +1485,11 @@ pub fn verify_response_with(
     out
 }
 
+/// What is recorded of a `request_malformed` refusal to a `/3` ask that only
+/// the earlier versions' signing rules verify.
+pub(crate) const EARLIER_RULES: &str =
+    "verifies under earlier signing rules; does not verify under evidence-interop/3 as received";
+
 fn verify_response_inner(
     sent: &[u8],
     response: &Value,
@@ -1504,7 +1509,17 @@ fn verify_response_inner(
         };
         return match verified.and_then(|reason| registered_under_request(sent, reason)) {
             Ok(reason) => json!({"state": "refusal", "reason": reason.token()}),
-            Err(why) => not_evidence(why),
+            // A responder that lacks /3 refuses it in an earlier version's
+            // terms (#771). A /3 refusal with no policy_digest signs the same
+            // bytes, so only what was checked is said.
+            Err(why) => match refusal::verify_for(response, key, &digest) {
+                Ok(reason) if asked_v3 && reason == Reason::RequestMalformed => json!({
+                    "state": "refusal",
+                    "reason": reason.token(),
+                    "why": EARLIER_RULES,
+                }),
+                _ => not_evidence(why),
+            },
         };
     }
     // An `evidence-interop/3` ask is read by the crate that implements it.
