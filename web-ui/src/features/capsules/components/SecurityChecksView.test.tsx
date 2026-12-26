@@ -638,10 +638,16 @@ describe('SecurityChecksView — referee verdict follows the asked-and-sealed ru
 
 describe('SecurityChecksView — per-row "Save receipt page"', () => {
   it('offers the receipt page, with its sentence, in place of the JSON evidence file', () => {
-    renderView()
+    renderView({ settlement: { observed_by: 'payer', state: 'settled', terms_digests: [], entries: [] } })
     expect(screen.getByRole('button', { name: 'Save receipt page' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save evidence file' })).not.toBeInTheDocument()
     expect(screen.getByText(RECEIPT_PAGE_SENTENCE)).toBeInTheDocument()
+  })
+
+  it('offers none, and no sentence, for a request known to have no receipt (#809)', () => {
+    renderView()
+    expect(screen.queryByRole('button', { name: 'Save receipt page' })).not.toBeInTheDocument()
+    expect(screen.queryByText(RECEIPT_PAGE_SENTENCE)).not.toBeInTheDocument()
   })
 
   it('p2 item 1: no inert "open in Logs" -- it cannot link yet, so it is not shown', () => {

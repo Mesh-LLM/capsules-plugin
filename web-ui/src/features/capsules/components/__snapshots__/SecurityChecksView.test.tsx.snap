@@ -304,11 +304,7 @@ exports[`SecurityChecksView — the drawn pane > a row with no properties and no
      "▸"
      " The record itself"
    div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    div class="flex flex-wrap items-center gap-2"
-     button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
-      "Save receipt page"
-    p class="text-xs text-fg-faint"
-     "A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right.""
+    p class="text-xs text-fg-faint""
 `;
 
 exports[`SecurityChecksView — the drawn pane > closed, with their record still to fetch 1`] = `
@@ -379,11 +375,7 @@ exports[`SecurityChecksView — the drawn pane > closed, with their record still
      "▸"
      " The record itself"
    div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    div class="flex flex-wrap items-center gap-2"
-     button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
-      "Save receipt page"
-    p class="text-xs text-fg-faint"
-     "A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right.""
+    p class="text-xs text-fg-faint""
 `;
 
 exports[`SecurityChecksView — the drawn pane > every group and the record open, before a fetch 1`] = `
@@ -861,11 +853,7 @@ exports[`SecurityChecksView — the drawn pane > every group and the record open
          "not recorded"
        div class="min-w-0"
    div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    div class="flex flex-wrap items-center gap-2"
-     button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
-      "Save receipt page"
-    p class="text-xs text-fg-faint"
-     "A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right.""
+    p class="text-xs text-fg-faint""
 `;
 
 exports[`SecurityChecksView — the drawn pane > their record fetched and differing > raw 1`] = `
@@ -1297,11 +1285,7 @@ exports[`SecurityChecksView — the drawn pane > their record fetched and differ
     pre class="max-h-64 overflow-auto rounded border border-border-soft bg-background p-2 font-mono text-xs text-fg-dim"
      "{\\n  \\"mine\\": {\\n    \\"state\\": \\"present\\",\\n    \\"capsule_id\\": \\"mine-capsule-1\\"\\n  },\\n  \\"theirs\\": {\\n    \\"state\\": \\"NOT_CHECKED\\",\\n    \\"capsule_id\\": \\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\n    \\"peer_id\\": \\"peer-1\\"\\n  }\\n}"
    div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    div class="flex flex-wrap items-center gap-2"
-     button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
-      "Save receipt page"
     p class="text-xs text-fg-faint"
-     "A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right."
  span data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0""
 `;
 
@@ -1848,10 +1832,6 @@ exports[`SecurityChecksView — the drawn pane > their record fetched and differ
          "peer-1"
        div class="min-w-0"
    div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    div class="flex flex-wrap items-center gap-2"
-     button class="inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-secondary text-foreground ui-control h-7 gap-1 rounded-[var(--radius)] px-2 text-[length:var(--density-type-caption)]" type="button"
-      "Save receipt page"
     p class="text-xs text-fg-faint"
-     "A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right."
  span data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0""
 `;
