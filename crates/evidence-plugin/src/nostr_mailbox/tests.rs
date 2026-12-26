@@ -72,12 +72,8 @@ fn relay(stored: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
     (url, got)
 }
 
-fn dir() -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "mailbox-{}-{}",
-        std::process::id(),
-        crate::producer::capsule::fresh_store_nonce()
-    ));
+fn dir() -> crate::data_dir::test_dir::TestDir {
+    let d = crate::data_dir::test_dir::new("mailbox-");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -393,7 +389,8 @@ fn a_request_is_not_answered_when_the_answered_ids_cannot_be_kept_or_read() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let reply = |_: Vec<u8>| std::future::ready(Some(b"{}".to_vec()));
     // a directory that does not exist: the id cannot be kept
-    let missing = dir().join("gone");
+    let parent = dir();
+    let missing = parent.join("gone");
     let done = rt.block_on(round(
         &missing,
         &mailbox(),

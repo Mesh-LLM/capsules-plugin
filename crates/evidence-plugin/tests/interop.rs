@@ -15,6 +15,8 @@
 //! published `mesh-llm-plugin` crate — the real wire contract, not an
 //! invented one.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     read_envelope, write_envelope, LocalListener, LocalStream, PROTOCOL_VERSION,
@@ -33,9 +35,10 @@ const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Harness {
-    child: tokio::process::Child,
+    child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
+    _folders: [support::Scratch; 2],
 }
 
 impl Harness {
@@ -45,20 +48,17 @@ impl Harness {
 
     /// As `spawn`, with `unset` removed from the plugin's environment.
     async fn spawn_without(extra_env: &[(&str, &str)], unset: &[&str]) -> Self {
-        let socket_path = std::env::temp_dir().join(format!("capsules-interop-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("capsules-interop-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
 
+        let data_dir = support::folder("capsules-interop-data-");
         let mut cmd = Command::new(PLUGIN_BIN);
         cmd.env("MESH_LLM_PLUGIN_ENDPOINT", &socket_path)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
             // No test names a witness (the plugin contacts none unless one is named).
             .env("CAPSULES_CHECKPOINT_WITNESS_URLS", "off")
             // An isolated data dir per run: never the operator's own.
-            .env(
-                "CAPSULES_DATA_DIR",
-                std::env::temp_dir().join(format!("capsules-interop-data-{}", nonce())),
-            )
+            .env("CAPSULES_DATA_DIR", &data_dir)
             .env("CAPSULES_BLOCKED_MODELS", "blocked-test-model");
         for (key, value) in extra_env {
             cmd.env(key, value);
@@ -66,11 +66,11 @@ impl Harness {
         for key in unset {
             cmd.env_remove(key);
         }
-        let child = cmd.spawn().expect("spawn the capsules plugin");
+        let child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
 
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
@@ -80,6 +80,7 @@ impl Harness {
             child,
             stream,
             next_request_id: 1,
+            _folders: [socket_path, data_dir],
         }
     }
 
@@ -168,16 +169,6 @@ impl Harness {
             .expect("wait on plugin process");
         assert!(status.success(), "plugin process exited with {status:?}");
     }
-}
-
-fn nonce() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    format!(
-        "{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    )
 }
 
 fn inference_endpoint(manifest: &proto::PluginManifest) -> &proto::EndpointManifest {
@@ -289,7 +280,7 @@ async fn with_no_blocked_models_the_plugin_registers_no_provider_and_no_admissio
 /// in the directory (the holder's lock file keeps the holder's pid).
 #[tokio::test]
 async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_reason() {
-    let dir = std::env::temp_dir().join(format!("capsules-lock-host-{}", nonce()));
+    let dir = support::folder("capsules-lock-host-");
     let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
     let mut first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
     let holder = first.child.id().expect("first plugin pid");
@@ -382,7 +373,7 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
 /// or killed, the next process starts on the same directory.
 #[tokio::test]
 async fn a_second_process_on_the_same_data_dir_refuses_and_the_dir_frees_on_exit() {
-    let dir = std::env::temp_dir().join(format!("capsules-lock-{}", nonce()));
+    let dir = support::folder("capsules-lock-");
     let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
     let first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
     let holder = first.child.id().expect("first plugin pid");
@@ -498,7 +489,7 @@ async fn a_large_ledger_does_not_delay_the_handshake() {
         eprintln!("skipped: CAPSULES_LARGE_LEDGER_DATA_DIR names no large-ledger data directory");
         return;
     };
-    let data = std::env::temp_dir().join(format!("capsules-interop-large-{}", nonce()));
+    let data = support::folder("capsules-interop-large-");
     let copied = std::process::Command::new("cp")
         .arg("-R")
         .arg(&fixture)
@@ -537,7 +528,7 @@ async fn a_large_ledger_does_not_delay_the_handshake() {
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn the_handshake_does_not_wait_for_the_ledger_and_a_stop_waits_for_it() {
-    let dir = std::env::temp_dir().join(format!("capsules-hold-{}", nonce()));
+    let dir = support::folder("capsules-hold-");
     let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
     std::fs::create_dir_all(&dir).unwrap();
     let hold = dir.join("hold");
@@ -600,4 +591,32 @@ async fn the_handshake_does_not_wait_for_the_ledger_and_a_stop_waits_for_it() {
         .expect("wait on plugin process");
     assert!(status.success(), "plugin process exited with {status:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A test that fails while a plugin is starting leaves neither the process
+/// nor its folder.
+#[tokio::test]
+async fn a_failed_start_leaves_no_child_and_no_folder() {
+    let mut left = (0, std::path::PathBuf::new());
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let dir = support::folder("capsules-failed-start-");
+        std::fs::write(dir.join("key"), "x").unwrap();
+        let child = support::Reaped(
+            Command::new("sleep")
+                .arg("60")
+                .current_dir(&*dir)
+                .spawn()
+                .unwrap(),
+        );
+        left = (child.id().unwrap(), dir.clone());
+        panic!("the plugin never connected");
+    }));
+    assert!(failed.is_err());
+    assert!(!left.1.exists(), "{:?}", left.1);
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &left.0.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "the child is still there");
 }

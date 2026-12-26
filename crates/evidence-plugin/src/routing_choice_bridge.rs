@@ -87,10 +87,23 @@ pub fn handle_local_routing_choice(
 mod tests {
     use super::*;
 
-    fn state(tag: &str) -> Arc<CapsuleState> {
-        let dir = std::env::temp_dir().join(format!("route-bridge-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        Arc::new(CapsuleState::open(&dir, "node-under-test").expect("open state"))
+    /// A node's state and the folder it is in, which goes after it.
+    struct Node {
+        state: Arc<CapsuleState>,
+        _dir: crate::data_dir::test_dir::TestDir,
+    }
+
+    impl std::ops::Deref for Node {
+        type Target = Arc<CapsuleState>;
+        fn deref(&self) -> &Arc<CapsuleState> {
+            &self.state
+        }
+    }
+
+    fn state(tag: &str) -> Node {
+        let dir = crate::data_dir::test_dir::new(&format!("route-bridge-{tag}-"));
+        let state = Arc::new(CapsuleState::open(&dir, "node-under-test").expect("open state"));
+        Node { state, _dir: dir }
     }
 
     fn args(change: ChangeArg, until: Option<&str>, salt: &str) -> LocalRoutingChoiceArgs {

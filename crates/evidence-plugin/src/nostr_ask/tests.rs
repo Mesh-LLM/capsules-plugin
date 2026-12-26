@@ -10,19 +10,13 @@ fn mailbox_hex() -> String {
     hex::encode(mailbox().verifying_key().to_bytes())
 }
 
-fn dir() -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "nostr-ask-{}-{}",
-        std::process::id(),
-        crate::producer::capsule::fresh_store_nonce()
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn dir() -> crate::data_dir::test_dir::TestDir {
+    crate::data_dir::test_dir::new("nostr-ask-")
 }
 
 fn node() -> (
     Arc<crate::capsule_evidence::CapsuleState>,
-    std::path::PathBuf,
+    crate::data_dir::test_dir::TestDir,
 ) {
     let d = dir();
     (
@@ -185,6 +179,8 @@ async fn the_mailbox_keys_reply_is_taken_and_others_only_when_they_prove_themsel
 async fn a_request_is_sealed_sent_answered_by_a_node_on_the_mailbox_and_recorded_as_the_response() {
     // The asked node: a real responder reading the same relay.
     let (asked_node, asked_dir) = node();
+    // Shared with the responder's task, so its folder outlasts it.
+    let asked_dir = Arc::new(asked_dir);
     let responder_key = hex::encode(asked_node.public_key());
     let store = Store::with(vec![]);
     let url = relay_store(store.clone());
@@ -226,6 +222,7 @@ async fn a_request_is_sealed_sent_answered_by_a_node_on_the_mailbox_and_recorded
     .await
     .expect("an answer");
     serve.abort();
+    let _ = serve.await;
     let state = answered["verification"]["state"]
         .as_str()
         .unwrap_or_default()

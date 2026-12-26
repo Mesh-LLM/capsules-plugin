@@ -2,18 +2,14 @@
 //! (capsules-plugin#394). Started by the host (endpoint set) it still serves;
 //! `help_wanted` in `main.rs` has the unit test for that branch.
 
+mod support;
+
 use std::process::Command;
 
 const PLUGIN_BIN: &str = env!("CARGO_BIN_EXE_capsules");
 
-fn run_by_hand(args: &[&str]) -> (std::process::Output, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "capsules-direct-run-{}-{}",
-        std::process::id(),
-        args.join("_").replace('-', "")
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn run_by_hand(args: &[&str]) -> (std::process::Output, support::Scratch) {
+    let dir = support::folder("capsules-direct-run-");
     let out = Command::new(PLUGIN_BIN)
         .args(args)
         .current_dir(&dir)

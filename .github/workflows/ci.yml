@@ -94,8 +94,16 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-rust-${{ hashFiles('crates/evidence-plugin/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.RUST_TOOLCHAIN }}-rust-
 
+      # The tests remove what they make (#804): they run with an empty temp
+      # folder, and anything left in it fails the step. The path is short so
+      # the sockets in it fit sun_path.
       - name: fmt, clippy, tests, serde_json nesting limit
-        run: scripts/check.sh rust
+        run: |
+          TMPDIR=$(mktemp -d /tmp/t.XXXXXX)
+          export TMPDIR
+          scripts/check.sh rust
+          left=$(ls -A "$TMPDIR")
+          [ -z "$left" ] || { printf 'the tests left in the temp folder:\n%s\n' "$left"; exit 1; }
 
       - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

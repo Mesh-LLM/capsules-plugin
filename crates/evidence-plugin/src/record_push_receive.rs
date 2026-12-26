@@ -2085,7 +2085,6 @@ mod ml_dsa_push {
         let (body, ed) = ml_dsa_bundle(sender.path(), key);
         let receiving = tempfile::tempdir().unwrap();
         let receiver = CapsuleState::open(receiving.path(), "receiver").unwrap();
-        std::mem::forget(sender);
         (receiving, receiver, body, ed, hex::encode(key.public_key()))
     }
 

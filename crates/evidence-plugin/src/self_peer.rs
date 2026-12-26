@@ -90,16 +90,14 @@ mod tests {
 
     const FULL_ID: &str = "5df4d6a4620f3b7c9e1a2d4f6b8c0e1f3a5b7d9c1e3f5a7b9d1c3e5f7a9b1d3c";
 
-    fn scratch_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("self-peer-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn scratch_dir(name: &str) -> crate::data_dir::test_dir::TestDir {
+        crate::data_dir::test_dir::new(&format!("self-peer-{name}-"))
     }
 
     #[test]
     fn learns_the_host_reported_id_and_writes_it_for_operators() {
         let dir = scratch_dir("learn");
-        let peer = SelfPeer::new(&dir);
+        let peer = SelfPeer::new(dir.as_path());
         assert_eq!(peer.learned(), None);
 
         // MUTANT: make `learn` return false without storing and this goes red.
@@ -114,7 +112,7 @@ mod tests {
     #[test]
     fn repeated_empty_and_changed_ids() {
         let dir = scratch_dir("repeat");
-        let peer = SelfPeer::new(&dir);
+        let peer = SelfPeer::new(dir.as_path());
         assert!(!peer.learn("   "), "an empty id is never learned");
         assert!(peer.learn(FULL_ID));
         assert!(!peer.learn(FULL_ID), "the same id is not news");

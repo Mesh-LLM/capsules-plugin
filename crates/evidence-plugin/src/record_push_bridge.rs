@@ -2558,8 +2558,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_real_bundle_proves_the_half_under_a_checkpoint_signed_by_its_key() {
-        let dir = std::env::temp_dir().join(format!("bundle-real-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("bundle-real-");
         let body = real_bundle(&dir);
         let root: [u8; 32] = hex::decode(body["checkpoint"]["root"].as_str().unwrap())
             .unwrap()
@@ -2612,8 +2611,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "regenerates a committed fixture"]
     fn writes_the_cross_language_bundle_fixture() {
-        let dir = std::env::temp_dir().join(format!("bundle-fixture-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("bundle-fixture-");
         let body = real_bundle(&dir);
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../vectors/record_push_bundle_rust.json");

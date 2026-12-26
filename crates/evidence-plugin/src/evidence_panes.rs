@@ -6746,8 +6746,7 @@ mod tests {
 
     #[test]
     fn new_shape_closes_via_citing_record_and_held_artifact() {
-        let dir = std::env::temp_dir().join(format!("mesh-cite-e2e-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("mesh-cite-e2e-");
         std::fs::create_dir_all(&dir).unwrap();
 
         let req_digest = "d".repeat(64);

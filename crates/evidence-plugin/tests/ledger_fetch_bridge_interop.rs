@@ -8,6 +8,8 @@
 //! here as a regression guard) and a ledger-fetch-tagged open must reach
 //! the NEW responder -- never the other way around.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     connect_side_stream, read_envelope, write_envelope, LocalListener, LocalStream,
@@ -34,20 +36,19 @@ const LEDGER_FETCH_CHANNEL: &str = "ledger-fetch/1";
 const LEDGER_FETCH_METADATA_TAG: &str = "ledger-fetch/1";
 
 struct Harness {
-    child: tokio::process::Child,
+    child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
+    _folders: [support::Scratch; 3],
 }
 
 impl Harness {
     async fn spawn(extra_env: &[(&str, &str)]) -> Self {
-        let socket_path =
-            std::env::temp_dir().join(format!("ledger-fetch-interop-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("ledger-fetch-interop-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
 
-        let data_dir = std::env::temp_dir().join(format!("ledger-fetch-interop-data-{}", nonce()));
-        std::fs::create_dir_all(&data_dir).expect("create the data dir");
+        let data_dir = support::folder("ledger-fetch-interop-data-");
+        let child_tmp = support::short_folder();
         let mut cmd = Command::new(PLUGIN_BIN);
         cmd.env("MESH_LLM_PLUGIN_ENDPOINT", &socket_path)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
@@ -64,15 +65,15 @@ impl Harness {
             // Same `/tmp` override `mesh_evidence_bridge_interop.rs` uses --
             // keeps the derived local-listener socket path under
             // `sockaddr_un`'s ~104-byte `sun_path` limit on macOS.
-            .env("TMPDIR", "/tmp");
+            .env("TMPDIR", &child_tmp);
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
-        let child = cmd.spawn().expect("spawn the capsules plugin");
+        let child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
 
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
@@ -82,6 +83,7 @@ impl Harness {
             child,
             stream,
             next_request_id: 1,
+            _folders: [socket_path, data_dir, child_tmp],
         }
     }
 
@@ -298,9 +300,8 @@ fn nonce() -> String {
     )
 }
 
-async fn accept_one_remote_peer_connection() -> (UnixListener, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!("ledger-fetch-fake-peer-{}.sock", nonce()));
-    let _ = std::fs::remove_file(&path);
+async fn accept_one_remote_peer_connection() -> (UnixListener, support::Scratch) {
+    let path = support::path_in("ledger-fetch-fake-peer-", "s");
     let listener = UnixListener::bind(&path).expect("bind fake peer");
     (listener, path)
 }

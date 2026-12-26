@@ -11,6 +11,8 @@
 //! `writes_the_ml_dsa_push_fixture`, regenerates it). It carries public keys
 //! only.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     connect_side_stream, read_envelope, write_envelope, LocalListener, LocalStream,
@@ -41,20 +43,20 @@ fn nonce() -> String {
 }
 
 struct Plugin {
-    child: tokio::process::Child,
+    _child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
-    data_dir: std::path::PathBuf,
+    data_dir: support::Scratch,
+    _folders: [support::Scratch; 2],
 }
 
 impl Plugin {
     /// The plugin binary with the operator's `peer_keys`, initialized.
     async fn start(peer_keys: &str) -> Self {
-        let socket_path = std::env::temp_dir().join(format!("mldsa-push-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("mldsa-push-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
-        let data_dir = std::env::temp_dir().join(format!("mldsa-push-data-{}", nonce()));
-        let _ = std::fs::remove_dir_all(&data_dir);
+        let data_dir = support::folder("mldsa-push-data-");
+        let child_tmp = support::short_folder();
         let child = Command::new(PLUGIN_BIN)
             .env("MESH_LLM_PLUGIN_ENDPOINT", &socket_path)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
@@ -65,22 +67,23 @@ impl Plugin {
             .env_remove("RUST_LOG")
             // Short side-stream socket paths on macOS (see
             // `mesh_evidence_bridge_interop.rs`, `spawn_with`).
-            .env("TMPDIR", "/tmp")
-            .kill_on_drop(true)
+            .env("TMPDIR", &child_tmp)
             .spawn()
             .expect("spawn the capsules plugin");
+        let child = support::Reaped(child);
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
         .expect("accept plugin connection");
         let mut plugin = Self {
-            child,
+            _child: child,
             stream,
             next_request_id: 1,
             data_dir,
+            _folders: [socket_path, child_tmp],
         };
         let request_id = plugin
             .send(Payload::InitializeRequest(proto::InitializeRequest {
@@ -168,13 +171,6 @@ impl Plugin {
     fn held(&self) -> String {
         std::fs::read_to_string(self.data_dir.join("ledger/received-capsules.jsonl"))
             .unwrap_or_default()
-    }
-}
-
-impl Drop for Plugin {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
-        let _ = std::fs::remove_dir_all(&self.data_dir);
     }
 }
 

@@ -20,9 +20,8 @@ use crate::producer::checkpoint::{CheckpointState, WitnessBackfill};
 
 const LOG_ID: &str = "chain-store-test-log";
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("chain-store-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn temp_dir(tag: &str) -> crate::data_dir::test_dir::TestDir {
+    let dir = crate::data_dir::test_dir::new(&format!("chain-store-{tag}-"));
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -87,14 +86,18 @@ fn records(dir: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// state's `checkpoints.jsonl` and `mmr_nodes.dat` with a checkpoint cut
 /// after each of `cuts` lines, and a witness receipt for the first cut
 /// backfilled into `witness-backfill.jsonl`.
-fn flat_node(tag: &str, cuts: &[usize]) -> PathBuf {
+fn flat_node(tag: &str, cuts: &[usize]) -> crate::data_dir::test_dir::TestDir {
     flat_node_with_witness(tag, cuts, "https://witness.example/ts")
 }
 
 /// [`flat_node`] with the first cut's backfilled receipt from `witness`: a
 /// `scrapi+` entry's receipt binds by SHA-256 of the checkpoint statement,
 /// any other by the digest.
-fn flat_node_with_witness(tag: &str, cuts: &[usize], witness: &str) -> PathBuf {
+fn flat_node_with_witness(
+    tag: &str,
+    cuts: &[usize],
+    witness: &str,
+) -> crate::data_dir::test_dir::TestDir {
     let scratch = temp_dir(&format!("{tag}-scratch"));
     let lines = records(&scratch);
     let dir = temp_dir(tag);
@@ -1144,7 +1147,8 @@ fn the_chain_is_a_host_log_of_the_nodes_shelf() {
         .unwrap();
     assert_eq!(version, 1);
     drop(conn);
-    let fresh = temp_dir("host-log-unheld").join("ledger");
+    let unheld = temp_dir("host-log-unheld");
+    let fresh = unheld.join("ledger");
     let error = ChainStores::open(&fresh, LOG_ID, &keys_beside(&ledger))
         .expect_err("refused without the lock")
         .to_string();
@@ -1222,7 +1226,7 @@ fn chain_checkpoints_exits_as_documented() {
 /// A flat node with about `lines` lines (sealed records and padding) and a
 /// checkpoint cut every `every` lines, as a long-running earlier release
 /// leaves it.
-fn large_flat_node(tag: &str, lines: u64, every: usize) -> PathBuf {
+fn large_flat_node(tag: &str, lines: u64, every: usize) -> crate::data_dir::test_dir::TestDir {
     let scratch = temp_dir(&format!("{tag}-scratch"));
     let records = {
         let state = CapsuleState::open(&scratch, "node-under-test").unwrap();

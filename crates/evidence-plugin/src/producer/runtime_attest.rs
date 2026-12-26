@@ -636,7 +636,8 @@ mod tests {
     #[test]
     fn measures_hash_and_ships_self_measured_label_and_valid_signature() {
         let keys = KeyPair::generate();
-        let tmp = std::env::temp_dir().join(format!("b3-attest-{}", std::process::id()));
+        let dir = crate::data_dir::test_dir::new("b3-attest-");
+        let tmp = dir.join("binary");
         std::fs::write(&tmp, b"fake serving binary bytes").expect("write tmp binary");
 
         let att = measure_path(&keys, &tmp, "2026-08-30T00:00:00Z".to_string())
@@ -711,7 +712,8 @@ mod tests {
     #[test]
     fn measure_path_never_produces_kernel_signing_even_on_macos() {
         let keys = KeyPair::generate();
-        let tmp = std::env::temp_dir().join(format!("rung3-measure-path-{}", std::process::id()));
+        let dir = crate::data_dir::test_dir::new("rung3-measure-path-");
+        let tmp = dir.join("binary");
         std::fs::write(
             &tmp,
             b"arbitrary decoy bytes measure_path can be pointed at",
