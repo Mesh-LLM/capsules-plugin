@@ -13,3 +13,9 @@
   v0.1.27 is refused naming that version, not called changed: an older capsulectl
   reads a file from a newer log as altered. `scripts/settlement-report.sh` says
   the same when a step fails (#771).
+
+### Changed
+
+- The Evidence page and saved receipts use capsule-viewer 0.47.0, with
+  agent-action-capsule 0.24.0 and cll 0.12.0, which read bundles from a newer
+  log (#771).

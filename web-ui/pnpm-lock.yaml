@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@action-state-group/agent-action-capsule':
-        specifier: 0.21.0
-        version: 0.21.0(@action-state-group/cll@0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
+        specifier: 0.24.0
+        version: 0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/capsule-viewer':
-        specifier: 0.45.0
-        version: 0.45.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+        specifier: 0.47.0
+        version: 0.47.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@action-state-group/cll':
-        specifier: 0.9.0
-        version: 0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+        specifier: 0.12.0
+        version: 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@noble/curves':
         specifier: 1.9.7
         version: 1.9.7
@@ -120,22 +120,22 @@ importers:
 
 packages:
 
-  '@action-state-group/agent-action-capsule@0.21.0':
-    resolution: {integrity: sha512-d1htb+nOBMMRaum7t/AHVnwz3829+Yw/HdAUI/j7QJ8jKFNPaF0epxSeYxVWU3964U8MwdlSfb9kTLIgbRIj6w==}
-    engines: {node: '>=20'}
+  '@action-state-group/agent-action-capsule@0.24.0':
+    resolution: {integrity: sha512-Y3pvikhBDiKhkW7DIGK5ho0q5XxfdYt5OV9M9Yn5uEPOy42iTLn2/m6W2mqaa1qKqmbqol9+UL4dWXIp7azkgw==}
+    engines: {node: '>=20.19.0'}
     peerDependencies:
-      '@action-state-group/cll': 0.9.0
+      '@action-state-group/cll': 0.12.0
     peerDependenciesMeta:
       '@action-state-group/cll':
         optional: true
 
-  '@action-state-group/capsule-viewer@0.45.0':
-    resolution: {integrity: sha512-Q20fB0fT99P5pjtDvhhq6KZ8QTIrxF5LypMrG30Luut9NKkw3xPPR1IoCpv8oFOjGJTaNmsqVw2ncSJcpsddWw==}
+  '@action-state-group/capsule-viewer@0.47.0':
+    resolution: {integrity: sha512-iHafbQPrVP/VWKzrE2NdezJyAD5g4FCP046mRAxjE9wfCKHafLUQ/MMoKiC5NAhmrzPb1q3m1adpicdX8wOLWA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  '@action-state-group/cll@0.9.0':
-    resolution: {integrity: sha512-mwAMpTKlKwz9Bfhw5+5koHby7Y/OXTdniB+oO/v/i6/wUhZAPl8PCong3D7siF/ZZODflCw5b9Ty6JR/Psx3ig==}
+  '@action-state-group/cll@0.12.0':
+    resolution: {integrity: sha512-D02QLXPGjRtFoc5W1RJSKGqv86wRlxPglV2r4gx6RpGNBXEQXTNB5FyI2gbsqrSBC4qf0gJyWKnviIstu5rYWg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@types/better-sqlite3': ^7.6.13
@@ -1976,14 +1976,16 @@ packages:
 
 snapshots:
 
-  '@action-state-group/agent-action-capsule@0.21.0(@action-state-group/cll@0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))':
-    optionalDependencies:
-      '@action-state-group/cll': 0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
-
-  '@action-state-group/capsule-viewer@0.45.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+  '@action-state-group/agent-action-capsule@0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))':
     dependencies:
-      '@action-state-group/agent-action-capsule': 0.21.0(@action-state-group/cll@0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
-      '@action-state-group/cll': 0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+      '@noble/post-quantum': 0.7.1
+    optionalDependencies:
+      '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+
+  '@action-state-group/capsule-viewer@0.47.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+    dependencies:
+      '@action-state-group/agent-action-capsule': 0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
+      '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
     transitivePeerDependencies:
       - '@types/better-sqlite3'
       - '@types/pg'
@@ -1992,7 +1994,7 @@ snapshots:
       - mysql2
       - pg
 
-  '@action-state-group/cll@0.9.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+  '@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
