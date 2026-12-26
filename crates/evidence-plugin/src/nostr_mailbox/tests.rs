@@ -389,7 +389,8 @@ fn a_request_is_not_answered_when_the_answered_ids_cannot_be_kept_or_read() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let reply = |_: Vec<u8>| std::future::ready(Some(b"{}".to_vec()));
     // a directory that does not exist: the id cannot be kept
-    let missing = dir().join("gone");
+    let parent = dir();
+    let missing = parent.join("gone");
     let done = rt.block_on(round(
         &missing,
         &mailbox(),
