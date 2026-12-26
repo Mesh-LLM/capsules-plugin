@@ -1394,7 +1394,14 @@ pub fn decline_busy(request_bytes: &[u8], responder: &Responder<'_>) -> Outcome 
 /// Any other request's refusal is left as it is.
 fn for_v3_asker(mut refused: Outcome, request_bytes: &[u8]) -> Outcome {
     let asked = evidence_artifact::profile_of(request_bytes);
+    // A CBOR request past the size limit is not read at all, so it may be a
+    // /3 one: its refusal goes without the unsigned member too.
+    let unread = request_bytes.len() > MAX_REQUEST_BYTES
+        && serde_json::from_slice::<serde::de::IgnoredAny>(request_bytes).is_err();
     if let Outcome::Refused { wire, .. } = &mut refused {
+        if let (true, Some(wire)) = (unread, wire.as_object_mut()) {
+            wire.remove("policy_digest");
+        }
         if let Some(wire) = wire
             .as_object_mut()
             .filter(|_| asked == evidence_artifact::v3::PROFILE_V3)
@@ -4757,6 +4764,18 @@ pub(crate) mod tests {
         let detail = wire["detail"].as_str().unwrap();
         assert!(detail.contains("evidence-interop/3"), "{detail}");
         read_as_v3(&wire).unwrap_or_else(|e| panic!("{e}: {wire}"));
+        // One too large to read, in a form that is not JSON, loses it too.
+        let Outcome::Refused { wire: large, .. } = for_v3_asker(
+            Outcome::Refused {
+                wire: json!({"policy_digest": "b"}),
+                reason,
+                subject_kind: None,
+            },
+            &vec![0xa1; MAX_REQUEST_BYTES + 1],
+        ) else {
+            panic!("refused");
+        };
+        assert_eq!(large.get("policy_digest"), None);
         // A request this node cannot parse is refused the same way.
         let broken = br#"{"profile":"evidence-interop/3"}"#;
         let Outcome::Refused { wire: unread, .. } = ask(dir.path(), broken, "counterparties")
