@@ -21,8 +21,9 @@ use evidence_request::registry::{Reason, DERIVATION_HISTORY_CARD, DERIVATION_HIS
 use evidence_request::time::parse_utc;
 
 use super::{
-    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, sha256_hex, stated,
-    CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
+    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, profile_time, sha256_hex,
+    stated, CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE,
+    WITNESS_RECEIPTS,
 };
 
 /// The identifier a `/3` ask names.
@@ -39,12 +40,13 @@ pub(crate) fn asks_card(request: &Value) -> bool {
 }
 
 /// Whether the anchor's stated `freshness`, when it is a time, is the time
-/// the anchor checkpoint itself states (`issued_at`). No proof of the answer
-/// ties the two for a card, so the requester does.
+/// the anchor checkpoint itself states (`issued_at`), to the second, as the
+/// profile writes a time. No proof of the answer ties the two for a card, so
+/// the requester does.
 pub(super) fn states_time(freshness: Option<&AnchorFreshness>, issued_at: &str) -> bool {
     match freshness {
         Some(AnchorFreshness::Time(at)) => parse_utc(at)
-            .zip(parse_utc(issued_at))
+            .zip(parse_utc(&profile_time(issued_at)))
             .is_some_and(|(said, signed)| said == signed),
         _ => true,
     }
@@ -486,6 +488,7 @@ mod tests {
         assert!(states_time(Some(&said), "2026-10-15T00:00:00Z"));
         assert!(!states_time(Some(&said), "2026-10-14T00:00:00Z"));
         assert!(states_time(None, "2026-10-14T00:00:00Z"));
+        assert!(states_time(Some(&said), "2026-10-15T00:00:00.123Z"));
     }
 
     #[test]
