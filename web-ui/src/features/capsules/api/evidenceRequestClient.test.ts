@@ -243,8 +243,8 @@ describe('askForRecord', () => {
 })
 
 describe('askForHistory', () => {
+  // No profile: the plugin picks the newest the peer answers.
   const request = (derivation: string) => ({
-    profile: 'evidence-interop/0',
     coverage: { min_freshness: 1 },
     subject: { full_history: null },
     derivation

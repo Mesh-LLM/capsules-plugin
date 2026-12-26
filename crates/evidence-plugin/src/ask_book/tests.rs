@@ -1637,11 +1637,43 @@ fn a_v3_ask_is_recorded_with_its_answer_and_its_absence() {
     );
 }
 
+/// A history card ask under `/3` is sealed with its answer and nothing else.
+#[test]
+fn a_v3_card_ask_is_recorded_with_its_answer() {
+    let s = crate::evidence_artifact::v3::card_tests::served("history_card/2");
+    let asked: Value = serde_json::from_slice(&s.sent).unwrap();
+    let (capsules, _dir) = state();
+    let key = hex::encode(s.key.verifying_key().as_bytes());
+    let pinned = Pinned {
+        signer: key.clone(),
+        checkpoint: key,
+    };
+    let now = "2026-10-01T00:00:00Z";
+    let ask = record_request(&capsules, &asked, PEER, None, now).unwrap();
+    record_response(
+        &capsules,
+        &ask.record_id,
+        &digest_of(&asked),
+        &reply(&s.reply),
+        &json!({"state": "artifact"}),
+        now,
+        None,
+        Some(&pinned),
+    )
+    .unwrap();
+    let types: Vec<String> = records(&capsules)
+        .iter()
+        .map(|(_, h)| h["record_type"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(types, ["evidence_request", "evidence_response"]);
+}
+
 /// A derived ask naming `evidence-interop/3` is neither recorded nor sent.
 #[test]
 fn a_derived_v3_ask_is_refused_and_not_recorded() {
     let (capsules, _dir) = state();
     let mut derived = request(None);
+    derived["derivation"] = json!("b".repeat(64));
     derived["profile"] = json!("evidence-interop/3");
     let why = record_request(&capsules, &derived, PEER, None, ASKED_AT)
         .unwrap_err()

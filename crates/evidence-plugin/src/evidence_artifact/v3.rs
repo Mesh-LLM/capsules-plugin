@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! Reading an `evidence-interop/3` answer to a plain `record` ask
-//! (capsules-plugin#771). Nothing here writes one: this node answers `/0` and
+//! (capsules-plugin#771) or a history card ask (#802). Nothing here writes one: this node answers `/0` and
 //! `/1`. The envelope and the profile's `anchor_inclusion` are
 //! `evidence-request`'s own checks; what it leaves to the requester is done
 //! here: the asked coverage and the producer's signature.
@@ -9,34 +9,166 @@
 use cll::mmr::leaf_count;
 use ed25519_dalek::VerifyingKey;
 use evidence_request_v3::cll_material::{
-    check_anchor_inclusion, KeyDecision, LogKeyPolicy, Status, KIND_CHECKPOINT, KIND_INCLUSION,
+    check_anchor_inclusion, check_history_card_2_with_keys, KeyDecision, LogKeyPolicy, Status,
+    TrustedKey, KIND_CHECKPOINT, KIND_INCLUSION,
 };
 use evidence_request_v3::envelope::{self, AnchorFreshness, Binding, Reply};
 use evidence_request_v3::refusal;
-use serde_json::{json, Value};
+use evidence_request_v3::request::derivation_from_text;
+use serde_json::{json, Map, Value};
 
-use evidence_request::registry::Reason;
+use evidence_request::registry::{Reason, DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use evidence_request::time::parse_utc;
 
 use super::{
-    check_receipts, inclusion_leaf, own_octets, sha256_hex, CheckError, ReceiptCheck, Receipted,
-    PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
+    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, sha256_hex, stated,
+    CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
 };
 
 /// The identifier a `/3` ask names.
 pub(crate) const PROFILE_V3: &str = envelope::PROFILE;
 
-/// Why `request` is not sent: it names `/3` and is not a plain `record` ask,
-/// the one `/3` answer this version reads. A derived `/3` answer is read by
-/// the release that answers `/3`.
+/// Whether `request` asks for a history card, `history_card/1` or `/2`, over
+/// a subject a card is served for: `full_history` or `checkpoints`.
+pub(crate) fn asks_card(request: &Value) -> bool {
+    let subject = &request["subject"];
+    (subject.get("full_history").is_some() || subject.get("checkpoints").is_some())
+        && request["derivation"]
+            .as_str()
+            .is_some_and(|d| d == DERIVATION_HISTORY_CARD || d == DERIVATION_HISTORY_CARD_2)
+}
+
+/// `time` without its fraction of a second, its zone kept.
+fn whole_seconds(time: &str) -> String {
+    match time.split_once('.') {
+        Some((seconds, rest)) => {
+            let zone = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            format!("{seconds}{zone}")
+        }
+        None => time.to_string(),
+    }
+}
+
+/// Whether the anchor's stated `freshness`, when it is a time, is the time
+/// the anchor checkpoint itself states (`issued_at`), to the second, as the
+/// profile writes a time. No proof of the answer ties the two for a card, so
+/// the requester does.
+pub(super) fn states_time(freshness: Option<&AnchorFreshness>, issued_at: &str) -> bool {
+    match freshness {
+        Some(AnchorFreshness::Time(at)) => parse_utc(at)
+            .zip(parse_utc(&whole_seconds(issued_at)))
+            .is_some_and(|(said, signed)| said == signed),
+        _ => true,
+    }
+}
+
+/// Why `request` is not sent: it names `/3` and asks for something this
+/// version reads no `/3` answer to. It reads one to a plain `record` ask and
+/// to a history card ask.
 pub(crate) fn unsent(request: &Value) -> Option<String> {
     let plain_record =
         request["subject"].get("record").is_some() && request.get("derivation").is_none();
-    (request["profile"] == PROFILE_V3 && !plain_record).then(|| {
+    (request["profile"] == PROFILE_V3 && !plain_record && !asks_card(request)).then(|| {
         format!(
-            "this version asks under {PROFILE_V3} for a plain record only: ask for this under evidence-interop/1"
+            "this version asks under {PROFILE_V3} for a plain record or a history card only: ask for this under evidence-interop/1"
         )
     })
+}
+
+/// A `/3` history card answer whose envelope verified, for the checkpoint
+/// list it carries to be checked (`super::check_card_v3`).
+pub(crate) struct CardEnvelope {
+    pub artifact: Vec<u8>,
+    pub artifact_digest: String,
+    pub anchor: String,
+    pub freshness: Option<AnchorFreshness>,
+}
+
+/// The envelope of `response` to the `/3` history card ask whose octets as
+/// sent are `sent`, under the responder's `key`.
+pub(crate) fn card_envelope(
+    sent: &[u8],
+    response: &Value,
+    key: &VerifyingKey,
+) -> Result<CardEnvelope, String> {
+    let request: Value = serde_json::from_slice(sent).map_err(|e| e.to_string())?;
+    if !asks_card(&request) {
+        return Err("only a record or a history card is read under evidence-interop/3".into());
+    }
+    let env = verified(sent, &request, response, key)?;
+    // A derivation's artifact is its own material (/3 §6.1).
+    if !env.verification.is_empty() {
+        return Err("a history card carries no verification material".into());
+    }
+    Ok(CardEnvelope {
+        artifact: env.artifact,
+        artifact_digest: env.artifact_digest,
+        anchor: env.anchor.digest,
+        freshness: env.anchor.freshness,
+    })
+}
+
+/// A `/3` `history_card/2` artifact's checkpoint list, under the card's own
+/// checks as `evidence-request` makes them for this form of checkpoint.
+/// Returns the anchor and the list.
+pub(super) fn card_2_chain(
+    anchor: &str,
+    art: &Map<String, Value>,
+    key: &VerifyingKey,
+) -> Result<(Stated, Vec<Stated>), CheckError> {
+    let history = art
+        .get("history")
+        .and_then(Value::as_array)
+        .filter(|h| !h.is_empty() && h.len() <= MAX_ITEMS)
+        .ok_or_else(|| CheckError::Answer("the history is malformed".into()))?;
+    let listed = history
+        .iter()
+        .map(|entry| stated(&hex_member(entry, "checkpoint")?, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    // One key for the card's stream, under either Ed25519 identifier.
+    let trusted = TrustedKey {
+        log_id: listed.last().expect("not empty").cp.log_id.clone(),
+        public_key: key.as_bytes().to_vec(),
+    };
+    if let Some(finding) =
+        check_history_card_2_with_keys(&Value::Object(art.clone()), anchor, &[trusted])
+    {
+        return Err(CheckError::Answer(format!(
+            "the history_card/2 fails {finding}"
+        )));
+    }
+    let last = listed.last().expect("not empty");
+    check_names(art, last)?;
+    let served = Stated {
+        digest: last.digest.clone(),
+        cp: last.cp.clone(),
+        statement: last.statement.clone(),
+    };
+    Ok((served, listed))
+}
+
+/// The signed `/3` envelope in `response`, for the request `sent`.
+fn verified(
+    sent: &[u8],
+    request: &Value,
+    response: &Value,
+    key: &VerifyingKey,
+) -> Result<Box<envelope::Envelope>, String> {
+    let octets = serde_json::to_vec(response).map_err(|e| e.to_string())?;
+    let env = match envelope::parse_reply(&octets, Binding::Json).map_err(|e| e.to_string())? {
+        Reply::Envelope(env) => env,
+        Reply::Refusal(_) => return Err("a refusal, not an answer".into()),
+    };
+    env.verify_for_profile(PROFILE_V3, key, sent)
+        .map_err(|e| e.to_string())?;
+    let asked = match request["derivation"].as_str() {
+        Some(d) => Some(derivation_from_text(d).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    if envelope::subject_value(&env.subject) != request["subject"] || env.derivation != asked {
+        return Err("the answer is not for the requested subject or derivation".into());
+    }
+    Ok(env)
 }
 
 /// The one log key this requester accepts: the responder's checkpoint key.
@@ -121,16 +253,7 @@ fn check(
         .as_str()
         .filter(|_| request.get("derivation").is_none())
         .ok_or("only a plain record ask is read under evidence-interop/3")?;
-    let octets = serde_json::to_vec(response).map_err(|e| e.to_string())?;
-    let env = match envelope::parse_reply(&octets, Binding::Json).map_err(|e| e.to_string())? {
-        Reply::Envelope(env) => env,
-        Reply::Refusal(_) => return Err("a refusal, not an answer".into()),
-    };
-    env.verify_for_profile(PROFILE_V3, key, sent)
-        .map_err(|e| e.to_string())?;
-    if envelope::subject_value(&env.subject) != request["subject"] || env.derivation.is_some() {
-        return Err("the answer is not for the requested subject or derivation".into());
-    }
+    let env = verified(sent, &request, response, key)?;
     let report = check_anchor_inclusion(&env, &Responder(*log_key));
     if report.status != Status::Pass {
         return Err(format!("anchor_inclusion: {}", report.detail));
@@ -190,7 +313,7 @@ fn log_size(checkpoint: &[u8]) -> Option<u64> {
 /// The pinned anchor, or one at least as fresh as asked; a request asks for
 /// one of the two. `anchor_inclusion` has already held a stated time to the
 /// checkpoint's `issued_at`, in UTC.
-fn check_coverage(
+pub(super) fn check_coverage(
     coverage: &Value,
     anchor: &str,
     freshness: Option<&AnchorFreshness>,
@@ -219,6 +342,9 @@ fn check_coverage(
         _ => Err("the request does not ask for exactly one coverage".into()),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod card_tests;
 
 #[cfg(test)]
 mod tests {
@@ -358,6 +484,26 @@ mod tests {
         assert_eq!(refused["reason"], "witness_receipt_unverified", "{refused}");
     }
 
+    /// A card is asked under /3 only over a subject it is served for, and its
+    /// anchor's stated time is the checkpoint's own.
+    #[test]
+    fn a_v3_card_is_for_its_subjects_and_states_its_checkpoints_time() {
+        let card = |subject: Value| json!({"subject": subject, "derivation": "history_card/1"});
+        assert!(asks_card(&card(json!({"full_history": null}))));
+        assert!(asks_card(&card(json!({"checkpoints": null}))));
+        for subject in [json!({"record": "a"}), json!({"correlation": "n"})] {
+            assert!(!asks_card(&card(subject)));
+        }
+        let said = AnchorFreshness::Time("2026-10-15T00:00:00Z".into());
+        assert!(states_time(Some(&said), "2026-10-15T00:00:00Z"));
+        assert!(!states_time(Some(&said), "2026-10-14T00:00:00Z"));
+        assert!(states_time(None, "2026-10-14T00:00:00Z"));
+        assert!(states_time(Some(&said), "2026-10-15T00:00:00.123Z"));
+        // A time with an offset is not UTC, and is never read as if it were.
+        assert!(!states_time(Some(&said), "2026-10-15T01:30:00.123+01:30"));
+        assert!(!states_time(Some(&said), "2026-10-15T00:00:00.123+01:30"));
+    }
+
     #[test]
     fn a_derived_ask_naming_v3_is_not_sent() {
         let ask = |profile: &str, derivation: Option<&str>| {
@@ -367,10 +513,13 @@ mod tests {
             }
             unsent(&ask)
         };
-        let why = ask(PROFILE_V3, Some("history_card/1")).unwrap();
+        let digest = "b".repeat(64);
+        let why = ask(PROFILE_V3, Some(&digest)).unwrap();
         assert!(why.contains("evidence-interop/3"), "{why}");
         assert!(ask(PROFILE_V3, None).is_some());
-        assert!(ask("evidence-interop/1", Some("history_card/1")).is_none());
+        assert!(ask("evidence-interop/1", Some(&digest)).is_none());
+        assert!(ask(PROFILE_V3, Some("history_card/1")).is_none());
+        assert!(ask(PROFILE_V3, Some("history_card/2")).is_none());
         assert!(unsent(&json!({"profile": PROFILE_V3, "subject": {"record": "a"}})).is_none());
     }
 
