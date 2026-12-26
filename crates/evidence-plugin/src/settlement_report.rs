@@ -48,7 +48,7 @@ const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so t
 /// Why a page whose bytes are not the sealed ones is not handed over.
 const NOT_SEALED: &str = "The settlement report page does not match its seal, so it is not handed over. Make the report again with scripts/settlement-report.sh.";
 /// Why a sealed page whose embedded records do not verify is not handed over.
-const NOT_VERIFIED: &str = "The records in the settlement report did not pass their check, so it is not handed over. Make the report again with scripts/settlement-report.sh.";
+const NOT_VERIFIED: &str = "The records in the settlement report did not pass their check, so it is not handed over. The capsulectl that checks may not be the one that made it. Make the report again with scripts/settlement-report.sh.";
 /// The first release that checks a file from a log in the newer leaf format;
 /// an earlier one reads such a file as changed (#771).
 const NEW_LOG_CAPSULECTL: (u64, u64, u64) = (0, 1, 27);
