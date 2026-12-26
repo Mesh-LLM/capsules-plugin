@@ -954,7 +954,7 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   `capsulectl book report check` on the page and hands it over only if it matches its seal.
   Otherwise, or when no report is sealed yet, the page says why, in words, and saves nothing.
 - **Stamped: History page.** This saves what your node answers a stranger who asks for its
-  history. Each paid exchange's receipt is on its own row ("Save receipt page").
+  history. Each exchange's receipt, where there is one, is saved from its own row ("Save receipt page").
 
 ## Where the records are kept
 
