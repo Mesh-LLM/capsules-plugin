@@ -20,7 +20,7 @@ import {
 
 /** The sentence under the button: what the page is, for whom. */
 export const RECEIPT_PAGE_SENTENCE =
-  'A page for anyone: this node’s receipt for this request. It checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged. Not included: the text, or proof the answer was right.'
+  'A page for anyone: this node’s receipt for this request, or, if there is none to save, a page that says so. A receipt page checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged; a page without a receipt holds no evidence. Not included: the text, or proof the answer was right.'
 
 /** An invoice was issued on this row, on either side: the node has a payment
  *  record for it even when the row cannot name it. */
