@@ -16,7 +16,7 @@ import { getPluginJson, pluginHost } from '@/plugin-host/host'
 export const EVIDENCE_REQUEST_ROUTE = 'tools/mesh_evidence_request'
 export const peerKeyRoute = (peerId: string) => `http/peer-key?peer=${encodeURIComponent(peerId)}`
 
-/** The interop profile every request follows: a requester following it
+/** The interop profile the record asks follow: a requester following it
  *  MUST name it (agent-action-capsule interop-profile-v0 §3.3 step 2, P-2),
  *  and the tool's verification holds the reply's envelope to it. */
 export const INTEROP_PROFILE = 'evidence-interop/0'
@@ -90,10 +90,11 @@ export function askByDigestsRequest(digests: ExchangeDigests): Record<string, un
 export const HISTORY_CARD_DERIVATIONS = ['history_card/2', 'history_card/1'] as const
 
 /** The -00 request for the peer's history card, in `derivation`, over its
- *  whole log, under the freshest checkpoint it holds. */
+ *  whole log, under the freshest checkpoint it holds. It names no profile, so
+ *  the plugin asks under the newest the peer answers (`evidence-interop/3`,
+ *  then `/1`, then `/0`) and checks the answer under that one. */
 export function askForHistoryRequest(derivation: string = HISTORY_CARD_DERIVATIONS[0]): Record<string, unknown> {
   return {
-    profile: INTEROP_PROFILE,
     coverage: { min_freshness: 1 },
     subject: { full_history: null },
     derivation

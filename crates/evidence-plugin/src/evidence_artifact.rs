@@ -704,6 +704,9 @@ pub fn check_with(
     checkpoint_key: Option<&VerifyingKey>,
     witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
 ) -> Result<Checked, CheckError> {
+    if profile_of(sent) == v3::PROFILE_V3 {
+        return check_card_v3(sent, response, key, checkpoint_key, witness_key);
+    }
     let octets = serde_json::to_vec(response).map_err(|e| CheckError::Answer(e.to_string()))?;
     let env = match envelope::parse_reply(&octets, Binding::Json) {
         Ok(Reply::Envelope(env)) => env,
@@ -987,6 +990,68 @@ pub fn check_with(
     })
 }
 
+/// [`check_with`] for a history card asked under `evidence-interop/3`: the
+/// envelope under `/3`, then the card's checkpoint list, which is checked the
+/// same way under every profile, and the coverage asked for.
+fn check_card_v3(
+    sent: &[u8],
+    response: &Value,
+    key: &VerifyingKey,
+    checkpoint_key: Option<&VerifyingKey>,
+    witness_key: &dyn Fn(&str) -> Option<VerifyingKey>,
+) -> Result<Checked, CheckError> {
+    let request: Value =
+        serde_json::from_slice(sent).map_err(|e| CheckError::Answer(e.to_string()))?;
+    let env = v3::card_envelope(sent, response, key).map_err(CheckError::Answer)?;
+    let key = checkpoint_key.unwrap_or(key);
+    let derivation = request["derivation"].as_str();
+    let art = artifact_names(&env.artifact, &request["subject"], derivation)?;
+    let (served, listed) = if derivation == Some(DERIVATION_HISTORY_CARD_2) {
+        v3::card_2_chain(&env.anchor, &art, key)?
+    } else {
+        card_chain(&art, key)?
+    };
+    if !v3::states_time(env.freshness.as_ref(), &served.cp.timestamp) {
+        return fail("the envelope states another time than the anchor checkpoint's");
+    }
+    if served.digest != env.anchor {
+        return fail("the envelope names another anchor than the card's");
+    }
+    v3::check_coverage(
+        &request["coverage"],
+        &env.anchor,
+        env.freshness.as_ref(),
+        &served.statement,
+    )
+    .map_err(CheckError::Answer)?;
+    // A `/3` checkpoint has no record digest for a witness entry to hash.
+    let carried: Vec<Receipted> = listed
+        .iter()
+        .map(|s| Receipted {
+            record: None,
+            ..s.receipted()
+        })
+        .collect();
+    let receipts = check_receipts(response.get(WITNESS_RECEIPTS), &carried, witness_key, false)?;
+    Ok(Checked {
+        anchor: served.digest,
+        records: Vec::new(),
+        checkpoints: listed.len(),
+        first_checkpoint_at: listed.first().map(|first| first.cp.timestamp.clone()),
+        artifact_digest: env.artifact_digest,
+        halves: Vec::new(),
+        held: Vec::new(),
+        receipts,
+        history: None,
+        boundary_anchor: listed
+            .iter()
+            .rev()
+            .find(|s| crate::service_history::is_boundary(&s.cp.timestamp))
+            .map(|s| s.digest.clone()),
+        producer_signature: None,
+    })
+}
+
 /// A `history_card/1` artifact's checkpoint list: each checkpoint the
 /// responder's, each consistency proof holding, the list starting the
 /// stream and ending at the anchor `card` names. Returns the anchor and the
@@ -1182,12 +1247,22 @@ fn artifact_map(
     env: &Envelope,
     derivation: Option<&str>,
 ) -> Result<Map<String, Value>, CheckError> {
-    let art: Value = serde_json::from_slice(&env.artifact)
+    artifact_names(&env.artifact, &subject_value(&env.subject), derivation)
+}
+
+/// The artifact octets as a JSON map naming `subject` and, exactly when one
+/// was asked for, `derivation`.
+fn artifact_names(
+    artifact: &[u8],
+    subject: &Value,
+    derivation: Option<&str>,
+) -> Result<Map<String, Value>, CheckError> {
+    let art: Value = serde_json::from_slice(artifact)
         .map_err(|_| CheckError::Answer("the artifact is malformed".into()))?;
     let Value::Object(art) = art else {
         return fail("the artifact is malformed");
     };
-    if art.get("subject") != Some(&subject_value(&env.subject))
+    if art.get("subject") != Some(subject)
         || art.get("derivation").and_then(Value::as_str) != derivation
         || (derivation.is_none() && art.contains_key("derivation"))
     {
@@ -1237,6 +1312,15 @@ fn check_chain(
             return fail("a checkpoint does not extend the one listed before it");
         }
     }
+    // A checkpoint over an unchanged log is another signed statement; the
+    // same one listed again, anywhere, only lengthens the history.
+    let mut seen = std::collections::HashSet::new();
+    if !listed
+        .iter()
+        .all(|s| seen.insert(signed_octets(&s.statement)))
+    {
+        return fail("a checkpoint is listed twice");
+    }
     let last = listed.last().expect("not empty");
     check_names(art, last)?;
     let served = Stated {
@@ -1245,6 +1329,23 @@ fn check_chain(
         statement: last.statement.clone(),
     };
     Ok((served, listed))
+}
+
+/// What a checkpoint statement's signature covers: its protected header and
+/// payload. Octets that are not a COSE_Sign1 stand for themselves.
+fn signed_octets(statement: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    use ciborium::Value as Cbor;
+    let parts = || {
+        let Cbor::Tag(18, sign1) = ciborium::from_reader(statement).ok()? else {
+            return None;
+        };
+        let sign1 = sign1.as_array()?;
+        Some((
+            sign1.first()?.as_bytes()?.clone(),
+            sign1.get(2)?.as_bytes()?.clone(),
+        ))
+    };
+    parts().unwrap_or_else(|| (statement.to_vec(), Vec::new()))
 }
 
 /// A record of this format answering a `record` subject: the artifact is a

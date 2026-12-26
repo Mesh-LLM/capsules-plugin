@@ -721,13 +721,14 @@ pub(crate) fn under_v1(request: &serde_json::Value) -> Option<serde_json::Value>
     Some(serde_json::Value::Object(v1))
 }
 
-/// `request` asking under `evidence-interop/3`: a plain `record` ask only,
-/// the one answer this node reads under /3, and otherwise as [`under_v1`].
+/// `request` asking under `evidence-interop/3`: a plain `record` ask or a
+/// history card ask, the answers this node reads under /3, and otherwise as
+/// [`under_v1`].
 pub(crate) fn under_v3(request: &serde_json::Value) -> Option<serde_json::Value> {
     let mut v3 = under_v1(request)?;
     let plain_record = v3["subject"].get("record").is_some() && v3.get("derivation").is_none();
     v3["profile"] = serde_json::json!(crate::evidence_artifact::v3::PROFILE_V3);
-    plain_record.then_some(v3)
+    (plain_record || crate::evidence_artifact::v3::asks_card(&v3)).then_some(v3)
 }
 
 /// The `evidence-interop/0` retry of `asked`, a request this node sent under
@@ -2438,7 +2439,7 @@ mod tests {
         );
         for other in [
             json!({"subject": {"full_history": null}}),
-            json!({"subject": {"record": "a"}, "derivation": "history_card/2"}),
+            json!({"subject": {"record": "a"}, "derivation": "b".repeat(64)}),
             json!({"subject": {"record": "a"}, "profile": "evidence-interop/1"}),
         ] {
             assert_eq!(under_v3(&other), None, "{other}");
@@ -2447,6 +2448,11 @@ mod tests {
 
     #[test]
     fn only_an_unsigned_map_naming_no_profile_is_asked_under_v1() {
+        // A history card ask is tried under /3 as a record ask is.
+        for card in ["history_card/1", "history_card/2"] {
+            let ask = serde_json::json!({"subject": {"full_history": null}, "derivation": card});
+            assert_eq!(under_v3(&ask).unwrap()["profile"], "evidence-interop/3");
+        }
         use serde_json::json;
         let plain = json!({"subject": {"checkpoints": null}, "coverage": {"min_freshness": 1}});
         assert_eq!(
