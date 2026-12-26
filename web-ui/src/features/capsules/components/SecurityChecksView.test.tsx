@@ -644,6 +644,22 @@ describe('SecurityChecksView — per-row "Save receipt page"', () => {
     expect(screen.getByText(RECEIPT_PAGE_SENTENCE)).toBeInTheDocument()
   })
 
+  it('still offers it for a paid request that names no single record', () => {
+    renderView({
+      role_tag: 'SERVED',
+      mine: { state: 'present', capsule_id: null },
+      provider_settlement: {
+        observed_by: 'provider',
+        state: 'settled',
+        terms_digests: [],
+        entries: [{ source: 'wallet_reported', phase: 'input_settlement_observed', amount_msat: 1000 }],
+        exchange_ids: ['a', 'b']
+      } as never
+    })
+    expect(screen.getByRole('button', { name: 'Save receipt page' })).toBeInTheDocument()
+    expect(screen.getByText(RECEIPT_PAGE_SENTENCE)).toBeInTheDocument()
+  })
+
   it('offers none, and no sentence, for a request known to have no receipt (#809)', () => {
     renderView()
     expect(screen.queryByRole('button', { name: 'Save receipt page' })).not.toBeInTheDocument()
