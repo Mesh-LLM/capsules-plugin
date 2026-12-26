@@ -260,7 +260,7 @@ pair, that verdict to the nodes it judges; it also accepts that peer's record
 the same way. It sends nothing else while idle or serving, and answers a peer
 that asks it for one of its records, or whether it holds its half of one
 exchange, when that peer's signed request proves who it is (its key is announced
-by the mesh host or listed in `peer_keys`). An unsigned request gets only the checkpoint
+by the mesh host or listed in `CAPSULES_PEER_KEYS`). An unsigned request gets only the checkpoint
 list and the History card. Everything else that reaches a peer is off until you turn it on. Set `share_record_at_completion = "off"` to send
 and accept no pushed record. The public checkpoint list shows when this node's
 exchanges ended; the record itself goes only to the counterparty:
@@ -434,7 +434,10 @@ a key from any of three places:
   refused `signature_unverified` unless `CAPSULES_PEER_KEYS` names its key (the
   plugin logs a warning naming the URL it could not read, or that answered
   without this node's key).
-- **You:** set `CAPSULES_PEER_KEYS` in the node's environment to a JSON object
+- **You:** set `CAPSULES_PEER_KEYS` in the node's environment, not under `[plugin.settings]`.
+  With the plugin installed as a package, mesh-llm takes only the console's settings there and refuses
+  to start on any other: `plugin 'capsules' does not declare custom setting 'peer_keys' in
+  [[plugin]].settings`. Remove that line and set the variable to a JSON object
   mapping a name to a raw Ed25519 public key in hex. The name is a peer's id,
   or any label for a node with no stable id. A node writes its own id to
   `<data dir>/self-peer-id` and its public key to
@@ -906,7 +909,9 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   or later), an evidencebook
   checkout (action-state-group/evidencebook; the archived evidencebook-skills no longer gets fixes), and Python with PyYAML and rfc8785, and jq. Only one run goes at a time (a lock in `DIR`), and a run cut
   short resumes where it stopped without publishing a record twice. The node checks the page
-  with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. A run keeps a copy of the node's key in `DIR` only while it
+  with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. The script
+  also keeps the page's evidence as `DIR/settlement-bundle.json`; if the node says the records did not pass
+  their check, `capsulectl verify --bundle DIR/settlement-bundle.json` names the record. A run keeps a copy of the node's key in `DIR` only while it
   publishes and seals; `book report check` needs no signing secret from capsulectl-book
   v0.1.0-rc31 on. Keep `DIR` as private as the data
   directory.

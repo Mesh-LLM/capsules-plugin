@@ -128,6 +128,8 @@ run || { cat "$work/run.log"; fail "the run after a cut-short one did not seal";
 
 run || { cat "$work/run.log"; fail "a run with nothing new did not seal"; }
 grep -q '"page": *"match"' "$work/report/settlement.json" || fail "the note does not record a match"
+"$CAPSULECTL" verify --bundle "$work/report/settlement-bundle.json" >/dev/null 2>&1 \
+  || fail "the kept bundle does not verify"
 [ "$(held)" = "$total" ] || fail "a run with nothing new published a record again"
 
 # A pending record that is not in the book (a run killed before its publish

@@ -17,7 +17,8 @@
 #      --seal: the Result and the page's digest are sealed in that book, and
 #      report.sh hands over a page only when `book report check` says match.
 #   4. Keep the page as <report dir>/settlement.html, with settlement.json
-#      naming when it was sealed and the day it reports on.
+#      naming when it was sealed and the day it reports on, and
+#      settlement-bundle.json, the evidence the page embeds.
 #
 # With --with-receipts, step 3 also hands report.sh each deal's receipt, so the
 # page can open it from the deal's line (Mesh-LLM/capsules-plugin#336): the
@@ -382,6 +383,11 @@ meta = {"date": sys.argv[2],
         "check": check}
 json.dump(meta, open(sys.argv[3], "w"), sort_keys=True)
 EOF
+# The page's bundle, kept beside it: `verify --bundle` on it names a record that
+# fails, and the node's refusal gives that command (capsules-plugin#811).
+bundle=$(sed -n 's/.*; bundle \(.*bundle-contract-report\.json\)$/\1/p' "$WORK/report.out" | tail -n 1)
+rm -f "$REPORT_DIR/settlement-bundle.json"
+[ ! -f "$bundle" ] || mv "$bundle" "$REPORT_DIR/settlement-bundle.json"
 # The note first, then the page. The route takes the note's fields only when
 # its page digest is the one it just checked, so a page and an older note are
 # never shown together.
