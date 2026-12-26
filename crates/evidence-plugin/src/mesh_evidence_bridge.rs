@@ -553,6 +553,9 @@ async fn send_evidence_request_as(
     asks: Option<&std::sync::Arc<crate::capsule_evidence::CapsuleState>>,
     this_node: Option<&str>,
 ) -> Result<Answered, SendError> {
+    if let Some(why) = crate::evidence_artifact::v3::unsent(request) {
+        return Err(SendError::NotSent(why));
+    }
     // A plain record ask goes out under /3 first; refused, once more as
     // every other ask goes.
     let mut retry = None;

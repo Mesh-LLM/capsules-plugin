@@ -352,7 +352,17 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     let Some(profile) = evidence_artifact::requested_profile(&map)
         .filter(|p| evidence_artifact::ANSWERED_PROFILES.contains(p))
     else {
-        return refuse(Reason::RequestMalformed, kind);
+        let mut refused = refuse(Reason::RequestMalformed, kind);
+        // The token alone cannot say which version is the trouble, so the
+        // unsigned `detail` does.
+        if map.get("profile") == Some(&json!(evidence_artifact::v3::PROFILE_V3)) {
+            if let Outcome::Refused { wire, .. } = &mut refused {
+                wire["detail"] = json!(
+                    "evidence-interop/3 is not answered by this version: ask under evidence-interop/1 or evidence-interop/0"
+                );
+            }
+        }
+        return refused;
     };
     v1.set(profile == evidence_request::envelope::PROFILE_V1);
     if form == Form::Malformed {
@@ -4701,6 +4711,30 @@ pub(crate) mod tests {
                 "{segments}"
             );
         }
+    }
+
+    /// A derived ask under `evidence-interop/3` is refused, signed, and the
+    /// refusal's `detail` names the version.
+    #[test]
+    fn a_derived_v3_request_is_refused_naming_the_version() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        let mut req: Value = serde_json::from_slice(CHECKPOINTS).unwrap();
+        req["profile"] = json!("evidence-interop/3");
+        req["derivation"] = json!("history_card/1");
+        let bytes = serde_json::to_vec(&req).unwrap();
+        let outcome = ask(dir.path(), &bytes, "counterparties");
+        assert_eq!(refused(&outcome), Some(Reason::RequestMalformed));
+        let Outcome::Refused { wire, .. } = outcome else {
+            panic!("refused");
+        };
+        let detail = wire["detail"].as_str().unwrap();
+        assert!(detail.contains("evidence-interop/3"), "{detail}");
+        let key = SigningKey::from_bytes(&NODE_KEY_SEED).verifying_key();
+        assert_eq!(
+            refusal::verify_for(&wire, &key, &request_digest(&bytes)).unwrap(),
+            Reason::RequestMalformed
+        );
     }
 
     /// A request naming a profile this node does not implement, or a

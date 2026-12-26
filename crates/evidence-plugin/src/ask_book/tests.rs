@@ -1636,3 +1636,16 @@ fn a_v3_ask_is_recorded_with_its_answer_and_its_absence() {
         ]
     );
 }
+
+/// A derived ask naming `evidence-interop/3` is neither recorded nor sent.
+#[test]
+fn a_derived_v3_ask_is_refused_and_not_recorded() {
+    let (capsules, _dir) = state();
+    let mut derived = request(None);
+    derived["profile"] = json!("evidence-interop/3");
+    let why = record_request(&capsules, &derived, PEER, None, ASKED_AT)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("evidence-interop/3"), "{why}");
+    assert!(records(&capsules).is_empty());
+}

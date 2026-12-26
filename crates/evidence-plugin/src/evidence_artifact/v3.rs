@@ -26,6 +26,19 @@ use super::{
 /// The identifier a `/3` ask names.
 pub(crate) const PROFILE_V3: &str = envelope::PROFILE;
 
+/// Why `request` is not sent: it names `/3` and is not a plain `record` ask,
+/// the one `/3` answer this version reads. A derived `/3` answer is read by
+/// the release that answers `/3`.
+pub(crate) fn unsent(request: &Value) -> Option<String> {
+    let plain_record =
+        request["subject"].get("record").is_some() && request.get("derivation").is_none();
+    (request["profile"] == PROFILE_V3 && !plain_record).then(|| {
+        format!(
+            "this version asks under {PROFILE_V3} for a plain record only: ask for this under evidence-interop/1"
+        )
+    })
+}
+
 /// The one log key this requester accepts: the responder's checkpoint key.
 struct Responder(VerifyingKey);
 
@@ -343,6 +356,22 @@ mod tests {
         assert_eq!(counted["witnessed"], 1, "{counted}");
         let refused = checked(&ed25519_dalek::SigningKey::from_bytes(&[42; 32]));
         assert_eq!(refused["reason"], "witness_receipt_unverified", "{refused}");
+    }
+
+    #[test]
+    fn a_derived_ask_naming_v3_is_not_sent() {
+        let ask = |profile: &str, derivation: Option<&str>| {
+            let mut ask = json!({"profile": profile, "subject": {"full_history": null}});
+            if let Some(derivation) = derivation {
+                ask["derivation"] = json!(derivation);
+            }
+            unsent(&ask)
+        };
+        let why = ask(PROFILE_V3, Some("history_card/1")).unwrap();
+        assert!(why.contains("evidence-interop/3"), "{why}");
+        assert!(ask(PROFILE_V3, None).is_some());
+        assert!(ask("evidence-interop/1", Some("history_card/1")).is_none());
+        assert!(unsent(&json!({"profile": PROFILE_V3, "subject": {"record": "a"}})).is_none());
     }
 
     /// A /3 refusal's `policy_digest` is signed with it: changing or adding one

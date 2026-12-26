@@ -592,6 +592,10 @@ pub fn record_request(
             "the request's nonce is empty: send a fresh one, or none".into(),
         ));
     }
+    // Also the Nostr path's guard: it records before it publishes.
+    if let Some(why) = crate::evidence_artifact::v3::unsent(request) {
+        return Err(AskError::Invalid(why));
+    }
     let window_closes = window_closes(request.get("deadline").and_then(Value::as_str), now)
         .ok_or_else(|| {
             AskError::Invalid("the request's deadline is not an RFC 3339 time".into())
