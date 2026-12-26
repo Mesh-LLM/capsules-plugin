@@ -385,9 +385,13 @@ json.dump(meta, open(sys.argv[3], "w"), sort_keys=True)
 EOF
 # The page's bundle, kept beside it: `verify --bundle` on it names a record that
 # fails, and the node's refusal gives that command (capsules-plugin#811).
-bundle=$(sed -n 's/.*; bundle \(.*bundle-contract-report\.json\)$/\1/p' "$WORK/report.out" | tail -n 1)
+bundle=$(sed -n 's/^sealed and checked: report check says match, embedded evidence VALID; bundle //p' "$WORK/report.out" | tail -n 1)
 rm -f "$REPORT_DIR/settlement-bundle.json"
-[ ! -f "$bundle" ] || mv "$bundle" "$REPORT_DIR/settlement-bundle.json"
+if [ -f "$bundle" ]; then
+  mv "$bundle" "$REPORT_DIR/settlement-bundle.json"
+else
+  echo "settlement-report: report.sh named no bundle, so none is kept beside the page" >&2
+fi
 # The note first, then the page. The route takes the note's fields only when
 # its page digest is the one it just checked, so a page and an older note are
 # never shown together.
