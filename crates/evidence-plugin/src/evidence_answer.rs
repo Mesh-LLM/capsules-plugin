@@ -288,7 +288,10 @@ pub fn answer(request_bytes: &[u8], responder: &Responder<'_>) -> Outcome {
 /// [`answer`], with who asked.
 fn answer_as(request_bytes: &[u8], responder: &Responder<'_>) -> (Outcome, Asker) {
     let mut asker = Asker::default();
-    let outcome = answer_inner(request_bytes, responder, &mut asker);
+    let outcome = for_v3_asker(
+        answer_inner(request_bytes, responder, &mut asker),
+        request_bytes,
+    );
     (outcome, asker)
 }
 
@@ -352,7 +355,7 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     let Some(profile) = evidence_artifact::requested_profile(&map)
         .filter(|p| evidence_artifact::ANSWERED_PROFILES.contains(p))
     else {
-        return for_v3_asker(refuse(Reason::RequestMalformed, kind), request_bytes);
+        return refuse(Reason::RequestMalformed, kind);
     };
     v1.set(profile == evidence_request::envelope::PROFILE_V1);
     if form == Form::Malformed {
@@ -4754,6 +4757,16 @@ pub(crate) mod tests {
         let detail = wire["detail"].as_str().unwrap();
         assert!(detail.contains("evidence-interop/3"), "{detail}");
         read_as_v3(&wire).unwrap_or_else(|e| panic!("{e}: {wire}"));
+        // A request this node cannot parse is refused the same way.
+        let broken = br#"{"profile":"evidence-interop/3"}"#;
+        let Outcome::Refused { wire: unread, .. } = ask(dir.path(), broken, "counterparties")
+        else {
+            panic!("refused");
+        };
+        assert!(unread["detail"]
+            .as_str()
+            .unwrap()
+            .contains("evidence-interop/3"));
         // A node with a commitment adds `policy_digest`, unsigned, which /3
         // reads as signed: it is taken off a /3 asker's refusal.
         wire["policy_digest"] = json!("b".repeat(64));
