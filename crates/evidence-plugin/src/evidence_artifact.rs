@@ -1304,13 +1304,6 @@ fn check_chain(
     }
     for pair in listed.windows(2) {
         let (prev, next) = (&pair[0].cp, &pair[1].cp);
-        // A checkpoint over an unchanged log is another signed statement; the
-        // same one listed again only lengthens the history.
-        if (next.mmr_size, &next.timestamp, next.prev_size)
-            == (prev.mmr_size, &prev.timestamp, prev.prev_size)
-        {
-            return fail("a checkpoint is listed twice");
-        }
         if next.prev_size != prev.mmr_size
             || next.prev_root != prev.root
             || next.log_id != prev.log_id
@@ -1318,6 +1311,15 @@ fn check_chain(
         {
             return fail("a checkpoint does not extend the one listed before it");
         }
+    }
+    // A checkpoint over an unchanged log is another signed statement; the
+    // same one listed again, anywhere, only lengthens the history.
+    let mut seen = std::collections::HashSet::new();
+    if !listed
+        .iter()
+        .all(|s| seen.insert(signed_octets(&s.statement)))
+    {
+        return fail("a checkpoint is listed twice");
     }
     let last = listed.last().expect("not empty");
     check_names(art, last)?;
@@ -1327,6 +1329,23 @@ fn check_chain(
         statement: last.statement.clone(),
     };
     Ok((served, listed))
+}
+
+/// What a checkpoint statement's signature covers: its protected header and
+/// payload. Octets that are not a COSE_Sign1 stand for themselves.
+fn signed_octets(statement: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    use ciborium::Value as Cbor;
+    let parts = || {
+        let Cbor::Tag(18, sign1) = ciborium::from_reader(statement).ok()? else {
+            return None;
+        };
+        let sign1 = sign1.as_array()?;
+        Some((
+            sign1.first()?.as_bytes()?.clone(),
+            sign1.get(2)?.as_bytes()?.clone(),
+        ))
+    };
+    parts().unwrap_or_else(|| (statement.to_vec(), Vec::new()))
 }
 
 /// A record of this format answering a `record` subject: the artifact is a
