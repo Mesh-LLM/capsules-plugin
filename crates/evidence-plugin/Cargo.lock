@@ -93,7 +93,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -614,6 +613,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "checkpointed-local-log"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6aebe382f5aa0dbf6e64778ff0465e29d4d49de2d620a03b4b81e2f3bf07663"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "coset",
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,6 +1094,7 @@ dependencies = [
  "coset",
  "ed25519-dalek",
  "evidence-request 0.12.0",
+ "evidence-request 0.13.0",
  "evidence-result",
  "getrandom 0.2.17",
  "hex",
@@ -1138,6 +1159,24 @@ dependencies = [
  "hex",
  "k256",
  "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "evidence-request"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44659b336309d91ecdd697fc490545f2631c1022580f05c9e0634e3bbb393984"
+dependencies = [
+ "base64 0.22.1",
+ "checkpointed-local-log 0.14.1",
+ "ciborium",
+ "coset",
+ "ed25519-dalek",
+ "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3265,7 +3304,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
