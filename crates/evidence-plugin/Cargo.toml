@@ -178,6 +178,10 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 # (`receipt`). The artifact is built by evidencebook (below).
 # Pinned exactly: a new release may change what verifies.
 evidence-request = { version = "=0.12.0", features = ["cll", "receipt", "acceptance"] }
+# The `evidence-interop/3` reader (#771): the release that reads /3, beside
+# the line above that reads and writes /0 and /1. Renamed, so that each keeps
+# its own agent-action-capsule.
+evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", features = ["cll", "receipt"] }
 # The "asked of you" log (`evidence_answer::log_received`) is evidencebook's
 # `received` (evidencebook#35), and a ledger line is read into its
 # `served_summary` facts (`evidence_log::leaf_facts`), whose model Service
@@ -205,6 +209,10 @@ evidence-request = { version = "=0.12.0", features = ["cll", "receipt", "accepta
 # `capsule-evidence-store` 0.0.4, so the lock holds that line and its artifact
 # 0.0.7 beside ours; the plugin calls only its record functions, never a shelf.
 evidencebook = { package = "capsule-evidence-store", version = "=0.0.6", features = ["shelf"] }
+# The book of asks for a request naming `evidence-interop/3` (#771): 0.0.6
+# above cannot seal one. It reads no shelf, so none of 0.0.7's log formats is
+# opened; the records go into this node's own ledger.
+evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7" }
 evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors

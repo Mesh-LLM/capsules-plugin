@@ -902,7 +902,8 @@ The **Reports** group, under the Evidence page's header, gives one entry per gra
   its sha256 `3d6ee326ace0dab9f7d66fa25b30edd4cbfe71fea557291002d134300b16f662`; the script
   refuses a checkout whose pack differs, before it touches the book. `--wording FILE
   --wording-digest SHA256` name another pack.
-  It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later), an evidencebook
+  It needs capsulectl with capsulectl-book (v0.1.0-rc31 or later; a report from a newer log also needs capsulectl v0.1.27
+  or later), an evidencebook
   checkout (action-state-group/evidencebook; the archived evidencebook-skills no longer gets fixes), and Python with PyYAML and rfc8785, and jq. Only one run goes at a time (a lock in `DIR`), and a run cut
   short resumes where it stopped without publishing a record twice. The node checks the page
   with the same `CAPSULECTL_PLUGIN_ROOTS` the script used, which the script records in `DIR`. A run keeps a copy of the node's key in `DIR` only while it
