@@ -352,17 +352,7 @@ fn answer_inner(request_bytes: &[u8], responder: &Responder<'_>, asker: &mut Ask
     let Some(profile) = evidence_artifact::requested_profile(&map)
         .filter(|p| evidence_artifact::ANSWERED_PROFILES.contains(p))
     else {
-        let mut refused = refuse(Reason::RequestMalformed, kind);
-        // The token alone cannot say which version is the trouble, so the
-        // unsigned `detail` does.
-        if map.get("profile") == Some(&json!(evidence_artifact::v3::PROFILE_V3)) {
-            if let Outcome::Refused { wire, .. } = &mut refused {
-                wire["detail"] = json!(
-                    "evidence-interop/3 is not answered by this version: ask under evidence-interop/1 or evidence-interop/0"
-                );
-            }
-        }
-        return refused;
+        return for_v3_asker(refuse(Reason::RequestMalformed, kind), request_bytes);
     };
     v1.set(profile == evidence_request::envelope::PROFILE_V1);
     if form == Form::Malformed {
@@ -1383,14 +1373,39 @@ pub(crate) fn registered_under_request(sent: &[u8], reason: Reason) -> Result<Re
 pub fn decline_busy(request_bytes: &[u8], responder: &Responder<'_>) -> Outcome {
     let digest = request_digest(request_bytes);
     let reason = under_profile(Reason::CapacityExceeded, asks_v1(request_bytes));
-    match refusal::sign(&digest, reason, responder.now, responder.signing_key) {
+    let declined = match refusal::sign(&digest, reason, responder.now, responder.signing_key) {
         Ok(r) => Outcome::Refused {
             wire: refusal_wire(&r, responder),
             reason,
             subject_kind: None,
         },
         Err(e) => Outcome::Unanswerable(format!("could not sign a {reason} refusal: {e}")),
+    };
+    for_v3_asker(declined, request_bytes)
+}
+
+/// `refused` as an `evidence-interop/3` asker can read it. /3 takes a
+/// `policy_digest` beside a refusal to be signed with it, so the unsigned one
+/// this node adds would void the refusal there; and the reason token alone
+/// cannot say the version is the trouble, so the unsigned `detail` does.
+/// Any other request's refusal is left as it is.
+fn for_v3_asker(mut refused: Outcome, request_bytes: &[u8]) -> Outcome {
+    let asked = evidence_artifact::profile_of(request_bytes);
+    if let Outcome::Refused { wire, .. } = &mut refused {
+        if let Some(wire) = wire
+            .as_object_mut()
+            .filter(|_| asked == evidence_artifact::v3::PROFILE_V3)
+        {
+            wire.remove("policy_digest");
+            wire.insert(
+                "detail".into(),
+                json!(
+                    "evidence-interop/3 is not answered by this version: ask under evidence-interop/1 or evidence-interop/0"
+                ),
+            );
+        }
     }
+    refused
 }
 
 // ---------------------------------------------------------------------------
@@ -4723,18 +4738,38 @@ pub(crate) mod tests {
         req["profile"] = json!("evidence-interop/3");
         req["derivation"] = json!("history_card/1");
         let bytes = serde_json::to_vec(&req).unwrap();
-        let outcome = ask(dir.path(), &bytes, "counterparties");
-        assert_eq!(refused(&outcome), Some(Reason::RequestMalformed));
-        let Outcome::Refused { wire, .. } = outcome else {
+        let key = SigningKey::from_bytes(&NODE_KEY_SEED).verifying_key();
+        let read_as_v3 = |wire: &Value| {
+            evidence_artifact::v3::verify_refusal(wire, &key, &request_digest(&bytes))
+        };
+        let Outcome::Refused {
+            mut wire,
+            reason,
+            subject_kind,
+        } = ask(dir.path(), &bytes, "counterparties")
+        else {
             panic!("refused");
         };
+        assert_eq!(reason, Reason::RequestMalformed);
         let detail = wire["detail"].as_str().unwrap();
         assert!(detail.contains("evidence-interop/3"), "{detail}");
-        let key = SigningKey::from_bytes(&NODE_KEY_SEED).verifying_key();
-        assert_eq!(
-            refusal::verify_for(&wire, &key, &request_digest(&bytes)).unwrap(),
-            Reason::RequestMalformed
-        );
+        read_as_v3(&wire).unwrap_or_else(|e| panic!("{e}: {wire}"));
+        // A node with a commitment adds `policy_digest`, unsigned, which /3
+        // reads as signed: it is taken off a /3 asker's refusal.
+        wire["policy_digest"] = json!("b".repeat(64));
+        assert!(read_as_v3(&wire).is_err());
+        let Outcome::Refused { wire, .. } = for_v3_asker(
+            Outcome::Refused {
+                wire,
+                reason,
+                subject_kind,
+            },
+            &bytes,
+        ) else {
+            panic!("refused");
+        };
+        assert_eq!(wire.get("policy_digest"), None);
+        assert!(read_as_v3(&wire).is_ok());
     }
 
     /// A request naming a profile this node does not implement, or a
