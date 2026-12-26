@@ -284,7 +284,7 @@ export CAPSULECTL_PLUGIN_ROOTS=${CAPSULECTL_PLUGIN_ROOTS:-$(cd "$(dirname "$real
 CAPSULECTL="$work/bin/old-capsulectl"
 if run; then fail "a run with a failing old capsulectl did not fail"; fi
 CAPSULECTL=$real
-grep -m1 "^settlement-report:" "$work/run.log" | grep -q "update it to v0.1.27 or later" \
+head -n1 "$work/run.log" | grep -q "update it to v0.1.27 or later" \
   || fail "an old capsulectl's failure does not name the version needed first"
 
 echo "settlement-report.test: ok"
