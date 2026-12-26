@@ -38,7 +38,7 @@ import {
   type ChecksSideCell
 } from '@/features/capsules/lib/security-checks-view'
 import { ChipExplanationPopover } from '@/features/capsules/components/ChipExplanationPopover'
-import { RECEIPT_PAGE_SENTENCE, SaveReceiptPage } from '@/features/capsules/components/SaveReceiptPage'
+import { RECEIPT_PAGE_SENTENCE, SaveReceiptPage, receiptPageOffered } from '@/features/capsules/components/SaveReceiptPage'
 
 /** A pass is coloured only when it was recomputed here (#424); a failure keeps
  *  its colour whoever found it. */
@@ -469,9 +469,10 @@ export function SecurityChecksView({
           </div>
         ),
         // "Save receipt page": this exchange's receipt as a page for an outside
-        // party (Steven's 10-29 ruling, item 1). It stays on every row: a row
-        // with no paid deal saves the page that says so.
-        'slot:save': () => <SaveReceiptPage exchangeKey={row.exchangeKey} row={row.raw} />
+        // party (Steven's 10-29 ruling, item 1).
+        'slot:save': () => <SaveReceiptPage exchangeKey={row.exchangeKey} row={row.raw} />,
+        // A row known to have no receipt offers none, sentence included (#809).
+        ...(receiptPageOffered(row.raw) ? {} : { 'checks-save': () => null })
       }}
     />
   )

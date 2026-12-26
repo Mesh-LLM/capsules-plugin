@@ -20,12 +20,20 @@ import {
 
 /** The sentence under the button: what the page is, for whom. */
 export const RECEIPT_PAGE_SENTENCE =
-  'A page for anyone: this node’s receipt for this request. It checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged. Not included: the text, or proof the answer was right.'
+  'A page for anyone: this node’s receipt for this request. It checks itself when opened, offline, no account needed, and holds the receipt’s bytes unchanged. If this request has no receipt, the page says so and holds no evidence. Not included: the text, or proof the answer was right.'
 
 /** An invoice was issued on this row, on either side: the node has a payment
  *  record for it even when the row cannot name it. */
 function invoiced(row: PaneCRow): boolean {
   return [row.settlement, row.provider_settlement].some((book) => book != null && book.state !== 'terms_only')
+}
+
+/** Whether a row offers the page at all (#809): not one the dashboard already
+ *  knows has no receipt, naming no record and showing no payment moved. A row
+ *  that only learns it on saving (the node refuses) still saves the page that
+ *  says so. */
+export function receiptPageOffered(row: PaneCRow): boolean {
+  return receiptRequest(row) !== null || walletMoved(row)
 }
 
 async function receiptSource(row: PaneCRow): Promise<ReceiptSource> {
