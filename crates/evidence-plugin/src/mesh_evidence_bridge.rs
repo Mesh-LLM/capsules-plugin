@@ -564,27 +564,24 @@ async fn send_evidence_request_as(
                 None => return Ok(answered),
             }
         }
-    } else if let Some(v3) =
-        under_v3(request).or_else(|| names_v3(request).then(|| request.clone()))
-    {
+    } else if let Some(v3) = under_v3(request).filter(|_| time_to_fetch(request)) {
         // A recorded ask is sealed before it is sent, and an older peer's
         // refusal of /3 must leave no record against it. So the peer is
-        // tried once, unrecorded, and /3 is recorded only when its answer
-        // verifies as a /3 responder's. A deadline too near for two asks is
-        // not spent on the try.
-        if time_to_fetch(request) {
-            let probe = renonced(&v3, "/evidence-interop-3-probe");
-            if let Ok(tried) = send_once(context, peer_id, &probe, None, this_node, None).await {
-                let (verification, _) =
-                    verify_pinned(&tried.sent, &tried.answer, &one_form(peer_id));
-                if answers_v3(&tried.answer, &verification) {
-                    return send_once(context, peer_id, &v3, asks, this_node, None).await;
-                }
-                // A request that itself names /3 has no older form to go out
-                // in: the refusal is the caller's to read, unrecorded.
-                if names_v3(request) && tried.answer.get("reason").is_some() {
-                    return Ok(tried);
-                }
+        // tried once, unrecorded and for one wait at most, and /3 is
+        // recorded only when its answer verifies as a /3 responder's. A
+        // deadline too near for two asks is not spent on the try, and a
+        // caller that names /3 itself is recorded as it asked: nothing falls
+        // back from it.
+        let probe = renonced(&v3, "/evidence-interop-3-probe");
+        let tried = tokio::time::timeout(
+            Duration::from_millis(requester_idle_timeout_ms()),
+            send_once(context, peer_id, &probe, None, this_node, None),
+        )
+        .await;
+        if let Ok(Ok(tried)) = tried {
+            let (verification, _) = verify_pinned(&tried.sent, &tried.answer, &one_form(peer_id));
+            if answers_v3(&tried.answer, &verification) {
+                return send_once(context, peer_id, &v3, asks, this_node, None).await;
             }
         }
     }
@@ -797,13 +794,6 @@ fn renonced(asked: &serde_json::Value, suffix: &str) -> serde_json::Value {
         map.remove(crate::requester_auth::MEMBER);
     }
     next
-}
-
-/// Whether `request` is a plain record ask that itself names `/3`.
-fn names_v3(request: &serde_json::Value) -> bool {
-    request["profile"] == crate::evidence_artifact::v3::PROFILE_V3
-        && request["subject"].get("record").is_some()
-        && request.get("derivation").is_none()
 }
 
 /// Whether `answer` to a `/3` ask, checked as `verification`, shows the peer
@@ -2423,19 +2413,6 @@ mod tests {
         assert!(!shows(None, "not_evidence"));
         assert!(!shows(Some("not_authorized"), "not_evidence"));
         assert!(!shows(None, "unchecked"));
-    }
-
-    #[test]
-    fn only_a_plain_record_ask_names_v3_to_the_try() {
-        use serde_json::json;
-        let v3 = json!({"profile": "evidence-interop/3", "subject": {"record": "a"}});
-        assert!(super::names_v3(&v3));
-        let mut derived = v3.clone();
-        derived["derivation"] = json!("history_card/1");
-        assert!(!super::names_v3(&derived));
-        assert!(!super::names_v3(
-            &json!({"profile": "evidence-interop/1", "subject": {"record": "a"}})
-        ));
     }
 
     #[test]
