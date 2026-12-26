@@ -45,6 +45,10 @@ pub const PAGE_FILE: &str = "settlement.html";
 pub const NOTE_FILE: &str = "settlement.json";
 /// The refusal when `book report check` returned no verdict at all.
 const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. This does not mean the page or its seal is wrong. If the report was made on another machine, its record names that machine's capsulectl and plugin folders: make the report again on this machine with scripts/settlement-report.sh.";
+/// Why a page whose bytes are not the sealed ones is not handed over.
+const NOT_SEALED: &str = "The settlement report page does not match its seal, so it is not handed over. Make the report again with scripts/settlement-report.sh.";
+/// Why a sealed page whose embedded records do not verify is not handed over.
+const NOT_VERIFIED: &str = "The records in the settlement report did not verify, so it is not handed over. Make the report again with scripts/settlement-report.sh.";
 /// The first release that checks a file from a log in the newer leaf format;
 /// an earlier one reads such a file as changed (#771).
 const NEW_LOG_CAPSULECTL: (u64, u64, u64) = (0, 1, 27);
@@ -250,7 +254,7 @@ async fn release_of(capsulectl: &Path) -> Option<(u64, u64, u64)> {
 /// Why a page whose check did not pass is not handed over. A capsulectl older
 /// than [`NEW_LOG_CAPSULECTL`] may be reading a newer log's file as changed,
 /// so it is refused for its version, never as a changed report.
-async fn not_passed(capsulectl: &Path, page: &str, seal: &str) -> String {
+async fn not_passed(capsulectl: &Path, page: &str) -> String {
     let (major, minor, patch) = NEW_LOG_CAPSULECTL;
     let needed = format!("v{major}.{minor}.{patch}");
     match release_of(capsulectl).await {
@@ -259,9 +263,11 @@ async fn not_passed(capsulectl: &Path, page: &str, seal: &str) -> String {
             release.0, release.1, release.2
         ),
         release => {
-            let mut why = format!(
-                "The settlement report did not match its seal, so it is not handed over (page: {page}, seal: {seal})."
-            );
+            let mut why = String::from(if page == "match" {
+                NOT_VERIFIED
+            } else {
+                NOT_SEALED
+            });
             if release.is_none() {
                 why.push_str(&format!(
                     " This capsulectl names no release; one older than {needed} reports this for a report from a newer log."
@@ -298,13 +304,8 @@ pub async fn answer(setup: &Setup) -> Value {
     if check.get("page").and_then(Value::as_str) != Some("match")
         || check.get("verification").and_then(Value::as_str) != Some("VALID")
     {
-        let field = |name: &str| {
-            check
-                .get(name)
-                .and_then(Value::as_str)
-                .unwrap_or("not reported")
-        };
-        return refused(not_passed(capsulectl, field("page"), field("verification")).await);
+        let outcome = check.get("page").and_then(Value::as_str);
+        return refused(not_passed(capsulectl, outcome.unwrap_or_default()).await);
     }
     // The bytes served are the bytes checked: a new report written in
     // between is checked on the next ask, never served unchecked.
@@ -554,7 +555,7 @@ mod tests {
             assert_eq!(answered["state"], "refused", "{version}");
             let why = answered["why"].as_str().unwrap();
             assert_eq!(
-                why.contains("did not match its seal"),
+                why.contains("does not match its seal"),
                 !older,
                 "{version}: {why}"
             );
@@ -569,12 +570,13 @@ mod tests {
     #[tokio::test]
     async fn refuses_a_page_that_does_not_check() {
         let dir = tempfile::tempdir().unwrap();
-        for check in [
-            r#"{"page":"mismatch","verification":"VALID"}"#,
-            r#"{"page":"match","verification":"INVALID"}"#,
+        for (check, said) in [
+            (r#"{"page":"mismatch","verification":"VALID"}"#, NOT_SEALED),
+            (r#"{"page":"mismatch"}"#, NOT_SEALED),
+            (r#"{"page":"match","verification":"INVALID"}"#, NOT_VERIFIED),
             // One field alone is still a check that ran: not a "could not run".
-            r#"{"page":"match"}"#,
-            r#"{"verification":"VALID"}"#,
+            (r#"{"page":"match"}"#, NOT_VERIFIED),
+            (r#"{"verification":"VALID"}"#, NOT_SEALED),
         ] {
             let setup = Setup {
                 report_dir: Some(report_dir(dir.path())),
@@ -584,7 +586,7 @@ mod tests {
             let answered = answer(&setup).await;
             assert_eq!(answered["state"], "refused", "{check}");
             let why = answered["why"].as_str().unwrap();
-            assert!(why.contains("did not match its seal"));
+            assert!(why.starts_with(said), "{check}: {why}");
             assert!(!why.contains('{'), "no raw check JSON in the reason: {why}");
             assert!(answered.get("page").is_none());
         }
@@ -614,7 +616,7 @@ mod tests {
             let why = answered["why"].as_str().unwrap();
             assert!(why.contains("could not run"), "{why}");
             assert!(why.contains("scripts/settlement-report.sh"), "{why}");
-            assert!(!why.contains("did not match its seal"), "{why}");
+            assert!(!why.contains("does not match its seal"), "{why}");
             assert!(answered.get("page").is_none());
         }
     }
