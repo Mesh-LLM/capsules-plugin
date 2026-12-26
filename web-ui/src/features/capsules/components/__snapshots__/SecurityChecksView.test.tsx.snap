@@ -302,9 +302,7 @@ exports[`SecurityChecksView — the drawn pane > a row with no properties and no
    div class="flex flex-col gap-2 rounded border border-border-soft px-2 py-1.5" data-record-section="true"
     button aria-expanded="false" class="ui-control-ghost text-left text-xs font-medium text-foreground" type="button"
      "▸"
-     " The record itself"
-   div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    p class="text-xs text-fg-faint""
+     " The record itself""
 `;
 
 exports[`SecurityChecksView — the drawn pane > closed, with their record still to fetch 1`] = `
@@ -373,9 +371,7 @@ exports[`SecurityChecksView — the drawn pane > closed, with their record still
    div class="flex flex-col gap-2 rounded border border-border-soft px-2 py-1.5" data-record-section="true"
     button aria-expanded="false" class="ui-control-ghost text-left text-xs font-medium text-foreground" type="button"
      "▸"
-     " The record itself"
-   div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    p class="text-xs text-fg-faint""
+     " The record itself""
 `;
 
 exports[`SecurityChecksView — the drawn pane > every group and the record open, before a fetch 1`] = `
@@ -851,9 +847,7 @@ exports[`SecurityChecksView — the drawn pane > every group and the record open
        div class="min-w-0"
         p class="truncate font-mono text-xs text-foreground" title="not recorded"
          "not recorded"
-       div class="min-w-0"
-   div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    p class="text-xs text-fg-faint""
+       div class="min-w-0""
 `;
 
 exports[`SecurityChecksView — the drawn pane > their record fetched and differing > raw 1`] = `
@@ -1284,8 +1278,6 @@ exports[`SecurityChecksView — the drawn pane > their record fetched and differ
       "⧉ copy both"
     pre class="max-h-64 overflow-auto rounded border border-border-soft bg-background p-2 font-mono text-xs text-fg-dim"
      "{\\n  \\"mine\\": {\\n    \\"state\\": \\"present\\",\\n    \\"capsule_id\\": \\"mine-capsule-1\\"\\n  },\\n  \\"theirs\\": {\\n    \\"state\\": \\"NOT_CHECKED\\",\\n    \\"capsule_id\\": \\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\n    \\"peer_id\\": \\"peer-1\\"\\n  }\\n}"
-   div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    p class="text-xs text-fg-faint"
  span data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0""
 `;
 
@@ -1831,7 +1823,5 @@ exports[`SecurityChecksView — the drawn pane > their record fetched and differ
         p class="truncate font-mono text-xs text-foreground" title="peer-1"
          "peer-1"
        div class="min-w-0"
-   div class="flex flex-col gap-1.5 border-t border-border-soft pt-2"
-    p class="text-xs text-fg-faint"
  span data-radix-focus-guard="" style="outline: none; opacity: 0; position: fixed; pointer-events: none;" tabindex="0""
 `;

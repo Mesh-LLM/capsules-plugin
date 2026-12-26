@@ -360,7 +360,7 @@ export function SecurityChecksView({
         }))
       }
     },
-    saveNote: receiptPageOffered(row.raw) ? RECEIPT_PAGE_SENTENCE : ''
+    saveNote: RECEIPT_PAGE_SENTENCE
   })
 
   const toggleStyle = (pressed: boolean) => (pressed ? 'outline' : 'ghost')
@@ -469,10 +469,10 @@ export function SecurityChecksView({
           </div>
         ),
         // "Save receipt page": this exchange's receipt as a page for an outside
-        // party (Steven's 10-29 ruling, item 1). A row known to have no receipt
-        // offers none (#809).
-        'slot:save': () =>
-          receiptPageOffered(row.raw) ? <SaveReceiptPage exchangeKey={row.exchangeKey} row={row.raw} /> : null
+        // party (Steven's 10-29 ruling, item 1).
+        'slot:save': () => <SaveReceiptPage exchangeKey={row.exchangeKey} row={row.raw} />,
+        // A row known to have no receipt offers none, sentence included (#809).
+        ...(receiptPageOffered(row.raw) ? {} : { 'checks-save': () => null })
       }}
     />
   )
