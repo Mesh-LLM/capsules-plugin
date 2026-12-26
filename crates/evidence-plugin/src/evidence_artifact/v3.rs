@@ -282,6 +282,69 @@ mod tests {
         assert_eq!(listed[0].status, super::super::ReceiptStatus::Unverified);
     }
 
+    /// Through the whole check: a SCRAPI receipt over the /3 statement counts
+    /// under the service's configured key and refuses under another.
+    #[test]
+    fn a_scrapi_receipt_beside_a_v3_answer_is_checked_under_the_configured_key() {
+        use sha2::{Digest, Sha256};
+        let file: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/interop_v3_record_answers.json"
+        ))
+        .unwrap();
+        let case = &file["cases"][0];
+        let policy = &case["pins"]["trust_policy"];
+        let responder = VerifyingKey::from_bytes(
+            &hex::decode(policy["responder_keys"][0].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        )
+        .unwrap();
+        let log = VerifyingKey::from_bytes(
+            &hex::decode(policy["log_keys"][0]["kid"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        )
+        .unwrap();
+        let sent = case["inputs"]["request"]["octets_text"].as_str().unwrap();
+        let mut reply: Value = serde_json::from_str(
+            case["inputs"]["replies"][0]["octets_text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let (out, statement) = check(sent.as_bytes(), &reply, &responder, &log).unwrap();
+        let entry: [u8; 32] = Sha256::digest(&statement).into();
+        let service = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+        let url = "scrapi+https://witness.example";
+        reply[WITNESS_RECEIPTS] = json!([{
+            "checkpoint": out["anchor"],
+            "witness": {"ts_url": url, "leaf_index": 0, "tree_size": 1,
+                "entry_hash": hex::encode(entry),
+                "receipt_b64": crate::evidence_answer::tests::mint_receipt(&entry, &service),
+                "statement_type": "", "is_stub": false, "registered_at": ""},
+        }]);
+        let checked = |key: &ed25519_dalek::SigningKey| {
+            let keys = std::collections::BTreeMap::from([(
+                url.to_string(),
+                hex::encode(key.verifying_key().as_bytes()),
+            )]);
+            crate::evidence_answer::verify_response_with(
+                sent.as_bytes(),
+                &reply,
+                &responder,
+                Some(&log),
+                &keys,
+            )
+        };
+        let counted = checked(&service);
+        assert_eq!(counted["state"], "artifact", "{counted}");
+        assert_eq!(counted["witnessed"], 1, "{counted}");
+        let refused = checked(&ed25519_dalek::SigningKey::from_bytes(&[42; 32]));
+        assert_eq!(refused["reason"], "witness_receipt_unverified", "{refused}");
+    }
+
     /// A /3 refusal's `policy_digest` is signed with it: changing or adding one
     /// afterwards leaves no refusal.
     #[test]
