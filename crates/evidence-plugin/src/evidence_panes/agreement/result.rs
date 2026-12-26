@@ -626,7 +626,8 @@ mod tests {
     /// is listed without a proof.
     #[test]
     fn every_proof_verifies_from_the_companion_alone() {
-        use cll::mmr::{pos_to_leaf_index, root_from_peaks, InclusionProof};
+        use cll::mmr::{pos_to_leaf_index, root_from_peaks};
+        use cll_named::mmr::InclusionProof;
 
         let dir = tempfile::tempdir().unwrap();
         let key = ed25519_dalek::SigningKey::from_bytes(&[0x5e; 32]);
@@ -679,7 +680,8 @@ mod tests {
                 .unwrap()
                 .try_into()
                 .unwrap();
-            assert!(cll::mmr::verify_inclusion(
+            assert!(cll_named::mmr::verify_inclusion_with_format(
+                cll_named::mmr::LeafFormat::Cll02,
                 &root_from_peaks(peaks),
                 checkpoint.mmr_size,
                 leaf,

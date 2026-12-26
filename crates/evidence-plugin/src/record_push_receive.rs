@@ -963,7 +963,7 @@ fn verify_bundle_inclusion(
         .ok()?;
 
     let p = &bundle["inclusion"]["proof"];
-    let proof = cll::mmr::InclusionProof {
+    let proof = cll_named::mmr::InclusionProof {
         v: u32::try_from(count(&p["v"])?).ok()?,
         kind: p["kind"].as_str()?.to_string(),
         size: count(&p["size"])?,
@@ -975,7 +975,14 @@ fn verify_bundle_inclusion(
     let leaf_index = count(&bundle["inclusion"]["leaf_index"])?;
     let root: [u8; 32] = hex::decode(&checkpoint.root).ok()?.try_into().ok()?;
     let body_digest: [u8; 32] = hex::decode(capsule_id).ok()?.try_into().ok()?;
-    if !cll::mmr::verify_inclusion(&root, checkpoint.mmr_size, leaf_index, &body_digest, &proof) {
+    if !cll_named::mmr::verify_inclusion_with_format(
+        cll_named::mmr::LeafFormat::Cll02,
+        &root,
+        checkpoint.mmr_size,
+        leaf_index,
+        &body_digest,
+        &proof,
+    ) {
         return None;
     }
 
@@ -2020,6 +2027,57 @@ mod pq_mldsa_vectors {
 
 /// A pushed half its peer signed with ML-DSA, under that peer's Ed25519
 /// checkpoint (Mesh-LLM/capsules-plugin#465).
+#[cfg(test)]
+mod named_leaf {
+    use super::*;
+    use cll_named::mmr::{add_leaf, inclusion_proof, LeafFormat, MemoryNodeStore, NodeReader};
+
+    /// A signed one-record bundle whose log uses `leaf`, and whether it
+    /// verifies.
+    fn verifies(leaf: LeafFormat) -> bool {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let key_id = hex::encode(signer.verifying_key().to_bytes());
+        let capsule_id = [5u8; 32];
+        let mut nodes = MemoryNodeStore::new();
+        let value = leaf.leaf(0, &capsule_id).unwrap();
+        add_leaf(&mut nodes, value).unwrap();
+        let mut checkpoint = cll::checkpoint::CheckpointRecord {
+            v: 1,
+            kind: "mmr_checkpoint".to_string(),
+            log_id: "node".to_string(),
+            mmr_size: nodes.size(),
+            root: hex::encode(nodes.node(0)),
+            prev_size: 0,
+            prev_root: String::new(),
+            key_id: key_id.clone(),
+            timestamp: "2026-12-26T12:00:00Z".to_string(),
+            signature: String::new(),
+            witnesses: Vec::new(),
+        };
+        checkpoint.signature =
+            cll::checkpoint::try_sign_checkpoint_digest(&checkpoint, &signer).unwrap();
+        let proof = inclusion_proof(&nodes, 0, nodes.size()).unwrap();
+        let bundle = json!({
+            "checkpoint": checkpoint,
+            "inclusion": {
+                "leaf_index": 0,
+                "proof": {
+                    "v": proof.v, "kind": proof.kind, "size": proof.size,
+                    "leaf_index": proof.leaf_index, "witness": proof.witness,
+                    "peaks_left": proof.peaks_left, "peaks_right": proof.peaks_right,
+                },
+            },
+        });
+        verify_bundle_inclusion(&hex::encode(capsule_id), &[key_id], &bundle).is_some()
+    }
+
+    #[test]
+    fn a_pushed_bundle_needs_the_cll_02_leaf() {
+        assert!(verifies(LeafFormat::Cll02));
+        assert!(!verifies(LeafFormat::Mmr01));
+    }
+}
+
 #[cfg(test)]
 mod ml_dsa_push {
     use super::*;

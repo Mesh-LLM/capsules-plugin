@@ -31,7 +31,9 @@ use cll::checkpoint::{try_sign_checkpoint_digest, CheckpointRecord};
 use cll::mmr::{
     add_leaf, leaf_count, leaf_hash, peaks, root_from_peaks, Hash, MemoryNodeStore, NodeReader,
 };
-use cll::range_proof::{range_proof, verify_range, RangeProof};
+use cll::range_proof::{range_proof, RangeProof};
+use cll_named::mmr::LeafFormat;
+use cll_named::range_proof::{verify_range_with_format, RangeProof as ReceivedRangeProof};
 use ed25519_dalek::SigningKey;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
 use schemars::JsonSchema;
@@ -345,12 +347,12 @@ fn proof_json(proof: &RangeProof) -> Value {
     })
 }
 
-fn proof_from_json(value: &Value) -> Option<RangeProof> {
+fn proof_from_json(value: &Value) -> Option<ReceivedRangeProof> {
     let obj = value.as_object()?;
     if obj.len() != 6 {
         return None;
     }
-    Some(RangeProof {
+    Some(ReceivedRangeProof {
         v: u32::try_from(obj.get("v")?.as_u64()?).ok()?,
         kind: obj.get("kind")?.as_str()?.to_string(),
         size: obj.get("size")?.as_u64()?,
@@ -681,7 +683,8 @@ pub fn check(
         .map(|(i, line)| checker_body_digest(rule, i, line))
         .collect::<Result<Vec<_>, _>>()?;
     let root = hex_hash(&cp.root).ok_or("the checkpoint's root is not a digest")?;
-    if !verify_range(&root, cp.mmr_size, from, to, &digests, &proof) {
+    let leaf = LeafFormat::Cll02;
+    if !verify_range_with_format(leaf, &root, cp.mmr_size, from, to, &digests, &proof) {
         return Err(format!(
             "the copied lines are not leaves {from}..={to} of the checkpointed {file}"
         ));
@@ -916,6 +919,42 @@ mod tests {
         let copy = std::fs::read(dir.path().join(PROVENANCE)).unwrap();
         let ok = check(&copy, &reply, &key_id(), None).unwrap();
         assert!(ok.contains("whole file"), "{ok}");
+    }
+
+    /// A reply over the whole of `copy`, its tree built with `leaf`.
+    fn reply_with_leaf(copy: &str, leaf: LeafFormat) -> Value {
+        let mut nodes = MemoryNodeStore::new();
+        for (i, line) in complete_lines(copy.as_bytes()).0.iter().enumerate() {
+            let digest = checker_body_digest(LeafRule::Sha256Line, i, line).unwrap();
+            let value = leaf.leaf(nodes.size(), &digest).unwrap();
+            add_leaf(&mut nodes, value).unwrap();
+        }
+        let tree = Tree { nodes };
+        let log_id = file_log_id(LOG, PROVENANCE);
+        let ts = "2026-12-26T12:00:00Z";
+        let (cp, cose) = signed_cut(&tree, log_id, 0, ts, &key()).unwrap();
+        let to = leaf_count(cp.mmr_size).unwrap() - 1;
+        let proof = range_proof(&tree.nodes, 0, to, cp.mmr_size).unwrap();
+        json!({
+            "ledger_checkpoint": REPLY_VERSION,
+            "file": PROVENANCE,
+            "leaf_digest": LEAF_SHA256_LINE,
+            "checkpoint": cp,
+            "checkpoint_cose": hex::encode(cose),
+            "range_proof": proof_json(&proof),
+        })
+    }
+
+    /// The `cll-02` leaf is named: an existing log's copy passes, and the
+    /// same lines in an `mmr-profile-01` log do not.
+    #[test]
+    fn a_checked_copy_needs_the_cll_02_leaf() {
+        let copy = lines(0..5);
+        let old = reply_with_leaf(&copy, LeafFormat::Cll02);
+        check(copy.as_bytes(), &old, &key_id(), None).unwrap();
+        let new = reply_with_leaf(&copy, LeafFormat::Mmr01);
+        let why = check(copy.as_bytes(), &new, &key_id(), None).unwrap_err();
+        assert!(why.contains("not leaves"), "{why}");
     }
 
     #[test]

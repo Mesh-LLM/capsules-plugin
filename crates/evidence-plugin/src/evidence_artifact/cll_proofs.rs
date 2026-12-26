@@ -5,7 +5,8 @@
 //! right]`, both in CBOR. Reading one never trusts its sizes or indices
 //! beyond the profile's integers.
 
-use cll::mmr::{pos_to_leaf_index, root_from_peaks, verify_inclusion, Hash, InclusionProof};
+use cll::mmr::{pos_to_leaf_index, root_from_peaks, Hash};
+use cll_named::mmr::{verify_inclusion_with_format, InclusionProof, LeafFormat};
 
 /// The longest inclusion path an MMR of profile size can have.
 const MAX_PATH: usize = 64;
@@ -37,7 +38,7 @@ pub(crate) fn inclusion_leaf(octets: &[u8]) -> Option<u64> {
 
 /// Whether `proof` proves the leaf `leaf` with entry `entry` in the MMR of
 /// `size` nodes whose peaks are `peaks` (profile §6.2.1 step 12). The item's
-/// node index must be the leaf's own, and `cll::mmr::verify_inclusion`
+/// node index must be the leaf's own, and `verify_inclusion_with_format`
 /// derives the path's shape from the leaf and `size`, so the path must climb
 /// from that node to the one peak that holds it. A leaf cannot be passed off
 /// at another position or under another size: a peak that is itself a leaf
@@ -70,7 +71,8 @@ pub(crate) fn proves(proof: &[u8], leaf: u64, entry: &Hash, size: u64, peaks: &[
         peaks_left: hex(&peaks[..k]),
         peaks_right: hex(&peaks[k + 1..]),
     };
-    verify_inclusion(&root_from_peaks(peaks), size, leaf, entry, &item)
+    let root = root_from_peaks(peaks);
+    verify_inclusion_with_format(LeafFormat::Cll02, &root, size, leaf, entry, &item)
 }
 
 /// Whether `proof` (a `cll-consistency-proof` item) proves that the MMR of
@@ -151,6 +153,38 @@ mod tests {
         let forged = encode_inclusion_proof(0, &[]).unwrap();
         assert!(!proves(&forged, 0, &entries[2], size, &peak_hashes));
         assert!(!proves(&proof(2), 2, &entries[2], size, &peak_hashes[..1]));
+    }
+
+    /// The `cll-02` leaf is named: the same entries in an `mmr-profile-01`
+    /// log do not prove.
+    #[test]
+    fn an_mmr_profile_01_log_does_not_prove() {
+        use cll::mmr::{add_leaf, node_count, peaks, MemoryNodeStore, NodeReader};
+        let entries = [[1u8; 32], [2u8; 32], [3u8; 32]];
+        let mut nodes = MemoryNodeStore::new();
+        for e in &entries {
+            let leaf = LeafFormat::Mmr01.leaf(nodes.size(), e).unwrap();
+            add_leaf(&mut nodes, leaf).unwrap();
+        }
+        let size = node_count(entries.len() as u64);
+        let peak_hashes: Vec<Hash> = peaks(size)
+            .unwrap()
+            .iter()
+            .map(|&p| nodes.node(p))
+            .collect();
+        for (leaf, entry) in entries.iter().enumerate() {
+            let path: Vec<Hash> = cll::mmr::inclusion_proof(&nodes, leaf as u64, size)
+                .unwrap()
+                .witness
+                .iter()
+                .map(|h| hex::decode(h).unwrap().try_into().unwrap())
+                .collect();
+            let proof = encode_inclusion_proof(leaf as u64, &path).unwrap();
+            assert!(
+                !proves(&proof, leaf as u64, entry, size, &peak_hashes),
+                "{leaf}"
+            );
+        }
     }
 
     /// A consistency proof is read as deterministic CBOR (evidence-request's

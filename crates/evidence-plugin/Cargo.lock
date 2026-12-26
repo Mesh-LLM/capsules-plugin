@@ -614,6 +614,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "checkpointed-local-log"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6aebe382f5aa0dbf6e64778ff0465e29d4d49de2d620a03b4b81e2f3bf07663"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "coset",
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1069,6 +1090,7 @@ dependencies = [
  "capsule-evidence-store 0.0.4",
  "capsule-evidence-store 0.0.6",
  "checkpointed-local-log 0.13.0",
+ "checkpointed-local-log 0.14.1",
  "chrono",
  "ciborium",
  "coset",

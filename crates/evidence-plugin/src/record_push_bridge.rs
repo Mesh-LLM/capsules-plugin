@@ -2576,7 +2576,7 @@ pub(crate) mod tests {
                 .map(|v| v.as_str().unwrap().to_string())
                 .collect::<Vec<_>>()
         };
-        let proof = crate::producer::checkpoint::InclusionProof {
+        let proof = cll_named::mmr::InclusionProof {
             v: p["v"].as_u64().unwrap() as u32,
             kind: p["kind"].as_str().unwrap().to_string(),
             size: p["size"].as_u64().unwrap(),
@@ -2600,9 +2600,16 @@ pub(crate) mod tests {
         size: u64,
         leaf_index: u64,
         body: &[u8; 32],
-        proof: &crate::producer::checkpoint::InclusionProof,
+        proof: &cll_named::mmr::InclusionProof,
     ) -> bool {
-        crate::producer::checkpoint::verify_inclusion(root, size, leaf_index, body, proof)
+        cll_named::mmr::verify_inclusion_with_format(
+            cll_named::mmr::LeafFormat::Cll02,
+            root,
+            size,
+            leaf_index,
+            body,
+            proof,
+        )
     }
 
     /// Writes `vectors/record_push_bundle_rust.json`, the bundle the
