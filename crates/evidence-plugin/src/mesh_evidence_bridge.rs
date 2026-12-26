@@ -556,13 +556,26 @@ async fn send_evidence_request_as(
     // A plain record ask goes out under /3 first; refused, once more as
     // every other ask goes.
     let mut retry = None;
-    // Not one that is recorded: the book of asks (`capsule-evidence-store`
-    // 0.0.6) refuses to seal a request naming /3, so it would never be sent.
-    if let Some(v3) = under_v3(request).filter(|_| asks.is_none()) {
-        let answered = send_once(context, peer_id, &v3, asks, this_node, None).await?;
-        match fallback_from_v3(&v3, &answered.answer) {
-            Some(v1) => retry = Some(v1),
-            None => return Ok(answered),
+    if let Some(v3) = under_v3(request) {
+        if asks.is_none() {
+            let answered = send_once(context, peer_id, &v3, asks, this_node, None).await?;
+            match fallback_from_v3(&v3, &answered.answer) {
+                Some(v1) => retry = Some(v1),
+                None => return Ok(answered),
+            }
+        } else {
+            // A recorded ask is sealed before it is sent, and an older
+            // peer's refusal of /3 must leave no record against it. So the
+            // peer is tried once, unrecorded, and /3 is recorded only when
+            // it answers as a /3 responder. Silence or an error leaves the
+            // ask to the profiles below, which record its absence.
+            let probe = renonced(&v3, "/evidence-interop-3-probe");
+            let speaks = send_once(context, peer_id, &probe, None, this_node, None)
+                .await
+                .is_ok_and(|a| answers_v3(&a.answer));
+            if speaks {
+                return send_once(context, peer_id, &v3, asks, this_node, None).await;
+            }
         }
     }
     let request = retry.as_ref().unwrap_or(request);
@@ -748,8 +761,16 @@ fn fallback(
     {
         return None;
     }
-    let mut next = asked.clone();
+    let mut next = renonced(asked, suffix);
     next["profile"] = serde_json::json!(to);
+    Some(next)
+}
+
+/// `asked` as a new request: its nonce with `suffix` appended, or, where that
+/// would pass [`requester_auth::MAX_NONCE_BYTES`], the nonce's SHA-256 in hex
+/// with it, and no signature, since `send_once` signs what it sends.
+fn renonced(asked: &serde_json::Value, suffix: &str) -> serde_json::Value {
+    let mut next = asked.clone();
     if let Some(nonce) = asked.get("nonce").and_then(serde_json::Value::as_str) {
         let retry = if nonce.len() + suffix.len() <= crate::requester_auth::MAX_NONCE_BYTES {
             format!("{nonce}{suffix}")
@@ -762,12 +783,28 @@ fn fallback(
         };
         next["nonce"] = serde_json::json!(retry);
     }
-    // `send_once` signs what it sends; a signature carried over from the
-    // caller covers the earlier profile and nonce, so it goes.
     if let Some(map) = next.as_object_mut() {
         map.remove(crate::requester_auth::MEMBER);
     }
-    Some(next)
+    next
+}
+
+/// Whether `answer` to a `/3` ask shows the peer implements `/3`: an
+/// artifact, or a refusal an older responder would not give one. A responder
+/// that lacks the identifier answers `request_malformed`, or, when busy,
+/// `policy_declined` or `capacity_exceeded`, so none of those count.
+fn answers_v3(answer: &serde_json::Value) -> bool {
+    use evidence_request::registry::Reason;
+    match answer.get("reason").and_then(serde_json::Value::as_str) {
+        None => answer.get("artifact").is_some(),
+        Some(reason) => ![
+            Reason::RequestMalformed,
+            Reason::PolicyDeclined,
+            Reason::CapacityExceeded,
+        ]
+        .iter()
+        .any(|r| r.token() == reason),
+    }
 }
 
 async fn send_once(
@@ -2350,6 +2387,24 @@ mod tests {
     /// What is sent as given, and what asks under /1.
     /// A plain record ask goes out under /3 and falls back once to /1, then
     /// as before to /0; no other ask names /3.
+    #[test]
+    fn an_answer_shows_v3_only_when_an_older_responder_could_not_give_it() {
+        assert!(super::answers_v3(&serde_json::json!({"artifact": "x"})));
+        assert!(super::answers_v3(
+            &serde_json::json!({"reason": "not_authorized"})
+        ));
+        assert!(super::answers_v3(
+            &serde_json::json!({"reason": "no_such_subject"})
+        ));
+        for older in ["request_malformed", "policy_declined", "capacity_exceeded"] {
+            assert!(
+                !super::answers_v3(&serde_json::json!({"reason": older})),
+                "{older}"
+            );
+        }
+        assert!(!super::answers_v3(&serde_json::json!({"error": "nothing"})));
+    }
+
     #[test]
     fn a_plain_record_ask_tries_v3_then_v1_then_v0() {
         use serde_json::json;

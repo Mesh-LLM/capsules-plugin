@@ -1574,3 +1574,65 @@ fn a_chain_that_lost_an_entry_refuses_the_ask() {
         );
     }
 }
+
+/// An ask naming `evidence-interop/3` is sealed, answered and closed by the
+/// newer store's book, over the same ledger, and checked under its rules.
+#[test]
+fn a_v3_ask_is_recorded_with_its_answer_and_its_absence() {
+    let file: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/interop_v3_record_answers.json"
+    ))
+    .unwrap();
+    let case = &file["cases"][0];
+    let policy = &case["pins"]["trust_policy"];
+    let sent = case["inputs"]["request"]["octets_text"].as_str().unwrap();
+    let answered: Value = serde_json::from_str(
+        case["inputs"]["replies"][0]["octets_text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let asked: Value = serde_json::from_str(sent).unwrap();
+    let (capsules, _dir) = state();
+    let key = |k: &Value| k.as_str().unwrap().to_string();
+    let pinned = Pinned {
+        signer: key(&policy["responder_keys"][0]),
+        checkpoint: key(&policy["log_keys"][0]["kid"]),
+    };
+    let now = "2026-10-01T00:00:00Z";
+    let ask = record_request(&capsules, &asked, PEER, None, now).unwrap();
+    record_response(
+        &capsules,
+        &ask.record_id,
+        &digest_of(&asked),
+        &reply(&answered),
+        &json!({"state": "artifact"}),
+        now,
+        None,
+        Some(&pinned),
+    )
+    .unwrap();
+    let mut second = asked.clone();
+    second["nonce"] = json!("n-absent");
+    let ask = record_request(&capsules, &second, PEER, None, now).unwrap();
+    record_absence(
+        &capsules,
+        &ask.record_id,
+        &ask.window_closes,
+        "2026-10-01T01:00:00Z",
+    )
+    .unwrap();
+    let types: Vec<String> = records(&capsules)
+        .iter()
+        .map(|(_, h)| h["record_type"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "evidence_request",
+            "evidence_response",
+            "evidence_request",
+            "recorded_absence"
+        ]
+    );
+}

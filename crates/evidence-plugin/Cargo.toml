@@ -209,6 +209,10 @@ evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", featu
 # `capsule-evidence-store` 0.0.4, so the lock holds that line and its artifact
 # 0.0.7 beside ours; the plugin calls only its record functions, never a shelf.
 evidencebook = { package = "capsule-evidence-store", version = "=0.0.6", features = ["shelf"] }
+# The book of asks for a request naming `evidence-interop/3` (#771): 0.0.6
+# above cannot seal one. It reads no shelf, so none of 0.0.7's log formats is
+# opened; the records go into this node's own ledger.
+evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7" }
 evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
