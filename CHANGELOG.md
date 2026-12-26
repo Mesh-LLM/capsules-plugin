@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## 0.1.30
+
+This release reads files from logs written in the newer format, which the next Action State release writes. capsulectl v0.1.26 or earlier calls such a file invalid. The file is not invalid: update to capsulectl v0.1.27 or later to read it.
+
+Get it here: [capsulectl v0.1.27](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.27).
+
+If you stay on capsules 0.1.29 or earlier: the plugin itself opens no file from another log. It asks a peer for records under `evidence-interop/1` and `/0` only, so it cannot get records from a peer that answers only `/3`. 0.1.30 asks for a single record under `/3` first. No capsules release writes the newer format yet; update before a peer you exchange with moves to it.
+
+### Known issues
+
+- With the payments plugin, you can pay a deposit and get nothing: when the deposit and its fee take all that is left of the daily budget, the deposit is paid, the request is then refused with 402, and the seller keeps the deposit ([ln-payments-plugin#55](https://github.com/Mesh-LLM/ln-payments-plugin/issues/55)). Until it is fixed, keep the daily budget well above what you have spent that day plus one deposit and its fee. That makes it rarer; no budget rules it out, because spending still reaches the limit in the end.
+- Such a deposit, paid for a request that is never sent to the model, is not counted in the Paid or Received totals of `capsules summary` and the Evidence page on either node. The money still moves: check the payments plugin's own ledger ([ln-payments-plugin#56](https://github.com/Mesh-LLM/ln-payments-plugin/issues/56)).
+
+### Added
+
+- A plain `record` ask goes out under `evidence-interop/3` first and, when the peer does not answer it, under `/1` and `/0` as before. This node still answers `/0` and `/1` only, and says so in a `/3` refusal; it sends no derived ask under `/3` (#771).
+
+### Changed
+
+- The Evidence page and saved receipts use the report viewer of [actionstate v0.47.0](https://github.com/action-state-group/actionstate/releases/tag/actionstate%2Fv0.47.0) (npm `@action-state-group/capsule-viewer` 0.47.0), which reads bundles from a newer log. A browser with no WebCrypto ML-DSA, Safari for one, now checks ML-DSA record signatures with the library's JavaScript verifier (#771).
+- A claim in the saved Evidence Result is graded `witnessed` when every record it cites is under this node's latest checkpoint and a witness receipt over that checkpoint verifies; otherwise it stays `self-attested` (#732). The records were under a checkpoint a witness signed. It does not show that what they say is true.
+- On a served request, `capsules receipt` says it can't check the other side's record; the web view's receipt lists it when their record matches yours (same serving node, request, answer and model) and is signed with the key their node announced to your running node (#798).
+
+### Fixed
+
+- A settlement report under a capsulectl older than v0.1.27 is refused naming that version, not called changed (#771).
+- A settlement report that is refused says what to do, and for records that did not pass their check gives the command that names the record; the report keeps its evidence bundle beside the page (#771, #811).
+- "Save receipt page" is not offered for a request with no payment to show, and a page with no receipt is headed "No receipt for this exchange" (#809, #813).
+- A saved receipt page no longer scrolls sideways on a narrow phone (#799).
+- `capsules summary` and the Requests tab say their totals count only payments the host reported (#796).
+- `R-model-stated` reads `not_evaluable`, not `not_met`, when a served half states only a weights digest and the session names its model by an alias or `hf:` id (#794).
+- INSTALL.md says `peer_keys` is set with `CAPSULES_PEER_KEYS`, not under `[plugin.settings]`, and shows the refusal mesh-llm prints for such a line (#810).
+- **A reworded settlement wording pack in evidencebook no longer turns CI red here (Mesh-LLM/capsules-plugin#791).** CI takes the report code from evidencebook's main and the wording pack from the commit `scripts/settlement-report.sh` now names beside its sha256. A daily check opens an issue when main's pack differs, with the new sha256 and the places to move.
+- The crate's tests remove the folders, keys and sockets they make in the temp folder, a failing test's too, and stop the plugin processes they start. CI fails on anything they leave (#804). Test code only.
+- CI: the interop profile runs under the toolchain the job installed, so rustup makes no second component install there (#806).
+
 ## 0.1.29
 
 ### Added
