@@ -1086,11 +1086,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("owner-maint-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> crate::data_dir::test_dir::TestDir {
+        crate::data_dir::test_dir::new(&format!("owner-maint-{tag}-"))
     }
 
     fn seal_exchange(state: &CapsuleState, n: usize) -> String {

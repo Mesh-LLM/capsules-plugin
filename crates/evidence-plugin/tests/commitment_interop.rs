@@ -9,6 +9,8 @@
 //! it bridges, byte for byte, to the stream A's responder opened for the
 //! same channel, as the real hosts do once their channel gates have passed.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     connect_side_stream, read_envelope, write_envelope, LocalListener, LocalStream,
@@ -46,10 +48,11 @@ fn service_history_digest() -> String {
 }
 
 struct Harness {
-    child: tokio::process::Child,
+    child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
-    data_dir: std::path::PathBuf,
+    data_dir: support::Scratch,
+    _folders: [support::Scratch; 2],
 }
 
 impl Harness {
@@ -59,11 +62,10 @@ impl Harness {
 
     /// As [`Self::spawn`], with the witness setting the node starts under.
     async fn spawn_with_witness(node_id: &str, witness: &str) -> Self {
-        let socket_path = std::env::temp_dir().join(format!("commitment-interop-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("commitment-interop-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
-        let data_dir = std::env::temp_dir().join(format!("commitment-interop-data-{}", nonce()));
-        std::fs::create_dir_all(&data_dir).expect("create the data dir");
+        let data_dir = support::folder("commitment-interop-data-");
+        let child_tmp = support::short_folder();
         let mut cmd = Command::new(PLUGIN_BIN);
         cmd.env("MESH_LLM_PLUGIN_ENDPOINT", &socket_path)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
@@ -83,11 +85,11 @@ impl Harness {
             .env_remove("CAPSULES_SHARE_EXCHANGE_CORROBORATION")
             // Keeps the side-stream socket path under `sun_path`'s limit on
             // macOS (`mesh_evidence_bridge_interop.rs`).
-            .env("TMPDIR", "/tmp");
-        let child = cmd.spawn().expect("spawn the capsules plugin");
+            .env("TMPDIR", &child_tmp);
+        let child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
@@ -97,6 +99,7 @@ impl Harness {
             stream,
             next_request_id: 1,
             data_dir,
+            _folders: [socket_path, child_tmp],
         }
     }
 
@@ -300,9 +303,8 @@ fn nonce() -> String {
 
 /// Accept one connection on a fresh socket and copy bytes both ways between
 /// it and `peer` until both sides close: the mesh between two hosts.
-async fn relay_to(peer: LocalStream) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("commitment-relay-{}.sock", nonce()));
-    let _ = std::fs::remove_file(&path);
+async fn relay_to(peer: LocalStream) -> support::Scratch {
+    let path = support::path_in("commitment-relay-", "s");
     let listener = UnixListener::bind(&path).expect("bind relay");
     tokio::spawn(async move {
         let (asker, _) = listener.accept().await.expect("accept the asker");

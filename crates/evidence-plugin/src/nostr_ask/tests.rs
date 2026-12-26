@@ -10,19 +10,13 @@ fn mailbox_hex() -> String {
     hex::encode(mailbox().verifying_key().to_bytes())
 }
 
-fn dir() -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "nostr-ask-{}-{}",
-        std::process::id(),
-        crate::producer::capsule::fresh_store_nonce()
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn dir() -> crate::data_dir::test_dir::TestDir {
+    crate::data_dir::test_dir::new("nostr-ask-")
 }
 
 fn node() -> (
     Arc<crate::capsule_evidence::CapsuleState>,
-    std::path::PathBuf,
+    crate::data_dir::test_dir::TestDir,
 ) {
     let d = dir();
     (

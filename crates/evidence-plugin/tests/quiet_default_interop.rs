@@ -19,6 +19,8 @@
 //! seconds to do. Every wait is bounded ([`SETTLE`], [`STARTUP`]) and fails
 //! loudly.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{LocalListener, PROTOCOL_VERSION};
 use prost::Message;
@@ -55,13 +57,14 @@ fn nonce() -> String {
 }
 
 struct Host {
-    child: tokio::process::Child,
+    child: support::Reaped,
     /// The write half of the plugin's socket.
     writer: LocalWriteHalf,
     /// Every envelope the plugin sends, in order, from [`read_frames`].
     inbox: mpsc::UnboundedReceiver<proto::Envelope>,
     next: u64,
-    data_dir: std::path::PathBuf,
+    data_dir: support::Scratch,
+    _socket: support::Scratch,
     /// Everything peer-bound the plugin has sent so far.
     sent: Vec<String>,
     /// The last mesh stream the plugin asked the host to open, with the
@@ -71,10 +74,9 @@ struct Host {
 
 impl Host {
     async fn spawn(extra_env: &[(&str, &str)]) -> Self {
-        let socket = std::env::temp_dir().join(format!("capsules-quiet-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket);
+        let socket = support::path_in("capsules-quiet-", "s");
         let listener = UnixListener::bind(&socket).unwrap();
-        let data_dir = std::env::temp_dir().join(format!("capsules-quiet-data-{}", nonce()));
+        let data_dir = support::folder("capsules-quiet-data-");
         let mut cmd = Command::new(PLUGIN_BIN);
         cmd.env("MESH_LLM_PLUGIN_ENDPOINT", &socket)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
@@ -91,11 +93,14 @@ impl Host {
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
-        let child = cmd.spawn().unwrap();
-        let stream = timeout(STARTUP, LocalListener::Unix(listener, socket).accept())
-            .await
-            .unwrap_or_else(|_| panic!("the plugin did not connect within {STARTUP:?}"))
-            .unwrap();
+        let child = support::Reaped(cmd.spawn().unwrap());
+        let stream = timeout(
+            STARTUP,
+            LocalListener::Unix(listener, socket.clone()).accept(),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the plugin did not connect within {STARTUP:?}"))
+        .unwrap();
         let (reader, writer) = stream.into_split();
         let (frames, inbox) = mpsc::unbounded_channel();
         tokio::spawn(read_frames(reader, frames));
@@ -105,6 +110,7 @@ impl Host {
             inbox,
             next: 1,
             data_dir,
+            _socket: socket,
             sent: Vec::new(),
             open: None,
         };
@@ -303,7 +309,7 @@ impl Host {
     /// close without an acknowledgement.
     async fn take_push(&mut self) -> String {
         self.watch(SETTLE, |host| host.open.is_some()).await;
-        let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+        let peer = support::path_in("capsules-quiet-peer-", "s");
         let listener = UnixListener::bind(&peer).unwrap();
         self.accept_open_stream(&peer).await;
         let (mut socket, _) = timeout(STARTUP, listener.accept())
@@ -457,8 +463,7 @@ async fn a_default_node_is_quiet_idle_and_pushes_a_completed_exchange_to_the_cou
 /// with nothing written.
 #[tokio::test]
 async fn a_push_waiting_for_its_connection_writes_nothing_once_sharing_is_turned_off() {
-    let dir = std::env::temp_dir().join(format!("capsules-quiet-config-{}", nonce()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = support::folder("capsules-quiet-config-");
     let config = dir.join("config.toml");
     std::fs::write(&config, "version = 1\n").unwrap();
     let mut host = Host::spawn(&[("MESH_LLM_CONFIG", config.to_str().unwrap())]).await;
@@ -520,7 +525,7 @@ async fn a_push_never_acknowledged_does_not_stall_the_next_exchange() {
     let mut host = Host::spawn(NEVER).await;
     host.completed_exchange().await;
     host.watch(SETTLE, |host| host.open.is_some()).await;
-    let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+    let peer = support::path_in("capsules-quiet-peer-", "s");
     let listener = UnixListener::bind(&peer).unwrap();
     host.accept_open_stream(&peer).await;
     let _held = timeout(STARTUP, listener.accept()).await.unwrap().unwrap();
@@ -645,7 +650,7 @@ async fn a_leg_retries_for_an_event_that_arrived_while_it_was_in_flight() {
     )
     .await;
     host.watch(SETTLE, |host| host.open.is_some()).await;
-    let peer = std::env::temp_dir().join(format!("capsules-quiet-peer-{}.sock", nonce()));
+    let peer = support::path_in("capsules-quiet-peer-", "s");
     let listener = UnixListener::bind(&peer).unwrap();
     host.accept_open_stream(&peer).await;
     let (mut socket, _) = timeout(STARTUP, listener.accept()).await.unwrap().unwrap();

@@ -14,6 +14,8 @@
 //! plugin's OWN behavior once reached, not the host's gate (untestable here
 //! without `mesh-llm-host-runtime`; that gate is upstream, unmodified code).
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     connect_side_stream, read_envelope, write_envelope, LocalListener, LocalStream,
@@ -44,10 +46,11 @@ fn service_history_digest() -> String {
 }
 
 struct Harness {
-    child: tokio::process::Child,
+    child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
-    data_dir: std::path::PathBuf,
+    data_dir: support::Scratch,
+    _folders: [support::Scratch; 2],
     /// The channel of each stream `call_tool` was asked to open, in order.
     channels: Vec<String>,
     /// The plugin's stderr, line by line, when it is captured.
@@ -71,12 +74,11 @@ impl Harness {
     }
 
     async fn spawn_with(extra_env: &[(&str, &str)], capture_log: bool) -> Self {
-        let socket_path =
-            std::env::temp_dir().join(format!("mesh-evidence-interop-{}.sock", nonce()));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("mesh-evidence-interop-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
 
-        let data_dir = std::env::temp_dir().join(format!("mesh-evidence-interop-data-{}", nonce()));
+        let data_dir = support::folder("mesh-evidence-interop-data-");
+        let child_tmp = support::short_folder();
         // The "asked of you" log is opt-in: its directory must exist.
         std::fs::create_dir_all(data_dir.join("received-log"))
             .expect("create the received-log dir");
@@ -103,14 +105,14 @@ impl Harness {
             // ~104-byte `sun_path` limit (same class of issue `host_runtime_
             // e2e.rs`'s `RealHost` already works around for `$HOME`-derived
             // plugin socket paths). `/tmp` keeps it well under that limit.
-            .env("TMPDIR", "/tmp");
+            .env("TMPDIR", &child_tmp);
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
         if capture_log {
             cmd.stderr(std::process::Stdio::piped());
         }
-        let mut child = cmd.spawn().expect("spawn the capsules plugin");
+        let mut child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         if let Some(stderr) = child.stderr.take() {
             let log = log.clone();
@@ -124,7 +126,7 @@ impl Harness {
 
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
@@ -135,6 +137,7 @@ impl Harness {
             stream,
             next_request_id: 1,
             data_dir,
+            _folders: [socket_path, child_tmp],
             channels: Vec::new(),
             log,
         }
@@ -367,7 +370,7 @@ impl Harness {
 
 /// A peer that answers one request with what `answer` makes of the bytes it
 /// read, which it hands back.
-async fn peer_answering<F, Fut>(answer: F) -> (std::path::PathBuf, tokio::task::JoinHandle<Vec<u8>>)
+async fn peer_answering<F, Fut>(answer: F) -> (support::Scratch, tokio::task::JoinHandle<Vec<u8>>)
 where
     F: FnOnce(Vec<u8>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Vec<u8>> + Send,
@@ -598,9 +601,8 @@ fn nonce() -> String {
 /// `StreamTransportKind::StreamUnixSocket`/`StreamNamedPipe`; `StreamTcp` is
 /// a `#[cfg(test)]`-only variant internal to the real host, never dialable
 /// from plugin-side code.
-async fn accept_one_remote_peer_connection() -> (UnixListener, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!("mesh-evidence-fake-peer-{}.sock", nonce()));
-    let _ = std::fs::remove_file(&path);
+async fn accept_one_remote_peer_connection() -> (UnixListener, support::Scratch) {
+    let path = support::path_in("mesh-evidence-fake-peer-", "s");
     let listener = UnixListener::bind(&path).expect("bind fake peer");
     (listener, path)
 }
@@ -1053,7 +1055,7 @@ fn pinned_to_the_committed_checkpoint() -> serde_json::Value {
 }
 
 /// A peer that refuses what it reads `policy_declined`, signed.
-async fn peer_declining() -> (std::path::PathBuf, tokio::task::JoinHandle<Vec<u8>>) {
+async fn peer_declining() -> (support::Scratch, tokio::task::JoinHandle<Vec<u8>>) {
     peer_answering(|request| async move {
         let refusal = evidence_request::refusal::sign(
             &evidence_request::digest::request_digest(&request),

@@ -199,8 +199,7 @@ mod tests {
     /// the refusal it signed, as the reply text, never an empty page.
     #[test]
     fn a_node_with_no_checkpoint_serves_its_signed_refusal() {
-        let dir = std::env::temp_dir().join(format!("history-page-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("history-page-");
         let capsules = CapsuleState::open(&dir, "node-under-test").unwrap();
         capsules
             .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))

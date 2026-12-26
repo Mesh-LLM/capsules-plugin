@@ -162,16 +162,13 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::super::{CapsuleState, ExchangeRecord};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::sync::mpsc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ledger-startup-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> crate::data_dir::test_dir::TestDir {
+        crate::data_dir::test_dir::new(&format!("ledger-startup-{tag}-"))
     }
 
     fn seal(state: &CapsuleState, n: usize) -> String {

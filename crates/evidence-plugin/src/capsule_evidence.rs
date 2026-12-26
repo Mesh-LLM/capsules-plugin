@@ -3085,8 +3085,7 @@ pub(crate) mod tests {
     #[test]
     fn routing_choices_chain_in_order_with_the_callers_salt() {
         use crate::producer::capsule::{peer_commitment, RoutingChoiceChange};
-        let dir = std::env::temp_dir().join(format!("cap-route-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-route-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let peer = "e5ba9d1001".repeat(6);
         let (block_salt, unblock_salt) = ([1u8; 32], [2u8; 32]);
@@ -3148,8 +3147,7 @@ pub(crate) mod tests {
     /// accepts the new record shape without any `Ledger::open` change).
     #[test]
     fn emit_citing_record_chains_onto_the_local_head_and_reopens_clean() {
-        let dir = std::env::temp_dir().join(format!("cap-cite-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-cite-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         // First seal one of THIS node's own exchanges, so the citing record has
@@ -3252,8 +3250,7 @@ pub(crate) mod tests {
     /// seals nothing new.
     #[test]
     fn emit_inclusion_citing_record_chains_after_the_half_citation_and_dedups() {
-        let dir = std::env::temp_dir().join(format!("cap-incl-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-incl-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let half = "d".repeat(64);
         let prov = ReceivedHalfProvenance {
@@ -3408,8 +3405,7 @@ pub(crate) mod tests {
     /// and NO hardcoded `temperature=0.0`.
     #[test]
     fn emit_for_exchange_seals_the_real_requested_generation_parameters() {
-        let dir = std::env::temp_dir().join(format!("cap-gp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-gp-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         let request_body = br#"{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":0.7,"top_k":40,"min_p":0.05,"repeat_penalty":1.1,"seed":99}"#;
@@ -3473,8 +3469,7 @@ pub(crate) mod tests {
     /// across every test in this binary, not only the seals below.)
     #[test]
     fn the_executable_is_read_once_per_process_across_many_seals() {
-        let dir = std::env::temp_dir().join(format!("cap-self-hash-once-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-self-hash-once-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let digest_of = |capsule: &Value| {
             capsule
@@ -3538,8 +3533,7 @@ pub(crate) mod tests {
     /// fabricated `temperature=0.0`. Absent facts stay absent.
     #[test]
     fn observed_host_exchange_seals_no_fabricated_generation_parameters() {
-        let dir = std::env::temp_dir().join(format!("cap-gpo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-gpo-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -3578,8 +3572,7 @@ pub(crate) mod tests {
     /// alongside `agent_input_digest`, not a re-derivation of it.
     #[test]
     fn observed_host_exchange_seals_host_binding_from_forwarded_request_digest() {
-        let dir = std::env::temp_dir().join(format!("cap-hb-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-hb-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -3630,8 +3623,7 @@ pub(crate) mod tests {
     /// never a digest over an empty/unknown input.
     #[test]
     fn observed_host_exchange_omits_host_binding_when_host_forwards_no_digest() {
-        let dir = std::env::temp_dir().join(format!("cap-hbn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-hbn-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -3667,8 +3659,7 @@ pub(crate) mod tests {
     /// `host_binding` stays absent there too.
     #[test]
     fn plugin_served_exchange_carries_no_host_binding() {
-        let dir = std::env::temp_dir().join(format!("cap-hbe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-hbe-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let exchange = ExchangeRecord {
             model: "m",
@@ -3693,8 +3684,7 @@ pub(crate) mod tests {
     /// next seal chaining to the last REAL record.
     #[test]
     fn seals_carry_a_store_nonce_and_coarse_time_and_padding_stays_off_the_chain() {
-        let dir = std::env::temp_dir().join(format!("cap-pad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-pad-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let exchange = ExchangeRecord {
             model: "m",
@@ -3760,8 +3750,7 @@ pub(crate) mod tests {
     /// instead of showing zero.
     #[test]
     fn provider_stated_exchange_seals_requester_counts_and_marker_without_node_facts() {
-        let dir = std::env::temp_dir().join(format!("cap-pstated-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-pstated-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let seal = |exchange_id: &'static str, usage: Option<TokenUsage>| {
             let observed = ObservedHostExchange {
@@ -3832,8 +3821,7 @@ pub(crate) mod tests {
     /// REAL response digest — not the terminal-facts fallback.
     #[test]
     fn observed_host_exchange_seals_real_tool_calls_and_response_digest() {
-        let dir = std::env::temp_dir().join(format!("cap-tcd-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-tcd-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         // The REAL served SETI@Home response body carrying the model's real
@@ -3921,8 +3909,7 @@ pub(crate) mod tests {
     /// one. tool_calls_digest is likewise absent when none was forwarded.
     #[test]
     fn observed_host_exchange_falls_back_when_no_response_digest_forwarded() {
-        let dir = std::env::temp_dir().join(format!("cap-fb-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-fb-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -3970,8 +3957,7 @@ pub(crate) mod tests {
     /// this assertion goes red.
     #[test]
     fn observed_host_exchange_with_twin_bracket_id_seals_it_verbatim() {
-        let dir = std::env::temp_dir().join(format!("cap-twin-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-twin-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -4005,8 +3991,7 @@ pub(crate) mod tests {
     /// ordinary row, never a half-bracket.
     #[test]
     fn observed_host_exchange_without_twin_bracket_id_omits_it() {
-        let dir = std::env::temp_dir().join(format!("cap-twin-abs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-twin-abs-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -4046,8 +4031,8 @@ pub(crate) mod tests {
     /// This is what lets a reader bracket the two rows together.
     #[test]
     fn two_observed_host_exchanges_sharing_a_twin_bracket_id_seal_the_identical_value() {
-        let dir_a = std::env::temp_dir().join(format!("cap-twin-a-{}", std::process::id()));
-        let dir_b = std::env::temp_dir().join(format!("cap-twin-b-{}", std::process::id()));
+        let dir_a = crate::data_dir::test_dir::new("cap-twin-a-");
+        let dir_b = crate::data_dir::test_dir::new("cap-twin-b-");
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let state_a = CapsuleState::open(&dir_a, "node-a").expect("open state a");
@@ -4336,8 +4321,7 @@ pub(crate) mod tests {
     /// whichever grade was actually produced.
     #[test]
     fn emit_for_exchange_records_binary_attestation_rung_honestly() {
-        let dir = std::env::temp_dir().join(format!("cap-binary-rung-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-binary-rung-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         let request_body =
@@ -4500,8 +4484,7 @@ pub(crate) mod tests {
     /// the record is `fyi` -- the plugin decided nothing.
     #[test]
     fn observe_path_without_host_digests_is_dispatched_fyi_with_no_placeholders() {
-        let dir = std::env::temp_dir().join(format!("cap-obs-nodig-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-obs-nodig-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let emitted = state
             .emit_for_observed_host_exchange(&observed_with(DispatchPath::RawProxy, None))
@@ -4521,8 +4504,7 @@ pub(crate) mod tests {
     /// seals `confirmed` over exactly those digests -- still `fyi`.
     #[test]
     fn observe_path_with_host_digests_is_confirmed_over_the_real_bodies() {
-        let dir = std::env::temp_dir().join(format!("cap-obs-dig-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-obs-dig-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let req = "1".repeat(64);
         let resp = "2".repeat(64);
@@ -4546,8 +4528,7 @@ pub(crate) mod tests {
     /// plugin.
     #[test]
     fn admitted_path_is_decide_and_confirmed_with_plugin_generated_fallback() {
-        let dir = std::env::temp_dir().join(format!("cap-adm-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-adm-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let mut exchange = sample_exchange("party-1");
         exchange.client_nonce = None;
@@ -4569,8 +4550,7 @@ pub(crate) mod tests {
     /// the record.
     #[test]
     fn observe_path_normalises_host_digests_instead_of_refusing() {
-        let dir = std::env::temp_dir().join(format!("cap-norm-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-norm-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let req = format!("sha256:{}", "1".repeat(64));
         let resp = "A".repeat(64);
@@ -4591,8 +4571,7 @@ pub(crate) mod tests {
     /// `dispatched` with no response digest.
     #[test]
     fn observe_path_treats_an_unusable_host_digest_as_absent() {
-        let dir = std::env::temp_dir().join(format!("cap-bad-dig-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-bad-dig-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let mut observed = observed_with(DispatchPath::RawProxy, None);
         observed.request_digest = Some("md5:abc");
@@ -4612,8 +4591,7 @@ pub(crate) mod tests {
     /// reads as withholding) and must be counted, never dropped silently.
     #[test]
     fn a_refused_seal_consumes_no_seq_and_is_counted() {
-        let dir = std::env::temp_dir().join(format!("cap-noseq-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-noseq-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         // Make the ledger write fail: the record store refuses every record.
         let refuse = crate::chain_store::tests::refuse_records(&dir.join("ledger"));
@@ -4639,8 +4617,7 @@ pub(crate) mod tests {
     /// attestation still names the measured file, by basename.
     #[test]
     fn sealed_records_carry_no_hostname_and_no_absolute_path() {
-        let dir = std::env::temp_dir().join(format!("cap-nohost-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-nohost-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let host = HostProvenance {
             hostname: Some(OPERATOR_HOSTNAME.to_string()),
@@ -4728,8 +4705,7 @@ pub(crate) mod tests {
     /// pair, not the node, is what's sequenced.
     #[test]
     fn emit_for_exchange_seals_monotone_seq_per_counterparty_pair() {
-        let dir = std::env::temp_dir().join(format!("cap-seq-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-seq-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         let first = state
@@ -4757,8 +4733,7 @@ pub(crate) mod tests {
     /// sequences monotonically within that bucket.
     #[test]
     fn observed_host_exchange_seals_monotone_seq_under_the_unknown_counterparty_bucket() {
-        let dir = std::env::temp_dir().join(format!("cap-seq-unk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-seq-unk-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = ObservedHostExchange {
             model: "m",
@@ -4859,8 +4834,7 @@ pub(crate) mod tests {
     /// restart) resumes the pair's counter at 3, never repeating 1.
     #[test]
     fn sequence_counter_survives_a_simulated_restart() {
-        let dir = std::env::temp_dir().join(format!("cap-seq-restart-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-seq-restart-");
         {
             let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
             state
@@ -5435,8 +5409,7 @@ pub(crate) mod tests {
             seal_local_record, RefusedDelivery, ADJUDICATION_ACK_REFUSED_BLOCK,
             ADJUDICATION_ISSUED_BLOCK,
         };
-        let dir = std::env::temp_dir().join(format!("cap-old-purpose-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-old-purpose-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let verdict = "5".repeat(64);
         let refused_key = format!("{verdict}/node-b");
@@ -5509,8 +5482,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_split_main_record_chains_after_its_stage_exchange_records_and_names_them() {
-        let dir = std::env::temp_dir().join(format!("cap-split-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-split-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let (plan, records) = released_split("relayed_all_agree");
         let main = state
@@ -5728,8 +5700,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_split_bundle_carries_exactly_the_stage_records_its_receipt_names() {
-        let dir = std::env::temp_dir().join(format!("cap-split-bundle-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-split-bundle-");
         let body = real_split_bundle(&dir);
         let carried = body[crate::record_push_bridge::SPLIT_STAGE_RECORDS]
             .as_array()
@@ -5750,8 +5721,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_receiving_door_holds_a_split_bundle_as_sealed_now() {
-        let dir = std::env::temp_dir().join(format!("cap-split-door-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-split-door-");
         let body = real_split_bundle(&dir);
         let held = tempfile::tempdir().unwrap();
         let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
@@ -5798,8 +5768,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "regenerates a committed fixture"]
     fn writes_the_split_bundle_fixture() {
-        let dir = std::env::temp_dir().join(format!("split-bundle-fixture-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("split-bundle-fixture-");
         let body = real_split_bundle(&dir);
         let out = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../vectors/split-stage/rust-split-bundle.json");
@@ -5809,8 +5778,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_split_is_refused_on_a_record_that_is_not_served_and_nothing_is_appended() {
-        let dir = std::env::temp_dir().join(format!("cap-split-refuse-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-split-refuse-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let (plan, _) = released_split("relayed_all_agree");
         let refused = state.emit_for_observed_split_exchange(
@@ -5829,9 +5797,10 @@ pub(crate) mod tests {
     /// An earlier "off" policy version is sealed; the record sealed next by
     /// a pushable producer is governed by the "on" version sealed just
     /// before it, not by the stale "off" (the producers' prelude).
-    fn state_with_an_earlier_off_version(tag: &str) -> (CapsuleState, std::path::PathBuf, String) {
-        let dir = std::env::temp_dir().join(format!("cap-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn state_with_an_earlier_off_version(
+        tag: &str,
+    ) -> (CapsuleState, crate::data_dir::test_dir::TestDir, String) {
+        let dir = crate::data_dir::test_dir::new(&format!("cap-{tag}-"));
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let off = crate::commitment::Policy::from_settings(|k| {
             (k == crate::share_policy::ENV_RECORD_AT_COMPLETION).then(|| "off".to_string())
@@ -5880,8 +5849,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stage_record_is_sealed_through_the_single_writer_path() {
-        let dir = std::env::temp_dir().join(format!("cap-stage-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-stage-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let case = split_case("relayed_all_agree");
         let block =
@@ -5908,8 +5876,7 @@ pub(crate) mod tests {
     /// enrichment). `dispatch_path` alone is authoritative here.
     #[test]
     fn remote_mesh_with_no_enrichment_seals_role_requested_not_served() {
-        let dir = std::env::temp_dir().join(format!("cap-role-rm-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-rm-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = observed_with(DispatchPath::RemoteMesh, None);
         let emitted = state
@@ -5934,12 +5901,7 @@ pub(crate) mod tests {
     #[test]
     fn typed_frontend_and_raw_proxy_seal_role_served() {
         for dispatch_path in [DispatchPath::TypedFrontend, DispatchPath::RawProxy] {
-            let dir = std::env::temp_dir().join(format!(
-                "cap-role-served-{:?}-{}",
-                dispatch_path,
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = crate::data_dir::test_dir::new("cap-role-served-");
             let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
             let observed = observed_with(dispatch_path, None);
             let emitted = state
@@ -5960,8 +5922,7 @@ pub(crate) mod tests {
     /// `served_by_node_id` says.
     #[test]
     fn unknown_dispatch_path_seals_role_unknown_never_served() {
-        let dir = std::env::temp_dir().join(format!("cap-role-unk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-unk-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         // Even a served_by_node_id that would otherwise agree with "served"
         // must not upgrade an unrecognized dispatch_path out of "unknown".
@@ -5984,8 +5945,7 @@ pub(crate) mod tests {
     /// unchanged either way.
     #[test]
     fn remote_mesh_with_agreeing_served_by_node_id_stays_requested() {
-        let dir = std::env::temp_dir().join(format!("cap-role-rm-agree-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-rm-agree-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = observed_with(DispatchPath::RemoteMesh, Some("peer-node-3"));
         let emitted = state
@@ -6010,8 +5970,7 @@ pub(crate) mod tests {
     /// code did) would have wrongly sealed `role: "conflict"` here.
     #[test]
     fn remote_mesh_before_self_id_learned_never_conflicts_even_if_it_names_node_id() {
-        let dir = std::env::temp_dir().join(format!("cap-role-rm-preskip-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-rm-preskip-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let observed = observed_with(DispatchPath::RemoteMesh, Some("node-under-test"));
         let emitted = state
@@ -6035,8 +5994,7 @@ pub(crate) mod tests {
     /// comparison here would flip this red).
     #[test]
     fn typed_frontend_learns_self_node_id_from_first_observation_and_seals_served() {
-        let dir = std::env::temp_dir().join(format!("cap-role-tf-learn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-tf-learn-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let real_mesh_node_id = "fa28d0dfe5f0b2c4a8f0fcb15838075e4e5f0b32d6dd5df029588e8992fad5ac";
         let observed = observed_with(DispatchPath::TypedFrontend, Some(real_mesh_node_id));
@@ -6059,8 +6017,7 @@ pub(crate) mod tests {
     /// node's own identity and can never conflict with themselves).
     #[test]
     fn typed_frontend_with_new_served_by_node_id_rotates_learned_self_not_conflict() {
-        let dir = std::env::temp_dir().join(format!("cap-role-tf-rotate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-tf-rotate-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         let first = state
@@ -6093,8 +6050,7 @@ pub(crate) mod tests {
     /// would seal "requested" instead.
     #[test]
     fn remote_mesh_with_learned_self_node_id_seals_conflict() {
-        let dir = std::env::temp_dir().join(format!("cap-role-rm-conflict-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-rm-conflict-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         // First, learn this node's real mesh identity from a locally-served
@@ -6130,8 +6086,7 @@ pub(crate) mod tests {
     /// them itself), so `role` is sealed accordingly, never left `null`.
     #[test]
     fn plugin_served_exchange_seals_role_served_with_no_dispatch_path() {
-        let dir = std::env::temp_dir().join(format!("cap-role-plugin-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-plugin-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let emitted = state
             .emit_for_exchange(&sample_exchange("party-1"))
@@ -6150,8 +6105,7 @@ pub(crate) mod tests {
     /// `unwrap_or_else(|| self.node_id.clone())` here would flip this red.
     #[test]
     fn plugin_served_exchange_seals_unknown_served_by_node_id_before_learning() {
-        let dir = std::env::temp_dir().join(format!("cap-role-plugin-unk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-plugin-unk-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
         let emitted = state
             .emit_for_exchange(&sample_exchange("party-1"))
@@ -6168,9 +6122,7 @@ pub(crate) mod tests {
     /// fabricated one.
     #[test]
     fn plugin_served_exchange_uses_learned_self_node_id_once_known() {
-        let dir =
-            std::env::temp_dir().join(format!("cap-role-plugin-learned-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-plugin-learned-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         state
@@ -6198,8 +6150,7 @@ pub(crate) mod tests {
     /// naming that same id still seals a genuine conflict.
     #[test]
     fn learned_self_node_id_survives_a_simulated_restart() {
-        let dir = std::env::temp_dir().join(format!("cap-role-restart-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-role-restart-");
         {
             let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
             state
@@ -6228,8 +6179,7 @@ pub(crate) mod tests {
     /// pre-existing honest default, never a fabricated value.
     #[test]
     fn requester_side_capsule_carries_the_forwarded_nonce_as_join_key() {
-        let dir = std::env::temp_dir().join(format!("cap-req-nonce-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-req-nonce-");
         let state = CapsuleState::open(&dir, "router-node").expect("open state");
 
         let mut observed = observed_with(DispatchPath::RemoteMesh, Some("peer-node"));
@@ -6258,8 +6208,7 @@ pub(crate) mod tests {
     /// (`peer_asserted`), never promoted to a verified claim.
     #[test]
     fn remote_mesh_seals_the_peer_asserted_capsule_id_as_the_fetch_join_key() {
-        let dir = std::env::temp_dir().join(format!("cap-peer-capid-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-peer-capid-");
         let state = CapsuleState::open(&dir, "router-node").expect("open state");
 
         let mut observed = observed_with(DispatchPath::RemoteMesh, Some("peer-node"));
@@ -6280,9 +6229,7 @@ pub(crate) mod tests {
     /// in for an absent fact.
     #[test]
     fn remote_mesh_without_a_peer_capsule_id_seals_it_null_never_fabricated() {
-        let dir =
-            std::env::temp_dir().join(format!("cap-peer-capid-absent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-peer-capid-absent-");
         let state = CapsuleState::open(&dir, "router-node").expect("open state");
 
         let observed = observed_with(DispatchPath::RemoteMesh, Some("peer-node"));
@@ -6304,9 +6251,7 @@ pub(crate) mod tests {
     /// peer's claim on the OBSERVE path) -- this test pins the SERVE path.
     #[test]
     fn plugin_served_exchange_never_seals_a_peer_capsule_id() {
-        let dir =
-            std::env::temp_dir().join(format!("cap-no-peer-on-served-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-no-peer-on-served-");
         let state = CapsuleState::open(&dir, "solo-node").expect("open state");
 
         let emitted = state
@@ -6335,9 +6280,8 @@ pub(crate) mod tests {
     /// here to prove the join does not depend on it).
     #[test]
     fn proxied_exchange_seals_two_joinable_verified_capsules_by_nonce() {
-        let peer_dir = std::env::temp_dir().join(format!("cap-join-peer-{}", std::process::id()));
-        let router_dir =
-            std::env::temp_dir().join(format!("cap-join-router-{}", std::process::id()));
+        let peer_dir = crate::data_dir::test_dir::new("cap-join-peer-");
+        let router_dir = crate::data_dir::test_dir::new("cap-join-router-");
         let _ = std::fs::remove_dir_all(&peer_dir);
         let _ = std::fs::remove_dir_all(&router_dir);
 
@@ -6460,8 +6404,7 @@ pub(crate) mod tests {
     /// the actual capsule count for one exchange.
     #[test]
     fn local_served_exchange_still_seals_exactly_one_capsule() {
-        let dir = std::env::temp_dir().join(format!("cap-local-one-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::data_dir::test_dir::new("cap-local-one-");
         let state = CapsuleState::open(&dir, "node-under-test").expect("open state");
 
         // The plugin's own handler seals the one capsule for a locally-served
@@ -6505,9 +6448,8 @@ mod settlement_tests {
     use super::*;
     use crate::settlement_channel::{host_shaped_event, parse_and_check, Phase};
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cap-settle-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn temp_dir(tag: &str) -> crate::data_dir::test_dir::TestDir {
+        let dir = crate::data_dir::test_dir::new(&format!("cap-settle-{tag}-"));
         dir
     }
 

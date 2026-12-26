@@ -9,6 +9,8 @@
 //! pinned release cannot reach this hook; this test is the proof until one
 //! does.
 
+mod support;
+
 use mesh_llm_plugin::proto::{self, envelope::Payload};
 use mesh_llm_plugin::{
     read_envelope, write_envelope, LocalListener, LocalStream, PROTOCOL_VERSION,
@@ -28,21 +30,20 @@ const DENIED: &str = "dd00000000000000000000000000000000000000000000000000000000
 const STRANGER: &str = "5500000000000000000000000000000000000000000000000000000000000003";
 
 struct Host {
-    child: tokio::process::Child,
+    child: support::Reaped,
     stream: LocalStream,
     next_request_id: u64,
-    data_dir: PathBuf,
+    data_dir: support::Scratch,
+    _socket: support::Scratch,
     /// What the plugin sent that answered none of this host's requests.
     others: Vec<Payload>,
 }
 
 impl Host {
     async fn spawn(env: &[(&str, &str)]) -> Self {
-        let tag = format!("{}-{}", std::process::id(), rand_tag());
-        let socket_path = std::env::temp_dir().join(format!("capsules-admission-{tag}.sock"));
-        let _ = std::fs::remove_file(&socket_path);
+        let socket_path = support::path_in("capsules-admission-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
-        let data_dir = std::env::temp_dir().join(format!("capsules-admission-data-{tag}"));
+        let data_dir = support::folder("capsules-admission-data-");
         let mut cmd = Command::new(PLUGIN_BIN);
         cmd.env("MESH_LLM_PLUGIN_ENDPOINT", &socket_path)
             .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
@@ -63,10 +64,10 @@ impl Host {
         for (key, value) in env {
             cmd.env(key, value);
         }
-        let child = cmd.spawn().expect("spawn the capsules plugin");
+        let child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
         let stream = timeout(
             TEST_TIMEOUT,
-            LocalListener::Unix(listener, socket_path).accept(),
+            LocalListener::Unix(listener, socket_path.clone()).accept(),
         )
         .await
         .expect("plugin connected before timeout")
@@ -76,6 +77,7 @@ impl Host {
             stream,
             next_request_id: 1,
             data_dir,
+            _socket: socket_path,
             others: Vec::new(),
         }
     }
@@ -194,7 +196,7 @@ impl Host {
         }
     }
 
-    async fn shutdown(mut self) -> PathBuf {
+    async fn shutdown(mut self) -> support::Scratch {
         let id = self
             .send(Payload::ShutdownRequest(proto::ShutdownRequest {
                 reason: "admission interop complete".to_string(),
@@ -211,16 +213,6 @@ impl Host {
         assert!(status.success(), "plugin process exited with {status:?}");
         self.data_dir
     }
-}
-
-fn rand_tag() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos() as u64;
-    nanos ^ (NEXT.fetch_add(1, Ordering::Relaxed) << 32)
 }
 
 fn remote(id: &str) -> String {
@@ -543,7 +535,7 @@ async fn an_admitted_request_starts_an_agreement_set_up_and_a_denied_one_does_no
 /// (#655). Under an explicit grant with `admission = true` it refuses as ever.
 #[tokio::test]
 async fn admission_is_answered_only_where_the_grant_allows_it() {
-    let config = std::env::temp_dir().join(format!("capsules-nogrant-{}.toml", rand_tag()));
+    let config = support::path_in("capsules-nogrant-", "config.toml");
     std::fs::write(
         &config,
         "version = 1\n\n[[plugin]]\nname = \"capsules\"\nenabled = true\n\n[plugin.settings]\nadmission_default = \"no\"\n",
@@ -698,7 +690,7 @@ fn a_removed_admission_variable_stops_the_start() {
         ("CAPSULES_ADMISSION_DENY", "peer blocks"),
         ("CAPSULES_ADMISSION_DEFAULT", "`admission_default`"),
     ] {
-        let data_dir = std::env::temp_dir().join(format!("capsules-removed-{}", rand_tag()));
+        let data_dir = support::path_in("capsules-removed-", "data");
         let out = std::process::Command::new(PLUGIN_BIN)
             .env("MESH_LLM_PLUGIN_ENDPOINT", data_dir.join("no-host.sock"))
             .env("CAPSULES_DATA_DIR", &data_dir)

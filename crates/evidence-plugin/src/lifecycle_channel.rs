@@ -1265,7 +1265,7 @@ mod tests {
     /// the host never reported provenance for (leaving capsule slots honest).
     #[test]
     fn latest_provenance_for_model_picks_most_recent_and_scopes_by_model() {
-        let dir = std::env::temp_dir().join(format!("lc-test-{}", std::process::id()));
+        let dir = crate::data_dir::test_dir::new("lc-test-");
         let store = ObservedLifecycleEvents::open(&dir).expect("open store");
 
         let event = |model: &str, gpu: Option<&str>| OpenAiExchangeEnvelope {

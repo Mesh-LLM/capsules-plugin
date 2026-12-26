@@ -72,12 +72,8 @@ fn relay(stored: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
     (url, got)
 }
 
-fn dir() -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "mailbox-{}-{}",
-        std::process::id(),
-        crate::producer::capsule::fresh_store_nonce()
-    ));
+fn dir() -> crate::data_dir::test_dir::TestDir {
+    let d = crate::data_dir::test_dir::new("mailbox-");
     std::fs::create_dir_all(&d).unwrap();
     d
 }

@@ -570,6 +570,56 @@ fn received_log_target(
     }
 }
 
+/// The folder a test works in (#804).
+#[cfg(test)]
+pub(crate) mod test_dir {
+    use std::path::{Path, PathBuf};
+
+    /// A fresh folder under the temp folder, removed with everything in it
+    /// when this is dropped, a failing test's too.
+    pub(crate) struct TestDir {
+        path: PathBuf,
+        _removed_on_drop: tempfile::TempDir,
+    }
+
+    pub(crate) fn new(prefix: &str) -> TestDir {
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir()
+            .expect("make a test folder");
+        TestDir {
+            path: dir.path().to_path_buf(),
+            _removed_on_drop: dir,
+        }
+    }
+
+    impl std::ops::Deref for TestDir {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.path
+        }
+    }
+
+    impl AsRef<Path> for TestDir {
+        fn as_ref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    #[test]
+    fn a_failing_test_leaves_no_folder() {
+        let mut made = PathBuf::new();
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let dir = new("test-dir-");
+            made.clone_from(&dir);
+            std::fs::write(dir.join("key"), "x").unwrap();
+            panic!("a failing assertion");
+        }));
+        assert!(failed.is_err());
+        assert!(!made.as_os_str().is_empty() && !made.exists(), "{made:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,7 +725,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dropped_lock_file_is_free_while_a_copy_of_it_lives() {
-        let path = tmp("lock-file-copied").join(LOCK_FILE);
+        let dir = tmp("lock-file-copied");
+        let path = dir.join(LOCK_FILE);
         let held = take(&path, "lock file").unwrap().expect("first lock");
         assert!(take(&path, "lock file").unwrap().is_err(), "held");
         let copy = held.0.try_clone().unwrap();
@@ -702,7 +753,7 @@ mod tests {
 
     /// `<parent>/capsule-emit-mesh` holding a node with `records` sealed
     /// records, as 0.1.2 left it; `<parent>/capsules` is where it belongs.
-    fn old_node(label: &str, records: usize) -> (PathBuf, PathBuf) {
+    fn old_node(label: &str, records: usize) -> (super::test_dir::TestDir, PathBuf, PathBuf) {
         let parent = tmp(label);
         let old = parent.join(OLD_APP_DIR);
         let state = crate::capsule_evidence::CapsuleState::open(&old, "node-under-test").unwrap();
@@ -721,7 +772,8 @@ mod tests {
                 })
                 .unwrap();
         }
-        (old, parent.join(APP_DIR))
+        let new = parent.join(APP_DIR);
+        (parent, old, new)
     }
 
     #[test]
@@ -736,7 +788,7 @@ mod tests {
     /// writer still running there is never raced.
     #[test]
     fn an_existing_node_keeps_its_old_directory_in_place() {
-        let (old, new) = old_node("old-in-place", 3);
+        let (_parent, old, new) = old_node("old-in-place", 3);
         let key = std::fs::read(old.join(NODE_KEY)).unwrap();
         let ledger = std::fs::read(old.join(LEDGER_SHELF)).unwrap();
         assert_eq!(
@@ -750,7 +802,7 @@ mod tests {
 
     #[test]
     fn a_node_under_both_names_is_refused() {
-        let (old, new) = old_node("old-both", 1);
+        let (_parent, old, new) = old_node("old-both", 1);
         crate::capsule_evidence::CapsuleState::open(&new, "other").unwrap();
         let message = existing_old_default(&new, false).unwrap_err().to_string();
         assert!(message.contains("both"), "{message}");
@@ -760,7 +812,7 @@ mod tests {
 
     #[test]
     fn a_directory_the_operator_chose_is_used_as_is() {
-        let (_old, new) = old_node("old-chosen", 1);
+        let (_parent, _old, new) = old_node("old-chosen", 1);
         assert!(existing_old_default(&new, true).unwrap().is_none());
     }
 
@@ -769,7 +821,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_ledger_another_process_has_open_is_refused() {
-        let (old, _new) = old_node("old-held", 1);
+        let (_parent, old, _new) = old_node("old-held", 1);
         let mut holder = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
@@ -815,7 +867,8 @@ mod tests {
     #[test]
     fn a_lock_file_that_is_a_link_is_refused() {
         let dir = tmp("lock-link-file");
-        let elsewhere = tmp("lock-link-target").join("important");
+        let target = tmp("lock-link-target");
+        let elsewhere = target.join("important");
         std::fs::write(&elsewhere, "keep me").unwrap();
         std::os::unix::fs::symlink(&elsewhere, dir.join(LOCK_FILE)).unwrap();
         assert!(lock(&dir).is_err());
@@ -838,9 +891,8 @@ mod tests {
         assert!(message.contains(&expected), "{message}");
     }
 
-    fn tmp(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("data-dir-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn tmp(label: &str) -> super::test_dir::TestDir {
+        let dir = crate::data_dir::test_dir::new(&format!("data-dir-{label}-"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -974,7 +1026,7 @@ mod tests {
 
     #[test]
     fn only_the_directory_locked_at_start_is_written() {
-        let base = std::env::temp_dir().join(format!("received-writable-{}", std::process::id()));
+        let base = crate::data_dir::test_dir::new("received-writable-");
         let (locked, other) = (base.join("locked"), base.join("made-later"));
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::create_dir_all(&other).unwrap();

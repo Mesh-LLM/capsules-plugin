@@ -554,10 +554,23 @@ mod tests {
     /// Same convention `capsule_evidence`'s own tests use -- a process-id-suffixed
     /// dir under the OS temp root, wiped before open -- rather than adding a
     /// `tempfile` dependency for one test module.
-    fn open_state(label: &str) -> CapsuleState {
-        let dir = std::env::temp_dir().join(format!("ledger-fetch-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        CapsuleState::open(&dir, "ledger-fetch-test").expect("open capsule state")
+    /// A node's state and the folder it is in, which goes after it.
+    struct Node {
+        state: CapsuleState,
+        _dir: crate::data_dir::test_dir::TestDir,
+    }
+
+    impl std::ops::Deref for Node {
+        type Target = CapsuleState;
+        fn deref(&self) -> &CapsuleState {
+            &self.state
+        }
+    }
+
+    fn open_state(label: &str) -> Node {
+        let dir = crate::data_dir::test_dir::new(&format!("ledger-fetch-{label}-"));
+        let state = CapsuleState::open(&dir, "ledger-fetch-test").expect("open capsule state");
+        Node { state, _dir: dir }
     }
 
     /// The record's other side: a node whose key the host announced.
@@ -1167,7 +1180,8 @@ mod tests {
     async fn an_oversized_inbound_request_is_refused_unanswered() {
         use crate::mesh_evidence_bridge::MAX_SIDE_STREAM_BYTES;
         use tokio::io::AsyncReadExt;
-        let state = Arc::new(open_state("oversized-request"));
+        let node = open_state("oversized-request");
+        let state = Arc::new(node.state);
         // Short ids: the socket path must fit the platform limit (104 bytes
         // on macOS).
         let listener = bind_side_stream("c", &next_stream_id("lf")).await.unwrap();
