@@ -49,8 +49,9 @@ fn key_id(key: &SigningKey) -> String {
 
 /// A node with its own key and ledger.
 struct Node {
-    _dir: tempfile::TempDir,
     state: CapsuleState,
+    // After the state, which writes as it is dropped.
+    _dir: tempfile::TempDir,
 }
 
 fn node(name: &str) -> Node {
