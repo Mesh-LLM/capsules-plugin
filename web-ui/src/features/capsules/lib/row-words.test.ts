@@ -111,7 +111,12 @@ describe("the route's refusals, as a row says them", () => {
 /** Strings that name something other than a row, or are drawn on a receipt page. */
 const NOT_A_ROW: Record<string, readonly string[]> = {
   // The saved receipt page, which #504 leaves alone.
-  'lib/saved-pages.ts': ['This node’s own receipt for exchange ', 'Receipt for one exchange'],
+  'lib/saved-pages.ts': [
+    'This node’s own receipt for exchange ',
+    'Receipt for one exchange',
+    'No receipt for this exchange',
+    'Saved from this node for exchange '
+  ],
   // The node's own error text, matched as sent.
   'lib/receipt-view.ts': [
     'this node holds no deal for that exchange',

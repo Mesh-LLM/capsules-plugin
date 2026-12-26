@@ -424,6 +424,10 @@ describe('the receipt page, opened offline', () => {
     expect(text).toContain(`Its reason: ${NO_PAID_DEAL_WHY}`)
     expect(text).toContain('This page holds no evidence from the node.')
     expect(html).not.toContain('CapsulesSavedPage=')
+    // Headed and introduced as a page with no receipt (#813).
+    expect(dom.window.document.querySelector('h1')?.textContent).toBe('No receipt for this exchange')
+    expect(dom.window.document.querySelector('main > p.muted')?.textContent).toMatch(/^Saved from this node for exchange ex-3, /)
+    expect(html).not.toContain('own receipt for exchange')
     const note = JSON.parse((await savedBytes(dom)).toString('utf8'))
     expect(note).toEqual({ source: 'dashboard', case: 'no_record', why: NO_PAID_DEAL_WHY })
   })

@@ -185,14 +185,17 @@ pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
         .take(15)
         .collect();
     let name = format!("mesh-receipt-{key}-{stamp}");
-    let intro = format!(
-        "This node\u{2019}s own receipt for exchange {exchange_key}. Saved {}.",
-        format_utc(saved_at)
-    );
-    let (template, bundle) = match source {
-        Source::Bundle(text) => (RECEIPT_TEMPLATE, text.clone()),
+    let saved = format_utc(saved_at);
+    let (template, intro, bundle) = match source {
+        Source::Bundle(text) => (
+            RECEIPT_TEMPLATE,
+            format!("This node\u{2019}s own receipt for exchange {exchange_key}. Saved {saved}."),
+            text.clone(),
+        ),
+        // A page with no receipt never calls itself one (#813).
         Source::Note { kind, why } => (
             NOTE_TEMPLATE,
+            format!("Saved from this node for exchange {exchange_key}, {saved}."),
             format!(
                 "{}\n",
                 json!({"source": "dashboard", "case": kind, "why": why})
