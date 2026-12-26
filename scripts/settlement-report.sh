@@ -75,9 +75,10 @@ PACK_COMMIT=99013f904d9e9676ad0a5ccdabc954c4ee065f46
 PACK_DIGEST=3d6ee326ace0dab9f7d66fa25b30edd4cbfe71fea557291002d134300b16f662
 
 usage() { sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
-# Set below for a capsulectl too old for a newer log, and said with any failure.
+# Set below for a capsulectl too old for a newer log, and said first with any failure.
 VERSION_NOTE=
-fail() { echo "settlement-report: $*$VERSION_NOTE" >&2; exit 1; }
+fail() { echo "settlement-report: ${VERSION_NOTE:+$VERSION_NOTE
+settlement-report: }$*" >&2; exit 1; }
 
 REPORT_DIR=${CAPSULES_SETTLEMENT_REPORT_DIR:-}
 CAPSULECTL=${CAPSULES_CAPSULECTL:-}
@@ -116,7 +117,7 @@ fi
 release=$("$CAPSULECTL" --version 2>/dev/null </dev/null | awk 'NR==1 {print $2}') || release=
 if [[ $release =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
   ((BASH_REMATCH[1] == 0 && (BASH_REMATCH[2] < 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] < 27)))); then
-  VERSION_NOTE=" (this capsulectl is $release, which cannot check reports from a newer log: update it to v0.1.27 or later)"
+  VERSION_NOTE="this capsulectl is $release, which cannot check reports from a newer log: update it to v0.1.27 or later"
 fi
 [ -f "$SKILLS/judge/report.sh" ] || fail "$SKILLS is not an evidencebook checkout (no judge/report.sh)"
 SPEC="$SKILLS/packs/inference-deals/compiled/compiled.json"
