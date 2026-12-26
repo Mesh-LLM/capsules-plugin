@@ -9,8 +9,8 @@
 use cll::mmr::leaf_count;
 use ed25519_dalek::VerifyingKey;
 use evidence_request_v3::cll_material::{
-    check_anchor_inclusion, check_history_card_2, KeyDecision, LogKeyPolicy, Status,
-    KIND_CHECKPOINT, KIND_INCLUSION,
+    check_anchor_inclusion, check_history_card_2_with_keys, KeyDecision, LogKeyPolicy, Status,
+    TrustedKey, KIND_CHECKPOINT, KIND_INCLUSION,
 };
 use evidence_request_v3::envelope::{self, AnchorFreshness, Binding, Reply};
 use evidence_request_v3::refusal;
@@ -28,11 +28,26 @@ use super::{
 /// The identifier a `/3` ask names.
 pub(crate) const PROFILE_V3: &str = envelope::PROFILE;
 
-/// Whether `request` asks for a history card, `history_card/1` or `/2`.
+/// Whether `request` asks for a history card, `history_card/1` or `/2`, over
+/// a subject a card is served for: `full_history` or `checkpoints`.
 pub(crate) fn asks_card(request: &Value) -> bool {
-    request["derivation"]
-        .as_str()
-        .is_some_and(|d| d == DERIVATION_HISTORY_CARD || d == DERIVATION_HISTORY_CARD_2)
+    let subject = &request["subject"];
+    (subject.get("full_history").is_some() || subject.get("checkpoints").is_some())
+        && request["derivation"]
+            .as_str()
+            .is_some_and(|d| d == DERIVATION_HISTORY_CARD || d == DERIVATION_HISTORY_CARD_2)
+}
+
+/// Whether the anchor's stated `freshness`, when it is a time, is the time
+/// the anchor checkpoint itself states (`issued_at`). No proof of the answer
+/// ties the two for a card, so the requester does.
+pub(super) fn states_time(freshness: Option<&AnchorFreshness>, issued_at: &str) -> bool {
+    match freshness {
+        Some(AnchorFreshness::Time(at)) => parse_utc(at)
+            .zip(parse_utc(issued_at))
+            .is_some_and(|(said, signed)| said == signed),
+        _ => true,
+    }
 }
 
 /// Why `request` is not sent: it names `/3` and asks for something this
@@ -98,11 +113,14 @@ pub(super) fn card_2_chain(
         .iter()
         .map(|entry| stated(&hex_member(entry, "checkpoint")?, key))
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(finding) = check_history_card_2(
-        &Value::Object(art.clone()),
-        anchor,
-        &[hex::encode(key.as_bytes())],
-    ) {
+    // One key for the card's stream, under either Ed25519 identifier.
+    let trusted = TrustedKey {
+        log_id: listed.last().expect("not empty").cp.log_id.clone(),
+        public_key: key.as_bytes().to_vec(),
+    };
+    if let Some(finding) =
+        check_history_card_2_with_keys(&Value::Object(art.clone()), anchor, &[trusted])
+    {
         return Err(CheckError::Answer(format!(
             "the history_card/2 fails {finding}"
         )));
@@ -452,6 +470,22 @@ mod tests {
         assert_eq!(counted["witnessed"], 1, "{counted}");
         let refused = checked(&ed25519_dalek::SigningKey::from_bytes(&[42; 32]));
         assert_eq!(refused["reason"], "witness_receipt_unverified", "{refused}");
+    }
+
+    /// A card is asked under /3 only over a subject it is served for, and its
+    /// anchor's stated time is the checkpoint's own.
+    #[test]
+    fn a_v3_card_is_for_its_subjects_and_states_its_checkpoints_time() {
+        let card = |subject: Value| json!({"subject": subject, "derivation": "history_card/1"});
+        assert!(asks_card(&card(json!({"full_history": null}))));
+        assert!(asks_card(&card(json!({"checkpoints": null}))));
+        for subject in [json!({"record": "a"}), json!({"correlation": "n"})] {
+            assert!(!asks_card(&card(subject)));
+        }
+        let said = AnchorFreshness::Time("2026-10-15T00:00:00Z".into());
+        assert!(states_time(Some(&said), "2026-10-15T00:00:00Z"));
+        assert!(!states_time(Some(&said), "2026-10-14T00:00:00Z"));
+        assert!(states_time(None, "2026-10-14T00:00:00Z"));
     }
 
     #[test]

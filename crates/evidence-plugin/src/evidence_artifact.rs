@@ -1011,6 +1011,9 @@ fn check_card_v3(
     } else {
         card_chain(&art, key)?
     };
+    if !v3::states_time(env.freshness.as_ref(), &served.cp.timestamp) {
+        return fail("the envelope states another time than the anchor checkpoint's");
+    }
     if served.digest != env.anchor {
         return fail("the envelope names another anchor than the card's");
     }
@@ -1301,6 +1304,13 @@ fn check_chain(
     }
     for pair in listed.windows(2) {
         let (prev, next) = (&pair[0].cp, &pair[1].cp);
+        // A checkpoint over an unchanged log is another signed statement; the
+        // same one listed again only lengthens the history.
+        if (next.mmr_size, &next.timestamp, next.prev_size)
+            == (prev.mmr_size, &prev.timestamp, prev.prev_size)
+        {
+            return fail("a checkpoint is listed twice");
+        }
         if next.prev_size != prev.mmr_size
             || next.prev_root != prev.root
             || next.log_id != prev.log_id
