@@ -556,25 +556,35 @@ async fn send_evidence_request_as(
     // A plain record ask goes out under /3 first; refused, once more as
     // every other ask goes.
     let mut retry = None;
-    if let Some(v3) = under_v3(request) {
-        if asks.is_none() {
+    if asks.is_none() {
+        if let Some(v3) = under_v3(request) {
             let answered = send_once(context, peer_id, &v3, asks, this_node, None).await?;
             match fallback_from_v3(&v3, &answered.answer) {
                 Some(v1) => retry = Some(v1),
                 None => return Ok(answered),
             }
-        } else {
-            // A recorded ask is sealed before it is sent, and an older
-            // peer's refusal of /3 must leave no record against it. So the
-            // peer is tried once, unrecorded, and /3 is recorded only when
-            // it answers as a /3 responder. Silence or an error leaves the
-            // ask to the profiles below, which record its absence.
+        }
+    } else if let Some(v3) =
+        under_v3(request).or_else(|| names_v3(request).then(|| request.clone()))
+    {
+        // A recorded ask is sealed before it is sent, and an older peer's
+        // refusal of /3 must leave no record against it. So the peer is
+        // tried once, unrecorded, and /3 is recorded only when its answer
+        // verifies as a /3 responder's. A deadline too near for two asks is
+        // not spent on the try.
+        if time_to_fetch(request) {
             let probe = renonced(&v3, "/evidence-interop-3-probe");
-            let speaks = send_once(context, peer_id, &probe, None, this_node, None)
-                .await
-                .is_ok_and(|a| answers_v3(&a.answer));
-            if speaks {
-                return send_once(context, peer_id, &v3, asks, this_node, None).await;
+            if let Ok(tried) = send_once(context, peer_id, &probe, None, this_node, None).await {
+                let (verification, _) =
+                    verify_pinned(&tried.sent, &tried.answer, &one_form(peer_id));
+                if answers_v3(&tried.answer, &verification) {
+                    return send_once(context, peer_id, &v3, asks, this_node, None).await;
+                }
+                // A request that itself names /3 has no older form to go out
+                // in: the refusal is the caller's to read, unrecorded.
+                if names_v3(request) && tried.answer.get("reason").is_some() {
+                    return Ok(tried);
+                }
             }
         }
     }
@@ -789,21 +799,30 @@ fn renonced(asked: &serde_json::Value, suffix: &str) -> serde_json::Value {
     next
 }
 
-/// Whether `answer` to a `/3` ask shows the peer implements `/3`: an
-/// artifact, or a refusal an older responder would not give one. A responder
-/// that lacks the identifier answers `request_malformed`, or, when busy,
-/// `policy_declined` or `capacity_exceeded`, so none of those count.
-fn answers_v3(answer: &serde_json::Value) -> bool {
+/// Whether `request` is a plain record ask that itself names `/3`.
+fn names_v3(request: &serde_json::Value) -> bool {
+    request["profile"] == crate::evidence_artifact::v3::PROFILE_V3
+        && request["subject"].get("record").is_some()
+        && request.get("derivation").is_none()
+}
+
+/// Whether `answer` to a `/3` ask, checked as `verification`, shows the peer
+/// implements `/3`: an artifact that verifies under `/3`, or a signed refusal
+/// an older responder would not give one. A responder that lacks the
+/// identifier answers `request_malformed`, or, when busy, `policy_declined`
+/// or `capacity_exceeded`, so none of those count.
+fn answers_v3(answer: &serde_json::Value, verification: &serde_json::Value) -> bool {
     use evidence_request::registry::Reason;
-    match answer.get("reason").and_then(serde_json::Value::as_str) {
-        None => answer.get("artifact").is_some(),
-        Some(reason) => ![
+    match verification["state"].as_str() {
+        Some("artifact") => true,
+        Some("refusal") => ![
             Reason::RequestMalformed,
             Reason::PolicyDeclined,
             Reason::CapacityExceeded,
         ]
         .iter()
-        .any(|r| r.token() == reason),
+        .any(|r| answer["reason"] == r.token()),
+        _ => false,
     }
 }
 
@@ -2388,21 +2407,35 @@ mod tests {
     /// A plain record ask goes out under /3 and falls back once to /1, then
     /// as before to /0; no other ask names /3.
     #[test]
-    fn an_answer_shows_v3_only_when_an_older_responder_could_not_give_it() {
-        assert!(super::answers_v3(&serde_json::json!({"artifact": "x"})));
-        assert!(super::answers_v3(
-            &serde_json::json!({"reason": "not_authorized"})
-        ));
-        assert!(super::answers_v3(
-            &serde_json::json!({"reason": "no_such_subject"})
-        ));
+    fn an_answer_shows_v3_only_when_it_verifies_and_an_older_node_could_not_give_it() {
+        use serde_json::json;
+        let shows = |reason: Option<&str>, state: &str| {
+            let answer = reason.map_or_else(|| json!({}), |r| json!({"reason": r}));
+            super::answers_v3(&answer, &json!({"state": state}))
+        };
+        assert!(shows(None, "artifact"));
+        assert!(shows(Some("not_authorized"), "refusal"));
+        assert!(shows(Some("no_such_subject"), "refusal"));
         for older in ["request_malformed", "policy_declined", "capacity_exceeded"] {
-            assert!(
-                !super::answers_v3(&serde_json::json!({"reason": older})),
-                "{older}"
-            );
+            assert!(!shows(Some(older), "refusal"), "{older}");
         }
-        assert!(!super::answers_v3(&serde_json::json!({"error": "nothing"})));
+        // Unverified, or an answer to another version, shows nothing.
+        assert!(!shows(None, "not_evidence"));
+        assert!(!shows(Some("not_authorized"), "not_evidence"));
+        assert!(!shows(None, "unchecked"));
+    }
+
+    #[test]
+    fn only_a_plain_record_ask_names_v3_to_the_try() {
+        use serde_json::json;
+        let v3 = json!({"profile": "evidence-interop/3", "subject": {"record": "a"}});
+        assert!(super::names_v3(&v3));
+        let mut derived = v3.clone();
+        derived["derivation"] = json!("history_card/1");
+        assert!(!super::names_v3(&derived));
+        assert!(!super::names_v3(
+            &json!({"profile": "evidence-interop/1", "subject": {"record": "a"}})
+        ));
     }
 
     #[test]
