@@ -21,9 +21,8 @@ use evidence_request::registry::{Reason, DERIVATION_HISTORY_CARD, DERIVATION_HIS
 use evidence_request::time::parse_utc;
 
 use super::{
-    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, profile_time, sha256_hex,
-    stated, CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE,
-    WITNESS_RECEIPTS,
+    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, sha256_hex, stated,
+    CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
 };
 
 /// The identifier a `/3` ask names.
@@ -39,6 +38,17 @@ pub(crate) fn asks_card(request: &Value) -> bool {
             .is_some_and(|d| d == DERIVATION_HISTORY_CARD || d == DERIVATION_HISTORY_CARD_2)
 }
 
+/// `time` without its fraction of a second, its zone kept.
+fn whole_seconds(time: &str) -> String {
+    match time.split_once('.') {
+        Some((seconds, rest)) => {
+            let zone = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            format!("{seconds}{zone}")
+        }
+        None => time.to_string(),
+    }
+}
+
 /// Whether the anchor's stated `freshness`, when it is a time, is the time
 /// the anchor checkpoint itself states (`issued_at`), to the second, as the
 /// profile writes a time. No proof of the answer ties the two for a card, so
@@ -46,7 +56,7 @@ pub(crate) fn asks_card(request: &Value) -> bool {
 pub(super) fn states_time(freshness: Option<&AnchorFreshness>, issued_at: &str) -> bool {
     match freshness {
         Some(AnchorFreshness::Time(at)) => parse_utc(at)
-            .zip(parse_utc(&profile_time(issued_at)))
+            .zip(parse_utc(&whole_seconds(issued_at)))
             .is_some_and(|(said, signed)| said == signed),
         _ => true,
     }
@@ -489,6 +499,9 @@ mod tests {
         assert!(!states_time(Some(&said), "2026-10-14T00:00:00Z"));
         assert!(states_time(None, "2026-10-14T00:00:00Z"));
         assert!(states_time(Some(&said), "2026-10-15T00:00:00.123Z"));
+        // A time with an offset is not UTC, and is never read as if it were.
+        assert!(!states_time(Some(&said), "2026-10-15T01:30:00.123+01:30"));
+        assert!(!states_time(Some(&said), "2026-10-15T00:00:00.123+01:30"));
     }
 
     #[test]
