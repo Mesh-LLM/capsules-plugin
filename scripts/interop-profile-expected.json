@@ -1,5 +1,5 @@
 {
-  "why": "Under /1 the declined case passes the verifier, which does not compare refusal reasons, but this node refuses record bodies its sharing policy withholds as not_authorized where the vector says policy_declined: it does not pass.",
+  "why": "Under /1 the declined case passes the verifier, which does not compare refusal reasons, but this node refuses record bodies its sharing policy withholds as not_authorized where the vector says policy_declined. That is allowed and counts as passing (actionstate#131): the profile maps both tokens to the outcome WITHHELD, and this node's manifest does not declare refusal_policy: uniform, so it may answer with the more specific token.",
   "differences": {},
   "profiles": {
     "v0": {

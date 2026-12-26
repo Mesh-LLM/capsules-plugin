@@ -303,6 +303,8 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==51.0.1
+          # RUSTUP_TOOLCHAIN: no second component install (#806).
+          RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
           PYTHON="$RUNNER_TEMP/venv/bin/python" \
             scripts/interop-profile.sh .deps/actionstate .deps/agent-action-capsule
 
