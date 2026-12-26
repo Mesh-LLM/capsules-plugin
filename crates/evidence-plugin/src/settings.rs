@@ -1,15 +1,20 @@
 //! The plugin's environment settings. Each is named `CAPSULES_<NAME>`.
 //!
-//! A setting the environment does not set is read from the value the
-//! operator saved in mesh's console (Configuration > Plugins). mesh-llm keeps
-//! that value in its own config file, under this plugin's `[[plugin]]` entry
-//! (`[plugin.settings]`), and does not pass it to the plugin process, so the
-//! plugin reads it there itself, finding the file the way mesh-llm does: the
-//! file the host was started with (`mesh-llm serve --config <path>`, read from
-//! the host's command line on Linux), else a non-empty `MESH_LLM_CONFIG`, else
-//! `~/.mesh-llm/config.toml`. The console key is the setting's name without
-//! the prefix, lower-cased (`CAPSULES_SHARE_HISTORY_SEGMENTS` is
-//! `share_history_segments`), except the witness: the console's `witness` is
+//! A setting the console offers, when the environment does not set it, is read
+//! from the value the operator saved there (Configuration > Plugins). Every
+//! other setting is set in the environment only: an installed package's
+//! mesh-llm refuses to start on a `[plugin.settings]` key the plugin does not
+//! declare.
+//!
+//! mesh-llm keeps a saved value in its own config file, under this plugin's
+//! `[[plugin]]` entry (`[plugin.settings]`), and does not pass it to the plugin
+//! process, so the plugin reads it there itself, finding the file the way
+//! mesh-llm does: the file the host was started with (`mesh-llm serve --config
+//! <path>`, read from the host's command line on Linux), else a non-empty
+//! `MESH_LLM_CONFIG`, else `~/.mesh-llm/config.toml`. The console key is the
+//! setting's name without the prefix, lower-cased
+//! (`CAPSULES_SHARE_HISTORY_SEGMENTS` is `share_history_segments`), except the
+//! witness: the console's `witness` is
 //! `CAPSULES_CHECKPOINT_WITNESS_URLS`. The environment wins over the
 //! console. A setting read once at start (the witness, the checkpoint
 //! cadence) takes effect when mesh-llm is restarted.

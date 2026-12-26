@@ -43,6 +43,8 @@ pub const PROFILE: &str = "settlement";
 /// The page and its note, in the reporting book's directory.
 pub const PAGE_FILE: &str = "settlement.html";
 pub const NOTE_FILE: &str = "settlement.json";
+/// The page's evidence bundle, which the script keeps beside it.
+const BUNDLE_FILE: &str = "settlement-bundle.json";
 /// The refusal when `book report check` returned no verdict at all.
 const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. This does not mean the page or its seal is wrong. If the report was made on another machine, its record names that machine's capsulectl and plugin folders: make the report again on this machine with scripts/settlement-report.sh.";
 /// Why a page whose bytes are not the sealed ones is not handed over.
@@ -251,10 +253,15 @@ async fn release_of(capsulectl: &Path) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(release)
 }
 
+/// `path` as one shell word: a data folder's path can hold spaces.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
 /// Why a page whose check did not pass is not handed over. A capsulectl older
 /// than [`NEW_LOG_CAPSULECTL`] may be reading a newer log's file as changed,
 /// so it is refused for its version, never as a changed report.
-async fn not_passed(capsulectl: &Path, page: &str, seal: &str) -> String {
+async fn not_passed(capsulectl: &Path, report_dir: &Path, page: &str, seal: &str) -> String {
     let (major, minor, patch) = NEW_LOG_CAPSULECTL;
     let needed = format!("v{major}.{minor}.{patch}");
     match release_of(capsulectl).await {
@@ -269,7 +276,17 @@ async fn not_passed(capsulectl: &Path, page: &str, seal: &str) -> String {
             } else {
                 NOT_SEALED
             };
-            let mut why = format!("{said}\n(page: {page}, seal: {seal})");
+            let mut why = said.to_string();
+            // `verify --bundle` names the record that fails (#811).
+            let bundle = report_dir.join(BUNDLE_FILE);
+            if page == "match" && bundle.is_file() {
+                why.push_str(&format!(
+                    " To see which record failed, run: {} verify --bundle {}",
+                    quoted(capsulectl),
+                    quoted(&bundle)
+                ));
+            }
+            why.push_str(&format!("\n(page: {page}, seal: {seal})"));
             if release.is_none() {
                 why.push_str(&format!(
                     " This capsulectl names no release; one older than {needed} reports this for a report from a newer log."
@@ -312,7 +329,9 @@ pub async fn answer(setup: &Setup) -> Value {
                 .and_then(Value::as_str)
                 .unwrap_or("not reported")
         };
-        return refused(not_passed(capsulectl, field("page"), field("verification")).await);
+        return refused(
+            not_passed(capsulectl, report_dir, field("page"), field("verification")).await,
+        );
     }
     // The bytes served are the bytes checked: a new report written in
     // between is checked on the next ask, never served unchecked.
@@ -571,6 +590,31 @@ mod tests {
                 older || unnamed,
                 "{version}: {why}"
             );
+        }
+    }
+
+    /// A sealed page whose records fail names the command that shows which
+    /// record, on the kept bundle; without the bundle there is no command (#811).
+    #[tokio::test]
+    async fn records_that_fail_come_with_the_command_that_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = report_dir(dir.path());
+        for kept in [false, true] {
+            if kept {
+                std::fs::write(report.join(BUNDLE_FILE), "{}").unwrap();
+            }
+            let answered = answer(&Setup {
+                report_dir: Some(report.clone()),
+                capsulectl: Some(fake_capsulectl(
+                    dir.path(),
+                    r#"{"page":"match","verification":"INVALID"}"#,
+                )),
+                ..Default::default()
+            })
+            .await;
+            let why = answered["why"].as_str().unwrap();
+            assert_eq!(why.contains(" verify --bundle '"), kept, "{why}");
+            assert_eq!(why.contains(BUNDLE_FILE), kept, "{why}");
         }
     }
 
