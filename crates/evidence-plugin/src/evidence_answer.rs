@@ -1522,8 +1522,11 @@ fn verify_response_inner(
             },
         };
     }
-    // An `evidence-interop/3` ask is read by the crate that implements it.
-    if asked_v3 {
+    // An `evidence-interop/3` record ask is read by the crate that implements
+    // it; a history card ask takes the card's own path below.
+    let card =
+        serde_json::from_slice::<Value>(sent).is_ok_and(|r| evidence_artifact::v3::asks_card(&r));
+    if asked_v3 && !card {
         let witness_key = |ts_url: &str| configured_witness_key(witness_keys, ts_url);
         let verify = |witness_key: &dyn Fn(&str) -> Option<ed25519_dalek::VerifyingKey>| {
             evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key, witness_key)

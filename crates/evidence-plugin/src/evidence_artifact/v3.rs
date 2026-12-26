@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! Reading an `evidence-interop/3` answer to a plain `record` ask
-//! (capsules-plugin#771). Nothing here writes one: this node answers `/0` and
+//! (capsules-plugin#771) or a history card ask (#802). Nothing here writes one: this node answers `/0` and
 //! `/1`. The envelope and the profile's `anchor_inclusion` are
 //! `evidence-request`'s own checks; what it leaves to the requester is done
 //! here: the asked coverage and the producer's signature.
@@ -9,34 +9,136 @@
 use cll::mmr::leaf_count;
 use ed25519_dalek::VerifyingKey;
 use evidence_request_v3::cll_material::{
-    check_anchor_inclusion, KeyDecision, LogKeyPolicy, Status, KIND_CHECKPOINT, KIND_INCLUSION,
+    check_anchor_inclusion, check_history_card_2, KeyDecision, LogKeyPolicy, Status,
+    KIND_CHECKPOINT, KIND_INCLUSION,
 };
 use evidence_request_v3::envelope::{self, AnchorFreshness, Binding, Reply};
 use evidence_request_v3::refusal;
-use serde_json::{json, Value};
+use evidence_request_v3::request::derivation_from_text;
+use serde_json::{json, Map, Value};
 
-use evidence_request::registry::Reason;
+use evidence_request::registry::{Reason, DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use evidence_request::time::parse_utc;
 
 use super::{
-    check_receipts, inclusion_leaf, own_octets, sha256_hex, CheckError, ReceiptCheck, Receipted,
-    PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
+    check_names, check_receipts, hex_member, inclusion_leaf, own_octets, sha256_hex, stated,
+    CheckError, ReceiptCheck, Receipted, Stated, MAX_ITEMS, PRODUCER_ENVELOPE, WITNESS_RECEIPTS,
 };
 
 /// The identifier a `/3` ask names.
 pub(crate) const PROFILE_V3: &str = envelope::PROFILE;
 
-/// Why `request` is not sent: it names `/3` and is not a plain `record` ask,
-/// the one `/3` answer this version reads. A derived `/3` answer is read by
-/// the release that answers `/3`.
+/// Whether `request` asks for a history card, `history_card/1` or `/2`.
+pub(crate) fn asks_card(request: &Value) -> bool {
+    request["derivation"]
+        .as_str()
+        .is_some_and(|d| d == DERIVATION_HISTORY_CARD || d == DERIVATION_HISTORY_CARD_2)
+}
+
+/// Why `request` is not sent: it names `/3` and asks for something this
+/// version reads no `/3` answer to. It reads one to a plain `record` ask and
+/// to a history card ask.
 pub(crate) fn unsent(request: &Value) -> Option<String> {
     let plain_record =
         request["subject"].get("record").is_some() && request.get("derivation").is_none();
-    (request["profile"] == PROFILE_V3 && !plain_record).then(|| {
+    (request["profile"] == PROFILE_V3 && !plain_record && !asks_card(request)).then(|| {
         format!(
-            "this version asks under {PROFILE_V3} for a plain record only: ask for this under evidence-interop/1"
+            "this version asks under {PROFILE_V3} for a plain record or a history card only: ask for this under evidence-interop/1"
         )
     })
+}
+
+/// A `/3` history card answer whose envelope verified, for the checkpoint
+/// list it carries to be checked (`super::check_card_v3`).
+pub(crate) struct CardEnvelope {
+    pub artifact: Vec<u8>,
+    pub artifact_digest: String,
+    pub anchor: String,
+    pub freshness: Option<AnchorFreshness>,
+}
+
+/// The envelope of `response` to the `/3` history card ask whose octets as
+/// sent are `sent`, under the responder's `key`.
+pub(crate) fn card_envelope(
+    sent: &[u8],
+    response: &Value,
+    key: &VerifyingKey,
+) -> Result<CardEnvelope, String> {
+    let request: Value = serde_json::from_slice(sent).map_err(|e| e.to_string())?;
+    if !asks_card(&request) {
+        return Err("only a record or a history card is read under evidence-interop/3".into());
+    }
+    let env = verified(sent, &request, response, key)?;
+    // A derivation's artifact is its own material (/3 §6.1).
+    if !env.verification.is_empty() {
+        return Err("a history card carries no verification material".into());
+    }
+    Ok(CardEnvelope {
+        artifact: env.artifact,
+        artifact_digest: env.artifact_digest,
+        anchor: env.anchor.digest,
+        freshness: env.anchor.freshness,
+    })
+}
+
+/// A `/3` `history_card/2` artifact's checkpoint list, under the card's own
+/// checks as `evidence-request` makes them for this form of checkpoint.
+/// Returns the anchor and the list.
+pub(super) fn card_2_chain(
+    anchor: &str,
+    art: &Map<String, Value>,
+    key: &VerifyingKey,
+) -> Result<(Stated, Vec<Stated>), CheckError> {
+    let history = art
+        .get("history")
+        .and_then(Value::as_array)
+        .filter(|h| !h.is_empty() && h.len() <= MAX_ITEMS)
+        .ok_or_else(|| CheckError::Answer("the history is malformed".into()))?;
+    let listed = history
+        .iter()
+        .map(|entry| stated(&hex_member(entry, "checkpoint")?, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(finding) = check_history_card_2(
+        &Value::Object(art.clone()),
+        anchor,
+        &[hex::encode(key.as_bytes())],
+    ) {
+        return Err(CheckError::Answer(format!(
+            "the history_card/2 fails {finding}"
+        )));
+    }
+    let last = listed.last().expect("not empty");
+    check_names(art, last)?;
+    let served = Stated {
+        digest: last.digest.clone(),
+        cp: last.cp.clone(),
+        statement: last.statement.clone(),
+    };
+    Ok((served, listed))
+}
+
+/// The signed `/3` envelope in `response`, for the request `sent`.
+fn verified(
+    sent: &[u8],
+    request: &Value,
+    response: &Value,
+    key: &VerifyingKey,
+) -> Result<Box<envelope::Envelope>, String> {
+    let octets = serde_json::to_vec(response).map_err(|e| e.to_string())?;
+    let env = match envelope::parse_reply(&octets, Binding::Json).map_err(|e| e.to_string())? {
+        Reply::Envelope(env) => env,
+        Reply::Refusal(_) => return Err("a refusal, not an answer".into()),
+    };
+    env.verify_for_profile(PROFILE_V3, key, sent)
+        .map_err(|e| e.to_string())?;
+    let asked = match request["derivation"].as_str() {
+        Some(d) => Some(derivation_from_text(d).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    if envelope::subject_value(&env.subject) != request["subject"] || env.derivation != asked {
+        return Err("the answer is not for the requested subject or derivation".into());
+    }
+    Ok(env)
 }
 
 /// The one log key this requester accepts: the responder's checkpoint key.
@@ -121,16 +223,7 @@ fn check(
         .as_str()
         .filter(|_| request.get("derivation").is_none())
         .ok_or("only a plain record ask is read under evidence-interop/3")?;
-    let octets = serde_json::to_vec(response).map_err(|e| e.to_string())?;
-    let env = match envelope::parse_reply(&octets, Binding::Json).map_err(|e| e.to_string())? {
-        Reply::Envelope(env) => env,
-        Reply::Refusal(_) => return Err("a refusal, not an answer".into()),
-    };
-    env.verify_for_profile(PROFILE_V3, key, sent)
-        .map_err(|e| e.to_string())?;
-    if envelope::subject_value(&env.subject) != request["subject"] || env.derivation.is_some() {
-        return Err("the answer is not for the requested subject or derivation".into());
-    }
+    let env = verified(sent, &request, response, key)?;
     let report = check_anchor_inclusion(&env, &Responder(*log_key));
     if report.status != Status::Pass {
         return Err(format!("anchor_inclusion: {}", report.detail));
@@ -190,7 +283,7 @@ fn log_size(checkpoint: &[u8]) -> Option<u64> {
 /// The pinned anchor, or one at least as fresh as asked; a request asks for
 /// one of the two. `anchor_inclusion` has already held a stated time to the
 /// checkpoint's `issued_at`, in UTC.
-fn check_coverage(
+pub(super) fn check_coverage(
     coverage: &Value,
     anchor: &str,
     freshness: Option<&AnchorFreshness>,
@@ -219,6 +312,9 @@ fn check_coverage(
         _ => Err("the request does not ask for exactly one coverage".into()),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod card_tests;
 
 #[cfg(test)]
 mod tests {
@@ -367,10 +463,13 @@ mod tests {
             }
             unsent(&ask)
         };
-        let why = ask(PROFILE_V3, Some("history_card/1")).unwrap();
+        let digest = "b".repeat(64);
+        let why = ask(PROFILE_V3, Some(&digest)).unwrap();
         assert!(why.contains("evidence-interop/3"), "{why}");
         assert!(ask(PROFILE_V3, None).is_some());
-        assert!(ask("evidence-interop/1", Some("history_card/1")).is_none());
+        assert!(ask("evidence-interop/1", Some(&digest)).is_none());
+        assert!(ask(PROFILE_V3, Some("history_card/1")).is_none());
+        assert!(ask(PROFILE_V3, Some("history_card/2")).is_none());
         assert!(unsent(&json!({"profile": PROFILE_V3, "subject": {"record": "a"}})).is_none());
     }
 

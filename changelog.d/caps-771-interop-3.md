@@ -5,7 +5,7 @@
   records is tried once unrecorded, so an older peer's refusal of `/3` is never
   in the record. The answer, its witness receipts and a refusal are checked
   under `/3`'s rules. This node still answers `/0` and `/1` only, and says so in a
-  `/3` refusal; it sends no derived ask under `/3` (#771).
+  `/3` refusal; the one derived ask it sends under `/3` is for a history card (#771, #802).
 
 ### Fixed
 
