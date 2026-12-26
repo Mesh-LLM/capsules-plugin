@@ -17,17 +17,17 @@ If you stay on capsules 0.1.29 or earlier: the plugin itself opens no file from 
 
 ### Added
 
-- A plain `record` ask goes out under `evidence-interop/3` first and, when the peer does not answer it, under `/1` and `/0` as before. This node still answers `/0` and `/1` only, and says so in a `/3` refusal; it sends no derived ask under `/3` (#771).
+- A plain `record` ask goes out under `evidence-interop/3` first and, when the peer refuses `/3`, under `/1` and `/0` as before. This node still answers `/0` and `/1` only, and says so in a `/3` refusal; it sends no derived ask under `/3` (#771).
 
 ### Changed
 
 - The Evidence page and saved receipts use the report viewer of [actionstate v0.47.0](https://github.com/action-state-group/actionstate/releases/tag/actionstate%2Fv0.47.0) (npm `@action-state-group/capsule-viewer` 0.47.0), which reads bundles from a newer log. A browser with no WebCrypto ML-DSA, Safari for one, now checks ML-DSA record signatures with the library's JavaScript verifier (#771).
-- A claim in the saved Evidence Result is graded `witnessed` when every record it cites is under this node's latest checkpoint and a witness receipt over that checkpoint verifies; otherwise it stays `self-attested` (#732). The records were under a checkpoint a witness signed. It does not show that what they say is true.
+- A claim in the saved Evidence Result is graded `witnessed` when every record it cites is under this node's latest checkpoint and a witness receipt over that checkpoint verifies; it names the receipt, and "Save Result proofs" saves it; otherwise it stays `self-attested` (#732). The records were under a checkpoint a witness signed. It does not show that what they say is true.
 - On a served request, `capsules receipt` says it can't check the other side's record; the web view's receipt lists it when their record matches yours (same serving node, request, answer and model) and is signed with the key their node announced to your running node (#798).
 
 ### Fixed
 
-- A settlement report under a capsulectl older than v0.1.27 is refused naming that version, not called changed (#771).
+- A settlement report that does not pass its check under a capsulectl older than v0.1.27 is refused naming that version, not called changed (#771).
 - A settlement report that is refused says what to do, and for records that did not pass their check gives the command that names the record; the report keeps its evidence bundle beside the page (#771, #811).
 - "Save receipt page" is not offered for a request with no payment to show, and a page with no receipt is headed "No receipt for this exchange" (#809, #813).
 - A saved receipt page no longer scrolls sideways on a narrow phone (#799).
