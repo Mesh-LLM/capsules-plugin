@@ -87,7 +87,8 @@ export function ReportsPanel() {
         'reports-bar': styled('flex flex-wrap items-center gap-2'),
         // Its own line below sm, so wrapped buttons start under the first button's left edge, not the label (#601).
         'reports-heading': styled('w-full text-xs font-medium text-fg-dim sm:w-auto'),
-        'reports-note': styled('text-xs text-fg-faint'),
+        // A refusal puts its detail on a second line.
+        'reports-note': styled('whitespace-pre-line text-xs text-fg-faint'),
         'slot:buttons': () => (
           <>
             <Button

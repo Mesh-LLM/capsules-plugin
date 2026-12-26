@@ -45,6 +45,13 @@ pub const PAGE_FILE: &str = "settlement.html";
 pub const NOTE_FILE: &str = "settlement.json";
 /// The refusal when `book report check` returned no verdict at all.
 const CHECK_DID_NOT_RUN: &str = "The settlement report check could not run, so the page is not handed over. This does not mean the page or its seal is wrong. If the report was made on another machine, its record names that machine's capsulectl and plugin folders: make the report again on this machine with scripts/settlement-report.sh.";
+/// Why a page whose bytes are not the sealed ones is not handed over.
+const NOT_SEALED: &str = "The settlement report page does not match its seal, so it is not handed over. Make the report again with scripts/settlement-report.sh.";
+/// Why a sealed page whose embedded records do not verify is not handed over.
+const NOT_VERIFIED: &str = "The records in the settlement report did not pass their check, so it is not handed over. The capsulectl that checks may not be the one that made it. Make the report again with scripts/settlement-report.sh.";
+/// The first release that checks a file from a log in the newer leaf format;
+/// an earlier one reads such a file as changed (#771).
+const NEW_LOG_CAPSULECTL: (u64, u64, u64) = (0, 1, 27);
 /// How long `book report check` may take before the page is refused.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -216,6 +223,63 @@ async fn report_check(capsulectl: &Path, report_dir: &Path, page: &Path) -> Resu
     }
 }
 
+/// The release `capsulectl --version` names (`capsulectl v0.1.26 (commit …)`);
+/// `None` for a build that names none, or when it does not answer.
+async fn release_of(capsulectl: &Path) -> Option<(u64, u64, u64)> {
+    let output = tokio::time::timeout(
+        CHECK_TIMEOUT,
+        tokio::process::Command::new(capsulectl)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut parts = stdout
+        .split_whitespace()
+        .nth(1)?
+        .strip_prefix('v')?
+        .split('.');
+    let release = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    parts.next().is_none().then_some(release)
+}
+
+/// Why a page whose check did not pass is not handed over. A capsulectl older
+/// than [`NEW_LOG_CAPSULECTL`] may be reading a newer log's file as changed,
+/// so it is refused for its version, never as a changed report.
+async fn not_passed(capsulectl: &Path, page: &str, seal: &str) -> String {
+    let (major, minor, patch) = NEW_LOG_CAPSULECTL;
+    let needed = format!("v{major}.{minor}.{patch}");
+    match release_of(capsulectl).await {
+        Some(release) if release < NEW_LOG_CAPSULECTL => format!(
+            "This capsulectl is v{}.{}.{}, which cannot check reports from a newer log, so the page is not handed over. Update capsulectl to {needed} or later.",
+            release.0, release.1, release.2
+        ),
+        release => {
+            // The detail on its own line, for whoever helps.
+            let said = if page == "match" {
+                NOT_VERIFIED
+            } else {
+                NOT_SEALED
+            };
+            let mut why = format!("{said}\n(page: {page}, seal: {seal})");
+            if release.is_none() {
+                why.push_str(&format!(
+                    " This capsulectl names no release; one older than {needed} reports this for a report from a newer log."
+                ));
+            }
+            why
+        }
+    }
+}
+
 /// The route's answer for `setup`.
 pub async fn answer(setup: &Setup) -> Value {
     let (report_dir, capsulectl) = match setup.ready() {
@@ -248,11 +312,7 @@ pub async fn answer(setup: &Setup) -> Value {
                 .and_then(Value::as_str)
                 .unwrap_or("not reported")
         };
-        return refused(format!(
-            "The settlement report did not match its seal, so it is not handed over (page: {}, seal: {}).",
-            field("page"),
-            field("verification")
-        ));
+        return refused(not_passed(capsulectl, field("page"), field("verification")).await);
     }
     // The bytes served are the bytes checked: a new report written in
     // between is checked on the next ask, never served unchecked.
@@ -474,15 +534,56 @@ mod tests {
         assert_eq!(answered["state"], "report", "{answered}");
     }
 
+    /// A check that does not pass under a capsulectl older than v0.1.27 names
+    /// the version needed and never calls the report changed (#771).
+    #[tokio::test]
+    async fn an_older_capsulectl_is_refused_by_version_not_as_a_changed_report() {
+        for (version, older, unnamed) in [
+            ("capsulectl v0.1.26 (commit ab)", true, false),
+            ("capsulectl v0.1.27 (commit ab)", false, false),
+            ("capsulectl v0.2.0", false, false),
+            ("capsulectl main-75dc14e (commit ab)", false, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let report = report_dir(dir.path());
+            let ctl = dir.path().join("capsulectl");
+            write_executable(
+                &ctl,
+                &format!(
+                    "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\necho '{{\"page\":\"mismatch\",\"verification\":\"VALID\"}}'\n"
+                ),
+            );
+            let answered = answer(&Setup {
+                report_dir: Some(report),
+                capsulectl: Some(ctl),
+                ..Default::default()
+            })
+            .await;
+            assert_eq!(answered["state"], "refused", "{version}");
+            let why = answered["why"].as_str().unwrap();
+            assert_eq!(
+                why.contains("does not match its seal"),
+                !older,
+                "{version}: {why}"
+            );
+            assert_eq!(
+                why.contains("v0.1.27"),
+                older || unnamed,
+                "{version}: {why}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn refuses_a_page_that_does_not_check() {
         let dir = tempfile::tempdir().unwrap();
-        for check in [
-            r#"{"page":"mismatch","verification":"VALID"}"#,
-            r#"{"page":"match","verification":"INVALID"}"#,
+        for (check, said) in [
+            (r#"{"page":"mismatch","verification":"VALID"}"#, NOT_SEALED),
+            (r#"{"page":"mismatch"}"#, NOT_SEALED),
+            (r#"{"page":"match","verification":"INVALID"}"#, NOT_VERIFIED),
             // One field alone is still a check that ran: not a "could not run".
-            r#"{"page":"match"}"#,
-            r#"{"verification":"VALID"}"#,
+            (r#"{"page":"match"}"#, NOT_VERIFIED),
+            (r#"{"verification":"VALID"}"#, NOT_SEALED),
         ] {
             let setup = Setup {
                 report_dir: Some(report_dir(dir.path())),
@@ -492,7 +593,9 @@ mod tests {
             let answered = answer(&setup).await;
             assert_eq!(answered["state"], "refused", "{check}");
             let why = answered["why"].as_str().unwrap();
-            assert!(why.contains("did not match its seal"));
+            let (first, detail) = why.split_once('\n').unwrap();
+            assert_eq!(first, said, "{check}");
+            assert!(detail.starts_with("(page: "), "{check}: {why}");
             assert!(!why.contains('{'), "no raw check JSON in the reason: {why}");
             assert!(answered.get("page").is_none());
         }
@@ -522,7 +625,7 @@ mod tests {
             let why = answered["why"].as_str().unwrap();
             assert!(why.contains("could not run"), "{why}");
             assert!(why.contains("scripts/settlement-report.sh"), "{why}");
-            assert!(!why.contains("did not match its seal"), "{why}");
+            assert!(!why.contains("does not match its seal"), "{why}");
             assert!(answered.get("page").is_none());
         }
     }

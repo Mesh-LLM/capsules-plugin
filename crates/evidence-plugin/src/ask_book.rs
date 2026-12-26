@@ -309,6 +309,187 @@ impl Book for AskBook<'_> {
     }
 }
 
+/// The `evidence-interop/3` store's book over the same records: each call is
+/// carried over to [`AskBook`]'s own, so both stores write one ledger.
+mod v3 {
+    use super::{AskBook, AskError, Entry, OutcomeSeal, ResponderKeys, SealError, Sealed};
+    use evidencebook::ask::Book as _;
+    use evidencebook::store::RecordSource as _;
+    use evidencebook_v3 as new;
+    use serde_json::{Map, Value};
+
+    struct Over<'b, 'a>(&'b mut AskBook<'a>);
+
+    fn entry(e: &new::ask::Entry) -> Result<Entry, new::ask::SealError> {
+        let unread = |what: &str| new::ask::SealError(format!("unknown {what}"));
+        Ok(Entry {
+            record_type: e.record_type.clone(),
+            epistemic_type: e
+                .epistemic_type
+                .as_str()
+                .parse()
+                .map_err(|_| unread("epistemic type"))?,
+            links: e
+                .links
+                .iter()
+                .map(|l| {
+                    Ok(super::Link {
+                        link_type: super::LinkType::ALL
+                            .into_iter()
+                            .find(|t| t.as_str() == l.link_type.as_str())
+                            .ok_or_else(|| unread("link type"))?,
+                        target: l.target.clone(),
+                    })
+                })
+                .collect::<Result<_, new::ask::SealError>>()?,
+            statement: e.statement.clone(),
+        })
+    }
+
+    fn sealed(s: Sealed) -> new::ask::Sealed {
+        new::ask::Sealed {
+            record_id: s.record_id,
+            committed_at: s.committed_at,
+        }
+    }
+
+    fn failed(e: SealError) -> new::ask::SealError {
+        new::ask::SealError(e.0)
+    }
+
+    fn record(r: evidencebook::store::Record) -> new::store::Record {
+        new::store::Record {
+            leaf_index: r.leaf_index,
+            digest: r.digest,
+            body: r.body,
+        }
+    }
+
+    impl new::store::RecordSource for Over<'_, '_> {
+        fn record_by_digest(&self, digest: &str) -> Option<new::store::Record> {
+            self.0.record_by_digest(digest).map(record)
+        }
+        fn record_at(&self, leaf_index: u64) -> Option<new::store::Record> {
+            self.0.record_at(leaf_index).map(record)
+        }
+        fn correlation(&self, _id: &str) -> Vec<u64> {
+            Vec::new()
+        }
+        fn citing(&self, _half_digest: &str) -> Vec<u64> {
+            Vec::new()
+        }
+        fn header_of(&self, record: &new::store::Record) -> Option<Map<String, Value>> {
+            serde_json::from_slice(&record.body).ok()
+        }
+    }
+
+    impl new::ask::Book for Over<'_, '_> {
+        fn len(&self) -> u64 {
+            self.0.len()
+        }
+        fn now(&self) -> String {
+            self.0.now()
+        }
+        fn seal(&mut self, e: &new::ask::Entry) -> Result<new::ask::Sealed, new::ask::SealError> {
+            self.0.seal(&entry(e)?).map(sealed).map_err(failed)
+        }
+        fn seal_with_original(
+            &mut self,
+            e: &new::ask::Entry,
+            original: &[u8],
+        ) -> Result<new::ask::Sealed, new::ask::SealError> {
+            self.0
+                .seal_with_original(&entry(e)?, original)
+                .map(sealed)
+                .map_err(failed)
+        }
+        fn seal_outcome(
+            &mut self,
+            request_record_id: &str,
+            e: &new::ask::Entry,
+            original: Option<&[u8]>,
+        ) -> Result<new::ask::OutcomeSeal, new::ask::SealError> {
+            let outcome = self
+                .0
+                .seal_outcome(request_record_id, &entry(e)?, original)
+                .map_err(failed)?;
+            Ok(match outcome {
+                OutcomeSeal::Sealed(s) => new::ask::OutcomeSeal::Sealed(sealed(s)),
+                OutcomeSeal::AlreadyRecorded => new::ask::OutcomeSeal::AlreadyRecorded,
+                // 0.0.6 has no other outcome this book returns.
+                other => {
+                    return Err(new::ask::SealError(format!(
+                        "the outcome was not sealed: {other:?}"
+                    )))
+                }
+            })
+        }
+        fn checkpoint(&mut self) -> Result<(), new::ask::SealError> {
+            self.0.checkpoint().map_err(failed)
+        }
+    }
+
+    fn error(e: new::ask::AskError) -> AskError {
+        use new::ask::AskError as New;
+        match e {
+            New::Invalid(why) => AskError::Invalid(why),
+            New::NotFound(why) => AskError::NotFound(why),
+            New::Corrupt(why) => AskError::Corrupt(why),
+            New::Seal(why) => AskError::Seal(SealError(why.0)),
+            other => AskError::Seal(SealError(other.to_string())),
+        }
+    }
+
+    pub(super) fn request_sent(
+        book: &mut AskBook<'_>,
+        octets: &[u8],
+        responder: &str,
+        commitment: Option<Map<String, Value>>,
+    ) -> Result<String, AskError> {
+        new::ask::request_sent_with_commitment(&mut Over(book), octets, responder, commitment)
+            .map(|sent| sent.record_id)
+            .map_err(error)
+    }
+
+    pub(super) fn response(
+        book: &mut AskBook<'_>,
+        request_record_id: &str,
+        reply: &[u8],
+        keys: &ResponderKeys,
+    ) -> Result<Sealed, AskError> {
+        let keys = new::ask::ResponderKeys {
+            signer: keys.signer.clone(),
+            checkpoint: keys.checkpoint.clone(),
+            ..Default::default()
+        };
+        new::ask::record_response(
+            &mut Over(book),
+            request_record_id,
+            reply,
+            evidence_request_v3::envelope::Binding::Json,
+            &keys,
+        )
+        .map(|s| Sealed {
+            record_id: s.record_id,
+            committed_at: s.committed_at,
+        })
+        .map_err(error)
+    }
+
+    pub(super) fn absence(
+        book: &mut AskBook<'_>,
+        request_record_id: &str,
+        window_closes: &str,
+    ) -> Result<Sealed, AskError> {
+        new::ask::record_absence(&mut Over(book), request_record_id, window_closes, "")
+            .map(|s| Sealed {
+                record_id: s.record_id,
+                committed_at: s.committed_at,
+            })
+            .map_err(error)
+    }
+}
+
 /// The header members the crate reads back (`record_type`, `links`,
 /// `statement`, `committed_at`), plus the entry's epistemic type.
 pub(crate) fn header(entry: &Entry, committed_at: &str) -> Map<String, Value> {
@@ -411,6 +592,10 @@ pub fn record_request(
             "the request's nonce is empty: send a fresh one, or none".into(),
         ));
     }
+    // Also the Nostr path's guard: it records before it publishes.
+    if let Some(why) = crate::evidence_artifact::v3::unsent(request) {
+        return Err(AskError::Invalid(why));
+    }
     let window_closes = window_closes(request.get("deadline").and_then(Value::as_str), now)
         .ok_or_else(|| {
             AskError::Invalid("the request's deadline is not an RFC 3339 time".into())
@@ -430,14 +615,19 @@ pub fn record_request(
     // so two asks with one nonce cannot both pass the scan (#535).
     let _turn = capsules.hold_appends();
     let mut book = AskBook::open(capsules, now)?;
-    let sent = evidencebook::ask::request_sent_with_commitment(
-        &mut book,
-        octets.as_bytes(),
-        responder,
-        commitment,
-    )?;
+    let record_id = if is_v3(request) {
+        v3::request_sent(&mut book, octets.as_bytes(), responder, commitment)?
+    } else {
+        evidencebook::ask::request_sent_with_commitment(
+            &mut book,
+            octets.as_bytes(),
+            responder,
+            commitment,
+        )?
+        .record_id
+    };
     Ok(Asked {
-        record_id: sent.record_id,
+        record_id,
         window_closes,
         this_node: None,
     })
@@ -643,19 +833,27 @@ fn seal_response(
         verification["state"].as_str(),
         Some("artifact" | "refusal" | "not_evidence")
     );
-    if let Some(pinned) = pinned.filter(|_| checked) {
+    // The /3 book checks a /3 refusal by /3's rules only; one that verifies
+    // by earlier rules is sealed below, as this node checked it.
+    let earlier_rules = verification["why"] == crate::evidence_answer::EARLIER_RULES;
+    if let Some(pinned) = pinned.filter(|_| checked && !earlier_rules) {
         let keys = ResponderKeys {
             signer: pinned.signer.clone(),
             checkpoint: pinned.checkpoint.clone(),
             ..Default::default()
         };
-        match evidencebook::ask::record_response(
-            &mut book,
-            request_record_id,
-            reply,
-            Binding::Json,
-            &keys,
-        ) {
+        let recorded = if is_v3(&statement["request"]) {
+            v3::response(&mut book, request_record_id, reply, &keys)
+        } else {
+            evidencebook::ask::record_response(
+                &mut book,
+                request_record_id,
+                reply,
+                Binding::Json,
+                &keys,
+            )
+        };
+        match recorded {
             Ok(sealed) => return Ok((sealed, verification)),
             // A reply the crate will not record: sealed below.
             Err(AskError::Invalid(why)) => {
@@ -810,7 +1008,30 @@ pub fn record_absence(
     now: &str,
 ) -> Result<Sealed, AskError> {
     let mut book = AskBook::open(capsules, now)?;
-    evidencebook::ask::record_absence(&mut book, request_record_id, window_closes, "")
+    absence(&mut book, request_record_id, window_closes)
+}
+
+/// `recorded_absence` through the store that sealed the request.
+fn absence(
+    book: &mut AskBook<'_>,
+    request_record_id: &str,
+    window_closes: &str,
+) -> Result<Sealed, AskError> {
+    let v3_ask = book
+        .header(request_record_id)
+        .and_then(|h| h.get("statement"))
+        .is_some_and(|s| is_v3(&s["request"]));
+    if v3_ask {
+        v3::absence(book, request_record_id, window_closes)
+    } else {
+        evidencebook::ask::record_absence(book, request_record_id, window_closes, "")
+    }
+}
+
+/// Whether `request` names `evidence-interop/3`, which only the newer store's
+/// book of asks seals and checks.
+fn is_v3(request: &Value) -> bool {
+    request["profile"] == crate::evidence_artifact::v3::PROFILE_V3
 }
 
 /// At start, for every recorded request with no outcome: seal its
@@ -858,12 +1079,7 @@ pub fn resume_asks(capsules: &CapsuleState, now: &str) -> (usize, Vec<Asked>) {
     let (recovered, overdue, open) = finish_intents(capsules, &mut book, now, overdue, open);
     sealed += recovered;
     for asked in overdue {
-        match evidencebook::ask::record_absence(
-            &mut book,
-            &asked.record_id,
-            &asked.window_closes,
-            "",
-        ) {
+        match absence(&mut book, &asked.record_id, &asked.window_closes) {
             Ok(_) => sealed += 1,
             Err(error) => {
                 tracing::warn!(%error, request_record = %asked.record_id, "an overdue absence could not be sealed");

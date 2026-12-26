@@ -108,6 +108,15 @@ if [ -z "$WORDING" ]; then
   WORDING="$SKILLS/$PACK_REL" WORDING_DIGEST=$PACK_DIGEST
 fi
 [ -x "$CAPSULECTL" ] || fail "no capsulectl at $CAPSULECTL"
+# v0.1.27 is the first capsulectl that checks a file from a log in the newer leaf
+# format: an earlier one reads it as changed, so the run names the version needed
+# first, before anything else it says (capsules-plugin#771). A build that names
+# no release says nothing.
+release=$("$CAPSULECTL" --version 2>/dev/null </dev/null | awk 'NR==1 {print $2}') || release=
+if [[ $release =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
+  ((BASH_REMATCH[1] == 0 && (BASH_REMATCH[2] < 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] < 27)))); then
+  echo "settlement-report: this capsulectl is $release, which cannot check reports from a newer log: update it to v0.1.27 or later" >&2
+fi
 [ -f "$SKILLS/judge/report.sh" ] || fail "$SKILLS is not an evidencebook checkout (no judge/report.sh)"
 SPEC="$SKILLS/packs/inference-deals/compiled/compiled.json"
 [ -f "$SPEC" ] || fail "$SKILLS has no inference-deals pack ($SPEC)"
@@ -184,7 +193,8 @@ fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w") as f:
     f.write(der[16:].hex())
 EOF
-NODE_PUB=$("$CAPSULECTL" key show-public "$WORK/node.seed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key"])')
+NODE_PUB=$("$CAPSULECTL" key show-public "$WORK/node.seed" | python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key"])') \
+  || fail "capsulectl key show-public failed"
 BOOK_KEY=$(book get node_key)
 if [ -n "$BOOK_KEY" ] && [ "$BOOK_KEY" != "$NODE_PUB" ]; then
   fail "this reporting book is under key ${BOOK_KEY:0:12}, not this node's (${NODE_PUB:0:12}); use a new --report-dir"
@@ -213,7 +223,7 @@ fi
 # whether that record was published, by its ActionID, before going on.
 PENDING=$(book get pending)
 if [ -n "$PENDING" ]; then
-  python3 - "$CAPSULECTL" "$PROFILE" "$(book get book_sequence)" "$PENDING" "$WORK/resolved" <<'EOF' || exit 1
+  python3 - "$CAPSULECTL" "$PROFILE" "$(book get book_sequence)" "$PENDING" "$WORK/resolved" <<'EOF' || fail "could not tell whether the last record was published"
 import json, subprocess, sys
 ctl, profile, after, pending, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5]
 want = "urn:mesh-record:" + pending["capsule_id"]

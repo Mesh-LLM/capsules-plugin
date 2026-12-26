@@ -161,7 +161,7 @@ describe('this node’s own record signature (#689)', () => {
     expect(await checkOwnRecordSignature(own(c), null, rawKeys(c))).toBe(false)
   })
 
-  it('reads an ML-DSA record as not checkable (never verified, never failed) with no key served or no WebCrypto ML-DSA', async () => {
+  it('reads an ML-DSA record as not checkable (never verified, never failed) with no key served, and checks it without WebCrypto ML-DSA', async () => {
     const c = named('mldsa65-kid-sha256-keyid-sha256-signer')
     // An old node serves no ML-DSA keys and, here, no Ed25519 key either.
     expect(await checkOwnRecordSignature(own(c), null, [])).toBeNull()
@@ -183,7 +183,7 @@ describe('this node’s own record signature (#689)', () => {
     })
     vi.stubGlobal('crypto', { subtle, getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
     try {
-      expect(await checkOwnRecordSignature(own(c), null, rawKeys(c))).toBeNull()
+      expect(await checkOwnRecordSignature(own(c), null, rawKeys(c))).toBe(true)
     } finally {
       vi.unstubAllGlobals()
     }

@@ -288,7 +288,10 @@ pub fn answer(request_bytes: &[u8], responder: &Responder<'_>) -> Outcome {
 /// [`answer`], with who asked.
 fn answer_as(request_bytes: &[u8], responder: &Responder<'_>) -> (Outcome, Asker) {
     let mut asker = Asker::default();
-    let outcome = answer_inner(request_bytes, responder, &mut asker);
+    let outcome = for_v3_asker(
+        answer_inner(request_bytes, responder, &mut asker),
+        request_bytes,
+    );
     (outcome, asker)
 }
 
@@ -1373,14 +1376,46 @@ pub(crate) fn registered_under_request(sent: &[u8], reason: Reason) -> Result<Re
 pub fn decline_busy(request_bytes: &[u8], responder: &Responder<'_>) -> Outcome {
     let digest = request_digest(request_bytes);
     let reason = under_profile(Reason::CapacityExceeded, asks_v1(request_bytes));
-    match refusal::sign(&digest, reason, responder.now, responder.signing_key) {
+    let declined = match refusal::sign(&digest, reason, responder.now, responder.signing_key) {
         Ok(r) => Outcome::Refused {
             wire: refusal_wire(&r, responder),
             reason,
             subject_kind: None,
         },
         Err(e) => Outcome::Unanswerable(format!("could not sign a {reason} refusal: {e}")),
+    };
+    for_v3_asker(declined, request_bytes)
+}
+
+/// `refused` as an `evidence-interop/3` asker can read it. /3 takes a
+/// `policy_digest` beside a refusal to be signed with it, so the unsigned one
+/// this node adds would void the refusal there; and the reason token alone
+/// cannot say the version is the trouble, so the unsigned `detail` does.
+/// Any other request's refusal is left as it is.
+fn for_v3_asker(mut refused: Outcome, request_bytes: &[u8]) -> Outcome {
+    let asked = evidence_artifact::profile_of(request_bytes);
+    // A CBOR request past the size limit is not read at all, so it may be a
+    // /3 one: its refusal goes without the unsigned member too.
+    let unread = request_bytes.len() > MAX_REQUEST_BYTES
+        && serde_json::from_slice::<serde::de::IgnoredAny>(request_bytes).is_err();
+    if let Outcome::Refused { wire, .. } = &mut refused {
+        if let (true, Some(wire)) = (unread, wire.as_object_mut()) {
+            wire.remove("policy_digest");
+        }
+        if let Some(wire) = wire
+            .as_object_mut()
+            .filter(|_| asked == evidence_artifact::v3::PROFILE_V3)
+        {
+            wire.remove("policy_digest");
+            wire.insert(
+                "detail".into(),
+                json!(
+                    "evidence-interop/3 is not answered by this version: ask under evidence-interop/1 or evidence-interop/0"
+                ),
+            );
+        }
     }
+    refused
 }
 
 // ---------------------------------------------------------------------------
@@ -1450,6 +1485,11 @@ pub fn verify_response_with(
     out
 }
 
+/// What is recorded of a `request_malformed` refusal to a `/3` ask that only
+/// the earlier versions' signing rules verify.
+pub(crate) const EARLIER_RULES: &str =
+    "verifies under earlier signing rules; does not verify under evidence-interop/3 as received";
+
 fn verify_response_inner(
     sent: &[u8],
     response: &Value,
@@ -1459,13 +1499,46 @@ fn verify_response_inner(
 ) -> Value {
     let not_evidence = |why: String| json!({"state": "not_evidence", "why": why});
     let digest = request_digest(sent);
+    let asked_v3 = serde_json::from_slice::<Value>(sent)
+        .is_ok_and(|r| r["profile"] == evidence_artifact::v3::PROFILE_V3);
     if response.get("reason").is_some() {
-        return match refusal::verify_for(response, key, &digest)
-            .map_err(|e| e.to_string())
-            .and_then(|reason| registered_under_request(sent, reason))
-        {
+        let verified = if asked_v3 {
+            evidence_artifact::v3::verify_refusal(response, key, &digest)
+        } else {
+            refusal::verify_for(response, key, &digest).map_err(|e| e.to_string())
+        };
+        return match verified.and_then(|reason| registered_under_request(sent, reason)) {
             Ok(reason) => json!({"state": "refusal", "reason": reason.token()}),
-            Err(why) => not_evidence(why),
+            // A responder that lacks /3 refuses it in an earlier version's
+            // terms (#771). A /3 refusal with no policy_digest signs the same
+            // bytes, so only what was checked is said.
+            Err(why) => match refusal::verify_for(response, key, &digest) {
+                Ok(reason) if asked_v3 && reason == Reason::RequestMalformed => json!({
+                    "state": "refusal",
+                    "reason": reason.token(),
+                    "why": EARLIER_RULES,
+                }),
+                _ => not_evidence(why),
+            },
+        };
+    }
+    // An `evidence-interop/3` ask is read by the crate that implements it.
+    if asked_v3 {
+        let witness_key = |ts_url: &str| configured_witness_key(witness_keys, ts_url);
+        let verify = |witness_key: &dyn Fn(&str) -> Option<ed25519_dalek::VerifyingKey>| {
+            evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key, witness_key)
+        };
+        return match verify(&witness_key) {
+            Ok((mut out, receipts)) => {
+                if !witness_keys.is_empty() {
+                    report_receipts(&mut out, &receipts);
+                }
+                out
+            }
+            Err(e) if e.receipt && !witness_keys.is_empty() && verify(&|_| None).is_ok() => {
+                json!({"state": "not_evidence", "why": e.why, "reason": "witness_receipt_unverified"})
+            }
+            Err(e) => not_evidence(e.why),
         };
     }
     let Ok(req) = request::parse_json(sent) else {
@@ -1529,29 +1602,7 @@ fn verify_response_inner(
                 ));
             }
             if !witness_keys.is_empty() {
-                out["witnessed"] = json!(v
-                    .receipts
-                    .iter()
-                    .filter(|r| r.status == ReceiptStatus::Verified)
-                    .count());
-                out["receipts"] = v
-                    .receipts
-                    .iter()
-                    .map(|r| {
-                        json!({
-                            "checkpoint": r.checkpoint,
-                            "ts_url": r.ts_url,
-                            "status": match r.status {
-                                ReceiptStatus::Verified => "verified",
-                                ReceiptStatus::NoKey => "no_key",
-                                ReceiptStatus::Stub => "stub",
-                                ReceiptStatus::Unverified => "unverified",
-                                ReceiptStatus::NotForCard => "not_for_card",
-                                ReceiptStatus::Repeated => "repeated",
-                            },
-                        })
-                    })
-                    .collect();
+                report_receipts(&mut out, &v.receipts);
             }
             out
         }
@@ -1573,6 +1624,33 @@ fn verify_response_inner(
         }
         Err(e) => not_evidence(e.to_string()),
     }
+}
+
+/// `witnessed` (receipts verified) and each receipt's status, on a verified
+/// answer read with witness keys configured.
+fn report_receipts(out: &mut Value, receipts: &[evidence_artifact::ReceiptCheck]) {
+    use evidence_artifact::ReceiptStatus;
+    out["witnessed"] = json!(receipts
+        .iter()
+        .filter(|r| r.status == ReceiptStatus::Verified)
+        .count());
+    out["receipts"] = receipts
+        .iter()
+        .map(|r| {
+            json!({
+                "checkpoint": r.checkpoint,
+                "ts_url": r.ts_url,
+                "status": match r.status {
+                    ReceiptStatus::Verified => "verified",
+                    ReceiptStatus::NoKey => "no_key",
+                    ReceiptStatus::Stub => "stub",
+                    ReceiptStatus::Unverified => "unverified",
+                    ReceiptStatus::NotForCard => "not_for_card",
+                    ReceiptStatus::Repeated => "repeated",
+                },
+            })
+        })
+        .collect();
 }
 
 /// The key the operator configured for the witness at `ts_url`: the entry
@@ -4673,6 +4751,72 @@ pub(crate) mod tests {
                 "{segments}"
             );
         }
+    }
+
+    /// A derived ask under `evidence-interop/3` is refused, signed, and the
+    /// refusal's `detail` names the version.
+    #[test]
+    fn a_derived_v3_request_is_refused_naming_the_version() {
+        let ledger = corpus_ledger();
+        let dir = node(&ledger);
+        let mut req: Value = serde_json::from_slice(CHECKPOINTS).unwrap();
+        req["profile"] = json!("evidence-interop/3");
+        req["derivation"] = json!("history_card/1");
+        let bytes = serde_json::to_vec(&req).unwrap();
+        let key = SigningKey::from_bytes(&NODE_KEY_SEED).verifying_key();
+        let read_as_v3 = |wire: &Value| {
+            evidence_artifact::v3::verify_refusal(wire, &key, &request_digest(&bytes))
+        };
+        let Outcome::Refused {
+            mut wire,
+            reason,
+            subject_kind,
+        } = ask(dir.path(), &bytes, "counterparties")
+        else {
+            panic!("refused");
+        };
+        assert_eq!(reason, Reason::RequestMalformed);
+        let detail = wire["detail"].as_str().unwrap();
+        assert!(detail.contains("evidence-interop/3"), "{detail}");
+        read_as_v3(&wire).unwrap_or_else(|e| panic!("{e}: {wire}"));
+        // One too large to read, in a form that is not JSON, loses it too.
+        let Outcome::Refused { wire: large, .. } = for_v3_asker(
+            Outcome::Refused {
+                wire: json!({"policy_digest": "b"}),
+                reason,
+                subject_kind: None,
+            },
+            &vec![0xa1; MAX_REQUEST_BYTES + 1],
+        ) else {
+            panic!("refused");
+        };
+        assert_eq!(large.get("policy_digest"), None);
+        // A request this node cannot parse is refused the same way.
+        let broken = br#"{"profile":"evidence-interop/3"}"#;
+        let Outcome::Refused { wire: unread, .. } = ask(dir.path(), broken, "counterparties")
+        else {
+            panic!("refused");
+        };
+        assert!(unread["detail"]
+            .as_str()
+            .unwrap()
+            .contains("evidence-interop/3"));
+        // A node with a commitment adds `policy_digest`, unsigned, which /3
+        // reads as signed: it is taken off a /3 asker's refusal.
+        wire["policy_digest"] = json!("b".repeat(64));
+        assert!(read_as_v3(&wire).is_err());
+        let Outcome::Refused { wire, .. } = for_v3_asker(
+            Outcome::Refused {
+                wire,
+                reason,
+                subject_kind,
+            },
+            &bytes,
+        ) else {
+            panic!("refused");
+        };
+        assert_eq!(wire.get("policy_digest"), None);
+        assert!(read_as_v3(&wire).is_ok());
     }
 
     /// A request naming a profile this node does not implement, or a

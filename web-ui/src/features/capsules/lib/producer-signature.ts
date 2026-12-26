@@ -45,8 +45,8 @@ export function keysFingerprint(keys: NodeKeys): string {
 }
 
 /** What a producer signature check found. `unchecked` is a check that could
- *  not run (no ML-DSA verifier in this browser, or the signing key is not one
- *  this node holds): neither verified nor a forgery. */
+ *  not run (no ML-DSA verifier, native or the runtime's JavaScript one, or the
+ *  signing key is not one this node holds): neither verified nor a forgery. */
 export type SignatureOutcome = 'verified' | 'invalid' | 'unchecked'
 
 /** A verdict with the keys it was reached under (`keysFingerprint`): a
@@ -102,8 +102,8 @@ async function keyIdNamesSigner(keyId: Uint8Array, alg: number, pub: Uint8Array)
  *  `capsule_id`, under a key this node was told the peer signs with. `key_id`
  *  must name the key that verified it: for Ed25519 the announced key itself,
  *  for ML-DSA a thumbprint of one of the node's keys. A record naming any
- *  other key is `invalid`. A check that could not run (no ML-DSA in this
- *  browser, an ML-DSA record when no key of that peer is held, a failed
+ *  other key is `invalid`. A check that could not run (no ML-DSA
+ *  verifier, an ML-DSA record when no key of that peer is held, a failed
  *  WebCrypto call) is `unchecked`. */
 export async function checkProducerSignature(
   record: Record<string, unknown>,
