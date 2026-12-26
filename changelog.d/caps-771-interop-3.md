@@ -18,4 +18,6 @@
 
 - The Evidence page and saved receipts use capsule-viewer 0.47.0, with
   agent-action-capsule 0.24.0 and cll 0.12.0, which read bundles from a newer
-  log (#771).
+  log (#771). A browser with no
+  WebCrypto ML-DSA, Safari for one, now checks ML-DSA record signatures with the
+  library's JavaScript verifier instead of reporting them as not checked.

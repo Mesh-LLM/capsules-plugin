@@ -73,6 +73,7 @@ export default defineConfig({
     // capsule-viewer goes through Vite, not Node, so its bare import of the
     // runtime takes the shared alias: the tests run the browser runtime the
     // page ships, not the package's node build.
-    server: { deps: { inline: ['@action-state-group/capsule-viewer'] } }
+    // The runtime does too, so a test can block its ML-DSA fallback.
+    server: { deps: { inline: ['@action-state-group/capsule-viewer', '@action-state-group/agent-action-capsule'] } }
   }
 })
