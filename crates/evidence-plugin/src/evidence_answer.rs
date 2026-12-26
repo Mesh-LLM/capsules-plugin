@@ -1459,18 +1459,20 @@ fn verify_response_inner(
 ) -> Value {
     let not_evidence = |why: String| json!({"state": "not_evidence", "why": why});
     let digest = request_digest(sent);
+    let asked_v3 = serde_json::from_slice::<Value>(sent)
+        .is_ok_and(|r| r["profile"] == evidence_artifact::v3::PROFILE_V3);
     if response.get("reason").is_some() {
-        return match refusal::verify_for(response, key, &digest)
-            .map_err(|e| e.to_string())
-            .and_then(|reason| registered_under_request(sent, reason))
-        {
+        let verified = if asked_v3 {
+            evidence_artifact::v3::verify_refusal(response, key, &digest)
+        } else {
+            refusal::verify_for(response, key, &digest).map_err(|e| e.to_string())
+        };
+        return match verified.and_then(|reason| registered_under_request(sent, reason)) {
             Ok(reason) => json!({"state": "refusal", "reason": reason.token()}),
             Err(why) => not_evidence(why),
         };
     }
     // An `evidence-interop/3` ask is read by the crate that implements it.
-    let asked_v3 = serde_json::from_slice::<Value>(sent)
-        .is_ok_and(|r| r["profile"] == evidence_artifact::v3::PROFILE_V3);
     if asked_v3 {
         return evidence_artifact::v3::verify_record(sent, response, key, checkpoint_key);
     }

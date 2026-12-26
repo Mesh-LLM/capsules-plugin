@@ -12,8 +12,10 @@ use evidence_request_v3::cll_material::{
     check_anchor_inclusion, KeyDecision, LogKeyPolicy, Status, KIND_CHECKPOINT, KIND_INCLUSION,
 };
 use evidence_request_v3::envelope::{self, AnchorFreshness, Binding, Reply};
+use evidence_request_v3::refusal;
 use serde_json::{json, Value};
 
+use evidence_request::registry::Reason;
 use evidence_request::time::parse_utc;
 
 use super::{inclusion_leaf, own_octets, profile_time, PRODUCER_ENVELOPE};
@@ -46,6 +48,18 @@ pub(crate) fn verify_record(
         Ok(out) => out,
         Err(why) => json!({"state": "not_evidence", "why": why}),
     }
+}
+
+/// The reason of a refusal to a `/3` ask, checked under /3's signing rules: a
+/// `policy_digest` beside the reason is part of what the responder signed.
+pub(crate) fn verify_refusal(
+    response: &Value,
+    key: &VerifyingKey,
+    request_digest: &str,
+) -> Result<Reason, String> {
+    let reason = refusal::verify_for_profile(response, PROFILE_V3, key, request_digest)
+        .map_err(|e| e.to_string())?;
+    Reason::from_token(reason.token()).ok_or_else(|| format!("unknown refusal reason {reason}"))
 }
 
 fn check(
@@ -163,6 +177,42 @@ fn check_coverage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A /3 refusal's `policy_digest` is signed with it: changing or adding one
+    /// afterwards leaves no refusal.
+    #[test]
+    fn a_v3_refusal_is_checked_with_its_policy_digest() {
+        use evidence_request_v3::registry::Reason as V3Reason;
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let key = signer.verifying_key();
+        let request = "a".repeat(64);
+        let policy = "b".repeat(64);
+        let refused = |policy: Option<&str>| {
+            refusal::sign_with_profile(
+                PROFILE_V3,
+                &request,
+                V3Reason::NotAuthorized,
+                "2026-11-01T00:00:00Z",
+                None,
+                policy,
+                &signer,
+            )
+            .unwrap()
+            .to_json()
+        };
+        for signed in [refused(Some(&policy)), refused(None)] {
+            assert_eq!(
+                verify_refusal(&signed, &key, &request),
+                Ok(Reason::NotAuthorized)
+            );
+        }
+        let mut changed = refused(Some(&policy));
+        changed["policy_digest"] = json!("c".repeat(64));
+        assert!(verify_refusal(&changed, &key, &request).is_err());
+        let mut added = refused(None);
+        added["policy_digest"] = json!(policy);
+        assert!(verify_refusal(&added, &key, &request).is_err());
+    }
 
     /// The profile's own record vectors, read as this node reads an answer:
     /// the valid one is evidence, each broken one is not.
