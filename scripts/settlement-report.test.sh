@@ -270,4 +270,20 @@ if grep -q "were not paired with a deal" "$work/run.log"; then
   fail "the page builder dropped the receipts: $(grep 'were not paired' "$work/run.log")"
 fi
 
+# A capsulectl older than v0.1.27 that fails a step is refused naming the
+# version needed (capsules-plugin#771).
+cat >"$work/bin/old-capsulectl" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = --version ] && { echo "capsulectl v0.1.26 (commit 0000000)"; exit 0; }
+[ "\$1 \$2" = "store init" ] && exit 1
+exec "$CAPSULECTL" "\$@"
+EOF
+chmod +x "$work/bin/old-capsulectl"
+real=$CAPSULECTL
+export CAPSULECTL_PLUGIN_ROOTS=${CAPSULECTL_PLUGIN_ROOTS:-$(cd "$(dirname "$real")" && pwd)}
+CAPSULECTL="$work/bin/old-capsulectl"
+if run; then fail "a run with a failing old capsulectl did not fail"; fi
+CAPSULECTL=$real
+grep -q "update it to v0.1.27 or later" "$work/run.log" || fail "an old capsulectl's failure does not name the version needed"
+
 echo "settlement-report.test: ok"
