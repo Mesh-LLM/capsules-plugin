@@ -235,7 +235,8 @@ const CONTACT_EVERY: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reach {
     pub at: String,
-    /// `ok`, `timeout`, `refused`, `dns`, `http`, `not_a_witness`,
+    /// `ok`, `timeout`, `refused`, `dns`, `http`, `not_a_witness`, `diverged`,
+    /// `read_refused`, `unproven_only`, `read_not_sent`,
     /// `key_mismatch` or `unreachable`.
     pub outcome: String,
     /// The reason in words, for the page.
@@ -418,8 +419,8 @@ fn witness_latest(
     // in the clear beyond this machine.
     if !may_sign_for(base) {
         return Err((
-            "read_refused",
-            "its address is not https, so the read of this log's checkpoint was not signed or sent"
+            "read_not_sent",
+            "its address is not https, so this node did not ask it for this log's checkpoint; use an https address"
                 .to_string(),
         ));
     }
@@ -439,7 +440,8 @@ fn witness_latest(
             // What an unsigned read gets: the log id and nothing about it.
             _ if held.get("log_id").is_some() && held.get("equivocations").is_some() => Err((
                 "read_refused",
-                "answered without the checkpoint record of this log".to_string(),
+                "answered without the checkpoint record of this log, so this node could not compare it with its own"
+                    .to_string(),
             )),
             _ => Err((
                 "not_a_witness",
@@ -453,13 +455,19 @@ fn witness_latest(
                     .and_then(Value::as_str)
                     .map(|c| c.chars().take(64).collect::<String>())
             });
-            Err((
-                "read_refused",
-                format!(
+            let why = match code.as_deref() {
+                Some("read_time_skew") => "refused this node's read of this log's checkpoint: this node's clock \
+                     is more than 5 minutes from the witness's (read_time_skew)"
+                    .to_string(),
+                Some("read_key_mismatch") => "refused this node's read of this log's checkpoint: this node's \
+                     checkpoint key is not the one the witness holds for this log (read_key_mismatch)"
+                    .to_string(),
+                code => format!(
                     "refused the signed read of this log's checkpoint ({})",
-                    code.as_deref().unwrap_or("HTTP 403")
+                    code.unwrap_or("HTTP 403")
                 ),
-            ))
+            };
+            Err(("read_refused", why))
         }
         Err(error) => Err(classify(&error)),
     }
@@ -636,7 +644,8 @@ pub fn refresh_witnesses(
                 ),
                 Ok(Held::UnprovenOnly) => (
                     "unproven_only",
-                    "holds only checkpoints of this log that it did not check against an earlier one"
+                    "holds checkpoints of this log, but the witness took each without checking it \
+                     against an earlier one, so it cannot show the log was not rewritten"
                         .to_string(),
                 ),
                 Ok(_) => ("ok", reason),
@@ -932,7 +941,10 @@ pub fn annotate(
                     // did not check; a witness that could not be reached does.
                     match (contact, t.problem) {
                         (Some(r), Some(receipts))
-                            if matches!(r.outcome.as_str(), "read_refused" | "unproven_only") =>
+                            if matches!(
+                                r.outcome.as_str(),
+                                "read_refused" | "unproven_only" | "read_not_sent"
+                            ) =>
                         {
                             Some(receipts)
                         }
@@ -1432,7 +1444,7 @@ mod tests {
         for (signer, full, outcome, words) in [
             (&node, record.clone(), "diverged", "rolled back"),
             (&other, record.clone(), "read_refused", "read_key_mismatch"),
-            (&node, unproven, "unproven_only", "did not check"),
+            (&node, unproven, "unproven_only", "without checking it"),
             (&node, bare, "read_refused", "without the checkpoint"),
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -1470,6 +1482,29 @@ mod tests {
             "nonsense",
         ] {
             assert!(!may_sign_for(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_read_that_is_not_sent_says_so_and_each_refusal_code_says_why() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let Err((outcome, why)) = witness_latest("http://w.example", "log", &key) else {
+            panic!("not sent");
+        };
+        assert_eq!(outcome, "read_not_sent");
+        assert!(why.ends_with("use an https address"), "{why}");
+        for (code, words) in [
+            ("read_time_skew", "clock is more than 5 minutes"),
+            ("read_key_mismatch", "checkpoint key is not the one"),
+            ("read_signature_malformed", "refused the signed read"),
+        ] {
+            let body = json!({"detail": {"code": code}}).to_string();
+            let w = serve_once("403 Forbidden", body);
+            let Err((outcome, why)) = witness_latest(&w, "log", &key) else {
+                panic!("{code}");
+            };
+            assert_eq!(outcome, "read_refused");
+            assert!(why.contains(words) && why.contains(code), "{why}");
         }
     }
 
