@@ -321,7 +321,13 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         "the holder data dir never settled: {files_before:?}"
     );
 
+    // Held past the plugin's 5 s wait (#820), it is still refused.
+    let asked = std::time::Instant::now();
     let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    assert!(
+        asked.elapsed() >= Duration::from_secs(5),
+        "refused without waiting for the holder to go"
+    );
     let request_id = second
         .send(Payload::InitializeRequest(proto::InitializeRequest {
             host_protocol_version: PROTOCOL_VERSION,
@@ -365,6 +371,25 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
     let lock = std::fs::read_to_string(dir.join("capsules.lock")).expect("lock file");
     assert_eq!(lock.trim(), holder.to_string());
     first.shutdown().await;
+}
+
+/// #820: a lock let go while the next process waits for it starts that
+/// process, as when a host replaces a plugin whose process is still exiting.
+#[tokio::test]
+async fn a_lock_released_during_the_wait_starts_the_next_process() {
+    let dir = support::folder("capsules-lock-wait-");
+    let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
+    let mut first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    assert!(first.initialize().await.manifest.is_some());
+
+    let env = [("CAPSULES_DATA_DIR", dir_env.as_str())];
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        first.shutdown().await;
+    };
+    let (mut second, ()) = tokio::join!(Harness::spawn(&env), release);
+    assert!(second.initialize().await.manifest.is_some());
+    second.shutdown().await;
 }
 
 /// One plugin process per data directory: a second process on the same
