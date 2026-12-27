@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.1.32
+
+**Nothing to set or migrate on upgrade.** In 0.1.31 and earlier, `capsules show` prints the amount invoiced when a
+deal was agreed from an unsigned file, without checking it against the signed record; this release fixes that. A deal
+with no signed report yet now shows no amount.
+
+### Fixed
+
+- **`capsules show` states the agreed amount only where it matches a record this node signed (#832).** Otherwise it
+  says the amount is not shown yet (no signed report), or warns first that the unsigned file does not match the signed
+  record, or that the record cannot be checked and why. `--json` always carries `invoiced_when_deal_agreed_check`.
+- **A paid row's deposit sentence says only what signed records hold (#826).** It reads "Billed N msat of the M msat
+  agreed. This record does not say how much was paid, or what happens to any amount not billed.", and says the terms
+  mark the payment as not refundable only where they do. It no longer says the seller keeps the unused part (#828).
+  The agreed amount is read only from a deal record whose signature checks (#832).
+- A paid row's Technical details label the request id "request", not "payment", and the latest billed token counts are
+  shown once, on the latest "Billed tokens" entry (#826).
+- The saved History page no longer says the witness registers each checkpoint shortly after it is taken; it says it
+  may not have registered it yet (#826).
+- A report's amounts are written in one unit: millisatoshi whenever any amount of the exchange is not a whole satoshi.
+- `capsules show` and `capsules receipt` accept a local alias copied with its "local alias" label (#826).
+- The Evidence page shows this node's signing key, as the saved History page names it.
+- "Two signed records, one per side" is said only of completed requests to or from another node, and the "other side's
+  record" step leaves out requests this node alone served, and failed ones (#826).
+
 ## 0.1.31
 
 **One thing to do on upgrade:** if a script reads the Requests tab's "Export view" CSV by column name, change `Exchange ID`
