@@ -951,6 +951,16 @@ describe('ExchangeStreamRow — what the row is called (#504)', () => {
     render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
     expect(screen.getByRole('group', { name: `${noun} ${row.exchangeKey}` })).toBeInTheDocument()
   })
+
+  it('labels the copied id a request on a paid row, never a payment (#826)', () => {
+    const base = makeRow('closed')
+    const books = { settlement: book('payer', 'settled', [wallet]) }
+    const row = { ...base, roleTag: 'ASKED', raw: { ...base.raw, ...books } } as ExchangeLedgerRow
+    render(<ExchangeStreamRow detailsExpanded {...toggleProps()} rail={NO_RAIL} row={row} />)
+    const copy = screen.getByTitle(row.exchangeKey)
+    expect(copy.closest('[data-expansion-head]')).toHaveTextContent(/request/)
+    expect(copy.closest('[data-expansion-head]')).not.toHaveTextContent(/payment/i)
+  })
 })
 
 describe('ExchangeStreamRow — the headline amount (#679)', () => {

@@ -621,7 +621,7 @@ export function ExchangeStreamRow({
                 ))
               : null}
             <CopyableId
-              label={row.exchangeKey?.startsWith('digest:') ? 'local alias' : noun.lower}
+              label={row.exchangeKey?.startsWith('digest:') ? 'local alias' : 'request'}
               value={row.exchangeKey}
             />
             <SeeInLogsLink exchangeKey={row.exchangeKey} />
