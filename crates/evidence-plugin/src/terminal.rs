@@ -973,7 +973,7 @@ fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
 }
 
 /// `show --json`'s row: the agreed amount only where signed records hold it,
-/// and the warning where a file or a record is at fault.
+/// and always how that check came out.
 pub(crate) fn with_invoiced(row: &Value, invoiced: Option<&Invoiced>) -> Value {
     let mut row = row.clone();
     if let Some(Invoiced::Signed {
@@ -984,9 +984,18 @@ pub(crate) fn with_invoiced(row: &Value, invoiced: Option<&Invoiced>) -> Value {
         row["invoiced_when_deal_agreed"] =
             json!({"msat": msat, "record_sealed_at": record_sealed_at});
     }
+    let result = match invoiced {
+        Some(Invoiced::Signed { .. }) => "matches",
+        Some(Invoiced::NotYet) => "not_signed_yet",
+        Some(Invoiced::FileDiffers) => "file_differs",
+        Some(Invoiced::Unreadable(_)) => "cannot_check",
+        None => "no_amount",
+    };
+    let mut check = json!({"result": result});
     if let Some(warning) = invoiced.and_then(Invoiced::warning) {
-        row["invoiced_when_deal_agreed_warning"] = json!(warning);
+        check["warning"] = json!(warning);
     }
+    row["invoiced_when_deal_agreed_check"] = check;
     row
 }
 
@@ -997,8 +1006,14 @@ pub(crate) fn show_text(row: &Value, invoiced: Option<&Invoiced>) -> String {
     } else {
         "  no shared id: client sent no nonce\n  this is a local alias\n".to_string()
     };
+    let amount_line =
+        |stated: String| format!("  amount invoiced when the deal was agreed: {stated}\n");
+    // A fault is read first, before the rest of the deal.
+    let fault = invoiced
+        .and_then(Invoiced::warning)
+        .map_or_else(String::new, |w| amount_line(format!("not shown. {w}")));
     let mut out = format!(
-        "Request {}\n{ids}  role: {}\n  time: {}\n  counterparty: {}\n  model: {}\n  tokens: {}\n",
+        "Request {}\n{fault}{ids}  role: {}\n  time: {}\n  counterparty: {}\n  model: {}\n  tokens: {}\n",
         printed_id(row),
         row["role_tag"].as_str().unwrap_or("-"),
         row["timestamp"].as_str().unwrap_or("-"),
@@ -1022,25 +1037,18 @@ pub(crate) fn show_text(row: &Value, invoiced: Option<&Invoiced>) -> String {
         )),
         None => out.push_str("  no payment amount to display for this request\n"),
     }
-    if let Some(invoiced) = invoiced {
-        let stated = match invoiced {
-            Invoiced::Signed {
-                msat,
-                record_sealed_at,
-            } => format!(
-                "{}, matches this node's signed record (sealed {record_sealed_at})",
-                amount_text(*msat)
-            ),
-            Invoiced::NotYet => "not shown yet. It appears once this node has signed the deal's \
-                                 report."
-                .to_string(),
-            Invoiced::FileDiffers | Invoiced::Unreadable => {
-                format!("not shown. {}", invoiced.warning().unwrap_or_default())
-            }
-        };
-        out.push_str(&format!(
-            "  amount invoiced when the deal was agreed: {stated}\n"
-        ));
+    match invoiced {
+        Some(Invoiced::Signed {
+            msat,
+            record_sealed_at,
+        }) => out.push_str(&amount_line(format!(
+            "{}, matches this node's signed record (sealed {record_sealed_at})",
+            amount_text(*msat)
+        ))),
+        Some(Invoiced::NotYet) => out.push_str(&amount_line(
+            "not shown yet. It appears once this node has signed the deal's report.".to_string(),
+        )),
+        Some(Invoiced::FileDiffers | Invoiced::Unreadable(_)) | None => {}
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out

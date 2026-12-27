@@ -1387,6 +1387,20 @@ mod tests {
             .find(|l| l.contains("amount invoiced when"))
             .map(|l| l.trim().to_string());
         let json = crate::terminal::with_invoiced(&row, invoiced.as_ref());
+        let result = match &invoiced {
+            Some(crate::deal_receipt::Invoiced::Signed { .. }) => "matches",
+            Some(crate::deal_receipt::Invoiced::NotYet) => "not_signed_yet",
+            Some(crate::deal_receipt::Invoiced::FileDiffers) => "file_differs",
+            Some(crate::deal_receipt::Invoiced::Unreadable(_)) => "cannot_check",
+            None => "no_amount",
+        };
+        assert_eq!(json["invoiced_when_deal_agreed_check"]["result"], result);
+        if let Some(fault) = invoiced.as_ref().and_then(|i| i.warning()) {
+            assert_eq!(json["invoiced_when_deal_agreed_check"]["warning"], fault);
+            // Printed first, straight after the request's line.
+            let text = crate::terminal::show_text(&row, invoiced.as_ref());
+            assert!(text.lines().nth(1).unwrap().contains(&fault), "{text}");
+        }
         (line, json["invoiced_when_deal_agreed"].clone())
     }
 
@@ -1487,7 +1501,9 @@ mod tests {
         // Signed by another key: the same records are no longer this node's.
         assert_eq!(
             crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('0'), &id),
-            Some(crate::deal_receipt::Invoiced::Unreadable)
+            Some(crate::deal_receipt::Invoiced::Unreadable(
+                "it was not signed by this node's key"
+            ))
         );
     }
 

@@ -422,19 +422,22 @@ pub enum Invoiced {
     /// The unsigned journal does not hold what a signed record of the deal
     /// commits to.
     FileDiffers,
-    /// A record of the deal is unreadable or its signature does not check.
-    Unreadable,
+    /// A record of the deal cannot be checked, and why.
+    Unreadable(&'static str),
 }
 
 impl Invoiced {
     /// The fault to warn of, where there is one.
-    pub fn warning(&self) -> Option<&'static str> {
+    pub fn warning(&self) -> Option<String> {
         match self {
             Invoiced::FileDiffers => Some(
                 "This node's own unsigned file does not match its signed record, so that file \
-                 was changed or is damaged.",
+                 was changed or is damaged."
+                    .to_string(),
             ),
-            Invoiced::Unreadable => Some("This node cannot check its signed record of this deal."),
+            Invoiced::Unreadable(why) => Some(format!(
+                "This node cannot check its signed record of this deal: {why}."
+            )),
             Invoiced::Signed { .. } | Invoiced::NotYet => None,
         }
     }
@@ -459,7 +462,7 @@ pub fn invoiced_when_agreed(
     // Why not: each deal record the links file gives this exchange is checked
     // against the journal. The log's records are read under the index lock,
     // the signatures and digests checked after.
-    let records: Vec<Option<Vec<u8>>> =
+    let records: std::io::Result<Vec<Option<Vec<u8>>>> =
         evidence_log::with_index(ledger_dir, node_key_id, |index| {
             let view = index.view()?;
             Ok::<_, std::io::Error>(
@@ -470,8 +473,10 @@ pub fn invoiced_when_agreed(
                     .collect(),
             )
         })
-        .ok()?
-        .ok()?;
+        .and_then(|read| read);
+    let Ok(records) = records else {
+        return Some(Invoiced::Unreadable(LOG_UNREADABLE));
+    };
     let journal =
         std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).unwrap_or_default();
     let lines: Vec<Value> = journal
@@ -480,8 +485,12 @@ pub fn invoiced_when_agreed(
         .collect();
     let mut priced = false;
     for body in records {
-        let Some(record) = body.and_then(|b| checked_record(ledger_dir, node_key_id, &b)) else {
-            return Some(Invoiced::Unreadable);
+        let record = body
+            .ok_or(LOG_UNREADABLE)
+            .and_then(|b| checked_record(ledger_dir, node_key_id, &b));
+        let record = match record {
+            Ok(record) => record,
+            Err(why) => return Some(Invoiced::Unreadable(why)),
         };
         let Some(line) = lines.iter().find(|line| {
             line["capsule_id"] == record["capsule_id"] && commits_to(&record, &line["payload"])
@@ -498,18 +507,27 @@ pub fn invoiced_when_agreed(
 
 /// The record `body` holds, if its id is its content's and this node's key
 /// signed that id.
-fn checked_record(ledger_dir: &Path, node_key_id: &str, body: &[u8]) -> Option<Value> {
-    evidence_log::record_digest(body)?;
-    let record = crate::producer::jcs::decode_record(body).ok()?;
+fn checked_record(
+    ledger_dir: &Path,
+    node_key_id: &str,
+    body: &[u8],
+) -> Result<Value, &'static str> {
+    let record = crate::producer::jcs::decode_record(body).map_err(|_| LOG_UNREADABLE)?;
+    evidence_log::record_digest(body).ok_or("its contents do not match its id")?;
     let verified = crate::producer::cose::verify_producer_envelope_with_keys(
         &record,
         &crate::chain_store::ml_dsa_candidates!(ledger_dir),
     )
-    .ok()?;
+    .map_err(|_| "its signature does not check")?;
     // An ML-DSA envelope verifies only under one of this node's own keys, the
     // candidates above; an Ed25519 one names its key.
-    (verified.alg != ED25519_ALG || verified.key_id == node_key_id).then_some(record)
+    if verified.alg == ED25519_ALG && verified.key_id != node_key_id {
+        return Err("it was not signed by this node's key");
+    }
+    Ok(record)
 }
+
+const LOG_UNREADABLE: &str = "it cannot be read from the log";
 
 /// COSE algorithm EdDSA.
 const ED25519_ALG: i64 = -8;
@@ -594,7 +612,7 @@ pub fn agreed_terms(
             continue;
         }
         let holds = |record: &[u8], payload: &Value| {
-            checked_record(ledger_dir, node_key_id, record).is_some_and(|r| commits_to(&r, payload))
+            checked_record(ledger_dir, node_key_id, record).is_ok_and(|r| commits_to(&r, payload))
         };
         if !holds(&report_record, report) || !holds(&baseline_record, baseline) {
             continue;
