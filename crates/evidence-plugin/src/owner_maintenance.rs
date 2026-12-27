@@ -29,6 +29,7 @@
 
 use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::producer::capsule::{Disposer, OwnerMaintenance, OWNER_MAINTENANCE_BLOCK};
+use anyhow::Context as _;
 use evidence_request::registry::is_digest;
 use mesh_llm_plugin::{PluginError, PluginResult};
 use schemars::JsonSchema;
@@ -340,7 +341,18 @@ fn plan_move(
     }
     let (slot, _) = next_archive_slot(data_dir);
     // Counted before the move, for the new history's first record.
-    pending.prior_record_count = Some(count_records(&data_dir.join("ledger")));
+    // A failed read stops here: a count journalled short of the ledger's
+    // would leave the move it describes unprovable (#553).
+    let records = crate::chain_store::whole_chain_lines(&data_dir.join("ledger"))
+        .context("count the records of the log to be archived")?;
+    // A missing chain file reads as no records at all; the log being
+    // archived holds at least the closing record sealed when it was asked.
+    anyhow::ensure!(
+        crate::chain_store::holds_record(&data_dir.join("ledger"), &pending.closing_record_id),
+        "the log to be archived does not hold its closing record {}",
+        pending.closing_record_id
+    );
+    pending.prior_record_count = Some(records.len());
     pending.new_log_id = Some(format!(
         "{}/h{}",
         default_log_id,
@@ -364,6 +376,13 @@ fn move_ledger(data_dir: &Path, pending: &PendingNewHistory) -> anyhow::Result<(
         return Ok(());
     }
     if archive_path.exists() {
+        // The move was made and not recorded: the next start's lock and
+        // format stamp put an empty `ledger/` back before this runs (#553).
+        if holds_only_what_a_start_writes(&ledger_dir)?
+            && is_journalled_history(&archive_path, pending)
+        {
+            return Ok(());
+        }
         anyhow::bail!(
             "archive slot {} is taken and ledger/ is still in place",
             archive_path.display()
@@ -372,6 +391,30 @@ fn move_ledger(data_dir: &Path, pending: &PendingNewHistory) -> anyhow::Result<(
     fs::create_dir_all(data_dir.join(ARCHIVE_DIR))?;
     fs::rename(&ledger_dir, &archive_path)?;
     Ok(())
+}
+
+/// Whether `ledger_dir` holds no record: nothing but the writer lock and the
+/// format stamp a start puts there before it applies a pending new history.
+fn holds_only_what_a_start_writes(ledger_dir: &Path) -> std::io::Result<bool> {
+    for entry in fs::read_dir(ledger_dir)? {
+        let name = entry?.file_name();
+        let written_by_a_start = name.to_str().is_some_and(|name| {
+            name == ".capsules-writer.lock"
+                || name == crate::ledger_format::FILE
+                || name == "format.tmp"
+        });
+        if !written_by_a_start {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the ledger at `archive_path` is the one `pending` set out to move:
+/// it holds the journalled number of records, the closing record among them.
+fn is_journalled_history(archive_path: &Path, pending: &PendingNewHistory) -> bool {
+    pending.prior_record_count == Some(count_records(archive_path))
+        && crate::chain_store::holds_record(archive_path, &pending.closing_record_id)
 }
 
 /// Take the journalled log id and record the move as done.
@@ -1529,6 +1572,109 @@ mod tests {
             );
             assert_eq!(block(&first)["prior_record_count"], json!(3), "{what}");
             let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The steps a real start takes before and while applying a pending new
+    /// history: the data directory's lock, which makes `ledger/` again, then
+    /// the log id.
+    fn start(dir: &Path) -> anyhow::Result<String> {
+        let _lock = crate::data_dir::lock(dir)?;
+        resolve_log_id(dir, "capsules", "capsules", "node-key", None)
+    }
+
+    /// A node whose owner asked for a new history, cut off after the old
+    /// ledger moved to the archive and before the move was recorded.
+    fn cut_after_the_move(label: &str) -> crate::data_dir::test_dir::TestDir {
+        let dir = temp_dir(label);
+        let (m, _) = maintenance(&dir, 2);
+        m.start_new_history(StartNewHistoryArgs { confirm: true })
+            .unwrap();
+        drop(m);
+        let mut pending = read_pending(&dir).unwrap();
+        plan_move(&dir, &mut pending, "capsules/node-key").unwrap();
+        move_ledger(&dir, &pending).unwrap();
+        dir
+    }
+
+    /// #553: the restart finishes the move although its own first steps have
+    /// put an empty `ledger/` beside the taken archive slot, and so does the
+    /// one after a restart that failed there.
+    #[test]
+    fn a_real_start_finishes_a_move_cut_before_it_was_recorded() {
+        let dir = cut_after_the_move("cut-real-start");
+        assert_eq!(start(&dir).unwrap(), "capsules/node-key/h2");
+        assert_eq!(
+            read_pending(&dir).unwrap().archived_as.as_deref(),
+            Some("archive/1")
+        );
+        assert!(!dir.join("archive/2").exists());
+        let (old, _) = crate::producer::index::open_ledger(&dir.join("archive/1"))
+            .expect("the old history is in the journalled slot");
+        assert_eq!(old.len(), 3);
+    }
+
+    /// #553: a log that cannot be read is not counted as empty; nothing is
+    /// journalled or moved, and the next start that reads it goes on.
+    #[test]
+    fn a_log_that_cannot_be_read_is_not_journalled_as_empty() {
+        let dir = temp_dir("unreadable-count");
+        let (m, _) = maintenance(&dir, 2);
+        m.start_new_history(StartNewHistoryArgs { confirm: true })
+            .unwrap();
+        drop(m);
+        let ledger = dir.join("ledger");
+        let chain = if crate::chain_store::is_store_layout(&ledger) {
+            ledger.join(crate::chain_store::SHELF_FILE)
+        } else {
+            ledger.join(crate::chain_store::FLAT_CAPSULES_FILE)
+        };
+        let kept = dir.join("chain.kept");
+        fs::rename(&chain, &kept).unwrap();
+        for garbage in [Some(b"not a ledger"), None] {
+            match garbage {
+                Some(bytes) => fs::write(&chain, bytes).unwrap(),
+                None => fs::remove_file(&chain).unwrap(),
+            }
+            let mut pending = read_pending(&dir).unwrap();
+            plan_move(&dir, &mut pending, "capsules/node-key").expect_err("not the log");
+            assert!(read_pending(&dir).unwrap().archive_slot.is_none());
+        }
+
+        fs::rename(&kept, &chain).unwrap();
+        assert_eq!(start(&dir).unwrap(), "capsules/node-key/h2");
+        assert_eq!(read_pending(&dir).unwrap().prior_record_count, Some(3));
+    }
+
+    /// #553: the move counts as made only when the slot holds the journalled
+    /// history and `ledger/` holds nothing of its own.
+    #[test]
+    fn a_taken_slot_that_is_not_the_journalled_history_is_still_refused() {
+        type Spoil = fn(&Path);
+        let empty_slot: Spoil = |dir| {
+            fs::remove_dir_all(dir.join("archive/1")).unwrap();
+            fs::create_dir_all(dir.join("archive/1")).unwrap();
+        };
+        let another_history: Spoil = |dir| {
+            let other = temp_dir("another-history");
+            let (m, _) = maintenance(&other, 3);
+            drop(m);
+            fs::remove_dir_all(dir.join("archive/1")).unwrap();
+            fs::rename(other.join("ledger"), dir.join("archive/1")).unwrap();
+        };
+        let ledger_in_use: Spoil = |dir| {
+            fs::create_dir_all(dir.join("ledger/disclosures")).unwrap();
+        };
+        for (what, spoil) in [
+            ("an empty slot", empty_slot),
+            ("another history of the same length", another_history),
+            ("a ledger with contents", ledger_in_use),
+        ] {
+            let dir = cut_after_the_move("cut-mismatch");
+            spoil(&dir);
+            let error = start(&dir).expect_err(what).to_string();
+            assert!(error.contains("is taken and ledger/"), "{what}: {error}");
+            assert!(read_pending(&dir).unwrap().archived_as.is_none(), "{what}");
         }
     }
 }
