@@ -29,6 +29,7 @@
 
 use crate::capsule_evidence::{CapsuleState, EmittedCapsule};
 use crate::producer::capsule::{Disposer, OwnerMaintenance, OWNER_MAINTENANCE_BLOCK};
+use anyhow::Context as _;
 use evidence_request::registry::is_digest;
 use mesh_llm_plugin::{PluginError, PluginResult};
 use schemars::JsonSchema;
@@ -340,7 +341,11 @@ fn plan_move(
     }
     let (slot, _) = next_archive_slot(data_dir);
     // Counted before the move, for the new history's first record.
-    pending.prior_record_count = Some(count_records(&data_dir.join("ledger")));
+    // A failed read stops here: a count journalled short of the ledger's
+    // would leave the move it describes unprovable (#553).
+    let records = crate::chain_store::whole_chain_lines(&data_dir.join("ledger"))
+        .context("count the records of the log to be archived")?;
+    pending.prior_record_count = Some(records.len());
     pending.new_log_id = Some(format!(
         "{}/h{}",
         default_log_id,
@@ -1600,6 +1605,33 @@ mod tests {
         let (old, _) = crate::producer::index::open_ledger(&dir.join("archive/1"))
             .expect("the old history is in the journalled slot");
         assert_eq!(old.len(), 3);
+    }
+
+    /// #553: a log that cannot be read is not counted as empty; nothing is
+    /// journalled or moved, and the next start that reads it goes on.
+    #[test]
+    fn a_log_that_cannot_be_read_is_not_journalled_as_empty() {
+        let dir = temp_dir("unreadable-count");
+        let (m, _) = maintenance(&dir, 2);
+        m.start_new_history(StartNewHistoryArgs { confirm: true })
+            .unwrap();
+        drop(m);
+        let ledger = dir.join("ledger");
+        let chain = if crate::chain_store::is_store_layout(&ledger) {
+            ledger.join(crate::chain_store::SHELF_FILE)
+        } else {
+            ledger.join(crate::chain_store::FLAT_CAPSULES_FILE)
+        };
+        let kept = dir.join("chain.kept");
+        fs::rename(&chain, &kept).unwrap();
+        fs::write(&chain, b"not a ledger").unwrap();
+        let mut pending = read_pending(&dir).unwrap();
+        plan_move(&dir, &mut pending, "capsules/node-key").expect_err("unreadable");
+        assert!(read_pending(&dir).unwrap().archive_slot.is_none());
+
+        fs::rename(&kept, &chain).unwrap();
+        assert_eq!(start(&dir).unwrap(), "capsules/node-key/h2");
+        assert_eq!(read_pending(&dir).unwrap().prior_record_count, Some(3));
     }
 
     /// #553: the move counts as made only when the slot holds the journalled
