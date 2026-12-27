@@ -53,7 +53,9 @@ is the decision to send a prompt to a third node.
 
 All peer traffic uses mesh-llm's own peer connections. Nothing goes to any
 third party except checkpoint hashes, sizes and times to the witnesses you name under `witness`
-(none unless you name one). The switches are under Configuration ›
+(none unless you name one). A witness named `scrapi+https://…` also keeps your node's log id and
+public key id, with those, in an append-only log, and what is registered there cannot be removed.
+The switches are under Configuration ›
 Plugins › Capsules, and [`docs/SHARING-POLICY.md`](docs/SHARING-POLICY.md)
 explains each one. The plugin reads what you save there from mesh-llm's
 config file, found the way mesh-llm finds it: the file the node was started
