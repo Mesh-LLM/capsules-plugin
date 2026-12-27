@@ -2198,9 +2198,9 @@ dependencies = [
 
 [[package]]
 name = "ml-dsa"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f6d49c3f3f0e10e18ca975ffda66f8da0ec36521c1d911adcbc521bf0743f5c"
+checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
 dependencies = [
  "const-oid 0.10.2",
  "crypto-common 0.2.2",
@@ -3015,7 +3015,8 @@ dependencies = [
 [[package]]
 name = "scitt-cose-receipt"
 version = "0.3.0"
-source = "git+https://github.com/action-state-group/scitt-cose?rev=e788d6d012c92952199b64c8fa00f2f4673dfcd8#e788d6d012c92952199b64c8fa00f2f4673dfcd8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6e8120ba89c6125461e6eec41406ba66e03b7a1f63167073c4f7147eae280b9"
 dependencies = [
  "ciborium",
  "ecdsa",
