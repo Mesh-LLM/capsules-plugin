@@ -99,7 +99,23 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 }
             }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
-            id if options.id.is_none() => options.id = Some(id.to_string()),
+            // An id copied with its label: `local alias digest:…`.
+            "local"
+                if options.id.is_none()
+                    && rest
+                        .as_slice()
+                        .first()
+                        .is_some_and(|a| a == "alias" || a == "alias:") =>
+            {
+                rest.next();
+            }
+            id if options.id.is_none() => {
+                let bare = id
+                    .strip_prefix("local alias ")
+                    .or_else(|| id.strip_prefix("local alias: "))
+                    .unwrap_or(id);
+                options.id = Some(bare.to_string());
+            }
             extra => return Err(format!("unexpected argument {extra}")),
         }
     }
@@ -2299,6 +2315,24 @@ mod tests {
         }
         // With one request of that body, the bare digest still names none.
         assert!(find_row(&payer[..1], &body).is_none());
+    }
+
+    #[test]
+    fn a_local_alias_copied_with_its_label_names_the_same_row() {
+        let id = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            parse(&args).map(|o| o.id)
+        };
+        let alias = "digest:abc@def";
+        for args in [
+            &["local alias digest:abc@def"][..],
+            &["local alias: digest:abc@def"],
+            &["local", "alias", "digest:abc@def"],
+            &["local", "alias:", "digest:abc@def"],
+        ] {
+            assert_eq!(id(args), Ok(Some(alias.to_string())), "{args:?}");
+        }
+        assert!(id(&["digest:abc", "other"]).is_err());
     }
 
     #[test]
