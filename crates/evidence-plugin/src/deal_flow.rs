@@ -1469,15 +1469,29 @@ mod tests {
             .replace(&two, &open_deal)
             .replace("swap", &two);
         std::fs::write(&path, swapped).unwrap();
-        assert_eq!(shown(&state, dir.path(), &one).1["msat"], 1000);
-        assert_eq!(shown(&state, dir.path(), &two).1["msat"], 2000);
-        let (line, json) = shown(&state, dir.path(), &open_deal);
-        assert_eq!((line.as_deref(), json), (Some(NOT_YET), Value::Null));
+        // As a new `capsules show` reads it: a fresh index over a copy (this
+        // process keeps the links it already read).
+        let cold = tempfile::tempdir().unwrap();
+        copy_dir(dir.path(), cold.path());
+        assert_eq!(shown(&state, cold.path(), &one).1["msat"], 1000);
+        assert_eq!(shown(&state, cold.path(), &two).1["msat"], 2000);
+        // It is handed another deal's signed report and has none of its own.
+        let (line, json) = shown(&state, cold.path(), &open_deal);
+        assert_eq!((line.as_deref(), json), (Some(DIFFERS), Value::Null));
     }
 
-    /// #832: a report line taken out of the journal is a changed file, and a
-    /// record whose signature does not check states nothing, even where the
-    /// journal still matches it.
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn a_missing_report_line_warns_and_an_unsigned_record_states_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1571,6 +1585,10 @@ mod tests {
         assert_eq!(
             read(),
             Some(Invoiced::Unreadable("the file beside it cannot be read"))
+        );
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('d')),
+            None
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }

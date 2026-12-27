@@ -491,6 +491,10 @@ pub fn invoiced_when_agreed(
     let Ok(records) = records else {
         return Some(Invoiced::Unreadable(LOG_UNREADABLE));
     };
+    // No deal record, so nothing to account for, whatever else is unreadable.
+    if records.is_empty() {
+        return None;
+    }
     let journal = match std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) {
         Ok(journal) => journal,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
