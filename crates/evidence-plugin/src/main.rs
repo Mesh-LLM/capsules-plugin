@@ -140,6 +140,9 @@ const PLUGIN_ID: &str = "capsules";
 const OLD_SHARED_LOG_ID: &str = "capsule-emit-mesh";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const ENDPOINT_ID: &str = "admission-policy-openai";
+/// How long a start waits for another process to let go of the data directory;
+/// inside the host's plugin connect timeout (10 s by default).
+const DATA_DIR_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Declared only alongside the admission endpoint (see `plugin_builder`).
 const ADMISSION_CAPABILITY: &str = "admission_policy.v1";
 
@@ -2534,7 +2537,10 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = data_dir::data_dir()?;
     // One process per data directory, held until exit: before the key, the
     // ledger or the checkpoint cadence opens anything in it.
-    let _data_dir_lock = match data_dir::lock(&data_dir) {
+    // A host that restarts a plugin which timed out may start the new process
+    // before the killed one is gone (#820), and takes `startup_disabled` as
+    // final: wait for the lock a while before asking for that.
+    let _data_dir_lock = match data_dir::lock_waiting(&data_dir, DATA_DIR_LOCK_WAIT) {
         Ok(lock) => lock,
         Err(error) => {
             if let Some(held) = error.downcast_ref::<data_dir::LockHeld>() {

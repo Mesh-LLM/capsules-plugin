@@ -46,8 +46,22 @@ impl Harness {
         Self::spawn_without(extra_env, &[]).await
     }
 
+    /// As `spawn`, with the plugin's stderr written to `log`.
+    async fn spawn_logging(extra_env: &[(&str, &str)], log: &std::path::Path) -> Self {
+        let log = std::fs::File::create(log).expect("create the plugin's log");
+        Self::spawn_with(extra_env, &[], log.into()).await
+    }
+
     /// As `spawn`, with `unset` removed from the plugin's environment.
     async fn spawn_without(extra_env: &[(&str, &str)], unset: &[&str]) -> Self {
+        Self::spawn_with(extra_env, unset, std::process::Stdio::inherit()).await
+    }
+
+    async fn spawn_with(
+        extra_env: &[(&str, &str)],
+        unset: &[&str],
+        stderr: std::process::Stdio,
+    ) -> Self {
         let socket_path = support::path_in("capsules-interop-", "s");
         let listener = UnixListener::bind(&socket_path).expect("bind fake-host socket");
 
@@ -66,6 +80,7 @@ impl Harness {
         for key in unset {
             cmd.env_remove(key);
         }
+        cmd.stderr(stderr);
         let child = support::Reaped(cmd.spawn().expect("spawn the capsules plugin"));
 
         let stream = timeout(
@@ -321,7 +336,13 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
         "the holder data dir never settled: {files_before:?}"
     );
 
+    // Held past the plugin's 5 s wait (#820), it is still refused.
+    let asked = std::time::Instant::now();
     let mut second = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    assert!(
+        asked.elapsed() >= Duration::from_secs(5),
+        "refused without waiting for the holder to go"
+    );
     let request_id = second
         .send(Payload::InitializeRequest(proto::InitializeRequest {
             host_protocol_version: PROTOCOL_VERSION,
@@ -365,6 +386,39 @@ async fn a_second_process_with_a_host_is_refused_with_startup_disabled_and_the_r
     let lock = std::fs::read_to_string(dir.join("capsules.lock")).expect("lock file");
     assert_eq!(lock.trim(), holder.to_string());
     first.shutdown().await;
+}
+
+/// #820: a lock let go while the next process waits for it starts that
+/// process, as when a host replaces a plugin whose process is still exiting.
+#[tokio::test]
+async fn a_lock_released_during_the_wait_starts_the_next_process() {
+    let dir = support::folder("capsules-lock-wait-");
+    let dir_env = dir.to_str().expect("utf-8 temp dir").to_string();
+    let mut first = Harness::spawn(&[("CAPSULES_DATA_DIR", &dir_env)]).await;
+    assert!(first.initialize().await.manifest.is_some());
+
+    // The holder goes only once the next process has said it is waiting.
+    let log = dir.join("second.stderr");
+    let env = [
+        ("CAPSULES_DATA_DIR", dir_env.as_str()),
+        ("RUST_LOG", "warn,capsules=debug"),
+    ];
+    let release = async {
+        timeout(TEST_TIMEOUT, async {
+            while !std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .contains("waiting for the data directory's lock")
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the next process waits for the lock");
+        first.shutdown().await;
+    };
+    let (mut second, ()) = tokio::join!(Harness::spawn_logging(&env, &log), release);
+    assert!(second.initialize().await.manifest.is_some());
+    second.shutdown().await;
 }
 
 /// One plugin process per data directory: a second process on the same
