@@ -16,6 +16,7 @@ import {
   UNNAMED_INVOICE_WHY,
   receiptPage,
   requestName,
+  findAgain,
   type ReceiptSource
 } from '@/features/capsules/lib/saved-pages'
 
@@ -63,7 +64,7 @@ export function SaveReceiptPage({ row, exchangeKey }: { row: PaneCRow; exchangeK
     setNote(null)
     try {
       const savedAt = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
-      const page = receiptPage(await receiptSource(row), exchangeKey, savedAt, requestName(row))
+      const page = receiptPage(await receiptSource(row), exchangeKey, savedAt, requestName(row), findAgain(row))
       if (!saveTextFile(page.fileName, page.html, 'text/html')) setNote('This browser could not save the page.')
     } catch (error) {
       setNote(`Could not save the page: ${error instanceof Error ? error.message : 'this node did not answer'}.`)

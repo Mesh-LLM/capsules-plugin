@@ -6,7 +6,7 @@ import {
   NO_PAID_DEAL_WHY,
   historyPage,
   receiptPage,
-  requestName,
+  findAgain, requestName,
   sealedSettlementPage
 } from '@/features/capsules/lib/saved-pages'
 import composedAgree from '@/features/capsules/lib/receipt-fixtures/composed-agree.bundle.json'
@@ -451,26 +451,33 @@ describe('the receipt page, opened offline', () => {
       }
     })
     const book = (...exchange_ids: string[]) => ({ state: 'settled', exchange_ids }) as never
-    for (const [row, name] of [
+    for (const [row, name, again] of [
       [
         { exchange_key: 'digest:aa#2@cap', subject_id: '5371a06b', local_alias: 'digest:aa#2@cap', mine: mine('ex-1') },
-        'request 5371a06b (exchange ex-1)'
+        'request 5371a06b (exchange ex-1)',
+        ''
       ],
       [
         { exchange_key: 'digest:aa', mine: mine('ex-1'), settlement: book('ex-1', 'ex-2') },
-        'the request with digest aa (exchanges ex-1, ex-2)'
+        'the request with digest aa (exchanges ex-1, ex-2)',
+        ''
       ],
       [
         { exchange_key: 'digest:aa', mine: mine('unknown') },
-        'the request with digest aa (capsules receipt digest:aa on this node finds it)'
+        'the request with digest aa',
+        ''
       ],
       [
         { exchange_key: 'digest:aa@cap', subject_id: '5371a06b' },
-        'request 5371a06b (capsules receipt digest:aa@cap on this node finds it)'
+        'request 5371a06b',
+        ''
       ],
-      [{ exchange_key: 'host-ex-7', provider_settlement: book('ex-9') }, 'the request this node calls host-ex-7 (exchange ex-9)']
+      [{ exchange_key: 'host-ex-7', provider_settlement: book('ex-9') }, 'the request this node calls host-ex-7 (exchange ex-9)', ''],
+      [{ exchange_key: '5371a06b', subject_id: '5371a06b' }, 'request 5371a06b', 'capsules receipt 5371a06b'],
+      [{ exchange_key: 'digest:aa@cap', mine: mine('unknown') }, 'the request this node calls digest:aa@cap', 'capsules receipt digest:aa@cap']
     ] as const) {
       expect(requestName(row)).toBe(name)
+      expect(findAgain(row)).toBe(again)
     }
   })
 
