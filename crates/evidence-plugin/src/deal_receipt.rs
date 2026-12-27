@@ -433,9 +433,9 @@ pub struct AgreedTerms {
 }
 
 /// [`AgreedTerms`] of each of these exchanges' deals, by exchange capsule id,
-/// reading the journal once. Only a baseline the log holds is read: the journal
-/// is written before the append, so a line with no record behind it states
-/// nothing.
+/// reading the journal once. Only a baseline the log holds is read, and only
+/// the payload its record commits to: the journal is written before the append
+/// and is not signed.
 pub fn agreed_terms(
     ledger_dir: &Path,
     node_key_id: &str,
@@ -445,59 +445,74 @@ pub fn agreed_terms(
     if exchange_capsule_ids.is_empty() {
         return terms;
     }
-    // Deal capsule id -> the exchange it is a deal of.
-    let Ok(mut wanted) = evidence_log::with_index(ledger_dir, node_key_id, |index| {
-        exchange_capsule_ids
-            .iter()
-            .flat_map(|exchange| {
-                index
-                    .deal_capsules_of(exchange)
-                    .into_iter()
-                    .map(|deal| (deal.to_string(), exchange.to_string()))
-            })
-            .collect::<BTreeMap<String, String>>()
-    }) else {
-        return terms;
-    };
     let Ok(journal) = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) else {
         return terms;
     };
-    let mut seen = std::collections::BTreeSet::new();
-    for v in journal
+    // Parsed before the index lock is taken: the journal grows with every deal.
+    let baselines: Vec<Value> = journal
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-    {
-        if v["record_type"].as_str() != Some(deal::TYPE_BASELINE) {
-            continue;
-        }
-        let Some(exchange) = v["capsule_id"].as_str().and_then(|id| wanted.remove(id)) else {
-            continue;
+        .filter(|v| v["record_type"].as_str() == Some(deal::TYPE_BASELINE))
+        .collect();
+    let wanted: std::collections::BTreeSet<&str> = exchange_capsule_ids.iter().copied().collect();
+    let _ = evidence_log::with_index(ledger_dir, node_key_id, |index| {
+        let Ok(view) = index.view() else {
+            return;
         };
-        // The first baseline the log holds for an exchange is the one read.
-        if !seen.insert(exchange.clone()) {
-            continue;
+        let mut seen = std::collections::BTreeSet::new();
+        for v in &baselines {
+            let Some(id) = v["capsule_id"].as_str() else {
+                continue;
+            };
+            let Some(exchange) = index.deal_exchange_of(id).filter(|e| wanted.contains(e)) else {
+                continue;
+            };
+            // The journal is a plain file: only a payload whose digest is the
+            // one the signed record holds states anything.
+            if !index
+                .leaf_index_of(id)
+                .and_then(|leaf| view.record_at(leaf))
+                .is_some_and(|record| commits_to(&record.body, &v["payload"]))
+            {
+                continue;
+            }
+            // The first baseline the log holds for an exchange is the one read.
+            if !seen.insert(exchange.to_string()) {
+                continue;
+            }
+            let record = &v["payload"];
+            let body = &record["body"];
+            if body["terms"]["currency"] != "BTC" {
+                continue;
+            }
+            let (Some(msat), Some(at)) = (
+                body["terms"]["price_minor"].as_u64(),
+                record["x-deal-v0"]["at"].as_str(),
+            ) else {
+                continue;
+            };
+            terms.insert(
+                exchange.to_string(),
+                AgreedTerms {
+                    msat,
+                    at: at.to_string(),
+                    refundable: body["recourse"]["refundable"].as_bool(),
+                },
+            );
         }
-        let record = &v["payload"];
-        let body = &record["body"];
-        if body["terms"]["currency"] != "BTC" {
-            continue;
-        }
-        let (Some(msat), Some(at)) = (
-            body["terms"]["price_minor"].as_u64(),
-            record["x-deal-v0"]["at"].as_str(),
-        ) else {
-            continue;
-        };
-        terms.insert(
-            exchange,
-            AgreedTerms {
-                msat,
-                at: at.to_string(),
-                refundable: body["recourse"]["refundable"].as_bool(),
-            },
-        );
-    }
+    });
     terms
+}
+
+/// Whether the signed record `body` holds the digest of `payload`.
+fn commits_to(body: &[u8], payload: &Value) -> bool {
+    let Ok(record) = crate::producer::jcs::decode_record(body) else {
+        return false;
+    };
+    let held = record
+        .pointer("/model_attestation/compute_attestation/agent_input_digest")
+        .and_then(Value::as_str);
+    crate::capsule_evidence::digest_json(payload).is_ok_and(|d| held == Some(d.as_str()))
 }
 
 /// Puts on each asked row's payer book what its signed deal states: the amount

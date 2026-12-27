@@ -656,7 +656,8 @@ export function ExchangeStreamRow({
       ) : null}
       <div
         aria-current={highlighted ? 'true' : undefined}
-        aria-label={`${noun.title} ${row.exchangeKey}`}
+        // The key is the request's, also on a paid row (#826).
+        aria-label={noun.title === 'Payment' ? `Payment, request ${row.exchangeKey}` : `${noun.title} ${row.exchangeKey}`}
         className={cn(
           'flex flex-col gap-2 border-l-2 py-3 pl-3 pr-1',
           rail.hasRail ? 'border-accent/50' : 'border-transparent',

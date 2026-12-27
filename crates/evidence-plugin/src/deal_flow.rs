@@ -1209,6 +1209,74 @@ mod tests {
         }
     }
 
+    /// The journal is not signed: a payload that no longer matches the digest
+    /// its record holds states no amount and no refund term.
+    #[test]
+    fn a_journal_payload_changed_after_sealing_states_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let changed = sealed.replace("\"price_minor\":1000", "\"price_minor\":9000");
+        assert_ne!(changed, sealed);
+        std::fs::write(&path, changed).unwrap();
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('e')),
+            None
+        );
+    }
+
+    /// The reverse lookup `agreed_terms` uses, and the time of one pane pass
+    /// over a large log.
+    #[test]
+    #[ignore = "seals 5,200 deal capsules, about two minutes; run by name for the timing"]
+    fn five_thousand_deal_links_are_read_in_one_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        let ids: Vec<String> = (0..1300).map(|i| format!("{i:064x}")).collect();
+        for id in &ids {
+            let exchange = format!("x-{id}");
+            let sealed = SealedExchange {
+                capsule_id: id,
+                ..sealed_exchange()
+            };
+            deals.on_invoice(&state, &exchange, &hex64('a'), 1000, 1_790_000_000);
+            deals.on_exchange(&state, &exchange, &sealed, 1_790_000_001);
+            deals.on_paid(&state, &exchange, &hex64('b'), 1000, 1_790_000_030);
+            deals.on_delivered(&state, &exchange, &hex64('c'), 1_790_000_040);
+        }
+        let key = crate::commitment::key_id(state.signing_key());
+        let wanted: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let linked = crate::evidence_log::with_index(&ledger(dir.path()), &key, |index| {
+            wanted
+                .iter()
+                .flat_map(|exchange| {
+                    index
+                        .deal_capsules_of(exchange)
+                        .into_iter()
+                        .map(move |deal| (deal.to_string(), exchange.to_string()))
+                })
+                .map(|(deal, exchange)| {
+                    assert_eq!(index.deal_exchange_of(&deal), Some(exchange.as_str()));
+                })
+                .count()
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        let terms = crate::deal_receipt::agreed_terms(&ledger(dir.path()), &key, &wanted);
+        eprintln!(
+            "agreed_terms: {} of {} exchanges over {linked} deal links in {:?}",
+            terms.len(),
+            wanted.len(),
+            started.elapsed()
+        );
+        assert!(linked >= 5000, "{linked} deal links");
+        assert_eq!(terms.len(), wanted.len());
+    }
+
     #[test]
     fn a_journaled_baseline_the_log_never_took_states_no_amount() {
         let dir = tempfile::tempdir().unwrap();

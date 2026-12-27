@@ -949,7 +949,8 @@ describe('ExchangeStreamRow — what the row is called (#504)', () => {
     const base = makeRow('closed')
     const row = { ...base, roleTag, raw: { ...base.raw, ...books } } as ExchangeLedgerRow
     render(<ExchangeStreamRow {...toggleProps()} rail={NO_RAIL} row={row} />)
-    expect(screen.getByRole('group', { name: `${noun} ${row.exchangeKey}` })).toBeInTheDocument()
+    const name = noun === 'Payment' ? `Payment, request ${row.exchangeKey}` : `${noun} ${row.exchangeKey}`
+    expect(screen.getByRole('group', { name })).toBeInTheDocument()
   })
 
   it('labels the copied id a request on a paid row, never a payment (#826)', () => {
