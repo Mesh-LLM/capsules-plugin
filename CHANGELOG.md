@@ -14,6 +14,7 @@ If you stay on capsules 0.1.29 or earlier: the plugin itself opens no file from 
 
 - With the payments plugin, you can pay a deposit and get nothing: when the deposit and its fee take all that is left of the daily budget, the deposit is paid, the request is then refused with 402, and the seller keeps the deposit ([ln-payments-plugin#55](https://github.com/Mesh-LLM/ln-payments-plugin/issues/55)). Until it is fixed, keep the daily budget well above what you have spent that day plus one deposit and its fee. That makes it rarer; no budget rules it out, because spending still reaches the limit in the end.
 - Such a deposit, paid for a request that is never sent to the model, is not counted in the Paid or Received totals of `capsules summary` and the Evidence page on either node. The money still moves: check the payments plugin's own ledger ([ln-payments-plugin#56](https://github.com/Mesh-LLM/ln-payments-plugin/issues/56)).
+- A saved receipt page says "No record" for the other side even when this node holds their record and the Evidence page shows "Confirmed", and it does not name who was paid. 0.1.29 does the same; the fix comes with a later report viewer.
 
 ### Added
 
@@ -23,7 +24,7 @@ If you stay on capsules 0.1.29 or earlier: the plugin itself opens no file from 
 
 - The Evidence page and saved receipts use the report viewer of [actionstate v0.47.0](https://github.com/action-state-group/actionstate/releases/tag/actionstate%2Fv0.47.0) (npm `@action-state-group/capsule-viewer` 0.47.0), which reads bundles from a newer log. A browser with no WebCrypto ML-DSA, Safari for one, now checks ML-DSA record signatures with the library's JavaScript verifier (#771).
 - A claim in the saved Evidence Result is graded `witnessed` when every record it cites is under this node's latest checkpoint and a witness receipt over that checkpoint verifies; it names the receipt, and "Save Result proofs" saves it; otherwise it stays `self-attested` (#732). The records were under a checkpoint a witness signed. It does not show that what they say is true.
-- On a served request, `capsules receipt` says it can't check the other side's record; the web view's receipt lists it when their record matches yours (same serving node, request, answer and model) and is signed with the key their node announced to your running node (#798).
+- On a served request, `capsules receipt` says it can't check the other side's record. When their record matches yours (same serving node, request, answer and model) and is signed with the key their node announced to your running node, the web view's receipt bundle names that record's id, but the saved page does not show it (#798).
 
 ### Fixed
 
