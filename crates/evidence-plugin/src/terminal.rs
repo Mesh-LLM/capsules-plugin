@@ -972,7 +972,8 @@ fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
     out
 }
 
-/// `show --json`'s row: the agreed amount only where signed records hold it.
+/// `show --json`'s row: the agreed amount only where signed records hold it,
+/// and the warning where a file or a record is at fault.
 pub(crate) fn with_invoiced(row: &Value, invoiced: Option<&Invoiced>) -> Value {
     let mut row = row.clone();
     if let Some(Invoiced::Signed {
@@ -982,6 +983,9 @@ pub(crate) fn with_invoiced(row: &Value, invoiced: Option<&Invoiced>) -> Value {
     {
         row["invoiced_when_deal_agreed"] =
             json!({"msat": msat, "record_sealed_at": record_sealed_at});
+    }
+    if let Some(warning) = invoiced.and_then(Invoiced::warning) {
+        row["invoiced_when_deal_agreed_warning"] = json!(warning);
     }
     row
 }
@@ -1018,18 +1022,25 @@ pub(crate) fn show_text(row: &Value, invoiced: Option<&Invoiced>) -> String {
         )),
         None => out.push_str("  no payment amount to display for this request\n"),
     }
-    match invoiced {
-        Some(Invoiced::Signed {
-            msat,
-            record_sealed_at,
-        }) => out.push_str(&format!(
-            "  amount invoiced when the deal was agreed: {} (this node's deal record, sealed {record_sealed_at})\n",
-            amount_text(*msat),
-        )),
-        Some(Invoiced::Unconfirmed) => out.push_str(
-            "  amount invoiced when the deal was agreed: not shown, this node's signed records do not confirm it\n",
-        ),
-        None => {}
+    if let Some(invoiced) = invoiced {
+        let stated = match invoiced {
+            Invoiced::Signed {
+                msat,
+                record_sealed_at,
+            } => format!(
+                "{}, from this node's signed record (sealed {record_sealed_at})",
+                amount_text(*msat)
+            ),
+            Invoiced::NotYet => "not shown yet. It appears once this node has signed the deal's \
+                                 report."
+                .to_string(),
+            Invoiced::FileDiffers | Invoiced::Unreadable => {
+                format!("not shown. {}", invoiced.warning().unwrap_or_default())
+            }
+        };
+        out.push_str(&format!(
+            "  amount invoiced when the deal was agreed: {stated}\n"
+        ));
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out
@@ -1606,7 +1617,7 @@ mod tests {
         };
         let text = show_text(&row, Some(&invoiced));
         assert!(
-            text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat (this node's deal record, sealed 2026-10-21T00:00:00Z)\n"),
+            text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat, from this node's signed record (sealed 2026-10-21T00:00:00Z)\n"),
             "{text}"
         );
         assert!(!show_text(&row, None).contains("invoiced when"));

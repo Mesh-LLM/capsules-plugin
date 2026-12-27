@@ -1358,7 +1358,8 @@ mod tests {
         (line, json["invoiced_when_deal_agreed"].clone())
     }
 
-    const NOT_SHOWN: &str = "amount invoiced when the deal was agreed: not shown, this node's signed records do not confirm it";
+    const NOT_YET: &str = "amount invoiced when the deal was agreed: not shown yet. It appears once this node has signed the deal's report.";
+    const DIFFERS: &str = "amount invoiced when the deal was agreed: not shown. This node's own unsigned file does not match its signed record, so that file was changed or is damaged.";
 
     /// #832: the journal is not signed. An amount changed there after sealing
     /// is not shown as agreed; the untouched one is.
@@ -1371,7 +1372,7 @@ mod tests {
         let at = records::at(1_790_000_001);
         let want = (
             Some(format!(
-                "amount invoiced when the deal was agreed: 1,000 msat · 1 sat (this node's deal record, sealed {at})"
+                "amount invoiced when the deal was agreed: 1,000 msat · 1 sat, from this node's signed record (sealed {at})"
             )),
             json!({"msat": 1000, "record_sealed_at": at}),
         );
@@ -1383,7 +1384,7 @@ mod tests {
         std::fs::write(&path, changed).unwrap();
         assert_eq!(
             shown(&state, dir.path(), &id),
-            (Some(NOT_SHOWN.to_string()), Value::Null)
+            (Some(DIFFERS.to_string()), Value::Null)
         );
     }
 
@@ -1411,7 +1412,7 @@ mod tests {
             .on_exchange(&state, "x-open", &sealed, 1_790_000_001);
         assert_eq!(
             shown(&state, dir.path(), &open_deal),
-            (Some(NOT_SHOWN.to_string()), Value::Null)
+            (Some(NOT_YET.to_string()), Value::Null)
         );
         assert_eq!(shown(&state, dir.path(), &hex64('d')), (None, Value::Null));
 
@@ -1425,7 +1426,37 @@ mod tests {
         assert_eq!(shown(&state, dir.path(), &one).1["msat"], 1000);
         assert_eq!(shown(&state, dir.path(), &two).1["msat"], 2000);
         let (line, json) = shown(&state, dir.path(), &open_deal);
-        assert_eq!((line.as_deref(), json), (Some(NOT_SHOWN), Value::Null));
+        assert_eq!((line.as_deref(), json), (Some(NOT_YET), Value::Null));
+    }
+
+    /// #832: a report line taken out of the journal is a changed file, and a
+    /// record whose signature does not check states nothing, even where the
+    /// journal still matches it.
+    #[test]
+    fn a_missing_report_line_warns_and_an_unsigned_record_states_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let read = || crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &id);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let kept: String = sealed
+            .lines()
+            .filter(|l| !l.contains(&format!("\"record_type\":\"{}\"", deal::REPORT_TYPE)))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(kept, sealed);
+        std::fs::write(&path, kept).unwrap();
+        assert_eq!(read(), Some(crate::deal_receipt::Invoiced::FileDiffers));
+        std::fs::write(&path, sealed).unwrap();
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+        // Signed by another key: the same records are no longer this node's.
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('0'), &id),
+            Some(crate::deal_receipt::Invoiced::Unreadable)
+        );
     }
 
     #[test]
