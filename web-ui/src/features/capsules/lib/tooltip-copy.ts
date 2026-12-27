@@ -283,7 +283,7 @@ export const SERVED_FOR_PAY_NO_PAYER_TOOLTIP =
 /** The Exchanges tab's opening line: what a row is, and what Confirmed
  *  means (Steven's acceptance for the plain-verdict pass; copy reviewed). */
 export const EXCHANGES_INTRO =
-  'A request to or from another node leaves two signed records, one per side. Confirmed means both say the same thing.'
+  'A completed request to or from another node leaves two signed records, one per side. Confirmed means both say the same thing.'
 
 /** Each row's plain verdict, on its face; the longer sentences behind its
  *  (i). A Disagree row keeps its own wording (`rightCellText`). */

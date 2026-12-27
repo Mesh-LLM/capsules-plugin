@@ -161,8 +161,8 @@ export type SetupStep = {
 /** How many exchanges this node holds, and for how many the other side's
  *  record arrived. Both from the same exchange rows, so the pill and the
  *  tile carry one denominator. */
-/** `total` and `received` count requests with another side; a request this node
- *  alone served (`isLocalOnly`) has one record and is in neither. */
+/** `total` and `received` count completed requests with another side: not one
+ *  this node alone served (`isLocalOnly`), nor a failed one. */
 export type ReceivedCounts = { total: number | null; received: number }
 
 export function buildSetupSteps(
