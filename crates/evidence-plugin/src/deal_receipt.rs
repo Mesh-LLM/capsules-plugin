@@ -443,6 +443,20 @@ impl Invoiced {
     }
 }
 
+/// [`invoiced_when_agreed`] for the node at `data_dir`; where its key cannot
+/// be read, a request with a deal says so.
+pub fn invoiced_on(
+    data_dir: &Path,
+    ledger_dir: &Path,
+    exchange_capsule_id: &str,
+) -> Option<Invoiced> {
+    match read_node_key_id(data_dir) {
+        Ok(key_id) => invoiced_when_agreed(ledger_dir, &key_id, exchange_capsule_id),
+        Err(_) => deal_id(ledger_dir, exchange_capsule_id)
+            .map(|_| Invoiced::Unreadable("this node's key cannot be read")),
+    }
+}
+
 /// [`Invoiced`] for one asked exchange; `None` where its deal has no amount.
 /// Never the sum of later invoices or of payments.
 pub fn invoiced_when_agreed(
@@ -477,17 +491,20 @@ pub fn invoiced_when_agreed(
     let Ok(records) = records else {
         return Some(Invoiced::Unreadable(LOG_UNREADABLE));
     };
-    let journal =
-        std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).unwrap_or_default();
+    let journal = match std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) {
+        Ok(journal) => journal,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Some(Invoiced::Unreadable("the file beside it cannot be read")),
+    };
     let lines: Vec<Value> = journal
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect();
-    let mut priced = false;
+    let (mut priced, mut reported) = (false, false);
     for body in records {
         let record = body
             .ok_or(LOG_UNREADABLE)
-            .and_then(|b| checked_record(ledger_dir, node_key_id, &b));
+            .and_then(|b| checked_record(ledger_dir, &b));
         let record = match record {
             Ok(record) => record,
             Err(why) => return Some(Invoiced::Unreadable(why)),
@@ -497,21 +514,22 @@ pub fn invoiced_when_agreed(
         }) else {
             return Some(Invoiced::FileDiffers);
         };
+        // Read from the signed payload, not the line's unsigned `record_type`.
         let terms = &line["payload"]["body"]["terms"];
-        priced |= line["record_type"] == deal::TYPE_BASELINE
-            && terms["currency"] == "BTC"
-            && terms["price_minor"].is_u64();
+        priced |= terms["currency"] == "BTC" && terms["price_minor"].is_u64();
+        reported |= line["payload"]["report"].is_object();
     }
-    priced.then_some(Invoiced::NotYet)
+    // A report is signed and still joins nothing: the file was changed.
+    priced.then_some(if reported {
+        Invoiced::FileDiffers
+    } else {
+        Invoiced::NotYet
+    })
 }
 
-/// The record `body` holds, if its id is its content's and this node's key
-/// signed that id.
-fn checked_record(
-    ledger_dir: &Path,
-    node_key_id: &str,
-    body: &[u8],
-) -> Result<Value, &'static str> {
+/// The record `body` holds, if its id is its content's and a key of this node
+/// (the current one, or one a rotation archived) signed that id.
+fn checked_record(ledger_dir: &Path, body: &[u8]) -> Result<Value, &'static str> {
     let record = crate::producer::jcs::decode_record(body).map_err(|_| LOG_UNREADABLE)?;
     evidence_log::record_digest(body).ok_or("its contents do not match its id")?;
     let verified = crate::producer::cose::verify_producer_envelope_with_keys(
@@ -521,7 +539,12 @@ fn checked_record(
     .map_err(|_| "its signature does not check")?;
     // An ML-DSA envelope verifies only under one of this node's own keys, the
     // candidates above; an Ed25519 one names its key.
-    if verified.alg == ED25519_ALG && verified.key_id != node_key_id {
+    let ours = || {
+        crate::chain_store::keys_beside(ledger_dir)
+            .iter()
+            .any(|k| crate::commitment::key_id(k) == verified.key_id)
+    };
+    if verified.alg == ED25519_ALG && !ours() {
         return Err("it was not signed by this node's key");
     }
     Ok(record)
@@ -612,7 +635,7 @@ pub fn agreed_terms(
             continue;
         }
         let holds = |record: &[u8], payload: &Value| {
-            checked_record(ledger_dir, node_key_id, record).is_ok_and(|r| commits_to(&r, payload))
+            checked_record(ledger_dir, record).is_ok_and(|r| commits_to(&r, payload))
         };
         if !holds(&report_record, report) || !holds(&baseline_record, baseline) {
             continue;

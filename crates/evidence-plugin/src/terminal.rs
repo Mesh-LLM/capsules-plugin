@@ -320,8 +320,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     .and_then(Value::as_str)
                     .filter(|_| row["role_tag"] == json!("ASKED"))
                     .and_then(|capsule| {
-                        let key_id = crate::deal_receipt::read_node_key_id(&data_dir).ok()?;
-                        crate::deal_receipt::invoiced_when_agreed(&ledger_dir, &key_id, capsule)
+                        crate::deal_receipt::invoiced_on(&data_dir, &ledger_dir, capsule)
                     });
                 if options.json {
                     println!("{}", with_invoiced(row, invoiced.as_ref()));

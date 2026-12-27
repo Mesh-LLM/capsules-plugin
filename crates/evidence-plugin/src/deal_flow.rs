@@ -1498,13 +1498,81 @@ mod tests {
         assert_eq!(read(), Some(crate::deal_receipt::Invoiced::FileDiffers));
         std::fs::write(&path, sealed).unwrap();
         assert_eq!(read(), signed(1000, 1_790_000_001));
-        // Signed by another key: the same records are no longer this node's.
+    }
+
+    /// #832: a key rotation archives the old key and its records stay this
+    /// node's; a key that is nowhere makes them uncheckable, and a node key
+    /// that cannot be read says so rather than showing nothing.
+    #[test]
+    fn a_rotated_key_still_confirms_and_a_missing_one_says_why() {
+        use crate::deal_receipt::{invoiced_on, Invoiced};
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let read = || invoiced_on(dir.path(), &ledger(dir.path()), &id);
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+        let keys = dir.path().join("keys");
+        let old = std::fs::read_to_string(keys.join("node-key.pem")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let _other = open(other.path());
+        std::fs::copy(
+            other.path().join("keys/node-key.pem"),
+            keys.join("node-key.pem"),
+        )
+        .unwrap();
+        std::fs::copy(
+            other.path().join("keys/node-key.pub.pem"),
+            keys.join("node-key.pub.pem"),
+        )
+        .ok();
+        // The log's store no longer opens under a key it was not written with.
         assert_eq!(
-            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &hex64('0'), &id),
-            Some(crate::deal_receipt::Invoiced::Unreadable(
-                "it was not signed by this node's key"
-            ))
+            read(),
+            Some(Invoiced::Unreadable("it cannot be read from the log"))
         );
+        std::fs::create_dir_all(keys.join("archive")).unwrap();
+        std::fs::write(keys.join("archive/node-key.old.pem"), old).unwrap();
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+        std::fs::remove_file(keys.join("node-key.pem")).unwrap();
+        std::fs::remove_file(keys.join("node-key.pub.pem")).ok();
+        assert_eq!(
+            read(),
+            Some(Invoiced::Unreadable("this node's key cannot be read"))
+        );
+        assert_eq!(
+            invoiced_on(dir.path(), &ledger(dir.path()), &hex64('d')),
+            None
+        );
+    }
+
+    /// #832: the line's own `record_type` is not signed, and a journal that
+    /// cannot be read is not a changed one.
+    #[cfg(unix)]
+    #[test]
+    fn a_relabelled_report_differs_and_an_unreadable_journal_cannot_be_checked() {
+        use crate::deal_receipt::Invoiced;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let read = || crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &id);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let label = format!("\"record_type\":\"{}\"", deal::REPORT_TYPE);
+        let relabelled = sealed.replace(&label, "\"record_type\":\"other\"");
+        assert_ne!(relabelled, sealed);
+        std::fs::write(&path, relabelled).unwrap();
+        assert_eq!(read(), Some(Invoiced::FileDiffers));
+        std::fs::write(&path, sealed).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            read(),
+            Some(Invoiced::Unreadable("the file beside it cannot be read"))
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]
