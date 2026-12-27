@@ -730,13 +730,6 @@ impl LedgerIndex {
             .any(|i| self.leaves.get(i as usize).is_some_and(|l| l.never_leaves))
     }
 
-    /// The exchange capsule id a deal capsule is linked to: the one-lookup
-    /// reverse of [`LedgerIndex::deal_capsules_of`], for asking about many
-    /// deals in one pass over the log.
-    pub fn deal_exchange_of(&self, deal_capsule_id: &str) -> Option<&str> {
-        self.deal_exchange.get(deal_capsule_id).map(String::as_str)
-    }
-
     /// The deal capsules linked to `exchange_capsule_id`, in log order.
     pub fn deal_capsules_of(&self, exchange_capsule_id: &str) -> Vec<&str> {
         let mut found: Vec<(u64, &str)> = self

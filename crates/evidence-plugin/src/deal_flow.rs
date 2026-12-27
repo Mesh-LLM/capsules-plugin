@@ -1180,101 +1180,128 @@ mod tests {
         );
     }
 
-    /// #826: an asked row's payer book carries what its signed baseline states,
-    /// and only that row: another exchange, or a served row, gets neither.
-    #[test]
-    fn an_asked_row_carries_the_agreed_amount_and_refundable_of_its_deal() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = open(dir.path());
-        paid_exchange(&state, 1_790_000_000);
-        let row = |role: &str, id: String| {
-            json!({"role_tag": role, "mine": {"capsule_id": id},
-                   "settlement": {"final_accounted_msat": 17}})
+    /// Exchange `id`, invoiced for `msat`, paid and delivered: its report is
+    /// sealed.
+    fn closed_exchange(state: &CapsuleState, id: &str, msat: u64) {
+        let deals = state.deals();
+        let exchange = format!("x-{id}");
+        let sealed = SealedExchange {
+            capsule_id: id,
+            ..sealed_exchange()
         };
-        let mut pane = json!({"rows": [
-            row("ASKED", hex64('e')),
-            row("ASKED", hex64('d')),
-            row("SERVED", hex64('e')),
-        ]});
-        crate::deal_receipt::attach_agreed_terms(&mut pane, &ledger(dir.path()));
-        assert_eq!(
-            pane["rows"][0]["settlement"],
-            json!({"final_accounted_msat": 17, "agreed_msat": 1000, "refundable": false})
-        );
-        for other in [1, 2] {
-            assert_eq!(
-                pane["rows"][other]["settlement"],
-                json!({"final_accounted_msat": 17})
-            );
-        }
+        deals.on_invoice(state, &exchange, &hex64('a'), msat, 1_790_000_000);
+        deals.on_exchange(state, &exchange, &sealed, 1_790_000_001);
+        deals.on_paid(state, &exchange, &hex64('b'), msat, 1_790_000_030);
+        deals.on_delivered(state, &exchange, &hex64('c'), 1_790_000_040);
     }
 
-    /// The journal is not signed: a payload that no longer matches the digest
-    /// its record holds states no amount and no refund term.
+    fn asked_rows(rows: &[(&str, &str)]) -> Value {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|(role, id)| {
+                json!({"role_tag": role, "mine": {"capsule_id": id},
+                       "settlement": {"final_accounted_msat": 17}})
+            })
+            .collect();
+        json!({ "rows": rows })
+    }
+
+    fn settlements(dir: &Path, rows: &[(&str, &str)]) -> Vec<Value> {
+        let mut pane = asked_rows(rows);
+        crate::deal_receipt::attach_agreed_terms(&mut pane, &ledger(dir));
+        pane["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["settlement"].clone())
+            .collect()
+    }
+
+    fn agreed(msat: u64) -> Value {
+        json!({"final_accounted_msat": 17, "agreed_msat": msat, "refundable": false})
+    }
+
+    const NOTHING: &str = r#"{"final_accounted_msat":17}"#;
+
+    /// #826: an asked row's payer book carries what its deal's signed records
+    /// state, and only that row. The unsigned deal links file, rewritten to
+    /// swap two deals, moves nothing.
+    #[test]
+    fn an_asked_row_carries_the_agreed_amount_and_refundable_of_its_own_deal() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let (one, two, none) = (hex64('e'), hex64('f'), hex64('d'));
+        closed_exchange(&state, &one, 1000);
+        closed_exchange(&state, &two, 2000);
+        let rows = [
+            ("ASKED", one.as_str()),
+            ("ASKED", two.as_str()),
+            ("ASKED", none.as_str()),
+            ("SERVED", one.as_str()),
+        ];
+        let nothing: Value = serde_json::from_str(NOTHING).unwrap();
+        let want = [agreed(1000), agreed(2000), nothing.clone(), nothing];
+        assert_eq!(settlements(dir.path(), &rows), want);
+
+        let path = ledger(dir.path()).join(crate::evidence_log::DEAL_LINKS_FILE);
+        let swapped = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(&one, "swap")
+            .replace(&two, &one)
+            .replace("swap", &two);
+        std::fs::write(&path, swapped).unwrap();
+        assert_eq!(settlements(dir.path(), &rows), want);
+    }
+
+    /// The journal is not signed: a baseline or a report changed there after
+    /// sealing states no amount and no refund term.
     #[test]
     fn a_journal_payload_changed_after_sealing_states_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(dir.path());
-        paid_exchange(&state, 1_790_000_000);
-        let key = crate::commitment::key_id(state.signing_key());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
         let path = ledger(dir.path()).join(PAYLOADS_FILE);
         let sealed = std::fs::read_to_string(&path).unwrap();
-        let changed = sealed.replace("\"price_minor\":1000", "\"price_minor\":9000");
-        assert_ne!(changed, sealed);
-        std::fs::write(&path, changed).unwrap();
-        assert_eq!(
-            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('e')),
-            None
-        );
+        for (from, to) in [
+            ("\"price_minor\":1000", "\"price_minor\":9000"),
+            ("\"refundable\":false", "\"refundable\":true"),
+            ("Received the response.", "Received no response."),
+        ] {
+            let changed = sealed.replace(from, to);
+            assert_ne!(changed, sealed, "{from}");
+            std::fs::write(&path, changed).unwrap();
+            assert_eq!(
+                settlements(dir.path(), &[("ASKED", &id)]),
+                [serde_json::from_str::<Value>(NOTHING).unwrap()],
+                "{from}"
+            );
+        }
+        std::fs::write(&path, sealed).unwrap();
+        assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
     }
 
-    /// The reverse lookup `agreed_terms` uses, and the time of one pane pass
-    /// over a large log.
+    /// The time of one pass over a large log.
     #[test]
     #[ignore = "seals 5,200 deal capsules, about two minutes; run by name for the timing"]
     fn five_thousand_deal_links_are_read_in_one_pass() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(dir.path());
-        let deals = state.deals();
         let ids: Vec<String> = (0..1300).map(|i| format!("{i:064x}")).collect();
         for id in &ids {
-            let exchange = format!("x-{id}");
-            let sealed = SealedExchange {
-                capsule_id: id,
-                ..sealed_exchange()
-            };
-            deals.on_invoice(&state, &exchange, &hex64('a'), 1000, 1_790_000_000);
-            deals.on_exchange(&state, &exchange, &sealed, 1_790_000_001);
-            deals.on_paid(&state, &exchange, &hex64('b'), 1000, 1_790_000_030);
-            deals.on_delivered(&state, &exchange, &hex64('c'), 1_790_000_040);
+            closed_exchange(&state, id, 1000);
         }
-        let key = crate::commitment::key_id(state.signing_key());
-        let wanted: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let linked = crate::evidence_log::with_index(&ledger(dir.path()), &key, |index| {
-            wanted
-                .iter()
-                .flat_map(|exchange| {
-                    index
-                        .deal_capsules_of(exchange)
-                        .into_iter()
-                        .map(move |deal| (deal.to_string(), exchange.to_string()))
-                })
-                .map(|(deal, exchange)| {
-                    assert_eq!(index.deal_exchange_of(&deal), Some(exchange.as_str()));
-                })
-                .count()
-        })
-        .unwrap();
+        let links = lines(&ledger(dir.path()).join(crate::evidence_log::DEAL_LINKS_FILE)).len();
+        let rows: Vec<(&str, &str)> = ids.iter().map(|id| ("ASKED", id.as_str())).collect();
         let started = std::time::Instant::now();
-        let terms = crate::deal_receipt::agreed_terms(&ledger(dir.path()), &key, &wanted);
+        let got = settlements(dir.path(), &rows);
         eprintln!(
-            "agreed_terms: {} of {} exchanges over {linked} deal links in {:?}",
-            terms.len(),
-            wanted.len(),
+            "agreed terms: {} rows over {links} deal links in {:?}",
+            got.len(),
             started.elapsed()
         );
-        assert!(linked >= 5000, "{linked} deal links");
-        assert_eq!(terms.len(), wanted.len());
+        assert!(links >= 5000, "{links} deal links");
+        assert!(got.iter().all(|s| s["agreed_msat"] == 1000));
     }
 
     #[test]
