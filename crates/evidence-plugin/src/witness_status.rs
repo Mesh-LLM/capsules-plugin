@@ -378,6 +378,34 @@ fn read_headers(log_id: &str, key: &SigningKey, now: i64) -> [(&'static str, Str
     ]
 }
 
+/// Whether a signed read may go to `base`: over https, or to this machine.
+fn may_sign_for(base: &str) -> bool {
+    let Ok(uri) = base.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    let host = uri.host().unwrap_or("").trim_matches(['[', ']']);
+    uri.scheme_str() == Some("https")
+        || host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// `log_id` as a URL path: every byte but the unreserved ones and the `/`
+/// between its segments percent-encoded, so the witness decodes the very id
+/// the read signs.
+fn encode_log_id(log_id: &str) -> String {
+    log_id
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// The last checkpoint a witness holds of `log_id`, asked for with a read
 /// signed by the log's checkpoint `key`.
 fn witness_latest(
@@ -386,7 +414,20 @@ fn witness_latest(
     key: &SigningKey,
 ) -> Result<Held, (&'static str, String)> {
     use crate::producer::anchor::AnchorError;
-    let url = format!("{}/checkpoints/{log_id}", base.trim_end_matches('/'));
+    // A signed read can be replayed for a few minutes, so it is never sent
+    // in the clear beyond this machine.
+    if !may_sign_for(base) {
+        return Err((
+            "read_refused",
+            "its address is not https, so the read of this log's checkpoint was not signed or sent"
+                .to_string(),
+        ));
+    }
+    let url = format!(
+        "{}/checkpoints/{}",
+        base.trim_end_matches('/'),
+        encode_log_id(log_id)
+    );
     let headers = read_headers(log_id, key, chrono::Utc::now().timestamp());
     match get_json_with(&url, ureq::tls::TlsConfig::default(), &headers) {
         Ok(held) => match (
@@ -1409,6 +1450,74 @@ mod tests {
             let reach = &load_reach(dir.path())[&normalize_url(&w)];
             assert_eq!(reach.outcome, outcome, "{}", reach.reason);
             assert!(reach.reason.contains(words), "{}", reach.reason);
+        }
+    }
+
+    #[test]
+    fn a_signed_read_goes_only_over_https_or_to_this_machine() {
+        for url in [
+            "https://w.example",
+            "http://127.0.0.1:9",
+            "http://[::1]:9",
+            "http://localhost",
+        ] {
+            assert!(may_sign_for(url), "{url}");
+        }
+        for url in [
+            "http://w.example",
+            "http://10.0.0.1",
+            "http://127.example",
+            "nonsense",
+        ] {
+            assert!(!may_sign_for(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_log_id_is_sent_as_the_id_that_is_signed() {
+        assert_eq!(encode_log_id("capsules/abc"), "capsules/abc");
+        assert_eq!(
+            encode_log_id("a?b#c%2F d\u{e9}"),
+            "a%3Fb%23c%252F%20d%C3%A9"
+        );
+    }
+
+    /// A refused read-back does not hide why the receipts did not check: that
+    /// is what the row says (#827).
+    #[test]
+    fn a_refused_read_never_hides_a_receipt_that_did_not_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "https://w.example";
+        let mut line = fixture::held_line();
+        line["witnesses"][0]["ts_url"] = json!(url);
+        line["witnesses"][0]["receipt_b64"] = json!("AAEC");
+        let given = BTreeMap::from([(url.to_string(), fixture::PUBKEY_HEX.to_string())]);
+        for (outcome, hidden) in [
+            ("read_refused", false),
+            ("unproven_only", false),
+            ("refused", true),
+        ] {
+            let reach = BTreeMap::from([(
+                url.to_string(),
+                Reach {
+                    at: "t".into(),
+                    outcome: outcome.into(),
+                    reason: "what the contact found".into(),
+                },
+            )]);
+            std::fs::write(
+                dir.path().join(REACH_FILE),
+                serde_json::to_vec(&reach).unwrap(),
+            )
+            .unwrap();
+            let mut lines = vec![line.clone()];
+            let rows = annotate(&mut lines, &[url.to_string()], &given, dir.path());
+            let problem = rows[0]["problem"].as_str().unwrap();
+            assert_eq!(
+                problem == "what the contact found",
+                hidden,
+                "{outcome}: {problem}"
+            );
         }
     }
 
