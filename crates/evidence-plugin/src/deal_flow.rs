@@ -1163,6 +1163,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(dir.path());
         paid_exchange(&state, 1_790_000_000);
+        // Paid and delivered, so the report that signs the join is sealed.
+        state
+            .deals()
+            .on_paid(&state, EXCHANGE, &hex64('b'), 1000, 1_790_000_004);
+        state
+            .deals()
+            .on_delivered(&state, EXCHANGE, &hex64('c'), 1_790_000_005);
         // A later invoice seals no second baseline and changes nothing.
         state
             .deals()
@@ -1176,7 +1183,7 @@ mod tests {
                 &crate::commitment::key_id(state.signing_key()),
                 &hex64('e')
             ),
-            Some((1000, records::at(1_790_000_001)))
+            signed(1000, 1_790_000_001)
         );
     }
 
@@ -1281,6 +1288,38 @@ mod tests {
         assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
     }
 
+    /// #832: a record whose signature does not check states nothing on the
+    /// Evidence row, even with its digest and the journal intact.
+    #[test]
+    fn a_record_with_a_broken_signature_puts_no_amount_on_the_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
+        // The same records with each signature's last digit changed, written
+        // over the log at the same length.
+        let text = crate::chain_store::read_chain_string(&ledger(dir.path())).unwrap();
+        let mut changed = String::new();
+        for line in text.lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            let signature = record["signature"].as_str().unwrap();
+            let (head, last) = signature.split_at(signature.len() - 1);
+            let flipped = format!("{head}{}", if last == "0" { "1" } else { "0" });
+            changed.push_str(&line.replace(signature, &flipped));
+            changed.push('\n');
+        }
+        std::fs::write(
+            ledger(dir.path()).join(crate::chain_store::FLAT_CAPSULES_FILE),
+            changed,
+        )
+        .unwrap();
+        assert_eq!(
+            settlements(dir.path(), &[("ASKED", &id)]),
+            [serde_json::from_str::<Value>(NOTHING).unwrap()]
+        );
+    }
+
     /// The time of one pass over a large log.
     #[test]
     #[ignore = "seals 5,200 deal capsules, about two minutes; run by name for the timing"]
@@ -1309,6 +1348,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(dir.path());
         paid_exchange(&state, 1_790_000_000);
+        // Paid and delivered, so the report that signs the join is sealed.
+        state
+            .deals()
+            .on_paid(&state, EXCHANGE, &hex64('b'), 1000, 1_790_000_004);
+        state
+            .deals()
+            .on_delivered(&state, EXCHANGE, &hex64('c'), 1_790_000_005);
         let key = crate::commitment::key_id(state.signing_key());
         let path = ledger(dir.path()).join(PAYLOADS_FILE);
         let sealed = std::fs::read_to_string(&path).unwrap();
@@ -1319,8 +1365,231 @@ mod tests {
         std::fs::write(&path, format!("{stale}\n{sealed}")).unwrap();
         assert_eq!(
             crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('e')),
-            Some((1000, records::at(1_790_000_001)))
+            signed(1000, 1_790_000_001)
         );
+    }
+
+    fn signed(msat: u64, at: i64) -> Option<crate::deal_receipt::Invoiced> {
+        Some(crate::deal_receipt::Invoiced::Signed {
+            msat,
+            record_sealed_at: records::at(at),
+        })
+    }
+
+    /// What `capsules show` prints under an asked row for this exchange, and
+    /// what its `--json` carries.
+    fn shown(state: &CapsuleState, dir: &Path, id: &str) -> (Option<String>, Value) {
+        let key = crate::commitment::key_id(state.signing_key());
+        let invoiced = crate::deal_receipt::invoiced_when_agreed(&ledger(dir), &key, id);
+        let row = json!({"role_tag": "ASKED", "mine": {"capsule_id": id}});
+        let line = crate::terminal::show_text(&row, invoiced.as_ref())
+            .lines()
+            .find(|l| l.contains("amount invoiced when"))
+            .map(|l| l.trim().to_string());
+        let json = crate::terminal::with_invoiced(&row, invoiced.as_ref());
+        let result = match &invoiced {
+            Some(crate::deal_receipt::Invoiced::Signed { .. }) => "matches",
+            Some(crate::deal_receipt::Invoiced::NotYet) => "not_signed_yet",
+            Some(crate::deal_receipt::Invoiced::FileDiffers) => "file_differs",
+            Some(crate::deal_receipt::Invoiced::Unreadable(_)) => "cannot_check",
+            None => "no_amount",
+        };
+        assert_eq!(json["invoiced_when_deal_agreed_check"]["result"], result);
+        if let Some(fault) = invoiced.as_ref().and_then(|i| i.warning()) {
+            assert_eq!(json["invoiced_when_deal_agreed_check"]["warning"], fault);
+            // Printed first, straight after the request's line.
+            let text = crate::terminal::show_text(&row, invoiced.as_ref());
+            assert!(text.lines().nth(1).unwrap().contains(&fault), "{text}");
+        }
+        (line, json["invoiced_when_deal_agreed"].clone())
+    }
+
+    const NOT_YET: &str = "amount invoiced when the deal was agreed: not shown yet. It appears once this node has signed the deal's report.";
+    const DIFFERS: &str = "amount invoiced when the deal was agreed: not shown. This node's own unsigned file does not match its signed record, so that file was changed or is damaged.";
+
+    /// #832: the journal is not signed. An amount changed there after sealing
+    /// is not shown as agreed; the untouched one is.
+    #[test]
+    fn a_changed_journal_amount_is_not_shown_as_agreed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let at = records::at(1_790_000_001);
+        let want = (
+            Some(format!(
+                "amount invoiced when the deal was agreed: 1,000 msat · 1 sat, matches this node's signed record (sealed {at})"
+            )),
+            json!({"msat": 1000, "record_sealed_at": at}),
+        );
+        assert_eq!(shown(&state, dir.path(), &id), want);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let changed = sealed.replace("\"price_minor\":1000", "\"price_minor\":9000");
+        assert_ne!(changed, sealed);
+        std::fs::write(&path, changed).unwrap();
+        assert_eq!(
+            shown(&state, dir.path(), &id),
+            (Some(DIFFERS.to_string()), Value::Null)
+        );
+    }
+
+    /// #832: the deal links file is not signed either. Rewritten to swap two
+    /// deals, it moves no amount to another request; a request with no signed
+    /// report gets no amount from it, and one with no deal gets no line.
+    #[test]
+    fn redirected_deal_links_move_no_amount_and_no_report_shows_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let (one, two) = (hex64('e'), hex64('f'));
+        closed_exchange(&state, &one, 1000);
+        closed_exchange(&state, &two, 2000);
+        // Agreed, so a signed baseline exists, and not yet reported.
+        let open_deal = hex64('a');
+        let sealed = SealedExchange {
+            capsule_id: &open_deal,
+            ..sealed_exchange()
+        };
+        state
+            .deals()
+            .on_invoice(&state, "x-open", &hex64('c'), 3000, 1_790_000_000);
+        state
+            .deals()
+            .on_exchange(&state, "x-open", &sealed, 1_790_000_001);
+        assert_eq!(
+            shown(&state, dir.path(), &open_deal),
+            (Some(NOT_YET.to_string()), Value::Null)
+        );
+        assert_eq!(shown(&state, dir.path(), &hex64('d')), (None, Value::Null));
+
+        let path = ledger(dir.path()).join(crate::evidence_log::DEAL_LINKS_FILE);
+        let swapped = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(&one, "swap")
+            .replace(&two, &open_deal)
+            .replace("swap", &two);
+        std::fs::write(&path, swapped).unwrap();
+        // As a new `capsules show` reads it: a fresh index over a copy (this
+        // process keeps the links it already read).
+        let cold = tempfile::tempdir().unwrap();
+        copy_dir(dir.path(), cold.path());
+        assert_eq!(shown(&state, cold.path(), &one).1["msat"], 1000);
+        assert_eq!(shown(&state, cold.path(), &two).1["msat"], 2000);
+        // It is handed another deal's signed report and has none of its own.
+        let (line, json) = shown(&state, cold.path(), &open_deal);
+        assert_eq!((line.as_deref(), json), (Some(DIFFERS), Value::Null));
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_report_line_warns_and_an_unsigned_record_states_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let read = || crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &id);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let kept: String = sealed
+            .lines()
+            .filter(|l| !l.contains(&format!("\"record_type\":\"{}\"", deal::REPORT_TYPE)))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(kept, sealed);
+        std::fs::write(&path, kept).unwrap();
+        assert_eq!(read(), Some(crate::deal_receipt::Invoiced::FileDiffers));
+        std::fs::write(&path, sealed).unwrap();
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+    }
+
+    /// #832: a key rotation archives the old key and its records stay this
+    /// node's; a key that is nowhere makes them uncheckable, and a node key
+    /// that cannot be read says so rather than showing nothing.
+    #[test]
+    fn a_rotated_key_still_confirms_and_a_missing_one_says_why() {
+        use crate::deal_receipt::{invoiced_on, Invoiced};
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let read = || invoiced_on(dir.path(), &ledger(dir.path()), &id);
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+        let keys = dir.path().join("keys");
+        let old = std::fs::read_to_string(keys.join("node-key.pem")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let _other = open(other.path());
+        std::fs::copy(
+            other.path().join("keys/node-key.pem"),
+            keys.join("node-key.pem"),
+        )
+        .unwrap();
+        std::fs::copy(
+            other.path().join("keys/node-key.pub.pem"),
+            keys.join("node-key.pub.pem"),
+        )
+        .ok();
+        // Which reason depends on whether this process still holds the log's
+        // store open: it reads and refuses the signature, or cannot read.
+        let got = read();
+        assert!(matches!(got, Some(Invoiced::Unreadable(_))), "{got:?}");
+        std::fs::create_dir_all(keys.join("archive")).unwrap();
+        std::fs::write(keys.join("archive/node-key.old.pem"), old).unwrap();
+        assert_eq!(read(), signed(1000, 1_790_000_001));
+        std::fs::remove_file(keys.join("node-key.pem")).unwrap();
+        std::fs::remove_file(keys.join("node-key.pub.pem")).ok();
+        assert_eq!(
+            read(),
+            Some(Invoiced::Unreadable("this node's key cannot be read"))
+        );
+        assert_eq!(
+            invoiced_on(dir.path(), &ledger(dir.path()), &hex64('d')),
+            None
+        );
+    }
+
+    /// #832: the line's own `record_type` is not signed, and a journal that
+    /// cannot be read is not a changed one.
+    #[cfg(unix)]
+    #[test]
+    fn a_relabelled_report_differs_and_an_unreadable_journal_cannot_be_checked() {
+        use crate::deal_receipt::Invoiced;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let key = crate::commitment::key_id(state.signing_key());
+        let read = || crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &id);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        let label = format!("\"record_type\":\"{}\"", deal::REPORT_TYPE);
+        let relabelled = sealed.replace(&label, "\"record_type\":\"other\"");
+        assert_ne!(relabelled, sealed);
+        std::fs::write(&path, relabelled).unwrap();
+        assert_eq!(read(), Some(Invoiced::FileDiffers));
+        std::fs::write(&path, sealed).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            read(),
+            Some(Invoiced::Unreadable("the file beside it cannot be read"))
+        );
+        assert_eq!(
+            crate::deal_receipt::invoiced_when_agreed(&ledger(dir.path()), &key, &hex64('d')),
+            None
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]

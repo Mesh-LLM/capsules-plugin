@@ -411,56 +411,168 @@ pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
         })
 }
 
-/// What the baseline of `exchange_capsule_id`'s deal states was invoiced when
-/// the deal was agreed (msat), and when that record was sealed. Only a baseline
-/// the log holds is read: the journal is written before the append, so a line
-/// with no record behind it states nothing. `None` where the baseline states no
-/// price; never the sum of later invoices or of payments.
+/// The amount invoiced when `exchange_capsule_id`'s deal was agreed, or why
+/// this node does not state it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Invoiced {
+    /// The deal's signed records hold it ([`agreed_terms`]).
+    Signed { msat: u64, record_sealed_at: String },
+    /// Agreed, and no signed report links the request to it yet.
+    NotYet,
+    /// The unsigned journal does not hold what a signed record of the deal
+    /// commits to.
+    FileDiffers,
+    /// A record of the deal cannot be checked, and why.
+    Unreadable(&'static str),
+}
+
+impl Invoiced {
+    /// The fault to warn of, where there is one.
+    pub fn warning(&self) -> Option<String> {
+        match self {
+            Invoiced::FileDiffers => Some(
+                "This node's own unsigned file does not match its signed record, so that file \
+                 was changed or is damaged."
+                    .to_string(),
+            ),
+            Invoiced::Unreadable(why) => Some(format!(
+                "This node cannot check its signed record of this deal: {why}."
+            )),
+            Invoiced::Signed { .. } | Invoiced::NotYet => None,
+        }
+    }
+}
+
+/// [`invoiced_when_agreed`] for the node at `data_dir`; where its key cannot
+/// be read, a request with a deal says so.
+pub fn invoiced_on(
+    data_dir: &Path,
+    ledger_dir: &Path,
+    exchange_capsule_id: &str,
+) -> Option<Invoiced> {
+    match read_node_key_id(data_dir) {
+        Ok(key_id) => invoiced_when_agreed(ledger_dir, &key_id, exchange_capsule_id),
+        Err(_) => deal_id(ledger_dir, exchange_capsule_id)
+            .map(|_| Invoiced::Unreadable("this node's key cannot be read")),
+    }
+}
+
+/// [`Invoiced`] for one asked exchange; `None` where its deal has no amount.
+/// Never the sum of later invoices or of payments.
 pub fn invoiced_when_agreed(
     ledger_dir: &Path,
     node_key_id: &str,
     exchange_capsule_id: &str,
-) -> Option<(u64, String)> {
-    let sealed: Vec<String> = evidence_log::with_index(ledger_dir, node_key_id, |index| {
-        index
-            .deal_capsules_of(exchange_capsule_id)
-            .into_iter()
-            .map(str::to_string)
-            .collect()
-    })
-    .ok()?;
-    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
-    journal
+) -> Option<Invoiced> {
+    let signed = agreed_terms(ledger_dir, node_key_id, &[exchange_capsule_id])
+        .remove(exchange_capsule_id)
+        .and_then(|t| Some((t.msat, t.record_sealed_at?)));
+    if let Some((msat, record_sealed_at)) = signed {
+        return Some(Invoiced::Signed {
+            msat,
+            record_sealed_at,
+        });
+    }
+    // Why not: each deal record the links file gives this exchange is checked
+    // against the journal. The log's records are read under the index lock,
+    // the signatures and digests checked after.
+    let records: std::io::Result<Vec<Option<Vec<u8>>>> =
+        evidence_log::with_index(ledger_dir, node_key_id, |index| {
+            let view = index.view()?;
+            Ok::<_, std::io::Error>(
+                index
+                    .deal_capsules_of(exchange_capsule_id)
+                    .into_iter()
+                    .map(|id| Some(view.record_at(index.leaf_index_of(id)?)?.body))
+                    .collect(),
+            )
+        })
+        .and_then(|read| read);
+    let Ok(records) = records else {
+        return Some(Invoiced::Unreadable(LOG_UNREADABLE));
+    };
+    // No deal record, so nothing to account for, whatever else is unreadable.
+    if records.is_empty() {
+        return None;
+    }
+    let journal = match std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) {
+        Ok(journal) => journal,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Some(Invoiced::Unreadable("the file beside it cannot be read")),
+    };
+    let lines: Vec<Value> = journal
         .split(|b| *b == b'\n')
-        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .find(|v| {
-            v["record_type"].as_str() == Some(deal::TYPE_BASELINE)
-                && v["capsule_id"]
-                    .as_str()
-                    .is_some_and(|id| sealed.iter().any(|s| s == id))
-        })
-        .and_then(|v| {
-            let record = &v["payload"];
-            (record["body"]["terms"]["currency"] == "BTC").then_some(())?;
-            Some((
-                record["body"]["terms"]["price_minor"].as_u64()?,
-                record["x-deal-v0"]["at"].as_str()?.to_string(),
-            ))
-        })
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    let (mut priced, mut reported) = (false, false);
+    for body in records {
+        let record = body
+            .ok_or(LOG_UNREADABLE)
+            .and_then(|b| checked_record(ledger_dir, &b));
+        let record = match record {
+            Ok(record) => record,
+            Err(why) => return Some(Invoiced::Unreadable(why)),
+        };
+        let Some(line) = lines.iter().find(|line| {
+            line["capsule_id"] == record["capsule_id"] && commits_to(&record, &line["payload"])
+        }) else {
+            return Some(Invoiced::FileDiffers);
+        };
+        // Read from the signed payload, not the line's unsigned `record_type`.
+        let terms = &line["payload"]["body"]["terms"];
+        priced |= terms["currency"] == "BTC" && terms["price_minor"].is_u64();
+        reported |= line["payload"]["report"].is_object();
+    }
+    // A report is signed and still joins nothing: the file was changed.
+    priced.then_some(if reported {
+        Invoiced::FileDiffers
+    } else {
+        Invoiced::NotYet
+    })
 }
+
+/// The record `body` holds, if its id is its content's and a key of this node
+/// (the current one, or one a rotation archived) signed that id.
+fn checked_record(ledger_dir: &Path, body: &[u8]) -> Result<Value, &'static str> {
+    let record = crate::producer::jcs::decode_record(body).map_err(|_| LOG_UNREADABLE)?;
+    evidence_log::record_digest(body).ok_or("its contents do not match its id")?;
+    let verified = crate::producer::cose::verify_producer_envelope_with_keys(
+        &record,
+        &crate::chain_store::ml_dsa_candidates!(ledger_dir),
+    )
+    .map_err(|_| "its signature does not check")?;
+    // An ML-DSA envelope verifies only under one of this node's own keys, the
+    // candidates above; an Ed25519 one names its key.
+    let ours = || {
+        crate::chain_store::keys_beside(ledger_dir)
+            .iter()
+            .any(|k| crate::commitment::key_id(k) == verified.key_id)
+    };
+    if verified.alg == ED25519_ALG && !ours() {
+        return Err("it was not signed by this node's key");
+    }
+    Ok(record)
+}
+
+const LOG_UNREADABLE: &str = "it cannot be read from the log";
+
+/// COSE algorithm EdDSA.
+const ED25519_ALG: i64 = -8;
 
 /// What a deal's signed records state about its payment.
 pub struct AgreedTerms {
     pub msat: u64,
     /// `recourse.refundable`, only where the baseline states it.
     pub refundable: Option<bool>,
+    /// When the baseline says it was sealed (`x-deal-v0.at`).
+    pub record_sealed_at: Option<String>,
 }
 
 /// [`AgreedTerms`] of each of these exchanges' deals, by exchange capsule id,
 /// in one pass over the journal. The join is the deal's signed report, which
 /// names both the exchange and the baseline, and each payload is read only if
-/// its signed record holds its digest: the journal and the deal links file are
-/// plain files. A deal with no report sealed yet states nothing here.
+/// its record holds its digest and is signed by this node: the journal and the
+/// deal links file are plain files. A deal with no report sealed yet states nothing here.
 pub fn agreed_terms(
     ledger_dir: &Path,
     node_key_id: &str,
@@ -523,10 +635,13 @@ pub fn agreed_terms(
         let Some((report_record, baseline_record)) = held else {
             continue;
         };
-        if terms.contains_key(exchange)
-            || !commits_to(&report_record, report)
-            || !commits_to(&baseline_record, baseline)
-        {
+        if terms.contains_key(exchange) {
+            continue;
+        }
+        let holds = |record: &[u8], payload: &Value| {
+            checked_record(ledger_dir, record).is_ok_and(|r| commits_to(&r, payload))
+        };
+        if !holds(&report_record, report) || !holds(&baseline_record, baseline) {
             continue;
         }
         let body = &baseline["body"];
@@ -541,17 +656,15 @@ pub fn agreed_terms(
             AgreedTerms {
                 msat,
                 refundable: body["recourse"]["refundable"].as_bool(),
+                record_sealed_at: baseline["x-deal-v0"]["at"].as_str().map(str::to_string),
             },
         );
     }
     terms
 }
 
-/// Whether the signed record `body` holds the digest of `payload`.
-fn commits_to(body: &[u8], payload: &Value) -> bool {
-    let Ok(record) = crate::producer::jcs::decode_record(body) else {
-        return false;
-    };
+/// Whether `record` holds the digest of `payload`.
+fn commits_to(record: &Value, payload: &Value) -> bool {
     let held = record
         .pointer("/model_attestation/compute_attestation/agent_input_digest")
         .and_then(Value::as_str);
