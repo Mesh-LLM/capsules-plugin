@@ -459,8 +459,8 @@ fn witness_latest(
                 Some("read_time_skew") => "refused this node's read of this log's checkpoint: this node's clock \
                      is more than 5 minutes from the witness's (read_time_skew)"
                     .to_string(),
-                Some("read_key_mismatch") => "refused this node's read of this log's checkpoint: this node's \
-                     checkpoint key is not the one the witness holds for this log (read_key_mismatch)"
+                Some("read_key_mismatch") => "refused this node's read of this log's checkpoint: the witness could \
+                     not verify the read with this log's checkpoint key (read_key_mismatch)"
                     .to_string(),
                 code => format!(
                     "refused the signed read of this log's checkpoint ({})",
@@ -1495,7 +1495,10 @@ mod tests {
         assert!(why.ends_with("use an https address"), "{why}");
         for (code, words) in [
             ("read_time_skew", "clock is more than 5 minutes"),
-            ("read_key_mismatch", "checkpoint key is not the one"),
+            (
+                "read_key_mismatch",
+                "could not verify the read with this log's checkpoint key",
+            ),
             ("read_signature_malformed", "refused the signed read"),
         ] {
             let body = json!({"detail": {"code": code}}).to_string();
