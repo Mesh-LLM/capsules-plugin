@@ -6,3 +6,4 @@
 - `capsules show` and `capsules receipt` accept a local alias copied with its "local alias" label (#826).
 - The Evidence page shows this node's signing key, as the saved History page names it (actionstate#2392).
 - **The deposit sentence says only what signed records hold (#826).** A paid row now reads "Billed N msat of the M msat agreed. This record does not say how much was paid, or what happens to any amount not billed.", and says the terms mark the payment as not refundable only where they do. It no longer says the seller keeps the unused part (#828).
+- "Two signed records, one per side" is said only of requests to or from another node, and the "other side's record" count leaves out requests this node alone served (#826).

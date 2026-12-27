@@ -1516,6 +1516,14 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
     refetchInterval: 15_000,
     retry: false
   })
+  // Pane B, for the same counterparty join the rows use: which requests have
+  // another side at all.
+  const paneBQuery = useQuery({
+    queryKey: ['ledger', 'pane-b', mode],
+    queryFn: () => (harnessMode ? Promise.resolve(HARNESS_PANE_B_PAYLOAD) : fetchPaneB()),
+    refetchInterval: 15_000,
+    retry: false
+  })
   // Owner identity is real, live data -- already wired for the Network
   // dashboard (`NodeSidebar.tsx`) -- not part of the still-unwired pane-a
   // `card`. Disabled in harness mode, same gating as `usePeerMeshStatusIndex`.
@@ -1582,12 +1590,18 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
   // Null while the exchange list is loading or failed -- "not checked", never
   // "none yet".
   const exchangeTotal = paneCQuery.isSuccess ? paneCRows.length : null
+  // The "other side's record" step counts only requests that have one.
+  const twoSidedTotal = paneCQuery.isSuccess
+    ? buildExchangeLedgerRows(paneCRows, buildExchangeCounterpartyIndex(paneBQuery.data?.rows ?? [])).filter(
+        (row) => !row.localOnly
+      ).length
+    : null
   // Their record counts as received when this node holds it and the gate
   // judged it (closed or contradicted): the same gate the tiles use. A
   // pushed half arrives as `present-unverified`, and `theirs.state ===
   // 'present'` only says they hold a record citing ours.
   const receivedCount = closedByOtherSideCount + contradictedCount
-  const setupSteps = buildSetupSteps(card ?? null, owner, { total: exchangeTotal, received: receivedCount })
+  const setupSteps = buildSetupSteps(card ?? null, owner, { total: twoSidedTotal, received: receivedCount })
   const registrationCopy = buildRegistrationCopy(card ?? null)
   const registration = checkpointRegistration(card ?? null)
 

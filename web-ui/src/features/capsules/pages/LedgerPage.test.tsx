@@ -1873,9 +1873,16 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
         exchange('a', fixtureTheirsCell('agrees', { capsuleId: 'a'.repeat(64) })),
         exchange('b', fixtureTheirsCell('disagrees', { capsuleId: 'b'.repeat(64) })),
         exchange('c', { state: 'present', capsule_id: 'c'.repeat(64) }),
-        exchange('d', { state: 'absent', capsule_id: null })
+        exchange('d', { state: 'absent', capsule_id: null }),
+        // Served by this node alone: one record, no other side to wait for.
+        // Its record names no requester.
+        {
+          ...exchange('e', { state: 'absent', capsule_id: null }),
+          role_tag: 'SERVED',
+          mine: { state: 'present-unverified', capsule_id: 'e-m', role: 'served', record: { capsule_id: 'e-m' } }
+        }
       ],
-      row_count: 4,
+      row_count: 5,
       default_sort: '',
       filters: [],
       next_after_seq: null,
@@ -1887,12 +1894,13 @@ describe('LedgerPageContent — Part T6: Integrity section completion', () => {
 
     // Step 3 and the tiles read the same gate: the agreeing and the
     // disagreeing pushed halves are held (2 of 4); the bare `present` row and
-    // the absent one are not.
+    // the absent one are not. The step counts only requests with another side
+    // (#826); the tiles count every request.
     const step = (await screen.findByText('2 of 4 received')).closest('li') as HTMLElement
     expect(within(step).getByText(/You hold both for 2 of 4/)).toBeInTheDocument()
     const tile = (label: string) => screen.getByText(label).closest('.panel-shell') as HTMLElement
-    expect(tile('Confirmed by the other side')).toHaveTextContent('1 of 4')
-    expect(tile('Disagreements')).toHaveTextContent('1 of 4')
+    expect(tile('Confirmed by the other side')).toHaveTextContent('1 of 5')
+    expect(tile('Disagreements')).toHaveTextContent('1 of 5')
     expect(within(step).getByRole('button', { name: 'See in Requests' })).toBeInTheDocument()
     expect(screen.queryByText(/ask for their record/i)).not.toBeInTheDocument()
     // The footer says what this page does and does not check.
@@ -2746,7 +2754,7 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
     await oneAskableRow()
     await openExchanges()
     expect(
-      screen.getByText('Each completed request leaves two signed records, one per side. Confirmed means both say the same thing.')
+      screen.getByText('A request to or from another node leaves two signed records, one per side. Confirmed means both say the same thing.')
     ).toBeInTheDocument()
   })
 
