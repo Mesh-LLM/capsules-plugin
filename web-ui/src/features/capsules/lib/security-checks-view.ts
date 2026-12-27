@@ -197,7 +197,7 @@ export function buildHeaderRows(
       // rs`) -- there is nothing to compare even once bytes are held, so
       // `theirs` never renders here, not even a `not held` placeholder: this
       // is a structurally-absent field, not an unfetched value.
-      label: 'exchange id',
+      label: 'request',
       yours: { value: row.exchange_key },
       theirs: null
     }

@@ -13,6 +13,7 @@
 import { historyViewStyles } from '@action-state-group/capsule-viewer/history-view'
 import type { HistorySharing } from '@/features/capsules/api/client'
 import type { HistoryPageContext } from '@/features/capsules/lib/history-view-input'
+import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { formatUtcTimestamp } from '@/features/capsules/lib/local-time'
 import verifierSource from '@/features/capsules/lib/history-page-entry.ts?iife'
 import receiptVerifierSource from '@/features/capsules/lib/receipt-page-entry.ts?iife'
@@ -268,14 +269,39 @@ const RECEIPT_SHELL = {
   }
 } as const
 
-/** How a receipt page names its request: the id `capsules receipt` prints it
- *  by (#819). Never "exchange": the row key can be a digest of the request. */
-export function requestName(row: { subject_id?: string | null; local_alias?: string; exchange_key: string }): string {
-  if (row.subject_id) return `request ${row.subject_id}`
+type NamedRow = Pick<
+  PaneCRow,
+  'exchange_key' | 'subject_id' | 'local_alias' | 'mine' | 'settlement' | 'provider_settlement'
+>
+
+/** The exchange ids this node knows for a row: its own record's, then those of
+ *  the payment books joined to it. */
+function exchangeIds(row: Partial<NamedRow>): string[] {
+  const record = row.mine?.record as
+    | { model_attestation?: { compute_attestation?: { 'x-mesh-poc-v1'?: { serving_provenance?: { exchange_id?: unknown } } } } }
+    | undefined
+  const own = record?.model_attestation?.compute_attestation?.['x-mesh-poc-v1']?.serving_provenance?.exchange_id
+  const ids = [own, ...(row.settlement?.exchange_ids ?? []), ...(row.provider_settlement?.exchange_ids ?? [])]
+  // "unknown" is what a record carries when it has no exchange id.
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id !== '' && id !== 'unknown'))]
+}
+
+/** How a receipt page names its request (#819): the id `capsules receipt`
+ *  prints it by, never called an exchange, then the exchange ids this node
+ *  knows. With none, the command that finds it, given the row key, which names
+ *  this row only. */
+export function requestName(row: Partial<NamedRow> & { exchange_key: string }): string {
   const alias = row.local_alias ?? row.exchange_key
   // A bare digest only: one with a position or record id is this node's own name.
   const digest = /^digest:([^#@]+)$/.exec(alias)
-  return digest ? `the request with digest ${digest[1]}` : `the request this node calls ${alias}`
+  const name = row.subject_id
+    ? `request ${row.subject_id}`
+    : digest
+      ? `the request with digest ${digest[1]}`
+      : `the request this node calls ${alias}`
+  const ids = exchangeIds(row)
+  if (ids.length === 0) return `${name} (capsules receipt ${row.exchange_key} on this node finds it)`
+  return `${name} (${ids.length === 1 ? 'exchange' : 'exchanges'} ${ids.join(', ')})`
 }
 
 /** `exchangeKey` names the file; `request` (`requestName`) names it on the page. */

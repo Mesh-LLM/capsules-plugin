@@ -163,19 +163,48 @@ fn format_utc(saved_at: &str) -> String {
     }
 }
 
-/// How a receipt page names its request, as the web view's `requestName`
-/// does: the id `capsules receipt` prints it by (#819). Never "exchange": the
-/// row key can be a digest of the request.
-pub fn request_name(subject_id: Option<&str>, local_alias: &str) -> String {
-    if let Some(id) = subject_id.filter(|id| !id.is_empty()) {
-        return format!("request {id}");
+/// The exchange ids this node knows for a row: its own record's, then those
+/// of the payment books joined to it.
+fn exchange_ids(row: &Value) -> Vec<&str> {
+    let own = row.pointer(
+        "/mine/record/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/exchange_id",
+    );
+    let booked = ["settlement", "provider_settlement"]
+        .iter()
+        .filter_map(|book| row[book]["exchange_ids"].as_array())
+        .flatten();
+    let mut ids: Vec<&str> = Vec::new();
+    for id in own.into_iter().chain(booked).filter_map(Value::as_str) {
+        // "unknown" is what a record carries when it has no exchange id.
+        if !id.is_empty() && id != "unknown" && !ids.contains(&id) {
+            ids.push(id);
+        }
     }
-    // A bare digest only: one with a position or record id is this node's own name.
-    match local_alias.strip_prefix("digest:") {
-        Some(digest) if !digest.is_empty() && !digest.contains(['#', '@']) => {
+    ids
+}
+
+/// How a receipt page names its request, as the web view's `requestName`
+/// does (#819): the id `capsules receipt` prints it by, never called an
+/// exchange, then the exchange ids this node knows. With none, the command
+/// that finds it, given the row key, which names this row only.
+pub fn request_name(row: &Value) -> String {
+    let key = row["exchange_key"].as_str().unwrap_or("");
+    let alias = row["local_alias"].as_str().unwrap_or(key);
+    let name = match (
+        row["subject_id"].as_str().filter(|id| !id.is_empty()),
+        alias.strip_prefix("digest:"),
+    ) {
+        (Some(id), _) => format!("request {id}"),
+        // A bare digest only: one with a position or record id is this node's own name.
+        (None, Some(digest)) if !digest.is_empty() && !digest.contains(['#', '@']) => {
             format!("the request with digest {digest}")
         }
-        _ => format!("the request this node calls {local_alias}"),
+        _ => format!("the request this node calls {alias}"),
+    };
+    match exchange_ids(row).as_slice() {
+        [] => format!("{name} (capsules receipt {key} on this node finds it)"),
+        [id] => format!("{name} (exchange {id})"),
+        ids => format!("{name} (exchanges {})", ids.join(", ")),
     }
 }
 
@@ -267,22 +296,35 @@ mod tests {
 
     #[test]
     fn a_page_names_its_request_by_what_the_command_prints() {
-        for (subject, alias, name) in [
-            (Some("5371a06b"), "digest:aa#2@cap", "request 5371a06b"),
-            (None, "digest:aa", "the request with digest aa"),
+        let record = |id: &str| {
+            json!({"capsule_id": "c", "record": {"model_attestation": {"compute_attestation":
+            {"x-mesh-poc-v1": {"serving_provenance": {"exchange_id": id}}}}}})
+        };
+        for (row, name) in [
             (
-                None,
-                "digest:aa#2@cap",
-                "the request this node calls digest:aa#2@cap",
+                json!({"exchange_key": "digest:aa#2@cap", "subject_id": "5371a06b",
+                    "local_alias": "digest:aa#2@cap", "mine": record("ex-1")}),
+                "request 5371a06b (exchange ex-1)",
             ),
             (
-                None,
-                "digest:aa@cap",
-                "the request this node calls digest:aa@cap",
+                json!({"exchange_key": "digest:aa", "mine": record("ex-1"),
+                    "settlement": {"exchange_ids": ["ex-1", "ex-2"]}}),
+                "the request with digest aa (exchanges ex-1, ex-2)",
             ),
-            (None, "host-ex-7", "the request this node calls host-ex-7"),
+            (
+                json!({"exchange_key": "digest:aa", "mine": record("unknown")}),
+                "the request with digest aa (capsules receipt digest:aa on this node finds it)",
+            ),
+            (
+                json!({"exchange_key": "digest:aa@cap", "subject_id": "5371a06b"}),
+                "request 5371a06b (capsules receipt digest:aa@cap on this node finds it)",
+            ),
+            (
+                json!({"exchange_key": "host-ex-7", "provider_settlement": {"exchange_ids": ["ex-9"]}}),
+                "the request this node calls host-ex-7 (exchange ex-9)",
+            ),
         ] {
-            assert_eq!(request_name(subject, alias), name);
+            assert_eq!(request_name(&row), name);
         }
     }
 

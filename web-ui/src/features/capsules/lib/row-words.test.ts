@@ -134,8 +134,7 @@ const NOT_A_ROW: Record<string, readonly string[]> = {
     "stage 1's exchange carries the coordinator's downstream",
     "only stage 1's exchange carries the coordinator's downstream"
   ],
-  // A record field, and CSV headers.
-  'lib/security-checks-view.ts': ['exchange id'],
+  // CSV headers.
   'lib/exchange-export.ts': ['Exchange ID'],
   'lib/peer-export.ts': ['Exchanges']
 }

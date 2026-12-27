@@ -1175,8 +1175,7 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         let source = crate::receipt_page::classify(row, answer);
         let saved_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let key = row["exchange_key"].as_str().unwrap_or("");
-        let request =
-            crate::receipt_page::request_name(row["subject_id"].as_str(), local_alias(row));
+        let request = crate::receipt_page::request_name(row);
         let page = crate::receipt_page::page(&source, key, &request, &saved_at);
         if let crate::receipt_page::Source::Note { why: said, .. } = &source {
             why = said.clone();
@@ -2340,6 +2339,9 @@ mod tests {
         }
         for row in &rows {
             assert_eq!(row["exchange_key"], json!(local_alias(row)));
+            // What a receipt page tells a reader to type finds this row (#819).
+            let key = row["exchange_key"].as_str().unwrap();
+            assert!(matches!(lookup(&rows, key), Found::One(found) if found == row));
         }
     }
 
