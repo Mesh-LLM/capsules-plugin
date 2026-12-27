@@ -931,10 +931,10 @@ pub(crate) fn append_line(path: &Path, line: &Value) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// An amount as the receipt page writes `terms.price_minor` (msat): whole
-/// sats as "N sat", anything else as "N msat", so one receipt keeps one rule.
-fn amount_text(msat: u64) -> String {
-    if msat.is_multiple_of(1000) {
+/// An amount as a report writes it: "N sat" only where every amount of the
+/// exchange is a whole sat (`in_sats`), else all of them as "N msat".
+fn amount_text(msat: u64, in_sats: bool) -> String {
+    if in_sats {
         format!("{} sat", msat / 1000)
     } else {
         format!("{msat} msat")
@@ -956,19 +956,20 @@ fn report_body(
     now: i64,
 ) -> serde_json::Map<String, Value> {
     let model = entry.model.as_deref().unwrap_or("a model");
+    let in_sats = entry.billed_msat.is_multiple_of(1000) && entry.paid_msat.is_multiple_of(1000);
     let mut did = vec![json!({
         "text": format!("Asked a mesh node for {model}."),
         "steps": [exchange_capsule_id],
     })];
     if !entry.terms_legs.is_empty() {
         did.push(json!({
-            "text": format!("Invoiced {}.", amount_text(entry.billed_msat)),
+            "text": format!("Invoiced {}.", amount_text(entry.billed_msat, in_sats)),
             "steps": entry.terms_legs,
         }));
     }
     if !entry.paid_legs.is_empty() {
         did.push(json!({
-            "text": format!("Paid {}.", amount_text(entry.paid_msat)),
+            "text": format!("Paid {}.", amount_text(entry.paid_msat, in_sats)),
             "steps": entry.paid_legs,
         }));
     }
@@ -1034,10 +1035,10 @@ mod tests {
 
     #[test]
     fn amounts_read_in_whole_sats_or_msat() {
-        assert_eq!(amount_text(1000), "1 sat");
-        assert_eq!(amount_text(1500), "1500 msat");
-        assert_eq!(amount_text(17), "17 msat");
-        assert_eq!(amount_text(0), "0 sat");
+        assert_eq!(amount_text(1000, true), "1 sat");
+        assert_eq!(amount_text(1000, false), "1000 msat");
+        assert_eq!(amount_text(17, false), "17 msat");
+        assert_eq!(amount_text(0, true), "0 sat");
     }
 
     #[test]
@@ -1054,7 +1055,8 @@ mod tests {
             .iter()
             .map(|d| d["text"].as_str().unwrap())
             .collect();
-        assert!(texts.contains(&"Invoiced 1 sat."), "{texts:?}");
+        // One amount that is not a whole sat puts the whole report in msat.
+        assert!(texts.contains(&"Invoiced 1000 msat."), "{texts:?}");
         assert!(texts.contains(&"Paid 1500 msat."), "{texts:?}");
         entry.paid_msat = 1000;
         let body = report_body(&entry, &hex64('e'), false, 1_790_000_002);
@@ -1063,6 +1065,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|d| d["text"] == "Paid 1 sat.");
+        assert_eq!(body["did"][1]["text"], "Invoiced 1 sat.");
         assert!(paid, "{body:?}");
     }
 
