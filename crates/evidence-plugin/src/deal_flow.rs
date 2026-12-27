@@ -1288,6 +1288,38 @@ mod tests {
         assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
     }
 
+    /// #832: a record whose signature does not check states nothing on the
+    /// Evidence row, even with its digest and the journal intact.
+    #[test]
+    fn a_record_with_a_broken_signature_puts_no_amount_on_the_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
+        // The same records with each signature's last digit changed, written
+        // over the log at the same length.
+        let text = crate::chain_store::read_chain_string(&ledger(dir.path())).unwrap();
+        let mut changed = String::new();
+        for line in text.lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            let signature = record["signature"].as_str().unwrap();
+            let (head, last) = signature.split_at(signature.len() - 1);
+            let flipped = format!("{head}{}", if last == "0" { "1" } else { "0" });
+            changed.push_str(&line.replace(signature, &flipped));
+            changed.push('\n');
+        }
+        std::fs::write(
+            ledger(dir.path()).join(crate::chain_store::FLAT_CAPSULES_FILE),
+            changed,
+        )
+        .unwrap();
+        assert_eq!(
+            settlements(dir.path(), &[("ASKED", &id)]),
+            [serde_json::from_str::<Value>(NOTHING).unwrap()]
+        );
+    }
+
     /// The time of one pass over a large log.
     #[test]
     #[ignore = "seals 5,200 deal capsules, about two minutes; run by name for the timing"]
@@ -1372,7 +1404,7 @@ mod tests {
         let at = records::at(1_790_000_001);
         let want = (
             Some(format!(
-                "amount invoiced when the deal was agreed: 1,000 msat · 1 sat, from this node's signed record (sealed {at})"
+                "amount invoiced when the deal was agreed: 1,000 msat · 1 sat, matches this node's signed record (sealed {at})"
             )),
             json!({"msat": 1000, "record_sealed_at": at}),
         );

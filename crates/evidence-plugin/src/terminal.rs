@@ -1028,7 +1028,7 @@ pub(crate) fn show_text(row: &Value, invoiced: Option<&Invoiced>) -> String {
                 msat,
                 record_sealed_at,
             } => format!(
-                "{}, from this node's signed record (sealed {record_sealed_at})",
+                "{}, matches this node's signed record (sealed {record_sealed_at})",
                 amount_text(*msat)
             ),
             Invoiced::NotYet => "not shown yet. It appears once this node has signed the deal's \
@@ -1617,7 +1617,7 @@ mod tests {
         };
         let text = show_text(&row, Some(&invoiced));
         assert!(
-            text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat, from this node's signed record (sealed 2026-10-21T00:00:00Z)\n"),
+            text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat, matches this node's signed record (sealed 2026-10-21T00:00:00Z)\n"),
             "{text}"
         );
         assert!(!show_text(&row, None).contains("invoiced when"));
