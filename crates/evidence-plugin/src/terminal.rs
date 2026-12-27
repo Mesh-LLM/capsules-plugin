@@ -1175,7 +1175,9 @@ fn receipt(row: &Value, data_dir: &Path, options: &Options) -> i32 {
         let source = crate::receipt_page::classify(row, answer);
         let saved_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let key = row["exchange_key"].as_str().unwrap_or("");
-        let page = crate::receipt_page::page(&source, key, &saved_at);
+        let request =
+            crate::receipt_page::request_name(row["subject_id"].as_str(), local_alias(row));
+        let page = crate::receipt_page::page(&source, key, &request, &saved_at);
         if let crate::receipt_page::Source::Note { why: said, .. } = &source {
             why = said.clone();
         }

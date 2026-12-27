@@ -268,10 +268,21 @@ const RECEIPT_SHELL = {
   }
 } as const
 
-export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt: string): SavedPage {
+/** How a receipt page names its request: the id `capsules receipt` prints it
+ *  by (#819). Never "exchange": the row key can be a digest of the request. */
+export function requestName(row: { subject_id?: string | null; local_alias?: string; exchange_key: string }): string {
+  if (row.subject_id) return `request ${row.subject_id}`
+  const alias = row.local_alias ?? row.exchange_key
+  // A bare digest only: one with a position or record id is this node's own name.
+  const digest = /^digest:([^#@]+)$/.exec(alias)
+  return digest ? `the request with digest ${digest[1]}` : `the request this node calls ${alias}`
+}
+
+/** `exchangeKey` names the file; `request` (`requestName`) names it on the page. */
+export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt: string, request: string): SavedPage {
   const name = `mesh-receipt-${exchangeKey.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)}-${stamp(savedAt)}`
   if (source.kind === 'bundle') {
-    const intro = `This node’s own receipt for exchange ${exchangeKey}. Saved ${formatUtcTimestamp(savedAt)}.`
+    const intro = `This node’s own receipt for ${request}. Saved ${formatUtcTimestamp(savedAt)}.`
     return {
       fileName: `${name}.html`,
       html: shell({ ...RECEIPT_SHELL.receipt, intro, bundleText: source.bundleText, jsonName: `${name}.json` })
@@ -279,7 +290,7 @@ export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt:
   }
   const note = `${JSON.stringify({ source: 'dashboard', case: source.kind, why: source.why })}\n`
   // A page with no receipt never calls itself one (#813).
-  const intro = `Saved from this node for exchange ${exchangeKey}, ${formatUtcTimestamp(savedAt)}.`
+  const intro = `Saved from this node for ${request}, ${formatUtcTimestamp(savedAt)}.`
   return {
     fileName: `${name}.html`,
     html: shell({ ...RECEIPT_SHELL['receipt-note'], intro, bundleText: note, jsonName: `${name}.json` })

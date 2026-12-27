@@ -163,9 +163,26 @@ fn format_utc(saved_at: &str) -> String {
     }
 }
 
+/// How a receipt page names its request, as the web view's `requestName`
+/// does: the id `capsules receipt` prints it by (#819). Never "exchange": the
+/// row key can be a digest of the request.
+pub fn request_name(subject_id: Option<&str>, local_alias: &str) -> String {
+    if let Some(id) = subject_id.filter(|id| !id.is_empty()) {
+        return format!("request {id}");
+    }
+    // A bare digest only: one with a position or record id is this node's own name.
+    match local_alias.strip_prefix("digest:") {
+        Some(digest) if !digest.is_empty() && !digest.contains(['#', '@']) => {
+            format!("the request with digest {digest}")
+        }
+        _ => format!("the request this node calls {local_alias}"),
+    }
+}
+
 /// The page for `source`, named and worded as the web view's `receiptPage`
-/// does. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
-pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
+/// does: `exchange_key` names the file, `request` ([`request_name`]) names it
+/// on the page. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
+pub fn page(source: &Source, exchange_key: &str, request: &str, saved_at: &str) -> Page {
     // JavaScript's `replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)` works on
     // UTF-16 code units: a character outside the BMP is two dashes.
     let key: String = exchange_key
@@ -189,13 +206,13 @@ pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
     let (template, intro, bundle) = match source {
         Source::Bundle(text) => (
             RECEIPT_TEMPLATE,
-            format!("This node\u{2019}s own receipt for exchange {exchange_key}. Saved {saved}."),
+            format!("This node\u{2019}s own receipt for {request}. Saved {saved}."),
             text.clone(),
         ),
         // A page with no receipt never calls itself one (#813).
         Source::Note { kind, why } => (
             NOTE_TEMPLATE,
-            format!("Saved from this node for exchange {exchange_key}, {saved}."),
+            format!("Saved from this node for {request}, {saved}."),
             format!(
                 "{}\n",
                 json!({"source": "dashboard", "case": kind, "why": why})
@@ -243,13 +260,35 @@ mod tests {
     }
 
     const KEY: &str = "ex-1";
+    const REQUEST: &str = "request 5371a06b";
     const SAVED: &str = "2026-10-29T18:00:00Z";
     const BUNDLE: &str =
         "../../web-ui/src/features/capsules/lib/receipt-fixtures/mesh-payer-deal.bundle.json";
 
     #[test]
+    fn a_page_names_its_request_by_what_the_command_prints() {
+        for (subject, alias, name) in [
+            (Some("5371a06b"), "digest:aa#2@cap", "request 5371a06b"),
+            (None, "digest:aa", "the request with digest aa"),
+            (
+                None,
+                "digest:aa#2@cap",
+                "the request this node calls digest:aa#2@cap",
+            ),
+            (
+                None,
+                "digest:aa@cap",
+                "the request this node calls digest:aa@cap",
+            ),
+            (None, "host-ex-7", "the request this node calls host-ex-7"),
+        ] {
+            assert_eq!(request_name(subject, alias), name);
+        }
+    }
+
+    #[test]
     fn the_receipt_page_is_the_web_views_page_for_the_same_bundle() {
-        let page = page(&Source::Bundle(read(BUNDLE)), KEY, SAVED);
+        let page = page(&Source::Bundle(read(BUNDLE)), KEY, REQUEST, SAVED);
         assert_eq!(page.file_name, "mesh-receipt-ex-1-20261029T180000.html");
         let digest = format!("{:x}\n", Sha256::digest(page.html.as_bytes()));
         assert_eq!(
@@ -269,18 +308,18 @@ mod tests {
             why: "the deal has no report yet <b>&\"".into(),
         };
         assert_eq!(
-            page(&no_record, KEY, SAVED).html,
+            page(&no_record, KEY, REQUEST, SAVED).html,
             read("tests/fixtures/receipt-pages/no_record.golden.html")
         );
         assert_eq!(
-            page(&yet, KEY, SAVED).html,
+            page(&yet, KEY, REQUEST, SAVED).html,
             read("tests/fixtures/receipt-pages/no_receipt_yet.golden.html")
         );
     }
 
     #[test]
     fn the_file_name_is_the_web_views_by_utf16_unit() {
-        let name = |key: &str| page(&Source::Bundle("{}".into()), key, SAVED).file_name;
+        let name = |key: &str| page(&Source::Bundle("{}".into()), key, REQUEST, SAVED).file_name;
         assert_eq!(
             name("ex-\u{1F600}-12"),
             "mesh-receipt-ex----12-20261029T180000.html"
@@ -294,7 +333,7 @@ mod tests {
     #[test]
     fn the_page_carries_the_bundle_bytes_unchanged() {
         let text = "{\"a\":1}\n\u{e9}";
-        let html = page(&Source::Bundle(text.into()), KEY, SAVED).html;
+        let html = page(&Source::Bundle(text.into()), KEY, REQUEST, SAVED).html;
         let b64 = html
             .split("data-encoding=\"base64\">")
             .nth(1)
@@ -308,14 +347,15 @@ mod tests {
 
     #[test]
     fn what_the_node_or_the_row_says_is_escaped_and_never_read_as_a_slot() {
-        let html = page(&Source::Bundle("{}".into()), "a\"<b>{{INTRO}}&", SAVED).html;
-        assert!(html
-            .contains("exchange a&quot;&lt;b&gt;{{INTRO}}&amp;. Saved Oct 29, 2026, 18:00 UTC."));
+        let html = page(&Source::Bundle("{}".into()), "k", "a\"<b>{{INTRO}}&", SAVED).html;
+        assert!(html.contains(
+            "receipt for a&quot;&lt;b&gt;{{INTRO}}&amp;. Saved Oct 29, 2026, 18:00 UTC."
+        ));
         assert!(!html.contains("{{JSON_NAME}}") && !html.contains("{{BUNDLE_BASE64}}"));
-        assert!(!html.contains("exchange a\"<b>"));
+        assert!(!html.contains("for a\"<b>"));
         // The file name keeps only what the web view keeps.
         assert_eq!(
-            page(&Source::Bundle("{}".into()), "digest:aa/b", SAVED).file_name,
+            page(&Source::Bundle("{}".into()), "digest:aa/b", REQUEST, SAVED).file_name,
             "mesh-receipt-digest-aa-b-20261029T180000.html"
         );
     }
