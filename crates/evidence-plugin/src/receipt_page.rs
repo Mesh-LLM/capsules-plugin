@@ -163,9 +163,84 @@ fn format_utc(saved_at: &str) -> String {
     }
 }
 
+/// The exchange ids this node knows for a row: its own record's, then those
+/// of the payment books joined to it.
+fn exchange_ids(row: &Value) -> Vec<&str> {
+    let own = row.pointer(
+        "/mine/record/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/exchange_id",
+    );
+    let booked = ["settlement", "provider_settlement"]
+        .iter()
+        .filter_map(|book| row[book]["exchange_ids"].as_array())
+        .flatten();
+    let mut ids: Vec<&str> = Vec::new();
+    for id in own.into_iter().chain(booked).filter_map(Value::as_str) {
+        // "unknown" is what a record carries when it has no exchange id.
+        if !id.is_empty() && id != "unknown" && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// How a receipt page names its request, as the web view's `requestName`
+/// does (#819): the id `capsules receipt` prints it by, never called an
+/// exchange, then the exchange ids this node knows.
+pub fn request_name(row: &Value) -> String {
+    let alias = row["local_alias"]
+        .as_str()
+        .or(row["exchange_key"].as_str())
+        .unwrap_or("");
+    let name = match (
+        row["subject_id"].as_str().filter(|id| !id.is_empty()),
+        alias.strip_prefix("digest:"),
+    ) {
+        (Some(id), _) => format!("request {id}"),
+        // A bare digest only: one with a position or record id is this node's own name.
+        (None, Some(digest)) if !digest.is_empty() && !digest.contains(['#', '@']) => {
+            format!("the request with digest {digest}")
+        }
+        _ => format!("the request this node calls {alias}"),
+    };
+    match exchange_ids(row).as_slice() {
+        [] => name,
+        [id] => format!("{name} (exchange {id})"),
+        ids => format!("{name} (exchanges {})", ids.join(", ")),
+    }
+}
+
+/// The command that finds this request again, for a page that knows no
+/// exchange id: `capsules receipt` with the value the page shows. `None` where
+/// that value would not select this row: a bare digest (shown without its
+/// prefix) and a shared id that is not the row's key (a reused nonce).
+pub fn find_again(row: &Value) -> Option<String> {
+    if !exchange_ids(row).is_empty() {
+        return None;
+    }
+    let key = row["exchange_key"].as_str().unwrap_or("");
+    let alias = row["local_alias"].as_str().unwrap_or(key);
+    let shown = match row["subject_id"].as_str().filter(|id| !id.is_empty()) {
+        Some(id) => (id == key).then_some(id),
+        None => {
+            let bare = alias
+                .strip_prefix("digest:")
+                .is_some_and(|d| !d.is_empty() && !d.contains(['#', '@']));
+            (!bare && !alias.is_empty()).then_some(alias)
+        }
+    };
+    shown.map(|id| format!("capsules receipt {id}"))
+}
+
 /// The page for `source`, named and worded as the web view's `receiptPage`
-/// does. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
-pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
+/// does: `exchange_key` names the file, `request` ([`request_name`]) names it
+/// on the page, `again` ([`find_again`]) says how to find it. `saved_at` is an RFC 3339 UTC time such as `2026-10-29T18:00:00Z`.
+pub fn page(
+    source: &Source,
+    exchange_key: &str,
+    request: &str,
+    again: Option<&str>,
+    saved_at: &str,
+) -> Page {
     // JavaScript's `replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)` works on
     // UTF-16 code units: a character outside the BMP is two dashes.
     let key: String = exchange_key
@@ -189,13 +264,13 @@ pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
     let (template, intro, bundle) = match source {
         Source::Bundle(text) => (
             RECEIPT_TEMPLATE,
-            format!("This node\u{2019}s own receipt for exchange {exchange_key}. Saved {saved}."),
+            format!("This node\u{2019}s own receipt for {request}. Saved {saved}."),
             text.clone(),
         ),
         // A page with no receipt never calls itself one (#813).
         Source::Note { kind, why } => (
             NOTE_TEMPLATE,
-            format!("Saved from this node for exchange {exchange_key}, {saved}."),
+            format!("Saved from this node for {request}, {saved}."),
             format!(
                 "{}\n",
                 json!({"source": "dashboard", "case": kind, "why": why})
@@ -211,6 +286,8 @@ pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
         rest = &rest[at..];
         let (value, len) = if rest.starts_with("{{INTRO}}") {
             (escape_html(&intro), "{{INTRO}}".len())
+        } else if rest.starts_with("{{AGAIN}}") {
+            (again_html(again), "{{AGAIN}}".len())
         } else if rest.starts_with("{{JSON_NAME}}") {
             (escape_html(&format!("{name}.json")), "{{JSON_NAME}}".len())
         } else if rest.starts_with("{{BUNDLE_BASE64}}") {
@@ -228,6 +305,17 @@ pub fn page(source: &Source, exchange_key: &str, saved_at: &str) -> Page {
     }
 }
 
+/// The web view's `againHtml`: the sentence that says how to find the request
+/// again, the command on its own line; nothing when there is no command.
+fn again_html(command: Option<&str>) -> String {
+    command.map_or_else(String::new, |command| {
+        format!(
+            "\n<p class=\"muted\">To find it again on this node, run:<br><code>{}</code></p>",
+            escape_html(command)
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,13 +331,75 @@ mod tests {
     }
 
     const KEY: &str = "ex-1";
+    const REQUEST: &str = "request 5371a06b";
     const SAVED: &str = "2026-10-29T18:00:00Z";
     const BUNDLE: &str =
         "../../web-ui/src/features/capsules/lib/receipt-fixtures/mesh-payer-deal.bundle.json";
 
     #[test]
+    fn a_page_names_its_request_by_what_the_command_prints() {
+        let record = |id: &str| {
+            json!({"capsule_id": "c", "record": {"model_attestation": {"compute_attestation":
+            {"x-mesh-poc-v1": {"serving_provenance": {"exchange_id": id}}}}}})
+        };
+        for (row, name, again) in [
+            (
+                json!({"exchange_key": "digest:aa#2@cap", "subject_id": "5371a06b",
+                    "local_alias": "digest:aa#2@cap", "mine": record("ex-1")}),
+                "request 5371a06b (exchange ex-1)",
+                None,
+            ),
+            (
+                json!({"exchange_key": "digest:aa", "mine": record("ex-1"),
+                    "settlement": {"exchange_ids": ["ex-1", "ex-2"]}}),
+                "the request with digest aa (exchanges ex-1, ex-2)",
+                None,
+            ),
+            (
+                json!({"exchange_key": "digest:aa", "mine": record("unknown")}),
+                "the request with digest aa",
+                None,
+            ),
+            (
+                json!({"exchange_key": "digest:aa@cap", "subject_id": "5371a06b"}),
+                "request 5371a06b",
+                None,
+            ),
+            (
+                json!({"exchange_key": "host-ex-7", "provider_settlement": {"exchange_ids": ["ex-9"]}}),
+                "the request this node calls host-ex-7 (exchange ex-9)",
+                None,
+            ),
+            (
+                json!({"exchange_key": "5371a06b", "subject_id": "5371a06b"}),
+                "request 5371a06b",
+                Some("capsules receipt 5371a06b"),
+            ),
+            (
+                json!({"exchange_key": "digest:aa@cap", "mine": record("unknown")}),
+                "the request this node calls digest:aa@cap",
+                Some("capsules receipt digest:aa@cap"),
+            ),
+        ] {
+            assert_eq!(request_name(&row), name);
+            assert_eq!(find_again(&row).as_deref(), again, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_command_sits_on_its_own_line_and_is_escaped() {
+        let source = Source::Bundle("{}".into());
+        let again = Some("capsules receipt <x>");
+        let html = page(&source, KEY, REQUEST, again, SAVED).html;
+        assert!(html.contains("run:<br><code>capsules receipt &lt;x&gt;</code></p>"));
+        assert!(!page(&source, KEY, REQUEST, None, SAVED)
+            .html
+            .contains("To find it again"));
+    }
+
+    #[test]
     fn the_receipt_page_is_the_web_views_page_for_the_same_bundle() {
-        let page = page(&Source::Bundle(read(BUNDLE)), KEY, SAVED);
+        let page = page(&Source::Bundle(read(BUNDLE)), KEY, REQUEST, None, SAVED);
         assert_eq!(page.file_name, "mesh-receipt-ex-1-20261029T180000.html");
         let digest = format!("{:x}\n", Sha256::digest(page.html.as_bytes()));
         assert_eq!(
@@ -269,18 +419,19 @@ mod tests {
             why: "the deal has no report yet <b>&\"".into(),
         };
         assert_eq!(
-            page(&no_record, KEY, SAVED).html,
+            page(&no_record, KEY, REQUEST, None, SAVED).html,
             read("tests/fixtures/receipt-pages/no_record.golden.html")
         );
         assert_eq!(
-            page(&yet, KEY, SAVED).html,
+            page(&yet, KEY, REQUEST, None, SAVED).html,
             read("tests/fixtures/receipt-pages/no_receipt_yet.golden.html")
         );
     }
 
     #[test]
     fn the_file_name_is_the_web_views_by_utf16_unit() {
-        let name = |key: &str| page(&Source::Bundle("{}".into()), key, SAVED).file_name;
+        let name =
+            |key: &str| page(&Source::Bundle("{}".into()), key, REQUEST, None, SAVED).file_name;
         assert_eq!(
             name("ex-\u{1F600}-12"),
             "mesh-receipt-ex----12-20261029T180000.html"
@@ -294,7 +445,7 @@ mod tests {
     #[test]
     fn the_page_carries_the_bundle_bytes_unchanged() {
         let text = "{\"a\":1}\n\u{e9}";
-        let html = page(&Source::Bundle(text.into()), KEY, SAVED).html;
+        let html = page(&Source::Bundle(text.into()), KEY, REQUEST, None, SAVED).html;
         let b64 = html
             .split("data-encoding=\"base64\">")
             .nth(1)
@@ -308,14 +459,29 @@ mod tests {
 
     #[test]
     fn what_the_node_or_the_row_says_is_escaped_and_never_read_as_a_slot() {
-        let html = page(&Source::Bundle("{}".into()), "a\"<b>{{INTRO}}&", SAVED).html;
-        assert!(html
-            .contains("exchange a&quot;&lt;b&gt;{{INTRO}}&amp;. Saved Oct 29, 2026, 18:00 UTC."));
+        let html = page(
+            &Source::Bundle("{}".into()),
+            "k",
+            "a\"<b>{{INTRO}}&",
+            None,
+            SAVED,
+        )
+        .html;
+        assert!(html.contains(
+            "receipt for a&quot;&lt;b&gt;{{INTRO}}&amp;. Saved Oct 29, 2026, 18:00 UTC."
+        ));
         assert!(!html.contains("{{JSON_NAME}}") && !html.contains("{{BUNDLE_BASE64}}"));
-        assert!(!html.contains("exchange a\"<b>"));
+        assert!(!html.contains("for a\"<b>"));
         // The file name keeps only what the web view keeps.
         assert_eq!(
-            page(&Source::Bundle("{}".into()), "digest:aa/b", SAVED).file_name,
+            page(
+                &Source::Bundle("{}".into()),
+                "digest:aa/b",
+                REQUEST,
+                None,
+                SAVED
+            )
+            .file_name,
             "mesh-receipt-digest-aa-b-20261029T180000.html"
         );
     }

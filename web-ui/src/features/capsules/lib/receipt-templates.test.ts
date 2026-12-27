@@ -29,6 +29,7 @@ function committed(file: string, expected: string): string {
 /** The inputs the golden pages are cut from; the Rust test uses the same. */
 export const GOLDEN = {
   exchangeKey: 'ex-1',
+  request: 'request 5371a06b',
   savedAt: '2026-10-29T18:00:00Z',
   bundleFile: 'src/features/capsules/lib/receipt-fixtures/mesh-payer-deal.bundle.json',
   // A <, & and " in a reason: the note page escapes what the node said.
@@ -63,16 +64,18 @@ describe('the receipt templates the terminal command embeds', () => {
 describe('the golden receipt pages', () => {
   const bundleText = readFileSync(path.resolve(process.cwd(), GOLDEN.bundleFile), 'utf8')
   const pages = {
-    'receipt.golden.html': receiptPage({ kind: 'bundle', bundleText }, GOLDEN.exchangeKey, GOLDEN.savedAt),
+    'receipt.golden.html': receiptPage({ kind: 'bundle', bundleText }, GOLDEN.exchangeKey, GOLDEN.savedAt, GOLDEN.request),
     'no_record.golden.html': receiptPage(
       { kind: 'no_record', why: NO_PAID_DEAL_WHY },
       GOLDEN.exchangeKey,
-      GOLDEN.savedAt
+      GOLDEN.savedAt,
+      GOLDEN.request
     ),
     'no_receipt_yet.golden.html': receiptPage(
       { kind: 'no_receipt_yet', why: GOLDEN.noReceiptYetWhy },
       GOLDEN.exchangeKey,
-      GOLDEN.savedAt
+      GOLDEN.savedAt,
+      GOLDEN.request
     )
   }
 
@@ -93,10 +96,10 @@ describe('the golden receipt pages', () => {
 
 describe('the receipt file name', () => {
   it('replaces each UTF-16 unit outside A-Za-z0-9_- and keeps 64 (the Rust command does the same)', () => {
-    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'ex-😀-12', GOLDEN.savedAt).fileName).toBe(
+    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'ex-😀-12', GOLDEN.savedAt, GOLDEN.request).fileName).toBe(
       'mesh-receipt-ex----12-20261029T180000.html'
     )
-    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'a'.repeat(70), GOLDEN.savedAt).fileName).toBe(
+    expect(receiptPage({ kind: 'no_record', why: 'x' }, 'a'.repeat(70), GOLDEN.savedAt, GOLDEN.request).fileName).toBe(
       `mesh-receipt-${'a'.repeat(64)}-20261029T180000.html`
     )
   })

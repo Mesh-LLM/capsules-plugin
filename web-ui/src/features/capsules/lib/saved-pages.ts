@@ -13,6 +13,7 @@
 import { historyViewStyles } from '@action-state-group/capsule-viewer/history-view'
 import type { HistorySharing } from '@/features/capsules/api/client'
 import type { HistoryPageContext } from '@/features/capsules/lib/history-view-input'
+import type { PaneCRow } from '@/features/capsules/api/sidecarTypes'
 import { formatUtcTimestamp } from '@/features/capsules/lib/local-time'
 import verifierSource from '@/features/capsules/lib/history-page-entry.ts?iife'
 import receiptVerifierSource from '@/features/capsules/lib/receipt-page-entry.ts?iife'
@@ -119,6 +120,8 @@ type Shell = {
   title: string
   kind: 'history' | 'receipt' | 'receipt-note'
   intro: string
+  /** The command that finds the request again, or '' for none. */
+  again?: string
   bundleText: string
   jsonName: string
   /** What the saved bytes are, in a sentence. */
@@ -138,11 +141,11 @@ function verifierFor(kind: Shell['kind']): string {
 /** What a page's shell takes from the bundle it carries: each already escaped
  *  for HTML, so the same shell serves a page (`shell`) and the receipt
  *  templates the plugin's terminal command embeds (`receiptPageTemplate`). */
-type Slots = { intro: string; jsonName: string; bundleBase64: string }
+type Slots = { intro: string; again: string; jsonName: string; bundleBase64: string }
 
 function shellWith(
   { title, kind, inside, context }: Pick<Shell, 'title' | 'kind' | 'inside' | 'context'>,
-  { intro, jsonName, bundleBase64 }: Slots
+  { intro, again, jsonName, bundleBase64 }: Slots
 ): string {
   const evidence = kind === 'history' || kind === 'receipt'
   const verifier = verifierFor(kind)
@@ -156,7 +159,7 @@ function shellWith(
 </head>
 <body data-kind="${kind}" data-json-name="${jsonName}">
 <main>
-${kind === 'history' ? '' : `<h1>${escapeHtml(title)}</h1>\n<p class="muted">${intro}</p>`}
+${kind === 'history' ? '' : `<h1>${escapeHtml(title)}</h1>\n<p class="muted">${intro}</p>${again}`}
 <div id="result"></div>${kind === 'history' ? '\n<div class="below">' : ''}
 ${kind === 'history' ? WITNESS_FORM : ''}
 <h2>${evidence ? 'The file inside' : 'The note inside'}</h2>
@@ -175,17 +178,24 @@ ${verifier ? `<script>${inlineScript(verifier)}</script>` : ''}
 function shell(page: Shell): string {
   return shellWith(page, {
     intro: escapeHtml(page.intro),
+    again: againHtml(page.again ?? ''),
     jsonName: escapeHtml(page.jsonName),
     bundleBase64: toBase64(page.bundleText)
   })
 }
 
+/** The sentence that says how to find the request again, the command on its
+ *  own line (#819); nothing when there is no command. */
+function againHtml(command: string): string {
+  return command ? `\n<p class="muted">To find it again on this node, run:<br><code>${escapeHtml(command)}</code></p>` : ''
+}
+
 /** The placeholders in a receipt template, each replaced by the HTML-escaped
  *  (or, for the bundle, base64) value the plugin's `capsules receipt` command
  *  writes in its place. */
-export const RECEIPT_TEMPLATE_SLOTS = { intro: '{{INTRO}}', jsonName: '{{JSON_NAME}}', bundleBase64: '{{BUNDLE_BASE64}}' } as const
+export const RECEIPT_TEMPLATE_SLOTS = { intro: '{{INTRO}}', again: '{{AGAIN}}', jsonName: '{{JSON_NAME}}', bundleBase64: '{{BUNDLE_BASE64}}' } as const
 
-/** The receipt page's shell with its three slots left open: the one source of
+/** The receipt page's shell with its four slots left open: the one source of
  *  `crates/evidence-plugin/src/receipt-page.template.html` (a receipt bundle)
  *  and `receipt-note-page.template.html` (a note saying why there is none),
  *  which the terminal command embeds. `receipt-templates.test.ts` fails when a
@@ -268,20 +278,72 @@ const RECEIPT_SHELL = {
   }
 } as const
 
-export function receiptPage(source: ReceiptSource, exchangeKey: string, savedAt: string): SavedPage {
+type NamedRow = Pick<
+  PaneCRow,
+  'exchange_key' | 'subject_id' | 'local_alias' | 'mine' | 'settlement' | 'provider_settlement'
+>
+
+/** The exchange ids this node knows for a row: its own record's, then those of
+ *  the payment books joined to it. */
+function exchangeIds(row: Partial<NamedRow>): string[] {
+  const record = row.mine?.record as
+    | { model_attestation?: { compute_attestation?: { 'x-mesh-poc-v1'?: { serving_provenance?: { exchange_id?: unknown } } } } }
+    | undefined
+  const own = record?.model_attestation?.compute_attestation?.['x-mesh-poc-v1']?.serving_provenance?.exchange_id
+  const ids = [own, ...(row.settlement?.exchange_ids ?? []), ...(row.provider_settlement?.exchange_ids ?? [])]
+  // "unknown" is what a record carries when it has no exchange id.
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id !== '' && id !== 'unknown'))]
+}
+
+/** How a receipt page names its request (#819): the id `capsules receipt`
+ *  prints it by, never called an exchange, then the exchange ids this node
+ *  knows. */
+export function requestName(row: Partial<NamedRow> & { exchange_key: string }): string {
+  const alias = row.local_alias ?? row.exchange_key
+  // A bare digest only: one with a position or record id is this node's own name.
+  const digest = /^digest:([^#@]+)$/.exec(alias)
+  const name = row.subject_id
+    ? `request ${row.subject_id}`
+    : digest
+      ? `the request with digest ${digest[1]}`
+      : `the request this node calls ${alias}`
+  const ids = exchangeIds(row)
+  if (ids.length === 0) return name
+  return `${name} (${ids.length === 1 ? 'exchange' : 'exchanges'} ${ids.join(', ')})`
+}
+
+/** The command that finds this request again, for a page that knows no
+ *  exchange id: `capsules receipt` with the value the page shows. '' where
+ *  that value would not select this row: a bare digest (shown without its
+ *  prefix) and a shared id that is not the row's key (a reused nonce). */
+export function findAgain(row: Partial<NamedRow> & { exchange_key: string }): string {
+  if (exchangeIds(row).length > 0) return ''
+  const alias = row.local_alias ?? row.exchange_key
+  const shown = row.subject_id || (/^digest:[^#@]+$/.test(alias) ? '' : alias)
+  return shown && (!row.subject_id || row.exchange_key === shown) ? `capsules receipt ${shown}` : ''
+}
+
+/** `exchangeKey` names the file; `request` (`requestName`) names it on the page. */
+export function receiptPage(
+  source: ReceiptSource,
+  exchangeKey: string,
+  savedAt: string,
+  request: string,
+  again = ''
+): SavedPage {
   const name = `mesh-receipt-${exchangeKey.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)}-${stamp(savedAt)}`
   if (source.kind === 'bundle') {
-    const intro = `This node’s own receipt for exchange ${exchangeKey}. Saved ${formatUtcTimestamp(savedAt)}.`
+    const intro = `This node’s own receipt for ${request}. Saved ${formatUtcTimestamp(savedAt)}.`
     return {
       fileName: `${name}.html`,
-      html: shell({ ...RECEIPT_SHELL.receipt, intro, bundleText: source.bundleText, jsonName: `${name}.json` })
+      html: shell({ ...RECEIPT_SHELL.receipt, intro, again, bundleText: source.bundleText, jsonName: `${name}.json` })
     }
   }
   const note = `${JSON.stringify({ source: 'dashboard', case: source.kind, why: source.why })}\n`
   // A page with no receipt never calls itself one (#813).
-  const intro = `Saved from this node for exchange ${exchangeKey}, ${formatUtcTimestamp(savedAt)}.`
+  const intro = `Saved from this node for ${request}, ${formatUtcTimestamp(savedAt)}.`
   return {
     fileName: `${name}.html`,
-    html: shell({ ...RECEIPT_SHELL['receipt-note'], intro, bundleText: note, jsonName: `${name}.json` })
+    html: shell({ ...RECEIPT_SHELL['receipt-note'], intro, again, bundleText: note, jsonName: `${name}.json` })
   }
 }

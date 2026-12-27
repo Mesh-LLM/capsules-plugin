@@ -52,7 +52,7 @@ describe('exchangeRowsToCsv', () => {
   it('is a distinct view export — the header names the exported columns', () => {
     const csv = exchangeRowsToCsv([row({})], named)
     const [header] = csv.split('\n')
-    expect(header).toBe('Time,Exchange ID,Counterparty,Your role,Confirmed')
+    expect(header).toBe('Time,Request,Counterparty,Your role,Confirmed')
   })
 
   // The plugin computes no checks for a row yet, so the file claims none (#507).

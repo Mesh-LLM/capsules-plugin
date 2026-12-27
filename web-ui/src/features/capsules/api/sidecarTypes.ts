@@ -468,6 +468,11 @@ export type TeeFact =
 
 export type PaneCRow = {
   exchange_key: string
+  /** The id both sides of the request share (its client nonce's SHA-256);
+   *  null when this node knows none. */
+  subject_id?: string | null
+  /** This node's own name for the row. */
+  local_alias?: string
   role_tag: string
   /** On a provider's summary record of failures it did not seal one by one: how many. */
   unsealed_failures?: number | null

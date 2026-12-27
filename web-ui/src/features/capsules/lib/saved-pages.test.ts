@@ -6,6 +6,7 @@ import {
   NO_PAID_DEAL_WHY,
   historyPage,
   receiptPage,
+  findAgain, requestName,
   sealedSettlementPage
 } from '@/features/capsules/lib/saved-pages'
 import composedAgree from '@/features/capsules/lib/receipt-fixtures/composed-agree.bundle.json'
@@ -288,7 +289,7 @@ const withoutEd25519 = {
 
 describe('the receipt page, opened offline', () => {
   it('checks the embedded receipt itself, draws the provider\'s receipt with the viewer\'s module and hands back the JSON byte for byte (#398)', async () => {
-    const { html, fileName } = receiptPage({ kind: 'bundle', bundleText: provider }, 'ex-1', SAVED)
+    const { html, fileName } = receiptPage({ kind: 'bundle', bundleText: provider }, 'ex-1', SAVED, 'request 5371a06b')
     expect(fileName).toBe('mesh-receipt-ex-1-20261029T180000.html')
     // A saved page's time stays UTC, with the zone said (#408).
     expect(html).toContain('Saved Oct 29, 2026, 18:00 UTC.')
@@ -319,7 +320,7 @@ describe('the receipt page, opened offline', () => {
 
   it('draws a failed exchange\'s provider receipt as failed with the viewer\'s module, carrying its bundle (#399)', async () => {
     const failed = JSON.stringify(meshProviderFailed)
-    const { html } = receiptPage({ kind: 'bundle', bundleText: failed }, 'ex-9', SAVED)
+    const { html } = receiptPage({ kind: 'bundle', bundleText: failed }, 'ex-9', SAVED, 'request 5371a06b')
     expect(Buffer.from(embedded(html)).equals(Buffer.from(failed, 'utf8'))).toBe(true)
 
     const { dom, requested, text } = await open(html)
@@ -338,7 +339,7 @@ describe('the receipt page, opened offline', () => {
 
   it('draws a payer\'s deal receipt with the viewer\'s receipt, its top line once and first (#376)', async () => {
     const bundleText = JSON.stringify(meshPayerDeal)
-    const { dom, requested, text } = await open(receiptPage({ kind: 'bundle', bundleText }, 'ex-5', SAVED).html)
+    const { dom, requested, text } = await open(receiptPage({ kind: 'bundle', bundleText }, 'ex-5', SAVED, 'request 5371a06b').html)
     const doc = dom.window.document
     expect(doc.querySelector('#result p.warn')?.textContent).toBe("Receipt: this node's receipt only")
     // The viewer's receipt is drawn under the lines, its L0 region first.
@@ -375,7 +376,7 @@ describe('the receipt page, opened offline', () => {
     ['a producer-selected bundle', oneSided],
     ['two agreeing copies', both]
   ])('draws no receipt for %s no receipt module draws, and says so in the not-drawn lines', async (_name, bundleText) => {
-    const { dom, text } = await open(receiptPage({ kind: 'bundle', bundleText }, 'ex-6', SAVED).html)
+    const { dom, text } = await open(receiptPage({ kind: 'bundle', bundleText }, 'ex-6', SAVED, 'request 5371a06b').html)
     const lines = [...dom.window.document.querySelectorAll('#result p')].map((p) => p.textContent)
     expect(lines).toEqual([...NOT_DRAWN_PAGE_LINES])
     expect(dom.window.document.querySelector('#result p.muted')?.textContent).toBe(NOT_DRAWN_PAGE_LINES[0])
@@ -388,7 +389,7 @@ describe('the receipt page, opened offline', () => {
   it('shows none of a receipt that does not check', async () => {
     const tampered = JSON.parse(oneSided)
     tampered.records[0].capsule_id = 'f'.repeat(64)
-    const { text } = await open(receiptPage({ kind: 'bundle', bundleText: JSON.stringify(tampered) }, 'ex-1', SAVED).html)
+    const { text } = await open(receiptPage({ kind: 'bundle', bundleText: JSON.stringify(tampered) }, 'ex-1', SAVED, 'request 5371a06b').html)
     expect(text).toContain('the receipt did not verify: do not rely on it')
     expect(text).not.toContain('Receipt:')
     expect(text).not.toContain('tied to a signed checkpoint')
@@ -397,13 +398,13 @@ describe('the receipt page, opened offline', () => {
   it('draws none of a deal receipt that does not check', async () => {
     const tampered = JSON.parse(JSON.stringify(meshPayerDeal))
     tampered.records[0].capsule_id = 'f'.repeat(64)
-    const { dom, text } = await open(receiptPage({ kind: 'bundle', bundleText: JSON.stringify(tampered) }, 'ex-7', SAVED).html)
+    const { dom, text } = await open(receiptPage({ kind: 'bundle', bundleText: JSON.stringify(tampered) }, 'ex-7', SAVED, 'request 5371a06b').html)
     expect(text).toContain('the receipt did not verify: do not rely on it')
     expect(dom.window.document.querySelector('#result [data-region]')).toBeNull()
   })
 
   it('gives no verdict in a browser that cannot check Ed25519', async () => {
-    const { text } = await open(receiptPage({ kind: 'bundle', bundleText: oneSided }, 'ex-1', SAVED).html, {
+    const { text } = await open(receiptPage({ kind: 'bundle', bundleText: oneSided }, 'ex-1', SAVED, 'request 5371a06b').html, {
       crypto: withoutEd25519
     })
     expect(text).toContain("this browser can't check the receipt")
@@ -411,14 +412,14 @@ describe('the receipt page, opened offline', () => {
   })
 
   it('refers to nothing outside itself', () => {
-    const { html } = receiptPage({ kind: 'bundle', bundleText: oneSided }, 'ex-1', SAVED)
+    const { html } = receiptPage({ kind: 'bundle', bundleText: oneSided }, 'ex-1', SAVED, 'request 5371a06b')
     expect(html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i)
     expect(html).not.toMatch(/<link\b/i)
     expect(html).not.toMatch(/<script[^>]*\ssrc=/i)
   })
 
   it('says "no record" with the reason when there is no receipt, and holds no evidence', async () => {
-    const { html } = receiptPage({ kind: 'no_record', why: NO_PAID_DEAL_WHY }, 'ex-3', SAVED)
+    const { html } = receiptPage({ kind: 'no_record', why: NO_PAID_DEAL_WHY }, 'ex-3', SAVED, 'request 5371a06b')
     const { text, dom } = await open(html)
     expect(text).toContain('Receipt: no record')
     expect(text).toContain(`Its reason: ${NO_PAID_DEAL_WHY}`)
@@ -426,23 +427,62 @@ describe('the receipt page, opened offline', () => {
     expect(html).not.toContain('CapsulesSavedPage=')
     // Headed and introduced as a page with no receipt (#813).
     expect(dom.window.document.querySelector('h1')?.textContent).toBe('No receipt for this exchange')
-    expect(dom.window.document.querySelector('main > p.muted')?.textContent).toMatch(/^Saved from this node for exchange ex-3, /)
-    expect(html).not.toContain('own receipt for exchange')
+    expect(dom.window.document.querySelector('main > p.muted')?.textContent).toMatch(/^Saved from this node for request 5371a06b, /)
+    expect(html).not.toContain('own receipt for')
     const note = JSON.parse((await savedBytes(dom)).toString('utf8'))
     expect(note).toEqual({ source: 'dashboard', case: 'no_record', why: NO_PAID_DEAL_WHY })
   })
 
   it('says "no receipt yet" with the node\'s own reason, drawn as text', async () => {
     const { dom, text } = await open(
-      receiptPage({ kind: 'no_receipt_yet', why: '<img src=x onerror=alert(1)>' }, 'ex-4', SAVED).html
+      receiptPage({ kind: 'no_receipt_yet', why: '<img src=x onerror=alert(1)>' }, 'ex-4', SAVED, 'request 5371a06b').html
     )
     expect(text).toContain('No receipt yet')
     expect(text).toContain('Its reason: <img src=x onerror=alert(1)>')
     expect(dom.window.document.querySelector('#result img')).toBeNull()
   })
 
+  it('names the request as the command does, with the exchange ids this node knows (#819)', () => {
+    const mine = (exchange_id: string) => ({
+      state: 'present',
+      capsule_id: 'c',
+      record: {
+        model_attestation: { compute_attestation: { 'x-mesh-poc-v1': { serving_provenance: { exchange_id } } } }
+      }
+    })
+    const book = (...exchange_ids: string[]) => ({ state: 'settled', exchange_ids }) as never
+    for (const [row, name, again] of [
+      [
+        { exchange_key: 'digest:aa#2@cap', subject_id: '5371a06b', local_alias: 'digest:aa#2@cap', mine: mine('ex-1') },
+        'request 5371a06b (exchange ex-1)',
+        ''
+      ],
+      [
+        { exchange_key: 'digest:aa', mine: mine('ex-1'), settlement: book('ex-1', 'ex-2') },
+        'the request with digest aa (exchanges ex-1, ex-2)',
+        ''
+      ],
+      [
+        { exchange_key: 'digest:aa', mine: mine('unknown') },
+        'the request with digest aa',
+        ''
+      ],
+      [
+        { exchange_key: 'digest:aa@cap', subject_id: '5371a06b' },
+        'request 5371a06b',
+        ''
+      ],
+      [{ exchange_key: 'host-ex-7', provider_settlement: book('ex-9') }, 'the request this node calls host-ex-7 (exchange ex-9)', ''],
+      [{ exchange_key: '5371a06b', subject_id: '5371a06b' }, 'request 5371a06b', 'capsules receipt 5371a06b'],
+      [{ exchange_key: 'digest:aa@cap', mine: mine('unknown') }, 'the request this node calls digest:aa@cap', 'capsules receipt digest:aa@cap']
+    ] as const) {
+      expect(requestName(row)).toBe(name)
+      expect(findAgain(row)).toBe(again)
+    }
+  })
+
   it('names the file after a hostile exchange key only by its safe characters', () => {
-    expect(receiptPage({ kind: 'no_record', why: 'x' }, '../a b<c>', SAVED).fileName).toBe(
+    expect(receiptPage({ kind: 'no_record', why: 'x' }, '../a b<c>', SAVED, 'request 5371a06b').fileName).toBe(
       'mesh-receipt----a-b-c--20261029T180000.html'
     )
   })
