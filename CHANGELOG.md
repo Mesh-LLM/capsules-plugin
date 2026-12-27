@@ -4,12 +4,12 @@
 
 ## 0.1.31
 
-**One thing to do on upgrade:** if a script reads the "Export view" CSV by column name, change `Exchange ID`
+**One thing to do on upgrade:** if a script reads the Requests tab's "Export view" CSV by column name, change `Exchange ID`
 to `Request`. Nothing else needs setting or migrating.
 
 ### Changed
 
-- **Breaking: the Exchanges table's "Export view" CSV names its second column `Request`, not `Exchange ID`
+- **Breaking: the Requests tab's "Export view" CSV names its second column `Request`, not `Exchange ID`
   (#819).** The values are unchanged: they name the request, and can be a digest of it. A script that
   reads the column by name needs the new one.
 
@@ -25,8 +25,7 @@ to `Request`. Nothing else needs setting or migrating.
 - A plugin start waits up to 5 s for another process to let go of the data directory before it
   refuses, so a plugin the host restarts after a timeout is less likely to end up disabled while
   the old process is still exiting (#820).
-- INSTALL.md begins with the install steps: its "What's new" sections, which ended at 0.1.10, are
-  replaced by a link to CHANGELOG.md.
+- INSTALL.md's "What's new" sections, which ended at 0.1.10, are replaced by a link to CHANGELOG.md.
 
 ## 0.1.30
 
