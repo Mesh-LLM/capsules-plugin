@@ -345,6 +345,13 @@ fn plan_move(
     // would leave the move it describes unprovable (#553).
     let records = crate::chain_store::whole_chain_lines(&data_dir.join("ledger"))
         .context("count the records of the log to be archived")?;
+    // A missing chain file reads as no records at all; the log being
+    // archived holds at least the closing record sealed when it was asked.
+    anyhow::ensure!(
+        crate::chain_store::holds_record(&data_dir.join("ledger"), &pending.closing_record_id),
+        "the log to be archived does not hold its closing record {}",
+        pending.closing_record_id
+    );
     pending.prior_record_count = Some(records.len());
     pending.new_log_id = Some(format!(
         "{}/h{}",
@@ -1624,10 +1631,15 @@ mod tests {
         };
         let kept = dir.join("chain.kept");
         fs::rename(&chain, &kept).unwrap();
-        fs::write(&chain, b"not a ledger").unwrap();
-        let mut pending = read_pending(&dir).unwrap();
-        plan_move(&dir, &mut pending, "capsules/node-key").expect_err("unreadable");
-        assert!(read_pending(&dir).unwrap().archive_slot.is_none());
+        for garbage in [Some(b"not a ledger"), None] {
+            match garbage {
+                Some(bytes) => fs::write(&chain, bytes).unwrap(),
+                None => fs::remove_file(&chain).unwrap(),
+            }
+            let mut pending = read_pending(&dir).unwrap();
+            plan_move(&dir, &mut pending, "capsules/node-key").expect_err("not the log");
+            assert!(read_pending(&dir).unwrap().archive_slot.is_none());
+        }
 
         fs::rename(&kept, &chain).unwrap();
         assert_eq!(start(&dir).unwrap(), "capsules/node-key/h2");
