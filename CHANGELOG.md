@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.1.31
+
+**One thing to do on upgrade:** if a script reads the "Export view" CSV by column name, change `Exchange ID`
+to `Request`. Nothing else needs setting or migrating.
+
+### Changed
+
+- **Breaking: the Exchanges table's "Export view" CSV names its second column `Request`, not `Exchange ID`
+  (#819).** The values are unchanged: they name the request, and can be a digest of it. A script that
+  reads the column by name needs the new one.
+
+### Fixed
+
+- A saved receipt page, and the page that says there is none, name the request the way `capsules
+  receipt` prints it, and no longer call the request's digest an "exchange" (#819).
+- A saved receipt page with no exchange id says how to find the request again, `capsules receipt <id>` on its
+  own line. The command is left off where the value on the page would not find that request alone: a bare
+  digest, or a shared id another request reused (#819).
+- A restart that was cut off after "start new history" moved the old log to the archive, and before it
+  recorded the move, now finishes the move instead of refusing to start (#553).
+- A plugin start waits up to 5 s for another process to let go of the data directory before it
+  refuses, so a plugin the host restarts after a timeout is less likely to end up disabled while
+  the old process is still exiting (#820).
+- INSTALL.md begins with the install steps: its "What's new" sections, which ended at 0.1.10, are
+  replaced by a link to CHANGELOG.md.
+
 ## 0.1.30
 
 This release reads files from logs written in the newer format, which the next Action State release writes. capsulectl v0.1.26 or earlier calls such a file invalid. The file is not invalid: update to capsulectl v0.1.27 or later to read it.
