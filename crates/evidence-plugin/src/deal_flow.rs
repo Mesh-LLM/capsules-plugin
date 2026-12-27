@@ -1540,11 +1540,10 @@ mod tests {
             keys.join("node-key.pub.pem"),
         )
         .ok();
-        // The log's store no longer opens under a key it was not written with.
-        assert_eq!(
-            read(),
-            Some(Invoiced::Unreadable("it cannot be read from the log"))
-        );
+        // Which reason depends on whether this process still holds the log's
+        // store open: it reads and refuses the signature, or cannot read.
+        let got = read();
+        assert!(matches!(got, Some(Invoiced::Unreadable(_))), "{got:?}");
         std::fs::create_dir_all(keys.join("archive")).unwrap();
         std::fs::write(keys.join("archive/node-key.old.pem"), old).unwrap();
         assert_eq!(read(), signed(1000, 1_790_000_001));
