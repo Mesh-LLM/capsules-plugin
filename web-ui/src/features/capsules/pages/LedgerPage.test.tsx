@@ -2777,7 +2777,7 @@ describe('LedgerPageContent — the plain-verdict pass on Exchanges', () => {
     await oneAskableRow()
     await openExchanges()
     expect(
-      screen.getByText('A completed request to or from another node leaves two signed records, one per side. Confirmed means both say the same thing.')
+      screen.getByText('A completed request to or from another node produces two signed records, one per side. Confirmed means both say the same thing.')
     ).toBeInTheDocument()
   })
 
