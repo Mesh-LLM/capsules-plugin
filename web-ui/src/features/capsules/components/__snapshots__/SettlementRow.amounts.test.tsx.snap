@@ -75,7 +75,7 @@ exports[`the payment strips > as payer: matched by segment only 1`] = `
    span class="tabular-nums text-fg-dim"
     "metered bill, as you recorded it: 3,000 msat"
    span class="text-fg-dim"
-    "the seller keeps any part of the deposit the bill didn’t use; it isn’t refunded or carried forward"
+    "Billed 3,000 msat of the 4,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed. The terms mark this payment as not refundable."
    span class="text-fg-faint"
     "these payment records name different terms""
 `;
@@ -113,7 +113,7 @@ exports[`the payment strips > as payer: paid, two terms 1`] = `
    span class="tabular-nums text-fg-dim"
     "metered bill, as you recorded it: 3,000 msat"
    span class="text-fg-dim"
-    "the seller keeps any part of the deposit the bill didn’t use; it isn’t refunded or carried forward"
+    "Billed 3,000 msat of the 4,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed. The terms mark this payment as not refundable."
    span class="text-fg-faint"
     "these payment records name different terms""
 `;
@@ -169,7 +169,7 @@ exports[`the payment strips > as payer: unrecognised state 1`] = `
    span class="tabular-nums text-fg-dim"
     "metered bill, as you recorded it: 3,000 msat"
    span class="text-fg-dim"
-    "the seller keeps any part of the deposit the bill didn’t use; it isn’t refunded or carried forward"
+    "Billed 3,000 msat of the 4,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed. The terms mark this payment as not refundable."
    span class="text-fg-faint"
     "these payment records name different terms""
 `;

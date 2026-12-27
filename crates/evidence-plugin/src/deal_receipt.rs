@@ -449,6 +449,148 @@ pub fn invoiced_when_agreed(
         })
 }
 
+/// What a deal's signed records state about its payment.
+pub struct AgreedTerms {
+    pub msat: u64,
+    /// `recourse.refundable`, only where the baseline states it.
+    pub refundable: Option<bool>,
+}
+
+/// [`AgreedTerms`] of each of these exchanges' deals, by exchange capsule id,
+/// in one pass over the journal. The join is the deal's signed report, which
+/// names both the exchange and the baseline, and each payload is read only if
+/// its signed record holds its digest: the journal and the deal links file are
+/// plain files. A deal with no report sealed yet states nothing here.
+pub fn agreed_terms(
+    ledger_dir: &Path,
+    node_key_id: &str,
+    exchange_capsule_ids: &[&str],
+) -> BTreeMap<String, AgreedTerms> {
+    let mut terms = BTreeMap::new();
+    if exchange_capsule_ids.is_empty() {
+        return terms;
+    }
+    let Ok(journal) = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) else {
+        return terms;
+    };
+    let wanted: std::collections::BTreeSet<&str> = exchange_capsule_ids.iter().copied().collect();
+    // Parsed before the index lock is taken: the journal grows with every deal.
+    let mut baselines: BTreeMap<String, Value> = BTreeMap::new();
+    let mut reports: Vec<Value> = Vec::new();
+    for mut line in journal
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+    {
+        if line["record_type"] == deal::TYPE_BASELINE {
+            if let Some(id) = line["capsule_id"].as_str().map(str::to_string) {
+                baselines.insert(id, line["payload"].take());
+            }
+        } else if line["record_type"] == deal::REPORT_TYPE {
+            reports.push(line);
+        }
+    }
+    let asked: Vec<(&str, &str, &str, &Value, &Value)> = reports
+        .iter()
+        .filter_map(|line| {
+            let report = &line["payload"]["report"];
+            let exchange = report.pointer("/did/0/steps/0")?.as_str()?;
+            let id = report["asked_step"].as_str()?;
+            Some((
+                exchange,
+                line["capsule_id"].as_str()?,
+                id,
+                &line["payload"],
+                baselines.get(id)?,
+            ))
+        })
+        .filter(|(exchange, ..)| wanted.contains(exchange))
+        .collect();
+    // Only the record bodies are read under the index lock; other answers wait
+    // on it, so the digests are compared after.
+    let Ok(Ok(bodies)) = evidence_log::with_index(ledger_dir, node_key_id, |index| {
+        let view = index.view()?;
+        let body = |id: &str| Some(view.record_at(index.leaf_index_of(id)?)?.body);
+        Ok::<_, std::io::Error>(
+            asked
+                .iter()
+                .map(|(_, report_id, baseline_id, ..)| Some((body(report_id)?, body(baseline_id)?)))
+                .collect::<Vec<_>>(),
+        )
+    }) else {
+        return terms;
+    };
+    for ((exchange, _, _, report, baseline), held) in asked.into_iter().zip(bodies) {
+        let Some((report_record, baseline_record)) = held else {
+            continue;
+        };
+        if terms.contains_key(exchange)
+            || !commits_to(&report_record, report)
+            || !commits_to(&baseline_record, baseline)
+        {
+            continue;
+        }
+        let body = &baseline["body"];
+        if body["terms"]["currency"] != "BTC" {
+            continue;
+        }
+        let Some(msat) = body["terms"]["price_minor"].as_u64() else {
+            continue;
+        };
+        terms.insert(
+            exchange.to_string(),
+            AgreedTerms {
+                msat,
+                refundable: body["recourse"]["refundable"].as_bool(),
+            },
+        );
+    }
+    terms
+}
+
+/// Whether the signed record `body` holds the digest of `payload`.
+fn commits_to(body: &[u8], payload: &Value) -> bool {
+    let Ok(record) = crate::producer::jcs::decode_record(body) else {
+        return false;
+    };
+    let held = record
+        .pointer("/model_attestation/compute_attestation/agent_input_digest")
+        .and_then(Value::as_str);
+    crate::capsule_evidence::digest_json(payload).is_ok_and(|d| held == Some(d.as_str()))
+}
+
+/// Puts on each asked row's payer book what its signed deal states: the amount
+/// agreed (`agreed_msat`) and, where stated, `refundable`.
+pub fn attach_agreed_terms(pane: &mut Value, ledger_dir: &Path) {
+    fn asked(row: &Value) -> Option<&str> {
+        (row["role_tag"] == "ASKED" && row["settlement"]["final_accounted_msat"].is_u64())
+            .then(|| row["mine"]["capsule_id"].as_str())
+            .flatten()
+    }
+    let Some(rows) = pane.get_mut("rows").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids: Vec<&str> = rows.iter().filter_map(asked).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let Some(key_id) = ledger_dir
+        .parent()
+        .and_then(|data_dir| read_node_key_id(data_dir).ok())
+    else {
+        return;
+    };
+    let mut terms = agreed_terms(ledger_dir, &key_id, &ids);
+    for row in rows {
+        let Some(found) = asked(row).and_then(|id| terms.remove(id)) else {
+            continue;
+        };
+        row["settlement"]["agreed_msat"] = json!(found.msat);
+        if let Some(refundable) = found.refundable {
+            row["settlement"]["refundable"] = json!(refundable);
+        }
+    }
+}
+
 /// The receipt bundle for `exchange_capsule_id`, over the log at `ledger_dir`.
 pub fn bundle(
     ledger_dir: &Path,

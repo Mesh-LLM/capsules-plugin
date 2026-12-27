@@ -68,4 +68,11 @@ describe('ReportsPanel draws', () => {
     await screen.findByRole('status')
     expect(paneSnapshot(container)).toMatchSnapshot()
   })
+
+  it('shows the signing key the saved History page names (#2392)', async () => {
+    api.fetchSettlementReportStatus.mockResolvedValue({ kind: 'unknown' })
+    api.fetchServedHistory.mockResolvedValue({ nodeKeyId: '362dec25b5bf' + 'a'.repeat(52) })
+    draw()
+    expect(await screen.findByText('362dec25b5bf')).toBeInTheDocument()
+  })
 })

@@ -161,6 +161,8 @@ export type SetupStep = {
 /** How many exchanges this node holds, and for how many the other side's
  *  record arrived. Both from the same exchange rows, so the pill and the
  *  tile carry one denominator. */
+/** `total` and `received` count completed requests with another side: not one
+ *  this node alone served (`isLocalOnly`), nor a failed one. */
 export type ReceivedCounts = { total: number | null; received: number }
 
 export function buildSetupSteps(
@@ -229,10 +231,10 @@ export function buildSetupSteps(
       tone: total === null || total === 0 ? 'muted' : allReceived ? 'good' : 'pending',
       body:
         total === null
-          ? 'Every completed request produces two signed records, one per side. This page has not read the request list.'
+          ? 'A completed request to or from another node produces two signed records, one per side. This page has not read the request list.'
           : total === 0
-            ? 'Every completed request produces two signed records, one per side. There are no requests yet.'
-            : `Every completed request produces two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
+            ? 'A completed request to or from another node produces two signed records, one per side. There are no such requests yet.'
+            : `A completed request to or from another node produces two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
       guards: 'left something out',
       action: { kind: 'exchanges', label: 'See in Requests' }
     }

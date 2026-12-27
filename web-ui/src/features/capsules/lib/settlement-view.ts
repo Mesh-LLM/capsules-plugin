@@ -11,6 +11,7 @@ import type {
   PeerSettlementCounts,
   SettlementEntry
 } from '@/features/capsules/api/sidecarTypes'
+import { billedTokenText } from '@/features/capsules/lib/serving-provenance'
 import { shortId } from '@/features/capsules/lib/short-id'
 import {
   SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS,
@@ -68,10 +69,9 @@ export type SettlementRowView = {
    *  metered bill, or `null` when there is none. Never a sum made here,
    *  never a balance. */
   finalAmount: string | null
-  /** Said when the rail's metered rule applies (a deposit paid and no final
-   *  invoice): the seller keeps what the bill didn't use. No difference is
-   *  printed (Sherlock2's ruling on #410). */
-  depositKept: string | null
+  /** The bill against the amount the signed deal states was agreed, when the
+   *  bill is below it (`unbilledText`). */
+  unbilled: string | null
 }
 
 function msatText(n: number): string {
@@ -183,32 +183,18 @@ function walletPaidText(settlement: PayerBook): string | null {
   return paid ? dealingSay('wallet_paid.payment', { amounts: paid }) : null
 }
 
-export const DEPOSIT_KEPT_TEXT =
-  'the seller keeps any part of the deposit the bill didn’t use; it isn’t refunded or carried forward'
+export const NOT_REFUNDABLE_TEXT = 'The terms mark this payment as not refundable.'
 
-/** The rail's metered rule (ln-payments-plugin docs/lightning-payments.md:98)
- *  applies when the wallet paid a deposit (segment 0), the bill was
- *  accounted with no final invoice, and the bill fits inside the deposit:
- *  the deposit covered the bill, and the seller keeps what it didn't use. A
- *  host before token metering issued an input and an output invoice for every
- *  exchange, so a book with an output invoice never reads this way. The host
- *  issues any final invoice before it accounts the bill
- *  (`crates/evidence-plugin/src/settlement_legs.rs:33-34`); the bill check
- *  holds even if a book is read out of that order. It compares and prints
- *  nothing (Sherlock2, #420). */
-function depositKeptText(settlement: PayerBook): string | null {
-  const deposit = settlement.entries.find(
-    (entry) => entry.phase === 'input_settlement_observed' && entry.source === 'wallet_reported' && entry.segment === 0
-  )
-  const finalInvoice = settlement.entries.some((entry) => entry.phase.startsWith('output_'))
-  const bill = settlement.final_accounted_msat
-  return deposit &&
-    typeof deposit.amount_msat === 'number' &&
-    !finalInvoice &&
-    typeof bill === 'number' &&
-    bill <= deposit.amount_msat
-    ? DEPOSIT_KEPT_TEXT
-    : null
+/** What the signed records say about an amount the bill didn't use: the bill
+ *  against the amount agreed, and `refundable` where the terms state it. No
+ *  record says who holds the rest (capsules-plugin#828), so none is named.
+ *  `null` without both figures, or when the bill is not below the agreement. */
+function unbilledText(settlement: PayerBook): string | null {
+  const billed = settlement.final_accounted_msat
+  const agreed = settlement.agreed_msat
+  if (typeof billed !== 'number' || typeof agreed !== 'number' || billed >= agreed) return null
+  const said = `Billed ${billed.toLocaleString('en-US')} msat of the ${agreed.toLocaleString('en-US')} msat agreed. This record does not say how much was paid, or what happens to any amount not billed.`
+  return settlement.refundable === false ? `${said} ${NOT_REFUNDABLE_TEXT}` : said
 }
 
 /** The row face for a paid exchange, or `null` when the row has no payment
@@ -223,7 +209,7 @@ export function settlementRowView(settlement: PayerBook | null | undefined): Set
   const termsNote = settlement.terms_digests.length > 1 ? 'these payment records name different terms' : null
   const finalAmount = finalAmountText(settlement)
   const walletPaid = walletPaidText(settlement)
-  const depositKept = depositKeptText(settlement)
+  const unbilled = unbilledText(settlement)
   // Only the host's own states are read; the page's refinement of `settled`
   // is never accepted from the wire.
   if (!isStateKey(settlement.state) || settlement.state === 'settled_without_reference') {
@@ -240,7 +226,7 @@ export function settlementRowView(settlement: PayerBook | null | undefined): Set
       termsNote,
       walletPaid,
       finalAmount,
-      depositKept
+      unbilled
     }
   }
   const state: SettlementStateKey =
@@ -258,7 +244,7 @@ export function settlementRowView(settlement: PayerBook | null | undefined): Set
     termsNote,
     walletPaid,
     finalAmount,
-    depositKept
+    unbilled
   }
 }
 
@@ -407,10 +393,14 @@ function isSourceKey(source: string | null): source is keyof typeof SETTLEMENT_S
 
 export function settlementEntryViews(
   entries: readonly SettlementEntry[],
-  perspective: 'payer' | 'provider' = 'payer'
+  perspective: 'payer' | 'provider' = 'payer',
+  /** The book's latest billed counts; an entry carries none of its own. */
+  billedUsage: unknown = null
 ): SettlementEntryView[] {
   const labels = perspective === 'provider' ? PROVIDER_SOURCE_LABEL : SOURCE_LABEL
   const tooltips = perspective === 'provider' ? SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS : SETTLEMENT_SOURCE_TOOLTIPS
+  const billed = billedTokenText(billedUsage)
+  const latestBilled = entries.map((entry) => entry.phase).lastIndexOf('billed_usage')
   return entries.map((entry, index) => {
     const source = typeof entry.source === 'string' ? entry.source : null
     const known = isSourceKey(source)
@@ -424,7 +414,7 @@ export function settlementEntryViews(
       // the seller's billed counts: the host requires an `amount_msat` on
       // every phase, and theirs is a placeholder, not an amount anyone
       // recorded (`settlement_channel.rs` ties it to `tokens` / the counts).
-      amount: entryAmountText(entry, perspective),
+      amount: index === latestBilled && billed ? `latest counts: ${billed}` : entryAmountText(entry, perspective),
       paymentHash: entry.payment_hash,
       referenceNote:
         entry.payment_hash === null && entry.phase.endsWith('_settlement_observed')

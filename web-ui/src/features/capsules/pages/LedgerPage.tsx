@@ -1498,7 +1498,14 @@ async function saveEvidenceFile(
   if (file.ok) saveTextFile(fileName, file.text, 'application/json')
 }
 
-function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } = {}) {
+function IntegritySection({
+  onGoToExchanges,
+  recordsById
+}: {
+  onGoToExchanges?: () => void
+  /** This node's own records, as the Requests rows read them. */
+  recordsById: Map<string, CapsuleRecord>
+}) {
   const { mode } = useDataMode()
   const harnessMode = mode === 'harness'
   const query = useQuery({
@@ -1513,6 +1520,14 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
   const paneCQuery = useQuery({
     queryKey: ['ledger', 'pane-c'],
     queryFn: () => (harnessMode ? Promise.resolve(HARNESS_PANE_C_PAYLOAD) : fetchPaneCList()),
+    refetchInterval: 15_000,
+    retry: false
+  })
+  // Pane B, for the same counterparty join the rows use: which requests have
+  // another side at all.
+  const paneBQuery = useQuery({
+    queryKey: ['ledger', 'pane-b', mode],
+    queryFn: () => (harnessMode ? Promise.resolve(HARNESS_PANE_B_PAYLOAD) : fetchPaneB()),
     refetchInterval: 15_000,
     retry: false
   })
@@ -1582,12 +1597,21 @@ function IntegritySection({ onGoToExchanges }: { onGoToExchanges?: () => void } 
   // Null while the exchange list is loading or failed -- "not checked", never
   // "none yet".
   const exchangeTotal = paneCQuery.isSuccess ? paneCRows.length : null
+  // The "other side's record" step counts only requests that have one: not
+  // one this node alone served, nor a failed one, which pushes no record.
+  const twoSidedTotal = paneCQuery.isSuccess
+    ? buildExchangeLedgerRows(
+        paneCRows,
+        buildExchangeCounterpartyIndex(paneBQuery.data?.rows ?? []),
+        recordsById
+      ).filter((row) => !row.localOnly && row.roleTag !== 'FAILED').length
+    : null
   // Their record counts as received when this node holds it and the gate
   // judged it (closed or contradicted): the same gate the tiles use. A
   // pushed half arrives as `present-unverified`, and `theirs.state ===
   // 'present'` only says they hold a record citing ours.
   const receivedCount = closedByOtherSideCount + contradictedCount
-  const setupSteps = buildSetupSteps(card ?? null, owner, { total: exchangeTotal, received: receivedCount })
+  const setupSteps = buildSetupSteps(card ?? null, owner, { total: twoSidedTotal, received: receivedCount })
   const registrationCopy = buildRegistrationCopy(card ?? null)
   const registration = checkpointRegistration(card ?? null)
 
@@ -2051,7 +2075,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
               {
                 value: 'integrity',
                 label: 'Integrity',
-                content: <IntegritySection onGoToExchanges={() => setActiveTab('exchanges')} />
+                content: <IntegritySection onGoToExchanges={() => setActiveTab('exchanges')} recordsById={recordsById} />
               }
             ]}
             value={activeTab}

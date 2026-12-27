@@ -377,6 +377,10 @@ export type PayerBook = {
    *  from the payer's `final_accounted` record; `null` when there is none
    *  (and always on a provider book, or a row of several exchanges). */
   final_accounted_msat?: number | null
+  /** The amount this node's signed deal record states was agreed, and its
+   *  `recourse.refundable`; absent where no deal record joins the row. */
+  agreed_msat?: number
+  refundable?: boolean
   /** The seller's billed token counts as this node sealed them
    *  (`usage_source: provider_billed`); `null` when no record holds them. */
   billed_usage?: BilledUsage | null

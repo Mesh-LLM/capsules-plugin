@@ -931,10 +931,10 @@ pub(crate) fn append_line(path: &Path, line: &Value) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// An amount as the receipt page writes `terms.price_minor` (msat): whole
-/// sats as "N sat", anything else as "N msat", so one receipt keeps one rule.
-fn amount_text(msat: u64) -> String {
-    if msat.is_multiple_of(1000) {
+/// An amount as a report writes it: "N sat" only where every amount of the
+/// exchange is a whole sat (`in_sats`), else all of them as "N msat".
+fn amount_text(msat: u64, in_sats: bool) -> String {
+    if in_sats {
         format!("{} sat", msat / 1000)
     } else {
         format!("{msat} msat")
@@ -956,19 +956,20 @@ fn report_body(
     now: i64,
 ) -> serde_json::Map<String, Value> {
     let model = entry.model.as_deref().unwrap_or("a model");
+    let in_sats = entry.billed_msat.is_multiple_of(1000) && entry.paid_msat.is_multiple_of(1000);
     let mut did = vec![json!({
         "text": format!("Asked a mesh node for {model}."),
         "steps": [exchange_capsule_id],
     })];
     if !entry.terms_legs.is_empty() {
         did.push(json!({
-            "text": format!("Invoiced {}.", amount_text(entry.billed_msat)),
+            "text": format!("Invoiced {}.", amount_text(entry.billed_msat, in_sats)),
             "steps": entry.terms_legs,
         }));
     }
     if !entry.paid_legs.is_empty() {
         did.push(json!({
-            "text": format!("Paid {}.", amount_text(entry.paid_msat)),
+            "text": format!("Paid {}.", amount_text(entry.paid_msat, in_sats)),
             "steps": entry.paid_legs,
         }));
     }
@@ -1034,10 +1035,10 @@ mod tests {
 
     #[test]
     fn amounts_read_in_whole_sats_or_msat() {
-        assert_eq!(amount_text(1000), "1 sat");
-        assert_eq!(amount_text(1500), "1500 msat");
-        assert_eq!(amount_text(17), "17 msat");
-        assert_eq!(amount_text(0), "0 sat");
+        assert_eq!(amount_text(1000, true), "1 sat");
+        assert_eq!(amount_text(1000, false), "1000 msat");
+        assert_eq!(amount_text(17, false), "17 msat");
+        assert_eq!(amount_text(0, true), "0 sat");
     }
 
     #[test]
@@ -1054,7 +1055,8 @@ mod tests {
             .iter()
             .map(|d| d["text"].as_str().unwrap())
             .collect();
-        assert!(texts.contains(&"Invoiced 1 sat."), "{texts:?}");
+        // One amount that is not a whole sat puts the whole report in msat.
+        assert!(texts.contains(&"Invoiced 1000 msat."), "{texts:?}");
         assert!(texts.contains(&"Paid 1500 msat."), "{texts:?}");
         entry.paid_msat = 1000;
         let body = report_body(&entry, &hex64('e'), false, 1_790_000_002);
@@ -1063,6 +1065,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|d| d["text"] == "Paid 1 sat.");
+        assert_eq!(body["did"][1]["text"], "Invoiced 1 sat.");
         assert!(paid, "{body:?}");
     }
 
@@ -1175,6 +1178,130 @@ mod tests {
             ),
             Some((1000, records::at(1_790_000_001)))
         );
+    }
+
+    /// Exchange `id`, invoiced for `msat`, paid and delivered: its report is
+    /// sealed.
+    fn closed_exchange(state: &CapsuleState, id: &str, msat: u64) {
+        let deals = state.deals();
+        let exchange = format!("x-{id}");
+        let sealed = SealedExchange {
+            capsule_id: id,
+            ..sealed_exchange()
+        };
+        deals.on_invoice(state, &exchange, &hex64('a'), msat, 1_790_000_000);
+        deals.on_exchange(state, &exchange, &sealed, 1_790_000_001);
+        deals.on_paid(state, &exchange, &hex64('b'), msat, 1_790_000_030);
+        deals.on_delivered(state, &exchange, &hex64('c'), 1_790_000_040);
+    }
+
+    fn asked_rows(rows: &[(&str, &str)]) -> Value {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|(role, id)| {
+                json!({"role_tag": role, "mine": {"capsule_id": id},
+                       "settlement": {"final_accounted_msat": 17}})
+            })
+            .collect();
+        json!({ "rows": rows })
+    }
+
+    fn settlements(dir: &Path, rows: &[(&str, &str)]) -> Vec<Value> {
+        let mut pane = asked_rows(rows);
+        crate::deal_receipt::attach_agreed_terms(&mut pane, &ledger(dir));
+        pane["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["settlement"].clone())
+            .collect()
+    }
+
+    fn agreed(msat: u64) -> Value {
+        json!({"final_accounted_msat": 17, "agreed_msat": msat, "refundable": false})
+    }
+
+    const NOTHING: &str = r#"{"final_accounted_msat":17}"#;
+
+    /// #826: an asked row's payer book carries what its deal's signed records
+    /// state, and only that row. The unsigned deal links file, rewritten to
+    /// swap two deals, moves nothing.
+    #[test]
+    fn an_asked_row_carries_the_agreed_amount_and_refundable_of_its_own_deal() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let (one, two, none) = (hex64('e'), hex64('f'), hex64('d'));
+        closed_exchange(&state, &one, 1000);
+        closed_exchange(&state, &two, 2000);
+        let rows = [
+            ("ASKED", one.as_str()),
+            ("ASKED", two.as_str()),
+            ("ASKED", none.as_str()),
+            ("SERVED", one.as_str()),
+        ];
+        let nothing: Value = serde_json::from_str(NOTHING).unwrap();
+        let want = [agreed(1000), agreed(2000), nothing.clone(), nothing];
+        assert_eq!(settlements(dir.path(), &rows), want);
+
+        let path = ledger(dir.path()).join(crate::evidence_log::DEAL_LINKS_FILE);
+        let swapped = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(&one, "swap")
+            .replace(&two, &one)
+            .replace("swap", &two);
+        std::fs::write(&path, swapped).unwrap();
+        assert_eq!(settlements(dir.path(), &rows), want);
+    }
+
+    /// The journal is not signed: a baseline or a report changed there after
+    /// sealing states no amount and no refund term.
+    #[test]
+    fn a_journal_payload_changed_after_sealing_states_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let id = hex64('e');
+        closed_exchange(&state, &id, 1000);
+        let path = ledger(dir.path()).join(PAYLOADS_FILE);
+        let sealed = std::fs::read_to_string(&path).unwrap();
+        for (from, to) in [
+            ("\"price_minor\":1000", "\"price_minor\":9000"),
+            ("\"refundable\":false", "\"refundable\":true"),
+            ("Received the response.", "Received no response."),
+        ] {
+            let changed = sealed.replace(from, to);
+            assert_ne!(changed, sealed, "{from}");
+            std::fs::write(&path, changed).unwrap();
+            assert_eq!(
+                settlements(dir.path(), &[("ASKED", &id)]),
+                [serde_json::from_str::<Value>(NOTHING).unwrap()],
+                "{from}"
+            );
+        }
+        std::fs::write(&path, sealed).unwrap();
+        assert_eq!(settlements(dir.path(), &[("ASKED", &id)]), [agreed(1000)]);
+    }
+
+    /// The time of one pass over a large log.
+    #[test]
+    #[ignore = "seals 5,200 deal capsules, about two minutes; run by name for the timing"]
+    fn five_thousand_deal_links_are_read_in_one_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let ids: Vec<String> = (0..1300).map(|i| format!("{i:064x}")).collect();
+        for id in &ids {
+            closed_exchange(&state, id, 1000);
+        }
+        let links = lines(&ledger(dir.path()).join(crate::evidence_log::DEAL_LINKS_FILE)).len();
+        let rows: Vec<(&str, &str)> = ids.iter().map(|id| ("ASKED", id.as_str())).collect();
+        let started = std::time::Instant::now();
+        let got = settlements(dir.path(), &rows);
+        eprintln!(
+            "agreed terms: {} rows over {links} deal links in {:?}",
+            got.len(),
+            started.elapsed()
+        );
+        assert!(links >= 5000, "{links} deal links");
+        assert!(got.iter().all(|s| s["agreed_msat"] == 1000));
     }
 
     #[test]
