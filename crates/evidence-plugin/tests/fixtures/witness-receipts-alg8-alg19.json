@@ -1,0 +1,48 @@
+{
+ "about": "Two checkpoint lines of one test log, each with a receipt from capsule-anchor run locally under the test key seed 0x07 x32: the first from v0.2.0 (COSE alg -8), the second from v0.3.0 (alg -19).",
+ "witness_pubkey_hex": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+ "lines": [
+  {
+   "v": 1,
+   "kind": "mmr_checkpoint",
+   "log_id": "corpus-node-log",
+   "mmr_size": 31,
+   "root": "14a86dba9f3209b61c1b357ee0d3ed7c34ca3b58ca43f53191a94b61ba5a3a9c",
+   "prev_size": 0,
+   "prev_root": "",
+   "key_id": "8146640f02493af4fbc54fe33388e75dc2c937ae0b7727cc2b2afb1b75199a3e",
+   "timestamp": "2026-09-28T00:00:00Z",
+   "signature": "18862b2189f2ba848b6c8365dc0aec9916914df7d95d56555863670a8511c58f21d1bf48b50ad2d75c615b0fd8f7645fc744085498441e1a2a5a5f7034868a08",
+   "witnesses": [
+    {
+     "ts_url": "https://witness.example",
+     "entry_hash": "6ccf3208e8f030aa0ab95bf22681a0bc4ed6894bf4a579b5643148705419970e",
+     "receipt_b64": "0oRYpqUBJxkBiwEPowF3ZGlkOndlYjp3aXRuZXNzLmV4YW1wbGUCeEA2Y2NmMzIwOGU4ZjAzMGFhMGFiOTViZjIyNjgxYTBiYzRlZDY4OTRiZjRhNTc5YjU2NDMxNDg3MDU0MTk5NzBlBhprMUnVBFBmZTgxMmMxMmYzYWI0Y2U2OgABAAGCAFggJRyzmXKmeIpw5J3yUue0a7uynKhHCLaUzgK689O+hHahGQGMoSCBRIMBAID2WEBOvhqG0Ugn1ZD6RNUNqvs0OtPi4J2Ilwk4QIYv3o4Q5BC4CpSx40VRzAcY33gU8lNYELcj6FhYGbKNYQAWkBwM",
+     "leaf_index": 0,
+     "tree_size": 1
+    }
+   ]
+  },
+  {
+   "v": 1,
+   "kind": "mmr_checkpoint",
+   "log_id": "corpus-node-log",
+   "mmr_size": 596,
+   "root": "e02706125aa87aa12573b8f914abe414d6f0f1ee7650a417a7d0039779750f95",
+   "prev_size": 31,
+   "prev_root": "14a86dba9f3209b61c1b357ee0d3ed7c34ca3b58ca43f53191a94b61ba5a3a9c",
+   "key_id": "8146640f02493af4fbc54fe33388e75dc2c937ae0b7727cc2b2afb1b75199a3e",
+   "timestamp": "2026-09-28T12:00:00Z",
+   "signature": "814208f158e4cf81d3da01edf164803dbad4f4ab7a5301e5a56e86aebf1dc444353578cef3d61aaef971ff1e1bb4e231935c4e3e84dfeb980b6280068662ad07",
+   "witnesses": [
+    {
+     "ts_url": "https://witness.example",
+     "entry_hash": "bb80e8d2d8c2ade28c22a6ef842cb1cbb5c868d2fb8c8fe739eb0590ebd447bc",
+     "receipt_b64": "0oRYfaQBMhkBiwEPowF3ZGlkOndlYjp3aXRuZXNzLmV4YW1wbGUCeEBiYjgwZThkMmQ4YzJhZGUyOGMyMmE2ZWY4NDJjYjFjYmI1Yzg2OGQyZmI4YzhmZTczOWViMDU5MGViZDQ0N2JjBhprMUnWBFBmZTgxMmMxMmYzYWI0Y2U2oRkBjKEggUSDAQCA9lhAlnHZQhR0xBaUUREBDJFM0N1frOdHx3SKH3EdBIY5aMNFlhfgJTREaEb0JLfIVDSH3P6n5rbFPpAdmm02GlLjBw==",
+     "leaf_index": 0,
+     "tree_size": 1
+    }
+   ]
+  }
+ ]
+}

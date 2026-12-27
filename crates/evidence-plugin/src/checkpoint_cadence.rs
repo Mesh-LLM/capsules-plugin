@@ -716,10 +716,12 @@ pub fn start(
                         let (dir, urls) = (keys_dir.clone(), witness_urls.clone());
                         let configured = active_witness_keys();
                         let log_id = log_id_for_witnesses.clone();
+                        let signer = task.signer.clone();
                         let refreshed = until_shutdown(
                             &mut shutdown,
                             off_runtime(move || {
-                                crate::witness_status::refresh_witnesses(&dir, &urls, &configured, Some(&log_id))
+                                let log = Some((log_id.as_str(), &signer));
+                                crate::witness_status::refresh_witnesses(&dir, &urls, &configured, log)
                             }),
                         )
                         .await;

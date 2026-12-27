@@ -239,7 +239,7 @@ libc = "0.2"
 # A witness's receipt for a checkpoint is checked offline before the page
 # counts it (`witness_status`). 0.1.0 is yanked, so this resolves to 0.1.1 or
 # later.
-scitt-cose-receipt = "0.1"
+scitt-cose-receipt = { git = "https://github.com/action-state-group/scitt-cose", rev = "e788d6d012c92952199b64c8fa00f2f4673dfcd8" }  # until 0.3.0 is on crates.io (#827)
 # A controller binding to an operator's Nostr key (`controller_binding`): the
 # `bip340` key type signs a Nostr event with BIP-340 Schnorr over secp256k1
 # (AAC Controller Binding §4.1). Same RustCrypto line as p256.

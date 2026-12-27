@@ -34,6 +34,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use ed25519_dalek::{Signer as _, SigningKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -281,13 +282,14 @@ fn classify(err: &crate::producer::anchor::AnchorError) -> (&'static str, String
 /// checkpoint goes through capsule-evidence's client, which also follows no
 /// redirect (and reads at most 1 MiB).
 fn get_json(url: &str) -> Result<Value, crate::producer::anchor::AnchorError> {
-    get_json_with(url, ureq::tls::TlsConfig::default())
+    get_json_with(url, ureq::tls::TlsConfig::default(), &[])
 }
 
 /// [`get_json`] over `tls` (tests pass their own roots).
 fn get_json_with(
     url: &str,
     tls: ureq::tls::TlsConfig,
+    headers: &[(&str, String)],
 ) -> Result<Value, crate::producer::anchor::AnchorError> {
     use crate::producer::anchor::AnchorError;
     use std::io::Read;
@@ -302,14 +304,24 @@ fn get_json_with(
         .tls_config(tls)
         .build()
         .into();
-    match agent.get(url).call() {
+    let mut request = agent.get(url);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    match request.call() {
         Ok(response) => {
             let status = response.status().as_u16();
             if status >= 300 {
-                return Err(AnchorError::Status {
-                    status,
-                    body: String::new(),
-                });
+                // Only a refusal's short body is read: it carries the code.
+                let mut body = String::new();
+                if status == 403 {
+                    let _ = response
+                        .into_body()
+                        .into_reader()
+                        .take(1024)
+                        .read_to_string(&mut body);
+                }
+                return Err(AnchorError::Status { status, body });
             }
             let mut body = String::new();
             response
@@ -341,27 +353,73 @@ fn fetch_key(base: &str) -> Result<(String, String), crate::producer::anchor::An
     }
 }
 
-/// The last checkpoint a witness holds of `log_id`: its size and root.
-/// `None`: the witness holds none of this log.
+/// What a witness answered about the last checkpoint it holds of a log.
+enum Held {
+    /// The last checkpoint it checked: its size and root.
+    Checkpoint(u64, String),
+    /// Only checkpoints it took without a consistency proof.
+    UnprovenOnly,
+    /// It holds none of this log.
+    Nothing,
+}
+
+/// The two headers that prove a read comes from the holder of the log's
+/// checkpoint key (capsule-anchor#110, `anchoring/checkpoint_read.py`). A
+/// witness accepts them for a few minutes, so they are never logged.
+fn read_headers(log_id: &str, key: &SigningKey, now: i64) -> [(&'static str, String); 2] {
+    let message = format!("capsule-anchor/checkpoint-read/v1\n{log_id}\n{now}");
+    let signature = key.sign(message.as_bytes()).to_bytes();
+    [
+        ("Checkpoint-Read-Time", now.to_string()),
+        (
+            "Checkpoint-Read-Signature",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature),
+        ),
+    ]
+}
+
+/// The last checkpoint a witness holds of `log_id`, asked for with a read
+/// signed by the log's checkpoint `key`.
 fn witness_latest(
     base: &str,
     log_id: &str,
-) -> Result<Option<(u64, String)>, (&'static str, String)> {
-    match get_json(&format!(
-        "{}/checkpoints/{log_id}",
-        base.trim_end_matches('/')
-    )) {
+    key: &SigningKey,
+) -> Result<Held, (&'static str, String)> {
+    use crate::producer::anchor::AnchorError;
+    let url = format!("{}/checkpoints/{log_id}", base.trim_end_matches('/'));
+    let headers = read_headers(log_id, key, chrono::Utc::now().timestamp());
+    match get_json_with(&url, ureq::tls::TlsConfig::default(), &headers) {
         Ok(held) => match (
             held.get("mmr_size").and_then(Value::as_u64),
             held.get("root").and_then(Value::as_str),
         ) {
-            (Some(size), Some(root)) => Ok(Some((size, root.to_string()))),
+            (Some(size), Some(root)) => Ok(Held::Checkpoint(size, root.to_string())),
+            _ if held.get("unproven").is_some_and(Value::is_array) => Ok(Held::UnprovenOnly),
+            // What an unsigned read gets: the log id and nothing about it.
+            _ if held.get("log_id").is_some() && held.get("equivocations").is_some() => Err((
+                "read_refused",
+                "answered without the checkpoint record of this log".to_string(),
+            )),
             _ => Err((
                 "not_a_witness",
                 "answered, but not as a witness".to_string(),
             )),
         },
-        Err(crate::producer::anchor::AnchorError::Status { status: 404, .. }) => Ok(None),
+        Err(AnchorError::Status { status: 404, .. }) => Ok(Held::Nothing),
+        Err(AnchorError::Status { status: 403, body }) => {
+            let code = serde_json::from_str::<Value>(&body).ok().and_then(|b| {
+                b.pointer("/detail/code")
+                    .and_then(Value::as_str)
+                    .map(|c| c.chars().take(64).collect::<String>())
+            });
+            Err((
+                "read_refused",
+                format!(
+                    "refused the signed read of this log's checkpoint ({})",
+                    code.as_deref().unwrap_or("HTTP 403")
+                ),
+            ))
+        }
         Err(error) => Err(classify(&error)),
     }
 }
@@ -419,7 +477,7 @@ pub fn refresh_witnesses(
     ledger_dir: &Path,
     witness_urls: &[String],
     configured_keys: &BTreeMap<String, String>,
-    log_id: Option<&str>,
+    log: Option<(&str, &SigningKey)>,
 ) {
     static LAST_TRY: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
     if witness_urls.is_empty() {
@@ -526,14 +584,19 @@ pub fn refresh_witnesses(
         // What the witness holds of this log must be a checkpoint this log has:
         // one it does not have means the log was rolled back, or another node
         // uses this log id.
-        let (outcome, reason) = match (outcome, log_id) {
-            ("ok", Some(log_id)) => match witness_latest(&base, log_id) {
-                Ok(Some((size, root))) if !local_holds(ledger_dir, size, &root) => (
+        let (outcome, reason) = match (outcome, log) {
+            ("ok", Some((log_id, key))) => match witness_latest(&base, log_id, key) {
+                Ok(Held::Checkpoint(size, root)) if !local_holds(ledger_dir, size, &root) => (
                     "diverged",
                     format!(
                         "holds a checkpoint of this log (size {size}) that this node's log does not have: \
                          the log was rolled back, or another node uses this log id"
                     ),
+                ),
+                Ok(Held::UnprovenOnly) => (
+                    "unproven_only",
+                    "holds only checkpoints of this log that it did not check against an earlier one"
+                        .to_string(),
                 ),
                 Ok(_) => ("ok", reason),
                 Err((outcome, reason)) => (outcome, reason),
@@ -823,12 +886,18 @@ pub fn annotate(
                 "problem": if t.holds_latest {
                     Value::Null
                 } else {
-                    reach
-                        .get(url)
-                        .filter(|r| r.outcome != "ok")
-                        .map(|r| r.reason.clone())
-                        .or(t.problem)
-                        .map_or(Value::Null, Value::from)
+                    let contact = reach.get(url).filter(|r| r.outcome != "ok");
+                    // What the read-back found never hides why its receipts
+                    // did not check; a witness that could not be reached does.
+                    match (contact, t.problem) {
+                        (Some(r), Some(receipts))
+                            if matches!(r.outcome.as_str(), "read_refused" | "unproven_only") =>
+                        {
+                            Some(receipts)
+                        }
+                        (contact, receipts) => contact.map(|r| r.reason.clone()).or(receipts),
+                    }
+                    .map_or(Value::Null, Value::from)
                 },
                 "last_contact": reach.get(url).map_or(Value::Null, |r| json!({"at": r.at, "outcome": r.outcome})),
             })
@@ -978,6 +1047,24 @@ mod tests {
             Check::Failed(_)
         ));
         drop(dir);
+    }
+
+    /// A witness that moved from COSE alg -8 to -19 (#827): one history holds
+    /// receipts of both, made by the two witness releases, and both count.
+    #[test]
+    fn receipts_of_both_eddsa_code_points_count_in_one_history() {
+        let doc: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/witness-receipts-alg8-alg19.json"
+        ))
+        .unwrap();
+        let key = doc["witness_pubkey_hex"].as_str().unwrap();
+        for (line, alg) in doc["lines"].as_array().unwrap().iter().zip([-8, -19]) {
+            assert_eq!(
+                check_receipt(line, &line["witnesses"][0], Some(key)),
+                Check::Checked,
+                "alg {alg}"
+            );
+        }
     }
 
     #[test]
@@ -1217,13 +1304,111 @@ mod tests {
                 dir.path(),
                 std::slice::from_ref(&w),
                 &given,
-                Some("capsules/abc"),
+                Some((
+                    "capsules/abc",
+                    &ed25519_dalek::SigningKey::from_bytes(&[5; 32]),
+                )),
             );
             let reach = &load_reach(dir.path())[&normalize_url(&w)];
             assert_eq!(reach.outcome, expected, "{}", reach.reason);
             if expected == "diverged" {
                 assert!(reach.reason.contains("rolled back"), "{}", reach.reason);
             }
+        }
+    }
+
+    /// A witness at capsule-anchor#110: its key, then the read-back of the
+    /// log, answered in full only to a read signed with `log_key` as
+    /// `anchoring/checkpoint_read.py` states, else as `refused` says.
+    fn serve_signed_reads(
+        log_key: ed25519_dalek::VerifyingKey,
+        full: Value,
+        refused: (&'static str, Value),
+    ) -> String {
+        use base64::Engine as _;
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let header = |name: &str| {
+                    request.lines().find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                    })
+                };
+                let (status, body) = if request.contains("/anchor/authority-pubkey") {
+                    let key = json!({"pubkey_hex": fixture::PUBKEY_HEX, "key_id": "t"});
+                    ("200 OK", key)
+                } else {
+                    let signed = header("Checkpoint-Read-Time")
+                        .zip(header("Checkpoint-Read-Signature"))
+                        .and_then(|(time, signature)| {
+                            let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                .decode(signature)
+                                .ok()?;
+                            let signature =
+                                ed25519_dalek::Signature::from_slice(&signature).ok()?;
+                            let message =
+                                format!("capsule-anchor/checkpoint-read/v1\ncapsules/abc\n{time}");
+                            log_key.verify_strict(message.as_bytes(), &signature).ok()
+                        });
+                    match signed {
+                        Some(()) => ("200 OK", full.clone()),
+                        None => refused.clone(),
+                    }
+                };
+                let body = body.to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// The read-back is signed with the log's checkpoint key (#827). A refused
+    /// read and an answer holding only unproven checkpoints each say so, and
+    /// neither is called "not a witness".
+    #[test]
+    fn the_read_back_is_signed_with_the_logs_checkpoint_key() {
+        let node = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
+        let record = json!({"mmr_size": 7, "root": "bb"});
+        let refusal = (
+            "403 Forbidden",
+            json!({"detail": {"error": "no", "code": "read_key_mismatch"}}),
+        );
+        let unproven = json!({"log_id": "capsules/abc", "equivocations": [],
+            "unproven": [{"mmr_size": 3, "root": "aa", "timestamp": "t", "entry_hash": "00"}]});
+        let bare = json!({"log_id": "capsules/abc", "equivocations": []});
+        for (signer, full, outcome, words) in [
+            (&node, record.clone(), "diverged", "rolled back"),
+            (&other, record.clone(), "read_refused", "read_key_mismatch"),
+            (&node, unproven, "unproven_only", "did not check"),
+            (&node, bare, "read_refused", "without the checkpoint"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let w = serve_signed_reads(node.verifying_key(), full, refusal.clone());
+            let mut line = fixture::held_line();
+            line["witnesses"] = json!([]);
+            std::fs::write(dir.path().join("checkpoints.jsonl"), format!("{line}\n")).unwrap();
+            let given = BTreeMap::from([(w.clone(), fixture::PUBKEY_HEX.to_string())]);
+            refresh_witnesses(
+                dir.path(),
+                std::slice::from_ref(&w),
+                &given,
+                Some(("capsules/abc", signer)),
+            );
+            let reach = &load_reach(dir.path())[&normalize_url(&w)];
+            assert_eq!(reach.outcome, outcome, "{}", reach.reason);
+            assert!(reach.reason.contains(words), "{}", reach.reason);
         }
     }
 
@@ -1476,7 +1661,12 @@ mod tests {
             "scrapi+http://127.0.0.1:2".to_string(),
             "http://127.0.0.1:2".to_string(),
         ];
-        refresh_witnesses(dir.path(), &urls, &BTreeMap::new(), Some("log"));
+        refresh_witnesses(
+            dir.path(),
+            &urls,
+            &BTreeMap::new(),
+            Some(("log", &ed25519_dalek::SigningKey::from_bytes(&[5; 32]))),
+        );
         let reach = load_reach(dir.path());
         assert!(!reach.contains_key(&normalize_url(&urls[0])), "{reach:?}");
         assert_eq!(reach[&normalize_url(&urls[1])].outcome, "refused");
@@ -1498,7 +1688,7 @@ mod tests {
             dir.path(),
             std::slice::from_ref(&url),
             &BTreeMap::new(),
-            Some("log"),
+            Some(("log", &ed25519_dalek::SigningKey::from_bytes(&[5; 32]))),
         );
         let reach = load_reach(dir.path());
         let row = &reach[&normalize_url(&url)];
@@ -1571,7 +1761,7 @@ mod https_tests {
             r#"{"pubkey_hex":"ab"}"#,
         );
         let url = format!("https://localhost:{}/anchor/authority-pubkey", addr.port());
-        let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
+        let got = get_json_with(&url, tls_trusting(&ca), &[]).unwrap();
         assert_eq!(got["pubkey_hex"], "ab");
         assert_eq!(
             server.recv().unwrap().unwrap(),
@@ -1587,7 +1777,7 @@ mod https_tests {
         let (chain, key) = other.leaf("localhost");
         let (addr, _server) = serve(chain, key, vec![mlkem(), x25519()], "{}");
         let url = format!("https://localhost:{}/x", addr.port());
-        let error = get_json_with(&url, tls_trusting(&trusted)).unwrap_err();
+        let error = get_json_with(&url, tls_trusting(&trusted), &[]).unwrap_err();
         assert!(
             matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("UnknownIssuer")),
             "{error:?}"
@@ -1603,7 +1793,7 @@ mod https_tests {
         let (chain, key) = ca.leaf("other.test");
         let (addr, _server) = serve(chain, key, vec![mlkem(), x25519()], "{}");
         let url = format!("https://localhost:{}/x", addr.port());
-        let error = get_json_with(&url, tls_trusting(&ca)).unwrap_err();
+        let error = get_json_with(&url, tls_trusting(&ca), &[]).unwrap_err();
         assert!(
             matches!(&error, crate::producer::anchor::AnchorError::Transport(m) if m.contains("not valid for name")),
             "{error:?}"
@@ -1617,7 +1807,7 @@ mod https_tests {
         let (chain, key) = ca.leaf("localhost");
         let (addr, server) = serve(chain, key, vec![x25519()], r#"{"pubkey_hex":"ab"}"#);
         let url = format!("https://localhost:{}/x", addr.port());
-        let got = get_json_with(&url, tls_trusting(&ca)).unwrap();
+        let got = get_json_with(&url, tls_trusting(&ca), &[]).unwrap();
         assert_eq!(got["pubkey_hex"], "ab");
         assert_eq!(server.recv().unwrap().unwrap(), rustls::NamedGroup::X25519);
     }
