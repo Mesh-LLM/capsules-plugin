@@ -6,7 +6,7 @@ import type { PaneAJson } from '@/features/capsules/api/sidecarTypes'
 import { describeRecordKeys, mlDsaRowsWithoutKey, recordAlgorithmLabel, type RecordKey } from '@/features/capsules/lib/producer-signature'
 import { roleText, type ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
 
-const CSV_COLUMNS = ['Time', 'Exchange ID', 'Counterparty', 'Your role', 'Confirmed'] as const
+const CSV_COLUMNS = ['Time', 'Request', 'Counterparty', 'Your role', 'Confirmed'] as const
 
 /** Quoted where CSV needs it, and never read as a formula: a counterparty's
  *  name is what their node reports about itself, so a leading `=`, `+`, `-` or
