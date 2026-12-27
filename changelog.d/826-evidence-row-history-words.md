@@ -4,3 +4,4 @@
 - The saved History page no longer says the witness registers each checkpoint shortly after it is taken; it says it may not have registered it yet (#826).
 - A report's amounts are written in one unit: millisatoshi whenever any amount of the exchange is not a whole satoshi.
 - `capsules show` and `capsules receipt` accept a local alias copied with its "local alias" label (#826).
+- The Evidence page shows this node's signing key, as the saved History page names it (actionstate#2392).

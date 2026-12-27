@@ -35,6 +35,13 @@ export function ReportsPanel() {
     queryFn: fetchSettlementReportStatus,
     staleTime: 60_000
   })
+  // The key a saved History page names this node by ("History · signing key …").
+  const keyQuery = useQuery({
+    queryKey: ['capsules', 'node-signing-key'],
+    queryFn: async () => (await fetchServedHistory()).nodeKeyId,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false
+  })
   const statusLine = statusQuery.data ? reportStatusLine(statusQuery.data) : null
   const [saving, setSaving] = useState<'history' | 'settlement' | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -74,6 +81,7 @@ export function ReportsPanel() {
 
   const described = statusLine && statusLine !== note ? 'report-status-line' : undefined
   return (
+    <>
     <ViewerTree
       node={reportStatus({
         heading: 'Reports',
@@ -116,5 +124,11 @@ export function ReportsPanel() {
         )
       }}
     />
+    {keyQuery.data ? (
+      <p className="text-xs text-fg-faint">
+        This node’s signing key: <code>{keyQuery.data.slice(0, 12)}</code>
+      </p>
+    ) : null}
+    </>
   )
 }
