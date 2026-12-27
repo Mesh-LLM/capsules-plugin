@@ -231,10 +231,10 @@ export function buildSetupSteps(
       tone: total === null || total === 0 ? 'muted' : allReceived ? 'good' : 'pending',
       body:
         total === null
-          ? 'A completed request to or from another node produces two signed records, one per side. This page has not read the request list.'
+          ? 'A completed request to or from another node leaves two signed records, one per side. This page has not read the request list.'
           : total === 0
-            ? 'A completed request to or from another node produces two signed records, one per side. There are none yet.'
-            : `A completed request to or from another node produces two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
+            ? 'A completed request to or from another node leaves two signed records, one per side. There are no such requests yet.'
+            : `A completed request to or from another node leaves two signed records, one per side. You hold both for ${exchanges.received} of ${total}.`,
       guards: 'left something out',
       action: { kind: 'exchanges', label: 'See in Requests' }
     }
