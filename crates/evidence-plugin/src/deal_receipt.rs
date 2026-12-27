@@ -411,41 +411,67 @@ pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
         })
 }
 
-/// What the baseline of `exchange_capsule_id`'s deal states was invoiced when
-/// the deal was agreed (msat), and when that record was sealed. Only a baseline
-/// the log holds is read: the journal is written before the append, so a line
-/// with no record behind it states nothing. `None` where the baseline states no
-/// price; never the sum of later invoices or of payments.
+/// The amount invoiced when `exchange_capsule_id`'s deal was agreed, as this
+/// node may state it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Invoiced {
+    /// The deal's signed records hold it ([`agreed_terms`]).
+    Signed { msat: u64, record_sealed_at: String },
+    /// The plain files name an amount the signed records do not confirm.
+    Unconfirmed,
+}
+
+/// [`Invoiced`] for one asked exchange; `None` where no amount is named for it
+/// at all. Never the sum of later invoices or of payments.
 pub fn invoiced_when_agreed(
     ledger_dir: &Path,
     node_key_id: &str,
     exchange_capsule_id: &str,
-) -> Option<(u64, String)> {
-    let sealed: Vec<String> = evidence_log::with_index(ledger_dir, node_key_id, |index| {
+) -> Option<Invoiced> {
+    let signed = agreed_terms(ledger_dir, node_key_id, &[exchange_capsule_id])
+        .remove(exchange_capsule_id)
+        .and_then(|t| Some((t.msat, t.record_sealed_at?)));
+    if let Some((msat, record_sealed_at)) = signed {
+        return Some(Invoiced::Signed {
+            msat,
+            record_sealed_at,
+        });
+    }
+    journal_names_an_amount(ledger_dir, node_key_id, exchange_capsule_id)
+        .then_some(Invoiced::Unconfirmed)
+}
+
+/// Whether the journal holds a priced baseline that the deal links file gives
+/// this exchange and the log holds. Both files are unsigned, so this says only
+/// that there is an amount to account for, never what it is.
+fn journal_names_an_amount(
+    ledger_dir: &Path,
+    node_key_id: &str,
+    exchange_capsule_id: &str,
+) -> bool {
+    let Ok(sealed) = evidence_log::with_index(ledger_dir, node_key_id, |index| {
         index
             .deal_capsules_of(exchange_capsule_id)
             .into_iter()
             .map(str::to_string)
-            .collect()
-    })
-    .ok()?;
-    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
+            .collect::<Vec<String>>()
+    }) else {
+        return false;
+    };
+    let Ok(journal) = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) else {
+        return false;
+    };
     journal
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .find(|v| {
+        .any(|v| {
+            let terms = &v["payload"]["body"]["terms"];
             v["record_type"].as_str() == Some(deal::TYPE_BASELINE)
                 && v["capsule_id"]
                     .as_str()
                     .is_some_and(|id| sealed.iter().any(|s| s == id))
-        })
-        .and_then(|v| {
-            let record = &v["payload"];
-            (record["body"]["terms"]["currency"] == "BTC").then_some(())?;
-            Some((
-                record["body"]["terms"]["price_minor"].as_u64()?,
-                record["x-deal-v0"]["at"].as_str()?.to_string(),
-            ))
+                && terms["currency"] == "BTC"
+                && terms["price_minor"].is_u64()
         })
 }
 
@@ -454,6 +480,8 @@ pub struct AgreedTerms {
     pub msat: u64,
     /// `recourse.refundable`, only where the baseline states it.
     pub refundable: Option<bool>,
+    /// When the baseline says it was sealed (`x-deal-v0.at`).
+    pub record_sealed_at: Option<String>,
 }
 
 /// [`AgreedTerms`] of each of these exchanges' deals, by exchange capsule id,
@@ -541,6 +569,7 @@ pub fn agreed_terms(
             AgreedTerms {
                 msat,
                 refundable: body["recourse"]["refundable"].as_bool(),
+                record_sealed_at: baseline["x-deal-v0"]["at"].as_str().map(str::to_string),
             },
         );
     }

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::deal_receipt::Invoiced;
 use crate::receipt_page::{UNNAMED_DEAL_WHY, UNNAMED_INVOICE_WHY};
 use crate::settlement_channel::{PaymentLifecycleEvent, Phase, Role, Source};
 
@@ -323,12 +324,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                         crate::deal_receipt::invoiced_when_agreed(&ledger_dir, &key_id, capsule)
                     });
                 if options.json {
-                    let mut row = row.clone();
-                    if let Some((msat, at)) = &invoiced {
-                        row["invoiced_when_deal_agreed"] =
-                            json!({"msat": msat, "record_sealed_at": at});
-                    }
-                    println!("{row}");
+                    println!("{}", with_invoiced(row, invoiced.as_ref()));
                 } else {
                     print!("{}", show_text(row, invoiced.as_ref()));
                 }
@@ -976,7 +972,21 @@ fn ambiguous_text(id: &str, rows: &[&Value]) -> String {
     out
 }
 
-fn show_text(row: &Value, invoiced: Option<&(u64, String)>) -> String {
+/// `show --json`'s row: the agreed amount only where signed records hold it.
+pub(crate) fn with_invoiced(row: &Value, invoiced: Option<&Invoiced>) -> Value {
+    let mut row = row.clone();
+    if let Some(Invoiced::Signed {
+        msat,
+        record_sealed_at,
+    }) = invoiced
+    {
+        row["invoiced_when_deal_agreed"] =
+            json!({"msat": msat, "record_sealed_at": record_sealed_at});
+    }
+    row
+}
+
+pub(crate) fn show_text(row: &Value, invoiced: Option<&Invoiced>) -> String {
     let lines = paid_lines(std::slice::from_ref(row));
     let ids = if row["subject_id"].is_string() {
         format!("  local alias: {}\n", local_alias(row))
@@ -1008,11 +1018,18 @@ fn show_text(row: &Value, invoiced: Option<&(u64, String)>) -> String {
         )),
         None => out.push_str("  no payment amount to display for this request\n"),
     }
-    if let Some((msat, at)) = invoiced {
-        out.push_str(&format!(
-            "  amount invoiced when the deal was agreed: {} (this node's deal record, sealed {at})\n",
+    match invoiced {
+        Some(Invoiced::Signed {
+            msat,
+            record_sealed_at,
+        }) => out.push_str(&format!(
+            "  amount invoiced when the deal was agreed: {} (this node's deal record, sealed {record_sealed_at})\n",
             amount_text(*msat),
-        ));
+        )),
+        Some(Invoiced::Unconfirmed) => out.push_str(
+            "  amount invoiced when the deal was agreed: not shown, this node's signed records do not confirm it\n",
+        ),
+        None => {}
     }
     out.push_str(&format!("  ids: {}\n", ids_of(row).join(", ")));
     out
@@ -1583,8 +1600,11 @@ mod tests {
     #[test]
     fn show_states_the_amount_invoiced_when_the_deal_was_agreed() {
         let row = payer_row();
-        let at = "2026-10-21T00:00:00Z".to_string();
-        let text = show_text(&row, Some(&(1000, at)));
+        let invoiced = Invoiced::Signed {
+            msat: 1000,
+            record_sealed_at: "2026-10-21T00:00:00Z".to_string(),
+        };
+        let text = show_text(&row, Some(&invoiced));
         assert!(
             text.contains("\n  amount invoiced when the deal was agreed: 1,000 msat · 1 sat (this node's deal record, sealed 2026-10-21T00:00:00Z)\n"),
             "{text}"
