@@ -1180,6 +1180,35 @@ mod tests {
         );
     }
 
+    /// #826: an asked row's payer book carries what its signed baseline states,
+    /// and only that row: another exchange, or a served row, gets neither.
+    #[test]
+    fn an_asked_row_carries_the_agreed_amount_and_refundable_of_its_deal() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        paid_exchange(&state, 1_790_000_000);
+        let row = |role: &str, id: String| {
+            json!({"role_tag": role, "mine": {"capsule_id": id},
+                   "settlement": {"final_accounted_msat": 17}})
+        };
+        let mut pane = json!({"rows": [
+            row("ASKED", hex64('e')),
+            row("ASKED", hex64('d')),
+            row("SERVED", hex64('e')),
+        ]});
+        crate::deal_receipt::attach_agreed_terms(&mut pane, &ledger(dir.path()));
+        assert_eq!(
+            pane["rows"][0]["settlement"],
+            json!({"final_accounted_msat": 17, "agreed_msat": 1000, "refundable": false})
+        );
+        for other in [1, 2] {
+            assert_eq!(
+                pane["rows"][other]["settlement"],
+                json!({"final_accounted_msat": 17})
+            );
+        }
+    }
+
     #[test]
     fn a_journaled_baseline_the_log_never_took_states_no_amount() {
         let dir = tempfile::tempdir().unwrap();

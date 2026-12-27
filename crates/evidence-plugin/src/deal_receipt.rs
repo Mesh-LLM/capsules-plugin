@@ -412,41 +412,125 @@ pub fn deal_id(ledger_dir: &Path, exchange_capsule_id: &str) -> Option<String> {
 }
 
 /// What the baseline of `exchange_capsule_id`'s deal states was invoiced when
-/// the deal was agreed (msat), and when that record was sealed. Only a baseline
-/// the log holds is read: the journal is written before the append, so a line
-/// with no record behind it states nothing. `None` where the baseline states no
-/// price; never the sum of later invoices or of payments.
+/// the deal was agreed (msat), and when that record was sealed. Never the sum
+/// of later invoices or of payments; `None` where the baseline states no price.
 pub fn invoiced_when_agreed(
     ledger_dir: &Path,
     node_key_id: &str,
     exchange_capsule_id: &str,
 ) -> Option<(u64, String)> {
-    let sealed: Vec<String> = evidence_log::with_index(ledger_dir, node_key_id, |index| {
-        index
-            .deal_capsules_of(exchange_capsule_id)
-            .into_iter()
-            .map(str::to_string)
-            .collect()
-    })
-    .ok()?;
-    let journal = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)).ok()?;
-    journal
+    agreed_terms(ledger_dir, node_key_id, &[exchange_capsule_id])
+        .remove(exchange_capsule_id)
+        .map(|terms| (terms.msat, terms.at))
+}
+
+/// What a deal's signed baseline states about its payment.
+pub struct AgreedTerms {
+    pub msat: u64,
+    pub at: String,
+    /// `recourse.refundable`, only where the record states it.
+    pub refundable: Option<bool>,
+}
+
+/// [`AgreedTerms`] of each of these exchanges' deals, by exchange capsule id,
+/// reading the journal once. Only a baseline the log holds is read: the journal
+/// is written before the append, so a line with no record behind it states
+/// nothing.
+pub fn agreed_terms(
+    ledger_dir: &Path,
+    node_key_id: &str,
+    exchange_capsule_ids: &[&str],
+) -> BTreeMap<String, AgreedTerms> {
+    let mut terms = BTreeMap::new();
+    if exchange_capsule_ids.is_empty() {
+        return terms;
+    }
+    // Deal capsule id -> the exchange it is a deal of.
+    let Ok(mut wanted) = evidence_log::with_index(ledger_dir, node_key_id, |index| {
+        exchange_capsule_ids
+            .iter()
+            .flat_map(|exchange| {
+                index
+                    .deal_capsules_of(exchange)
+                    .into_iter()
+                    .map(|deal| (deal.to_string(), exchange.to_string()))
+            })
+            .collect::<BTreeMap<String, String>>()
+    }) else {
+        return terms;
+    };
+    let Ok(journal) = std::fs::read(ledger_dir.join(crate::deal_flow::PAYLOADS_FILE)) else {
+        return terms;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for v in journal
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .find(|v| {
-            v["record_type"].as_str() == Some(deal::TYPE_BASELINE)
-                && v["capsule_id"]
-                    .as_str()
-                    .is_some_and(|id| sealed.iter().any(|s| s == id))
-        })
-        .and_then(|v| {
-            let record = &v["payload"];
-            (record["body"]["terms"]["currency"] == "BTC").then_some(())?;
-            Some((
-                record["body"]["terms"]["price_minor"].as_u64()?,
-                record["x-deal-v0"]["at"].as_str()?.to_string(),
-            ))
-        })
+    {
+        if v["record_type"].as_str() != Some(deal::TYPE_BASELINE) {
+            continue;
+        }
+        let Some(exchange) = v["capsule_id"].as_str().and_then(|id| wanted.remove(id)) else {
+            continue;
+        };
+        // The first baseline the log holds for an exchange is the one read.
+        if !seen.insert(exchange.clone()) {
+            continue;
+        }
+        let record = &v["payload"];
+        let body = &record["body"];
+        if body["terms"]["currency"] != "BTC" {
+            continue;
+        }
+        let (Some(msat), Some(at)) = (
+            body["terms"]["price_minor"].as_u64(),
+            record["x-deal-v0"]["at"].as_str(),
+        ) else {
+            continue;
+        };
+        terms.insert(
+            exchange,
+            AgreedTerms {
+                msat,
+                at: at.to_string(),
+                refundable: body["recourse"]["refundable"].as_bool(),
+            },
+        );
+    }
+    terms
+}
+
+/// Puts on each asked row's payer book what its signed deal states: the amount
+/// agreed (`agreed_msat`) and, where stated, `refundable`.
+pub fn attach_agreed_terms(pane: &mut Value, ledger_dir: &Path) {
+    fn asked(row: &Value) -> Option<&str> {
+        (row["role_tag"] == "ASKED" && row["settlement"]["final_accounted_msat"].is_u64())
+            .then(|| row["mine"]["capsule_id"].as_str())
+            .flatten()
+    }
+    let Some(rows) = pane.get_mut("rows").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids: Vec<&str> = rows.iter().filter_map(asked).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let Some(key_id) = ledger_dir
+        .parent()
+        .and_then(|data_dir| read_node_key_id(data_dir).ok())
+    else {
+        return;
+    };
+    let mut terms = agreed_terms(ledger_dir, &key_id, &ids);
+    for row in rows {
+        let Some(found) = asked(row).and_then(|id| terms.remove(id)) else {
+            continue;
+        };
+        row["settlement"]["agreed_msat"] = json!(found.msat);
+        if let Some(refundable) = found.refundable {
+            row["settlement"]["refundable"] = json!(refundable);
+        }
+    }
 }
 
 /// The receipt bundle for `exchange_capsule_id`, over the log at `ledger_dir`.

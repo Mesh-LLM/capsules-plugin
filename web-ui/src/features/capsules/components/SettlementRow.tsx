@@ -64,11 +64,11 @@ export function SettlementStrip({ settlement }: { settlement: PayerBook | null |
           tip: tip('settlement:provider_book', SETTLEMENT_PROVIDER_BOOK_TOOLTIP)
         },
         // #410: what the wallet paid for this exchange first, then the metered
-        // bill, each named and never summed; then, under the metered rule, who
-        // keeps what the bill didn't use.
+        // bill, each named and never summed; then what the signed records say
+        // about the part the bill didn't use.
         walletPaid: view.walletPaid,
         finalAmount: view.finalAmount,
-        depositKept: view.depositKept,
+        depositKept: view.unbilled,
         termsNote: view.termsNote
       })}
       views={VIEWS}

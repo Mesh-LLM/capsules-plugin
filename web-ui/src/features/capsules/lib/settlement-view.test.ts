@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PaneCRow, PayerBook, PeerSettlementCounts } from '@/features/capsules/api/sidecarTypes'
 import {
-  DEPOSIT_KEPT_TEXT,
+  NOT_REFUNDABLE_TEXT,
   peerSettlementText,
   providerSettlementView,
   settlementCloseCounts,
@@ -337,6 +337,8 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
   const lab = (): PayerBook => ({
     ...book('settled'),
     final_accounted_msat: 34,
+    agreed_msat: 1000,
+    refundable: false,
     entries: [
       {
         capsule_id: 'i',
@@ -360,12 +362,21 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     ]
   })
 
-  it('#410: the lab case reads wallet paid, then the metered bill, then who keeps the unused deposit; no difference printed', () => {
+  const said =
+    'Billed 34 msat of the 1,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed.'
+
+  it('#410, #826: the lab case reads wallet paid, the metered bill, then what the records say of the rest', () => {
     const view = settlementRowView(lab())
     expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat')
     expect(view?.finalAmount).toBe('metered bill, as you recorded it: 34 msat')
-    expect(view?.depositKept).toBe(DEPOSIT_KEPT_TEXT)
-    expect(`${view?.walletPaid} ${view?.finalAmount} ${view?.depositKept}`).not.toMatch(/966/)
+    expect(view?.unbilled).toBe(`${said} ${NOT_REFUNDABLE_TEXT}`)
+    // No record says who holds the rest (#828), and no difference is printed.
+    expect(`${view?.walletPaid} ${view?.finalAmount} ${view?.unbilled}`).not.toMatch(/966|seller|keeps/)
+  })
+
+  it('#826: not refundable is said only where the signed terms state it', () => {
+    expect(settlementRowView({ ...lab(), refundable: undefined })?.unbilled).toBe(said)
+    expect(settlementRowView({ ...lab(), refundable: true })?.unbilled).toBe(said)
   })
 
   it('#410: two payments are listed in order, never summed, and a final invoice means no deposit line', () => {
@@ -396,16 +407,16 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     })
     expect(view?.walletPaid).toBe('your wallet made this payment: 1,000 msat, then 24 msat')
     expect(view?.walletPaid).not.toMatch(/1,024/)
-    expect(view?.depositKept).toBeNull()
+    expect(view?.unbilled).toBeNull()
   })
 
-  it('#410: no wallet payment, no paid line; no bill accounted yet, no deposit line', () => {
+  it('#410, #826: no line without both figures, or when the bill is not below the agreement', () => {
     expect(settlementRowView({ ...book('terms_only'), entries: [] })?.walletPaid).toBeNull()
-    expect(settlementRowView({ ...lab(), final_accounted_msat: null })?.depositKept).toBeNull()
-    // A bill larger than the deposit, read before its final invoice: no line.
-    expect(settlementRowView({ ...lab(), final_accounted_msat: 1200 })?.depositKept).toBeNull()
-    // A bill equal to the deposit: the line still holds ("any part").
-    expect(settlementRowView({ ...lab(), final_accounted_msat: 1000 })?.depositKept).toBe(DEPOSIT_KEPT_TEXT)
+    expect(settlementRowView({ ...lab(), final_accounted_msat: null })?.unbilled).toBeNull()
+    // No deal record joined the row: nothing says what was agreed.
+    expect(settlementRowView({ ...lab(), agreed_msat: undefined })?.unbilled).toBeNull()
+    expect(settlementRowView({ ...lab(), final_accounted_msat: 1200 })?.unbilled).toBeNull()
+    expect(settlementRowView({ ...lab(), final_accounted_msat: 1000 })?.unbilled).toBeNull()
   })
 
   it('lists the wallet’s credited amount, fee and a delivered watermark on each step that carries them', () => {

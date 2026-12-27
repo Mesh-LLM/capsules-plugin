@@ -49,6 +49,8 @@ const paid = {
   state: 'settled',
   terms_digests: ['a', 'b'],
   final_accounted_msat: 3000,
+  agreed_msat: 4000,
+  refundable: false,
   delivered_tokens: 12,
   entries: [entry('terms_accepted'), entry('input_settlement_observed'), entry('final_accounted', { source: 'later_source' })]
 }
