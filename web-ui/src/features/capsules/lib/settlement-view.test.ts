@@ -119,6 +119,16 @@ describe('settlementEntryViews', () => {
     expect(settlementEntryViews(book('settled').entries)[1].referenceNote).toBeNull()
   })
 
+  it('shows the latest billed token counts once, on the latest billed entry', () => {
+    const base = book('settled').entries[0]
+    const billed = { ...base, phase: 'billed_usage', amount_msat: 0, payment_hash: null }
+    const usage = { prompt_tokens: 35, completion_tokens: 2, usage_source: 'provider_billed' }
+    const [earlier, latest] = settlementEntryViews([billed, billed], 'payer', usage)
+    expect(earlier.amount).toBeNull()
+    expect(latest.amount).toBe("latest counts: 35 → 2 tokens (provider's statement of what it billed)")
+    expect(settlementEntryViews([billed], 'payer', null)[0].amount).toBeNull()
+  })
+
   it('an entry with no amount shows none rather than zero', () => {
     const [entry] = settlementEntryViews([{ ...book('settled').entries[0], amount_msat: null }])
     expect(entry.amount).toBeNull()

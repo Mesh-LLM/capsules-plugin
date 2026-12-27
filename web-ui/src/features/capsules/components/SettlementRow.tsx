@@ -127,7 +127,7 @@ export function SettlementEntries({
           perspective === 'provider'
             ? 'Payment records as the provider, as this node sealed them'
             : 'Payment records, as this node sealed them',
-        records: settlementEntryViews(settlement.entries, perspective).map((entry) => ({
+        records: settlementEntryViews(settlement.entries, perspective, settlement.billed_usage).map((entry) => ({
           phase: entry.phase,
           source: {
             text: entry.sourceLabel,

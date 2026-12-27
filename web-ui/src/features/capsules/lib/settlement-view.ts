@@ -11,6 +11,7 @@ import type {
   PeerSettlementCounts,
   SettlementEntry
 } from '@/features/capsules/api/sidecarTypes'
+import { billedTokenText } from '@/features/capsules/lib/serving-provenance'
 import { shortId } from '@/features/capsules/lib/short-id'
 import {
   SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS,
@@ -407,10 +408,14 @@ function isSourceKey(source: string | null): source is keyof typeof SETTLEMENT_S
 
 export function settlementEntryViews(
   entries: readonly SettlementEntry[],
-  perspective: 'payer' | 'provider' = 'payer'
+  perspective: 'payer' | 'provider' = 'payer',
+  /** The book's latest billed counts; an entry carries none of its own. */
+  billedUsage: unknown = null
 ): SettlementEntryView[] {
   const labels = perspective === 'provider' ? PROVIDER_SOURCE_LABEL : SOURCE_LABEL
   const tooltips = perspective === 'provider' ? SETTLEMENT_PROVIDER_SOURCE_TOOLTIPS : SETTLEMENT_SOURCE_TOOLTIPS
+  const billed = billedTokenText(billedUsage)
+  const latestBilled = entries.map((entry) => entry.phase).lastIndexOf('billed_usage')
   return entries.map((entry, index) => {
     const source = typeof entry.source === 'string' ? entry.source : null
     const known = isSourceKey(source)
@@ -424,7 +429,7 @@ export function settlementEntryViews(
       // the seller's billed counts: the host requires an `amount_msat` on
       // every phase, and theirs is a placeholder, not an amount anyone
       // recorded (`settlement_channel.rs` ties it to `tokens` / the counts).
-      amount: entryAmountText(entry, perspective),
+      amount: index === latestBilled && billed ? `latest counts: ${billed}` : entryAmountText(entry, perspective),
       paymentHash: entry.payment_hash,
       referenceNote:
         entry.payment_hash === null && entry.phase.endsWith('_settlement_observed')
