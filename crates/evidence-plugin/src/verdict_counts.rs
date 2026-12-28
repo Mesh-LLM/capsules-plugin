@@ -78,6 +78,8 @@ pub struct PeerVerdict {
     pub verdict_capsule_id: String,
     /// Who signed it: the rule caps how much one referee can count.
     pub referee_node_id: String,
+    /// The two judged halves' ids, sorted.
+    pub pair: [String; 2],
     /// One of [`BUCKETS`].
     pub bucket: &'static str,
     /// When this node recorded the verdict (`received_at` or `issued_at`),
@@ -167,6 +169,7 @@ pub fn fold(records: &[Value], requested: &HashSet<PairKey>) -> BTreeMap<String,
         {
             continue;
         }
+        let halves = key.1.clone();
         if !seen_pairs.insert(key) {
             continue;
         }
@@ -180,6 +183,7 @@ pub fn fold(records: &[Value], requested: &HashSet<PairKey>) -> BTreeMap<String,
                 .push(PeerVerdict {
                     verdict_capsule_id: verdict_capsule_id.to_string(),
                     referee_node_id: referee.to_string(),
+                    pair: halves.clone(),
                     bucket,
                     recorded_at: text(at_key).map(str::to_string),
                     model_hash: text("model_hash").map(str::to_string),

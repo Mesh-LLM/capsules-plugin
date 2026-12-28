@@ -504,6 +504,7 @@ mod tests {
 
     fn by_referee(id: &str, referee: &str, bucket: &'static str, days_ago: i64) -> PeerVerdict {
         PeerVerdict {
+            pair: [id.to_string(), id.to_string()],
             verdict_capsule_id: id.to_string(),
             referee_node_id: referee.to_string(),
             bucket,

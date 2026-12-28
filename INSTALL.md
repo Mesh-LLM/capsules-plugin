@@ -446,8 +446,16 @@ NO. They record:
   `unknown_witness` (receipts came with the card, none verified) or `unwitnessed`. Only `witnessed`
   passes, and no label changes a decision.
 
-A row that fails stays a record; to refuse such a peer, block it in mesh-llm's peer blocks. The thresholds
-are placeholders, fixed in this version.
+A row that fails stays a record; to refuse such a peer, block it in mesh-llm's peer blocks. The rows'
+thresholds are placeholders, fixed in this version.
+
+**Refusing a peer after contradicted verdicts** is off as shipped. With `admission_disputes_no = "on"`,
+a peer gets NO when this node holds at least `admission_disputes_at` contradicted verdicts about it
+(default 5, not below 5) from the last 30 days, counting only verdicts from referee checks this node
+asked for or made, once per referee and pair of answers, and only where the verdict's time reads. The
+sealed decision cites each counted verdict by a salted commitment. Today the referee reaches a verdict
+almost only on very short prompts such as a greeting, so a peer with no verdicts has not been shown to
+be honest.
 
 The lists and these rows are decided by capsule-engine's admission evaluator under the base pack
 the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by

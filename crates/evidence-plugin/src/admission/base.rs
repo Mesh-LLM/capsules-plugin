@@ -256,6 +256,10 @@ struct CardEntry {
 /// One adjudication about a peer that this node holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldVerdict {
+    /// The sealed verdict's capsule id, its referee and the judged pair.
+    pub id: String,
+    pub referee: String,
+    pub pair: [String; 2],
     /// Its sealed time; `None` when it does not read, which counts as in the
     /// period.
     pub at: Option<DateTime<Utc>>,
@@ -302,6 +306,8 @@ pub struct Read {
     /// [`LocalFacts::rates`] from the same facts the local rows read, so the
     /// stake threshold never pairs an old row with a newer price.
     pub rates: HashMap<String, (u64, u64)>,
+    /// [`LocalFacts::verdicts`] from those facts, for the disputes rule.
+    pub verdicts: Vec<HeldVerdict>,
 }
 
 pub struct Base {
@@ -381,7 +387,7 @@ impl Base {
         let key = key.map(str::to_ascii_lowercase);
         self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
-        let (own, rates) = self
+        let (own, rates, verdicts) = self
             .facts
             .read()
             .expect("the facts lock is never poisoned")
@@ -396,9 +402,12 @@ impl Base {
                 (
                     own_history(book, held, now),
                     book.map(|book| book.rates.clone()).unwrap_or_default(),
+                    book.map(|book| book.verdicts.clone()).unwrap_or_default(),
                 )
             })
-            .map_or_else(Default::default, |(own, rates)| (Some(own), rates));
+            .map_or_else(Default::default, |(own, rates, verdicts)| {
+                (Some(own), rates, verdicts)
+            });
         let mut inputs = engine::Inputs::at(timestamp(now));
         inputs.amount = DEAL_AMOUNT.into();
         inputs.currency = DEAL_CURRENCY.into();
@@ -418,6 +427,7 @@ impl Base {
             card,
             decision,
             rates,
+            verdicts,
         }
     }
 
@@ -1266,6 +1276,9 @@ impl ChainScan {
                 .verdicts = verdicts
                 .iter()
                 .map(|v| HeldVerdict {
+                    id: v.verdict_capsule_id.clone(),
+                    referee: v.referee_node_id.clone(),
+                    pair: v.pair.clone(),
                     at: v.recorded_at.as_deref().and_then(parse_minute),
                     adverse: v.bucket == crate::verdict_counts::CONTRADICTED,
                 })
