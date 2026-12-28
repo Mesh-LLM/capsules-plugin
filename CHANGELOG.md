@@ -8,6 +8,12 @@
 deal was agreed from an unsigned file, without checking it against the signed record; this release fixes that. A deal
 with no signed report yet now shows no amount.
 
+### Added
+
+- An off-by-default setting refuses a peer this node holds contradicted referee verdicts about on 5 or more separate
+  occasions (pairs of answers) in the last 30 days; the number is a setting, never below 5, and the sealed decision
+  cites the verdicts (#272).
+
 ### Fixed
 
 - **`capsules show` states the agreed amount only where it matches a record this node signed (#832).** Otherwise it
