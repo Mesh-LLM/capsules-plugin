@@ -110,14 +110,20 @@ if [ -z "$WORDING" ]; then
 fi
 [ -x "$CAPSULECTL" ] || fail "no capsulectl at $CAPSULECTL"
 # v0.1.27 is the first capsulectl that checks a file from a log in the newer leaf
-# format: an earlier one reads it as changed, so the run names the version needed
-# first, before anything else it says (capsules-plugin#771). A build that names
-# no release says nothing.
+# format: an earlier one reads it as changed, so the run stops here, naming the
+# version needed, before the long publish (capsules-plugin#771, #840). A build
+# that names no release passes.
 release=$("$CAPSULECTL" --version 2>/dev/null </dev/null | awk 'NR==1 {print $2}') || release=
 if [[ $release =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
   ((BASH_REMATCH[1] == 0 && (BASH_REMATCH[2] < 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] < 27)))); then
-  echo "settlement-report: this capsulectl is $release, which cannot check reports from a newer log: update it to v0.1.27 or later" >&2
+  fail "this capsulectl is $release, which cannot check reports from a newer log: update it to v0.1.27 or later"
 fi
+# What report.sh needs, checked now: it runs only after the long publish (#840).
+command -v jq >/dev/null || fail "jq is not installed: report.sh needs it"
+for module in yaml rfc8785; do
+  python3 -c "import $module" 2>/dev/null ||
+    fail "the Python module $module is missing for $(command -v python3): install PyYAML and rfc8785 (a virtual environment put first on PATH will do)"
+done
 [ -f "$SKILLS/judge/report.sh" ] || fail "$SKILLS is not an evidencebook checkout (no judge/report.sh)"
 SPEC="$SKILLS/packs/inference-deals/compiled/compiled.json"
 [ -f "$SPEC" ] || fail "$SKILLS has no inference-deals pack ($SPEC)"

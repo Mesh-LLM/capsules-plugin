@@ -330,7 +330,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          repository: action-state-group/evidencebook
+          repository: action-state-group/actionstate
           ref: main
           path: .deps/evidencebook
           persist-credentials: false
@@ -352,7 +352,7 @@ jobs:
           for repo in capsule-evidence evidencebook; do
             sha=$(git --git-dir=".deps/$repo/.git" rev-parse HEAD)
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "$repo: no commit in .deps/$repo"; exit 1; }
-            echo "action-state-group/$repo main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "action-state-group/${repo/#evidencebook/actionstate} main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
           chmod 755 "$RUNNER_TEMP/plugins"
