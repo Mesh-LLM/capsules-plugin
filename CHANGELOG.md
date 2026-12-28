@@ -28,6 +28,9 @@ with no signed report yet now shows no amount.
   record" step leaves out requests this node alone served, and failed ones (#826).
 - A peer's `history_card/2` whose checkpoints are in the current CLL form is read instead of refused, and the answer
   says which form it was, `checkpoint_form` `cll-04` or `cll-01` (#824). What this node serves is unchanged.
+- A witness receipt that is held but does not count is said as that, with the reason, on the Evidence page and in
+  `capsules doctor`: "could not be checked" for one this node cannot check, "did not pass the check" for one it checked
+  and refused. Before, several places said no witness holds the checkpoint (#827).
 
 ## 0.1.31
 
