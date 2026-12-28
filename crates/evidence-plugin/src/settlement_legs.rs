@@ -954,9 +954,13 @@ impl Legs {
 /// seals the settlement record, so no report follows that record without it.
 pub fn note_bill(capsules: &CapsuleState, event: &PaymentLifecycleEvent) {
     if event.role.unwrap_or(Role::Payer) == Role::Payer && event.phase == Phase::FinalAccounted {
-        capsules
-            .deals()
-            .on_bill(capsules, &event.exchange_id, event.amount_msat, unix_now());
+        capsules.deals().on_bill(
+            capsules,
+            &event.exchange_id,
+            &event.event_ref,
+            event.amount_msat,
+            unix_now(),
+        );
     }
 }
 
@@ -1175,15 +1179,9 @@ pub(crate) mod tests {
             .on_exchange(&pair.payer, "ex", &sealed, unix_now());
         let bill = accounted_bill("ex", 17);
         super::note_bill(&pair.payer, &bill);
-        pair.payer
-            .settlement_legs()
-            .on_lifecycle(&pair.payer, &bill);
-        pair.payer.settlement_legs().on_exchange(
-            &pair.payer,
-            "ex",
-            Some(PROVIDER_PEER),
-            Some(RESPONSE),
-        );
+        drop(pair);
+        let pair = Pair::open(a.path(), b.path());
+        pair.payer.deals().recover(&pair.payer, unix_now());
         let journal = std::fs::read_to_string(a.path().join("ledger/deal-payloads.jsonl")).unwrap();
         assert!(journal.contains("Invoiced 1000 msat."), "{journal}");
         assert!(journal.contains("Paid 1000 msat."), "{journal}");

@@ -135,6 +135,10 @@ struct Entry {
     /// receipt page states beside the report's lines.
     #[serde(default)]
     bill_msat: Option<u64>,
+    /// `event_ref`s of the bills noted: a replayed event adds no record, so
+    /// it must not put an older bill back.
+    #[serde(default)]
+    bill_refs: Vec<String>,
     /// The price the baseline states, when it states one.
     #[serde(default)]
     price_msat: Option<u64>,
@@ -324,8 +328,19 @@ impl Deals {
     /// The payer host accounted the exchange's bill, `bill_msat`. A bill that
     /// comes after a report and changes its unit takes a later report, as a
     /// late leg does.
-    pub fn on_bill(&self, sealer: &dyn Sealer, exchange_id: &str, bill_msat: u64, now: i64) {
+    pub fn on_bill(
+        &self,
+        sealer: &dyn Sealer,
+        exchange_id: &str,
+        event_ref: &str,
+        bill_msat: u64,
+        now: i64,
+    ) {
         self.update(sealer, exchange_id, now, false, |e| {
+            if e.bill_refs.iter().any(|r| r == event_ref) {
+                return;
+            }
+            e.bill_refs.push(event_ref.to_string());
             let was = e.in_sats();
             e.bill_msat = Some(bill_msat);
             if e.report.is_some() && was != e.in_sats() {
@@ -827,6 +842,13 @@ impl Deals {
             ) else {
                 continue;
             };
+            // The price of a baseline whose state was not saved after it, or
+            // was saved before the price was kept.
+            if record_type == deal::TYPE_BASELINE {
+                entry.price_msat = v
+                    .pointer("/payload/body/terms/price_minor")
+                    .and_then(Value::as_u64);
+            }
             let completed =
                 v.pointer("/payload/body/outcome").and_then(Value::as_str) == Some("completed");
             if !entry.steps.iter().any(|s| s.seq == seq) {
@@ -1106,6 +1128,47 @@ mod tests {
         assert!(paid, "{body:?}");
     }
 
+    /// The baseline's price picks the unit, also after a restart whose saved
+    /// state does not have it.
+    #[test]
+    fn a_sub_sat_baseline_price_keeps_the_report_in_msat() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let state = open(dir.path());
+            let deals = state.deals();
+            deals.on_invoice(&state, EXCHANGE, &hex64('a'), 500, 1_790_000_000);
+            deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
+        }
+        let file = ledger(dir.path()).join(STATE_FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved[EXCHANGE]["price_msat"], 500);
+        saved[EXCHANGE]["price_msat"] = Value::Null;
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice(&state, EXCHANGE, &hex64('b'), 500, 1_790_000_002);
+        deals.on_bill(&state, EXCHANGE, "bill", 1000, 1_790_000_003);
+        deals.on_paid(&state, EXCHANGE, &hex64('c'), 1000, 1_790_000_004);
+        deals.recover(&state, 1_790_000_010);
+        let journal = std::fs::read_to_string(ledger(dir.path()).join(PAYLOADS_FILE)).unwrap();
+        assert!(journal.contains("Invoiced 1000 msat."), "{journal}");
+        assert!(journal.contains("Paid 1000 msat."), "{journal}");
+    }
+
+    #[test]
+    fn a_replayed_older_bill_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(dir.path());
+        let deals = state.deals();
+        deals.on_invoice(&state, EXCHANGE, &hex64('a'), 1000, 1_790_000_000);
+        for (event_ref, bill) in [("first", 1000), ("second", 17), ("first", 1000)] {
+            deals.on_bill(&state, EXCHANGE, event_ref, bill, 1_790_000_001);
+        }
+        let file = ledger(dir.path()).join(STATE_FILE);
+        let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(saved[EXCHANGE]["bill_msat"], 17);
+    }
+
     #[test]
     fn every_amount_the_page_sets_beside_the_lines_picks_the_unit() {
         let mut entry = new_entry(1_790_000_000).unwrap();
@@ -1144,7 +1207,7 @@ mod tests {
             deals.on_exchange(&state, EXCHANGE, &sealed_exchange(), 1_790_000_001);
             deals.on_paid(&state, EXCHANGE, &hex64('b'), 1000, 1_790_000_004);
             deals.recover(&state, 1_790_000_010);
-            deals.on_bill(&state, EXCHANGE, bill, 1_790_000_020);
+            deals.on_bill(&state, EXCHANGE, "bill", bill, 1_790_000_020);
             let journal = std::fs::read_to_string(ledger(dir.path()).join(PAYLOADS_FILE)).unwrap();
             let sealed = journal
                 .lines()
