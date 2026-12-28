@@ -1011,6 +1011,8 @@ pub fn annotate(
             };
             // What is held and does not count: the latest checkpoint's, else,
             // with nothing from this witness checking, its newest.
+            // Whether it speaks of the latest checkpoint or an older one.
+            let on_latest = t.latest_unpassed.is_some();
             let receipt_check = if t.latest_passes {
                 None
             } else {
@@ -1022,6 +1024,7 @@ pub fn annotate(
                 "receipt_check": receipt_check.map(|(failed, reason)| json!({
                     "kind": if failed { "failed" } else { "unchecked" },
                     "reason": reason,
+                    "latest": on_latest,
                 })),
                 "name": witness_name(url),
                 "url": display_url(url),
@@ -1293,7 +1296,7 @@ mod tests {
         };
         assert_eq!(
             row(&[&unknown], fixture::PUBKEY_HEX, &url),
-            json!({"kind": "unchecked", "reason": UNKNOWN_FORMAT})
+            json!({"kind": "unchecked", "reason": UNKNOWN_FORMAT, "latest": true})
         );
         assert_eq!(row(&[&receipt], &other, &url)["kind"], json!("failed"));
         assert_eq!(row(&[&receipt], fixture::PUBKEY_HEX, &url), Value::Null);

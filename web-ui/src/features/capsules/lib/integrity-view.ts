@@ -108,10 +108,15 @@ function receiptCheckSentence(row: JsonRecord): string | null {
 }
 
 /** The one such line for the node: a receipt that did not pass the check is
- *  said before one that could not be checked. */
+ *  said before one that could not be checked. Where an earlier checkpoint is
+ *  held and checked, only a receipt on the latest one is said: an older one
+ *  says nothing about where the latest stands. */
 export function receiptCheckLine(card: JsonRecord | null | undefined): string | null {
   const rows = Array.isArray(card?.witness_status) ? (card.witness_status as unknown[]) : []
-  const held = rows.filter((row): row is JsonRecord => !!row && typeof row === 'object')
+  const earlier = checkpointRegistration(card).witnessState === 'earlier'
+  const held = rows
+    .filter((row): row is JsonRecord => !!row && typeof row === 'object')
+    .filter((row) => !earlier || (row.receipt_check as { latest?: unknown } | null | undefined)?.latest === true)
   const failed = (row: JsonRecord) => (row.receipt_check as { kind?: unknown } | null | undefined)?.kind === 'failed'
   const worst = [...held.filter(failed), ...held].find((row) => receiptCheckSentence(row) !== null)
   return worst ? receiptCheckSentence(worst) : null

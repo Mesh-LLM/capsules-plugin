@@ -554,7 +554,7 @@ describe('a held witness receipt that does not count', () => {
   it('says it beside an earlier checkpoint that a witness does hold', () => {
     const at = '2026-10-04T00:00:00Z'
     const earlier = {
-      ...card({ kind: 'failed', reason: 'bad signature' }),
+      ...card({ kind: 'failed', reason: 'bad signature', latest: true }),
       witnessed_checkpoint_count: 1,
       latest_witnessed: { timestamp: at, covered_record_count: 1 }
     }
@@ -563,6 +563,12 @@ describe('a held witness receipt that does not count', () => {
     expect(buildRegistrationCopy(earlier)?.witnessSummary).toContain(said)
     expect(witnessCoverageLine(witnessCoverageByRecord(['a', 'b'], earlier).get('b')!)).toContain(said)
     expect(witnessCoverageLine(witnessCoverageByRecord(['a', 'b'], earlier).get('a')!)).not.toContain(said)
+  })
+
+  it('does not speak of an older receipt where an earlier checkpoint is held', () => {
+    const older = { ...card({ kind: 'failed', reason: 'bad signature', latest: false }), witnessed_checkpoint_count: 1 }
+    expect(receiptCheckLine(older)).toBeNull()
+    expect(buildRegistrationCopy(older)?.witnessSummary).not.toContain('receipt')
   })
 
   it('says none only with none', () => {
