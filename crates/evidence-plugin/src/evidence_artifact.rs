@@ -1610,7 +1610,8 @@ fn check_receipt(
         ) {
             crate::witness_status::Check::Checked => done(ReceiptStatus::Verified),
             crate::witness_status::Check::NoKey => done(ReceiptStatus::NoKey),
-            crate::witness_status::Check::Failed(_) => Err(binding()),
+            crate::witness_status::Check::Unchecked(_)
+            | crate::witness_status::Check::Failed(_) => Err(binding()),
         };
     }
     let Some(record) = &checkpoint.record else {

@@ -326,18 +326,45 @@ fn the_witness_finding_says_which_witness_holds_the_latest_checkpoint() {
     let unheld = Witnesses {
         configured: configured.clone(),
         held: BTreeMap::new(),
+        unpassed: BTreeMap::new(),
     };
     assert_eq!(witness(Some("s7"), &unheld, 3).state, STATE_UNWITNESSED);
+    assert!(witness(Some("s7"), &unheld, 3)
+        .detail
+        .starts_with("no witness receipt is held"));
+    // A receipt held that does not count is never a pass, and is not called
+    // none; each case has its own words.
+    for (failed, words) in [
+        (true, "did not pass the check"),
+        (false, "could not be checked"),
+    ] {
+        let f = witness(
+            Some("s7"),
+            &Witnesses {
+                unpassed: BTreeMap::from([("s7".to_string(), (failed, "why".to_string()))]),
+                configured: unheld.configured.clone(),
+                held: BTreeMap::new(),
+            },
+            3,
+        );
+        assert_eq!(f.state, STATE_UNWITNESSED);
+        assert_eq!(
+            f.detail,
+            format!("a witness receipt is held, but {words}: why (checkpoint 3)")
+        );
+    }
     // A receipt for an earlier checkpoint does not witness the latest one,
     // one of the same size included: a heartbeat is a checkpoint of its own.
     let earlier = Witnesses {
         configured: configured.clone(),
         held: BTreeMap::from([("s4".to_string(), vec!["w.example".to_string()])]),
+        unpassed: BTreeMap::new(),
     };
     assert_eq!(witness(Some("s7"), &earlier, 3).state, STATE_UNWITNESSED);
     let held = Witnesses {
         configured,
         held: BTreeMap::from([("s7".to_string(), vec!["w.example".to_string()])]),
+        unpassed: BTreeMap::new(),
     };
     let f = witness(Some("s7"), &held, 3);
     assert_eq!(f.state, STATE_WITNESSED);

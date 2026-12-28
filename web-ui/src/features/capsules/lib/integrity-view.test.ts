@@ -22,7 +22,8 @@ import {
   witnessCoverageByRecord,
   witnessCoverageLine,
   ledgerOrderIds,
-  checkpointCoverageByRecord
+  checkpointCoverageByRecord,
+  receiptCheckLine
 } from '@/features/capsules/lib/integrity-view'
 import { ownerLinked } from '@/features/capsules/lib/integrity-view'
 import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
@@ -525,5 +526,39 @@ describe('configured witness key problems are shown', () => {
   it('lists each problem string, and nothing without any', () => {
     expect(witnessKeyProblems({ witness_key_problems: ['bad key'] })).toEqual(['bad key'])
     expect(witnessKeyProblems({})).toEqual([])
+  })
+})
+
+// A receipt that is held and does not count is said as that, never as "none".
+describe('a held witness receipt that does not count', () => {
+  const unknown = "this plugin does not know the witness's signature format. Update the plugin."
+  const card = (receipt_check: unknown) => ({
+    checkpoint_count: 3,
+    witness_configured: true,
+    witness_status: [{ url: 'https://w.example', state: 'unchecked', held_count: 1, receipt_check }]
+  })
+  const cases = [
+    { kind: 'unchecked', reason: unknown, said: `a witness receipt is held, but could not be checked: ${unknown}` },
+    { kind: 'failed', reason: 'bad signature', said: 'a witness receipt is held, but did not pass the check: bad signature' }
+  ]
+
+  it.each(cases)('says $kind in every place that said none', ({ kind, reason, said }) => {
+    const held = card({ kind, reason })
+    expect(receiptCheckLine(held)).toBe(said)
+    expect(witnessRows(held)[0].detail).toBe(said)
+    expect(buildSetupSteps(held, null)[0].status).toBe(said)
+    expect(buildRegistrationCopy(held)?.witnessSummary).toBe(`Checkpointed locally · ${said}`)
+    expect(witnessCoverageLine(witnessCoverageByRecord(['a'], held).get('a')!)).toBe(said)
+  })
+
+  it('says none only with none', () => {
+    const none = card(null)
+    expect(receiptCheckLine(none)).toBeNull()
+    expect(buildSetupSteps(none, null)[0].status).toBe('on · none holds one yet')
+  })
+
+  it('says a failed check before one that could not be made', () => {
+    const [a, b] = cases.map(({ kind, reason }) => card({ kind, reason }).witness_status[0])
+    expect(receiptCheckLine({ witness_status: [a, b] })).toBe(cases[1].said)
   })
 })

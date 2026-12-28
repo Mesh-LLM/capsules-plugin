@@ -138,6 +138,7 @@ import {
   witnessKeyProblems,
   witnessRestartNote,
   witnessRows,
+  receiptCheckLine,
   witnessCoverageByRecord,
   type SetupStep
 } from '@/features/capsules/lib/integrity-view'
@@ -1828,7 +1829,8 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
           disagreements: paneCHeroQuery.data.rows.filter((row) => deriveRightCellState(row).kind === 'contradicted')
             .length,
           witness: checkpointRegistration(paneAStatusQuery.data.card ?? null).witnessState,
-          witnessedAt: latestWitnessed(paneAStatusQuery.data.card ?? null)?.at ?? null
+          witnessedAt: latestWitnessed(paneAStatusQuery.data.card ?? null)?.at ?? null,
+          receiptCheck: receiptCheckLine(paneAStatusQuery.data.card ?? null)
         })
       : null
   const recordsStatus = useRecordsStatus({ sample: source === 'sample' })
@@ -1854,6 +1856,7 @@ export function LedgerPageContent({ focusExchangeKey }: { focusExchangeKey?: str
           records: paneAStatusQuery.data.rows.length,
           covered: coveredRecordCount(paneACard),
           witness: checkpointRegistration(paneACard).witnessState,
+          receiptCheck: receiptCheckLine(paneACard),
           rows: paneCHeroQuery.data.rows,
           role,
           aboutThisNode: (paneACard?.verdicts_about_this_node as RefereeVerdictCounts | undefined) ?? null

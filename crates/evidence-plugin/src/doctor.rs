@@ -203,6 +203,10 @@ fn read_book(responder: &Responder<'_>) -> Result<Book, String> {
 pub struct Witnesses {
     pub configured: Vec<String>,
     pub held: BTreeMap<String, Vec<String>>,
+    /// Per checkpoint signing body, a receipt held for it that does not
+    /// count: whether it failed the check (else it could not be checked),
+    /// and why.
+    pub unpassed: BTreeMap<String, (bool, String)>,
 }
 
 impl Witnesses {
@@ -239,13 +243,34 @@ impl Witnesses {
                 (!urls.is_empty()).then_some((signed, urls))
             })
             .collect();
-        Self { configured, held }
+        let mut unpassed: BTreeMap<String, (bool, String)> = BTreeMap::new();
+        for cp in &lines {
+            let Some(signed) = signing_body(cp) else {
+                continue;
+            };
+            let receipts = cp.get("witnesses").and_then(Value::as_array);
+            for receipt in receipts.into_iter().flatten() {
+                let Some(kind) = receipt.get("check_kind").and_then(Value::as_str) else {
+                    continue;
+                };
+                let failed = kind == "failed";
+                if unpassed.get(&signed).is_none_or(|(f, _)| failed >= *f) {
+                    let why = receipt["check"].as_str().unwrap_or_default();
+                    unpassed.insert(signed.clone(), (failed, why.to_string()));
+                }
+            }
+        }
+        Self {
+            configured,
+            held,
+            unpassed,
+        }
     }
 }
 
 /// The signing body of a `checkpoints.jsonl` line: what a witness receipt
 /// that checks was given for, whatever else the line carries.
-fn signing_body(line: &Value) -> Option<String> {
+pub(crate) fn signing_body(line: &Value) -> Option<String> {
     let mut line = line.clone();
     let object = line.as_object_mut()?;
     object.remove("checkpoint_cose");
@@ -610,12 +635,18 @@ fn witness(latest_signed: Option<&str>, witnesses: &Witnesses, checkpoints: usiz
              {checkpoints}) from {}",
             held.join(", ")
         ),
+        None if latest_signed.is_some_and(|s| witnesses.unpassed.contains_key(s)) => {
+            let (failed, why) = &witnesses.unpassed[latest_signed.unwrap_or_default()];
+            format!(
+                "{} (checkpoint {checkpoints})",
+                crate::witness_status::receipt_sentence(*failed, why)
+            )
+        }
         None if witnesses.configured.is_empty() => {
             "no witness is configured: no checkpoint is delivered to one".to_string()
         }
         None => format!(
-            "no witness receipt that checks is held for the latest checkpoint (checkpoint \
-             {checkpoints})"
+            "no witness receipt is held for the latest checkpoint (checkpoint {checkpoints})"
         ),
     };
     row
