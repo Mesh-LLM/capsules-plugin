@@ -2948,6 +2948,7 @@ async fn main() -> anyhow::Result<()> {
                             let legs_event = event.clone();
                             let capsules_for_seal = capsules.clone();
                             match tokio::task::spawn_blocking(move || {
+                                settlement_legs::note_bill(&capsules_for_seal, &event);
                                 capsules_for_seal.emit_settlement_record(&event.observation())
                             })
                             .await
