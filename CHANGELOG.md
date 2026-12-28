@@ -12,7 +12,8 @@ with no signed report yet now shows no amount.
 
 - An off-by-default setting refuses a peer this node holds contradicted referee verdicts about on 5 or more separate
   occasions (pairs of answers) in the last 30 days; the number is a setting, never below 5, and the sealed decision
-  cites the verdicts (#272).
+  cites the verdicts. A pair with a `corroborated` verdict does not count, and while this node cannot read its own
+  record whole the rule refuses no one (#272).
 
 ### Changed
 
@@ -34,7 +35,8 @@ with no signed report yet now shows no amount.
   may not have registered it yet (#826).
 - A report's amounts are written in one unit: millisatoshi whenever any amount of the exchange is not a whole satoshi.
 - `capsules show` and `capsules receipt` accept a local alias copied with its "local alias" label (#826).
-- The Evidence page shows this node's signing key, as the saved History page names it.
+- The Evidence page shows the first 12 characters of this node's signing key id; the saved History page carries the
+  whole id.
 - "Two signed records, one per side" is said only of completed requests to or from another node, and the "other side's
   record" step leaves out requests this node alone served, and failed ones (#826).
 - A peer's `history_card/2` whose checkpoints are in the current CLL form is read instead of refused, and the answer
