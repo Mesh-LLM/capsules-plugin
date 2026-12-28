@@ -1165,24 +1165,21 @@ const PAID_DEALS: &str = "paid_deals";
 /// and the ones this node served are not counted.
 pub(crate) fn paid_deals(ledger_dir: &std::path::Path, key_id: &str) -> Finding {
     let not_checked = |why: String| Finding::new(PAID_DEALS, STATE_NOT_CHECKED, why);
+    // A count over part of the ledger would be a claim about all of it.
     let records: Vec<Value> = match crate::chain_store::chain_lines(ledger_dir) {
-        Ok(lines) => lines
+        Ok(lines) => match lines
             .iter()
-            .filter_map(|l| crate::producer::jcs::decode_record(l).ok())
-            .collect(),
+            .map(|l| crate::producer::jcs::decode_record(l))
+            .collect()
+        {
+            Ok(records) => records,
+            Err(_) => return not_checked("a ledger line does not read".into()),
+        },
         Err(e) => return not_checked(format!("the ledger is not readable: {e}")),
     };
-    // Which exchanges have a deal, from the index: no receipt is built, so a
-    // deal no checkpoint covers yet stops nothing.
-    let dealt = match crate::evidence_log::with_index(ledger_dir, key_id, |index| {
-        index
-            .deal_exchanges()
-            .into_iter()
-            .map(str::to_string)
-            .collect()
-    }) {
+    let dealt = match dealt_exchanges(ledger_dir, key_id) {
         Ok(dealt) => dealt,
-        Err(e) => return not_checked(format!("the deals are not readable: {e}")),
+        Err(why) => return not_checked(format!("the deals are not readable: {why}")),
     };
     let undealt =
         match crate::deal_receipt::no_deal_lines(&records, &dealt, None, &mut std::io::sink()) {
@@ -1190,6 +1187,24 @@ pub(crate) fn paid_deals(ledger_dir: &std::path::Path, key_id: &str) -> Finding 
             Err(e) => return not_checked(format!("the deals are not readable: {e}")),
         };
     paid_deals_finding(&undealt, &crate::deal_flow::misses(ledger_dir))
+}
+
+/// The exchange capsule ids with a deal, from the index: no receipt is built,
+/// so a deal no checkpoint covers yet stops nothing.
+pub(crate) fn dealt_exchanges(
+    ledger_dir: &std::path::Path,
+    key_id: &str,
+) -> Result<std::collections::HashSet<String>, String> {
+    crate::evidence_log::with_index(ledger_dir, key_id, |index| {
+        // Fails when the index stopped at a line it could not fold.
+        index.latest_policy()?;
+        Ok(index
+            .deal_exchanges()
+            .into_iter()
+            .map(str::to_string)
+            .collect())
+    })
+    .map_err(|e| e.to_string())?
 }
 
 /// [`paid_deals`] over the no-deal lines and the kept reasons.

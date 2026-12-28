@@ -1325,7 +1325,15 @@ fn doctor_console(port: Option<u16>, configured: &str) -> Result<(u16, String), 
         && url.query().is_none()
         && url.fragment().is_none()
         && url.path() == "/";
-    match url.port() {
+    // The parser drops a written `:80`, which is still a stated port.
+    let port = url.port().or_else(|| {
+        configured
+            .trim()
+            .trim_end_matches('/')
+            .ends_with(":80")
+            .then_some(80)
+    });
+    match port {
         Some(port) if plain => Ok((port, configured.trim().trim_end_matches('/').to_string())),
         _ => {
             // Named without what could hold a secret.
@@ -2322,6 +2330,7 @@ mod tests {
             Ok((4140, "http://127.0.0.1:4140".into()))
         );
         assert_eq!(chosen(None, "http://localhost:4140/").unwrap().0, 4140);
+        assert_eq!(chosen(None, "http://127.0.0.1:80/").unwrap().0, 80);
         assert_eq!(chosen(Some(3199), "https://elsewhere").unwrap().0, 3199);
         for refused in [
             "https://127.0.0.1:4140",

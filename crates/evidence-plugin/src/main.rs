@@ -4245,6 +4245,9 @@ mod payer_deal_tests {
                 found.detail, "every paid exchange has its deal",
                 "{found:?}"
             );
+            // Found with no checkpoint over the deal.
+            let dealt = doctor::dealt_exchanges(capsules.ledger_dir(), &key).unwrap();
+            assert!(dealt.contains(&"e".repeat(64)), "{dealt:?}");
         }
         let missed = deal_flow::misses(capsules.ledger_dir()).remove(&"e".repeat(64));
         (sealed, model, missed)
