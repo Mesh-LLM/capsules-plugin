@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.1.33
+
+**Nothing to set or migrate on upgrade.**
+
+### Fixed
+
+- A paid exchange whose serving model could not be looked up no longer goes without a deal when the request named
+  a model: the deal names it only as what was asked, and its report says which model answered was not stated.
+  Where the request named none (`auto` included) there is still no deal, and the reason is kept (#845).
+- `capsules doctor` says how many paid exchanges have no deal, and why (#845).
+- `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked
+  (#842).
+- `capsules show` also matches the serving node's exchange id, from that node's record once it is here. That a
+  reply's `X-Exchange-Id` is that id has not yet been checked on two nodes (#843).
+- The "Held by an outside witness" row puts the sentence about a witness receipt that does not count under it,
+  not in a ragged column beside its label (#844).
+- A report's "Invoiced" and "Paid" lines use msat whenever the amount billed or agreed is not a whole number of
+  sat, so a receipt no longer shows "1 sat" beside "1,000 msat"; reports already signed keep their text (#837).
+- `scripts/settlement-report.sh` stops at once on a capsulectl older than v0.1.27, or without jq, PyYAML or
+  rfc8785, instead of failing after it has published the records (#840).
+
 ## 0.1.32
 
 **Nothing to set or migrate on upgrade.** In 0.1.31 and earlier, `capsules show` prints the amount invoiced when a
