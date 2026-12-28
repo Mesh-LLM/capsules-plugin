@@ -950,6 +950,16 @@ impl Legs {
     }
 }
 
+/// Note a payer's accounted bill on its deal. The caller does this before it
+/// seals the settlement record, so no report follows that record without it.
+pub fn note_bill(capsules: &CapsuleState, event: &PaymentLifecycleEvent) {
+    if event.role.unwrap_or(Role::Payer) == Role::Payer && event.phase == Phase::FinalAccounted {
+        capsules
+            .deals()
+            .on_bill(capsules, &event.exchange_id, event.amount_msat, unix_now());
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
 
@@ -1144,6 +1154,39 @@ pub(crate) mod tests {
 
     pub(crate) fn dirs() -> (tempfile::TempDir, tempfile::TempDir) {
         (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap())
+    }
+
+    /// #837: the bill as main.rs notes it, 17 msat of 1000 invoiced and paid,
+    /// puts both of the report's amounts in msat.
+    #[test]
+    fn a_sub_sat_bill_puts_the_reports_amounts_in_msat() {
+        let (a, b) = dirs();
+        let pair = Pair::open(a.path(), b.path());
+        pair.payer_event(Phase::InputInvoiceIssued, 0, INPUT, &[]);
+        pair.payer_event(Phase::InputSettlementObserved, 0, INPUT, &[("fee_msat", 0)]);
+        let sealed = crate::deal_flow::SealedExchange {
+            capsule_id: &"e".repeat(64),
+            peer: PROVIDER_PEER,
+            request_digest: &"d".repeat(64),
+            model: "model-x",
+        };
+        pair.payer
+            .deals()
+            .on_exchange(&pair.payer, "ex", &sealed, unix_now());
+        let bill = accounted_bill("ex", 17);
+        super::note_bill(&pair.payer, &bill);
+        pair.payer
+            .settlement_legs()
+            .on_lifecycle(&pair.payer, &bill);
+        pair.payer.settlement_legs().on_exchange(
+            &pair.payer,
+            "ex",
+            Some(PROVIDER_PEER),
+            Some(RESPONSE),
+        );
+        let journal = std::fs::read_to_string(a.path().join("ledger/deal-payloads.jsonl")).unwrap();
+        assert!(journal.contains("Invoiced 1000 msat."), "{journal}");
+        assert!(journal.contains("Paid 1000 msat."), "{journal}");
     }
 
     /// The payer's deal follows the legs the settlement trail seals: the
