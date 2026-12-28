@@ -41,6 +41,11 @@ function witnessPhrase(state: WitnessState, witnessedAt: string | null, receiptC
   // With no checkpoint held and checked, a receipt that is held is said,
   // never "no checkpoint held".
   if (receiptCheck && state !== 'latest' && state !== 'earlier') return receiptCheck
+  const phrase = witnessStands(state, witnessedAt)
+  return receiptCheck && state === 'earlier' ? `${phrase} · ${receiptCheck}` : phrase
+}
+
+function witnessStands(state: WitnessState, witnessedAt: string | null): string {
   switch (state) {
     // Sherlock2's ruling on #411: up to the latest checkpoint a witness
     // holds, by its time, so the header and each row's line agree.

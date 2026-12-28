@@ -213,7 +213,12 @@ export function buildSetupSteps(
       key: 'checkpoints',
       title: 'Have an outside witness hold your checkpoints',
       done: held,
-      status: (held ? null : receiptCheckLine(card)) ?? witnessPill[registration.witnessState],
+      status:
+        registration.witnessState === 'latest'
+          ? witnessPill.latest
+          : registration.witnessState === 'earlier'
+            ? [witnessPill.earlier, receiptCheckLine(card)].filter(Boolean).join(' · ')
+            : (receiptCheckLine(card) ?? witnessPill[registration.witnessState]),
       tone: held ? 'good' : registration.witnessState === 'unknown' ? 'muted' : 'pending',
       body: held
         ? null
@@ -288,6 +293,7 @@ function nonProducerWitnessCount(witnesses: readonly unknown[]): number {
 /** The registration copy for a latest checkpoint no witness holds: why, by
  *  the same fact the hero line reads. */
 function unwitnessedSummary(state: WitnessState, receipt: string | null): string {
+  if (receipt && state === 'earlier') return `Latest checkpoint: ${receipt} · an earlier one is held by a witness`
   if (receipt) return `Checkpointed locally · ${receipt}`
   switch (state) {
     case 'earlier':
@@ -351,7 +357,7 @@ export function coveredRecordCount(card: JsonRecord | null | undefined): number 
  *  `at` is the witnessed checkpoint's time, as recorded. */
 export type WitnessCoverage =
   | { kind: 'covered'; at: string }
-  | { kind: 'newer'; at: string }
+  | { kind: 'newer'; at: string; receipt?: string }
   | { kind: 'none'; receipt?: string }
 
 /** The latest checkpoint a witness holds: its time and how many RECORDS it
@@ -384,9 +390,11 @@ export function witnessCoverageByRecord(
   }
   const witnessed = state === 'latest' || state === 'earlier' ? latestWitnessed(card) : null
   if (!witnessed) return coverage
-  ledgerOrderIds.forEach((id, index) =>
-    coverage.set(id, { kind: index < witnessed.records ? 'covered' : 'newer', at: witnessed.at })
-  )
+  const receipt = state === 'earlier' ? receiptCheckLine(card) : null
+  ledgerOrderIds.forEach((id, index) => {
+    if (index < witnessed.records) coverage.set(id, { kind: 'covered', at: witnessed.at })
+    else coverage.set(id, receipt ? { kind: 'newer', at: witnessed.at, receipt } : { kind: 'newer', at: witnessed.at })
+  })
   return coverage
 }
 
@@ -394,7 +402,8 @@ export function witnessCoverageByRecord(
  *  its checks panel alike, the time in the viewer's zone, named. */
 export function witnessCoverageLine(coverage: WitnessCoverage): string {
   if (coverage.kind === 'none') return coverage.receipt ?? WITNESS_CHIP_LINE.none
-  return WITNESS_CHIP_LINE[coverage.kind](formatExchangeTimestamp(coverage.at))
+  const line = WITNESS_CHIP_LINE[coverage.kind](formatExchangeTimestamp(coverage.at))
+  return coverage.kind === 'newer' && coverage.receipt ? `${line} · ${coverage.receipt}` : line
 }
 
 /** The strip's heading: how many records are sealed and how many checkpoints
@@ -585,7 +594,6 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
       // says something else.
       const reason = (row.receipt_check as { reason?: unknown } | null | undefined)?.reason
       const said = [problem === reason ? null : problem, receipt].filter(Boolean).join(' · ') || null
-      const failed = (row.receipt_check as { kind?: unknown } | null | undefined)?.kind === 'failed'
       const checkedText = `${checked} checkpoint${checked === 1 ? '' : 's'} held, receipt${checked === 1 ? '' : 's'} checked`
       switch (row.state) {
         case 'latest':
@@ -604,7 +612,7 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
             name,
             url,
             key,
-            status: `${held} receipt${held === 1 ? '' : 's'} ${failed ? 'did not pass the check' : 'not checked'}`,
+            status: `${held} receipt${held === 1 ? '' : 's'} ${receipt ? 'held, none passed' : 'not checked'}`,
             detail: said,
             tone: 'bad' as const
           }
@@ -614,7 +622,7 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
             url,
             key,
             status: 'no longer in your settings',
-            detail: checked > 0 ? checkedText : null,
+            detail: [checked > 0 ? checkedText : null, said].filter(Boolean).join(' · ') || null,
             tone: 'muted' as const
           }
         default:

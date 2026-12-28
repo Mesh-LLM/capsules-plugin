@@ -455,5 +455,8 @@ describe('the header with a witness receipt that does not count', () => {
     expect(last('off', receiptCheck)).toBe(receiptCheck)
     expect(last('pending', null)).toBe('no checkpoint held by a witness yet (witness on)')
     expect(last('latest', receiptCheck)).toBe('also held by a witness you don’t run')
+    expect(
+      heroStatusLine({ records: 2, confirmed: 1, disagreements: 0, witness: 'earlier', receiptCheck })
+    ).toContain(`earlier checkpoint · ${receiptCheck}`)
   })
 })

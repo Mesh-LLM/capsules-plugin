@@ -1710,7 +1710,7 @@ function IntegritySection({
            summary line renders only once a witness actually holds one. */}
         {registrationCopy ? (
           <div className="flex flex-col gap-0.5">
-            {registration.registered ? <p>{registrationCopy.witnessSummary}</p> : null}
+            {registration.registered || receiptCheckLine(card ?? null) ? <p>{registrationCopy.witnessSummary}</p> : null}
             {registrationCopy.registeredNoLaterThan ? (
               <p className="type-caption text-fg-faint">{registrationCopy.registeredNoLaterThan}</p>
             ) : null}

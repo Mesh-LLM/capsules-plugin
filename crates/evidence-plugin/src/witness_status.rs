@@ -211,11 +211,11 @@ pub(crate) fn check_scrapi_receipt(
     if evidence_request::receipt::check_form(receipt).is_err() {
         return Check::Failed("the receipt is malformed".into());
     }
-    let Some(raw) = key_hex
-        .and_then(|k| hex::decode(k).ok())
-        .filter(|k| k.len() == 32)
-    else {
+    let Some(key_hex) = key_hex else {
         return Check::NoKey;
+    };
+    let Some(raw) = hex::decode(key_hex).ok().filter(|k| k.len() == 32) else {
+        return Check::Unchecked(UNREADABLE_KEY.into());
     };
     let mut der = vec![
         0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
@@ -711,6 +711,9 @@ pub enum Check {
 pub(crate) const UNKNOWN_FORMAT: &str =
     "this plugin does not know the witness's signature format. Update the plugin.";
 
+/// A key is held for the witness and is no Ed25519 key.
+const UNREADABLE_KEY: &str = "the witness key this node holds cannot be read";
+
 /// The COSE `alg` values a receipt's check reads: a CLL witness receipt's
 /// (the verifier's own list) and a SCRAPI one's (Ed25519 under either code).
 const CLL_ALGS: [i128; 5] = [-8, -19, -7, -49, -50];
@@ -769,8 +772,11 @@ fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
     if receipt.get("entry_hash").and_then(Value::as_str) != Some(expected.as_str()) {
         return Check::Failed("the receipt is for a different entry than this checkpoint".into());
     }
-    let Some(pem) = key_hex.and_then(ed25519_pem) else {
+    let Some(key_hex) = key_hex else {
         return Check::NoKey;
+    };
+    let Some(pem) = ed25519_pem(key_hex) else {
+        return Check::Unchecked(UNREADABLE_KEY.into());
     };
     let Some(bytes) = receipt
         .get("receipt_b64")
@@ -1298,6 +1304,12 @@ mod tests {
         );
         // A failure outranks "could not be checked", whichever comes first; a
         // receipt that checks clears both.
+        for bad in ["zz", "ab"] {
+            assert_eq!(
+                check_receipt(&cp, &receipt, Some(bad)),
+                Check::Unchecked(UNREADABLE_KEY.into())
+            );
+        }
         for receipts in [[&unknown, &receipt], [&receipt, &unknown]] {
             assert_eq!(row(&receipts, &other, &url)["kind"], json!("failed"));
             assert_eq!(row(&receipts, fixture::PUBKEY_HEX, &url), Value::Null);

@@ -95,7 +95,10 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function witnessValue(state: WitnessState, receiptCheck: string | null): { value: string; tone: AttackTone } {
-  if (receiptCheck && state !== 'latest' && state !== 'earlier') return { value: receiptCheck, tone: 'warn' }
+  if (receiptCheck && state === 'earlier') {
+    return { value: `held up to an earlier checkpoint · ${receiptCheck}`, tone: 'warn' }
+  }
+  if (receiptCheck && state !== 'latest') return { value: receiptCheck, tone: 'warn' }
   switch (state) {
     case 'latest':
       return { value: 'held', tone: 'good' }
