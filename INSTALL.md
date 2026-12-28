@@ -57,7 +57,25 @@ third party except checkpoint hashes, sizes and times to the witnesses you name 
 public key id, with those, in an append-only log, and what is registered there cannot be removed.
 The switches are under Configuration ›
 Plugins › Capsules, and [`docs/SHARING-POLICY.md`](docs/SHARING-POLICY.md)
-explains each one. The plugin reads what you save there from mesh-llm's
+explains each one.
+
+**On mesh-llm v0.81.0 and earlier the console cannot save an On/Off switch.** "Save config" answers
+`expected enum string` and writes nothing, and a switch you have not set can show Off although its
+default is On ([mesh-llm#3379](https://github.com/Mesh-LLM/mesh-llm/issues/3379), fixed after
+v0.81.0). This is about the switches whose values are `on` and `off`. For those, write the setting into
+mesh-llm's config file instead, as a string under this plugin's entry, and restart the node:
+
+```toml
+[[plugin]]
+name = "capsules"
+
+[plugin.settings]
+join_network = "on"
+```
+
+Add the line to the entry you already have; do not add a second one.
+
+The plugin reads what you save there from mesh-llm's
 config file, found the way mesh-llm finds it: the file the node was started
 with (`mesh-llm serve --config <path>`; on Linux the plugin reads it from the
 node's command line and logs which file it uses), else the file a non-empty
