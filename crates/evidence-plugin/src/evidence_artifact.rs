@@ -1073,13 +1073,19 @@ fn current_form(statement: &[u8], key: &VerifyingKey) -> Option<Stated> {
         return None;
     }
     let claims = by_int(&header, 15)?.into_map().ok()?;
+    // This form may state its time under any offset; the rest of the answer's
+    // checks read UTC.
+    let issued_at = chrono::DateTime::parse_from_rfc3339(claim("issued_at")?.as_text()?)
+        .ok()?
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     Some(Stated {
         digest: sha256_hex(statement),
         cp: DecodedCheckpointCose {
             log_id: by_int(&claims, 1)?.into_text().ok()?,
             mmr_size: size("log_size")?,
             prev_size: size("prev_size")?,
-            timestamp: claim("issued_at")?.as_text()?.to_string(),
+            timestamp: issued_at,
             key_id: hex::encode(key.as_bytes()),
             // Read by no check of a history card.
             root: String::new(),
@@ -2928,6 +2934,42 @@ mod tests {
         *last.last_mut().unwrap() ^= 1;
         forged["history"][3]["checkpoint"] = json!(hex::encode(last));
         assert!(check_card(&forged, &key).is_err());
+    }
+
+    /// #824: a current-form time under an offset is read as the UTC instant.
+    #[test]
+    fn a_current_form_time_under_an_offset_is_read_as_utc() {
+        use ciborium::value::Value as Cbor;
+        let octets = |v: &Cbor| {
+            let mut out = Vec::new();
+            ciborium::into_writer(v, &mut out).unwrap();
+            out
+        };
+        let int = |n: i64| Cbor::Integer(n.into());
+        let text = |t: &str| Cbor::Text(t.into());
+        let header = Cbor::Map(vec![(
+            int(15),
+            Cbor::Map(vec![(int(1), text("https://log.example"))]),
+        )]);
+        let body = Cbor::Map(vec![
+            (text("kind"), text("cll-checkpoint")),
+            (text("log_size"), int(1)),
+            (text("prev_size"), int(0)),
+            (text("issued_at"), text("2026-12-27T01:30:00.5+01:30")),
+            (text("commitment"), Cbor::Bytes(vec![0; 32])),
+        ]);
+        let statement = octets(&Cbor::Tag(
+            18,
+            Box::new(Cbor::Array(vec![
+                Cbor::Bytes(octets(&header)),
+                Cbor::Map(Vec::new()),
+                Cbor::Bytes(octets(&body)),
+                Cbor::Bytes(vec![0; 64]),
+            ])),
+        ));
+        let read = current_form(&statement, &key().verifying_key()).unwrap();
+        assert_eq!(read.cp.timestamp, "2026-12-27T00:00:00.500Z");
+        assert_eq!(profile_time(&read.cp.timestamp), "2026-12-27T00:00:00Z");
     }
 
     fn artifact_json_of(wire: &Value) -> Value {
