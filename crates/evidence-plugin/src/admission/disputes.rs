@@ -10,6 +10,10 @@
 //! checked, asked for or issued by this node). Unlike the disputes row, the
 //! rule blocks, so a contradicted verdict counts only when its sealed time
 //! reads and lies inside the period.
+//!
+//! While the book does not read whole there are no rulings and the rule
+//! refuses no one: a line that does not read may be the `corroborated` that
+//! cancels a pair. The disputes row reads `not_read` in that decision.
 
 use std::collections::BTreeMap;
 
