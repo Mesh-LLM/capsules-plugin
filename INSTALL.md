@@ -455,7 +455,9 @@ a peer gets NO when this node holds contradicted referee verdicts about it on at
 answers is one occasion, however many referees judged it. A pair counts when a verdict on it says
 `contradicted` of the peer and none says `corroborated`; only referee checks this node asked for or
 made are counted, and only where the verdict's time reads. The sealed decision cites every verdict of
-each counted pair by a salted commitment. The Peers page counts verdicts, so its number can be higher.
+each counted pair by a salted commitment. The Peers page's "Swapped the model" column reads only the
+checks you asked for, so a peer refused on verdicts this node signed as referee can show "Not tested"
+there.
 While this node cannot read its own record whole (a torn line in it, or in the list of referee checks it
 asked for), the rule refuses no one, and the decision's disputes row reads `not_read`: a verdict it
 cannot read may be the one that cancels a pair. Today the referee reaches a verdict
