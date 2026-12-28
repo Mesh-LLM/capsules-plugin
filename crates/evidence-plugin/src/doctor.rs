@@ -1166,7 +1166,7 @@ const PAID_DEALS: &str = "paid_deals";
 pub(crate) fn paid_deals(ledger_dir: &std::path::Path, key_id: &str) -> Finding {
     let not_checked = |why: String| Finding::new(PAID_DEALS, STATE_NOT_CHECKED, why);
     // A count over part of the ledger would be a claim about all of it.
-    let records: Vec<Value> = match crate::chain_store::chain_lines(ledger_dir) {
+    let records: Vec<Value> = match crate::chain_store::whole_chain_lines(ledger_dir) {
         Ok(lines) => match lines
             .iter()
             .map(|l| crate::producer::jcs::decode_record(l))
