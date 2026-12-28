@@ -14,12 +14,13 @@
 - `capsules doctor` says how many paid exchanges have no deal, and why (#845).
 - `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked
   (#842).
-- `capsules show` also matches the serving node's exchange id, from that node's record once it is here. That a
-  reply's `X-Exchange-Id` is that id has not yet been checked on two nodes (#843).
+- `capsules show` also matches the serving node's exchange id, from that node's record once it is here and
+  matched to the request. That a reply's `X-Exchange-Id` is that id has not yet been checked on two nodes (#843).
 - The "Held by an outside witness" row puts the sentence about a witness receipt that does not count under it,
   not in a ragged column beside its label (#844).
 - A report's "Invoiced" and "Paid" lines use msat whenever the amount billed or agreed is not a whole number of
-  sat, so a receipt no longer shows "1 sat" beside "1,000 msat"; reports already signed keep their text (#837).
+  sat, so a receipt of a deal begun on this version no longer shows "1 sat" beside "1,000 msat"; reports already
+  signed keep their text, and a deal still open at the upgrade can still mix the two (#837).
 - `scripts/settlement-report.sh` stops at once on a capsulectl older than v0.1.27, or without jq, PyYAML or
   rfc8785, instead of failing after it has published the records (#840).
 
