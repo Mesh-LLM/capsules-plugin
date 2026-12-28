@@ -122,7 +122,9 @@ refused() { # what the message must say
 }
 echo 'capsulectl v0.1.26 (commit 0000000)' >"$work/version"
 refused "update it to v0.1.27 or later"
-rm "$work/version"
+echo 'capsulectl v0.1.27 (commit 0000000)' >"$work/version"
+run --with-receipts || { cat "$work/run.log"; fail "v0.1.27 itself was refused"; }
+rm -rf "$work/report" "$work/version"
 for module in yaml rfc8785; do
   echo 'raise ImportError' >"$work/py-missing/$module.py"
   PYTHONPATH="$work/py-missing:$work/py" refused "the Python module $module is missing"
