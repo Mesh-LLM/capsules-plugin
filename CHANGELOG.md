@@ -8,19 +8,21 @@
 
 ### Fixed
 
-- A paid exchange whose serving model could not be looked up no longer goes without a deal when the request named
-  a model: the deal names it only as what was asked, and its report says which model answered was not stated.
-  Where the request named none (`auto` included) there is still no deal, and the reason is kept (#845).
+- A paid exchange whose serving model could not be looked up now gets a deal when the request named a model: the
+  deal records that model as the one asked for, and its report says that the answering model was not stated. Where
+  the request named none (`auto` included) there is still no deal, and the reason is kept (#845).
 - `capsules doctor` says how many paid exchanges have no deal, and why (#845).
 - `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked
   (#842).
-- `capsules show` also matches the serving node's exchange id, from that node's record once it is here and
-  matched to the request. That a reply's `X-Exchange-Id` is that id has not yet been checked on two nodes (#843).
+- `capsules show` also matches the serving node's exchange id, from that node's record once it is here and matched
+  to the request. Not yet checked on two nodes: that a reply's `X-Exchange-Id` is this id (#843).
 - The "Held by an outside witness" row puts the sentence about a witness receipt that does not count under it,
   not in a ragged column beside its label (#844).
-- A report's "Invoiced" and "Paid" lines use msat whenever the amount billed or agreed is not a whole number of
-  sat, so a receipt of a deal begun on this version no longer shows "1 sat" beside "1,000 msat"; reports already
-  signed keep their text, and a deal still open at the upgrade can still mix the two (#837).
+- When any amount of a deal (invoiced, paid, the bill the payer's node accounted, or the agreed price) is not a
+  whole number of sat, its report's "Invoiced" and "Paid" lines both use msat: with 1,000 msat paid and a bill of
+  1,500 msat (1.5 sat) accounted, the paid line reads "1000 msat", not "1 sat". This holds for a deal begun on
+  this version; reports already signed keep their text, and a deal still open at the upgrade can still mix the two
+  (#837).
 - `scripts/settlement-report.sh` stops at once on a capsulectl older than v0.1.27, or without jq, PyYAML or
   rfc8785, instead of failing after it has published the records (#840).
 
