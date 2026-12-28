@@ -1157,6 +1157,93 @@ fn price_rule_first(mut findings: Vec<Finding>, described: &Value) -> Vec<Findin
     findings
 }
 
+/// The check name of [`paid_deals`].
+const PAID_DEALS: &str = "paid_deals";
+
+/// How many of this node's paid exchanges have no deal, and why, read from
+/// the sealed records (so it says the same after a restart). Free exchanges
+/// and the ones this node served are not counted.
+pub(crate) fn paid_deals(ledger_dir: &std::path::Path, key_id: &str) -> Finding {
+    let not_checked = |why: String| Finding::new(PAID_DEALS, STATE_NOT_CHECKED, why);
+    let records: Vec<Value> = match crate::chain_store::chain_lines(ledger_dir) {
+        Ok(lines) => lines
+            .iter()
+            .filter_map(|l| crate::producer::jcs::decode_record(l).ok())
+            .collect(),
+        Err(e) => return not_checked(format!("the ledger is not readable: {e}")),
+    };
+    // Which exchanges have a deal, from the index: no receipt is built, so a
+    // deal no checkpoint covers yet stops nothing.
+    let dealt = match crate::evidence_log::with_index(ledger_dir, key_id, |index| {
+        index
+            .deal_exchanges()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }) {
+        Ok(dealt) => dealt,
+        Err(e) => return not_checked(format!("the deals are not readable: {e}")),
+    };
+    let undealt =
+        match crate::deal_receipt::no_deal_lines(&records, &dealt, None, &mut std::io::sink()) {
+            Ok(undealt) => undealt,
+            Err(e) => return not_checked(format!("the deals are not readable: {e}")),
+        };
+    paid_deals_finding(&undealt, &crate::deal_flow::misses(ledger_dir))
+}
+
+/// [`paid_deals`] over the no-deal lines and the kept reasons.
+fn paid_deals_finding(
+    undealt: &[Value],
+    misses: &std::collections::HashMap<String, String>,
+) -> Finding {
+    let (mut older, mut no_model, mut unknown) = (0, 0, Vec::new());
+    for line in undealt {
+        let Some(id) = line["exchange_capsule_id"].as_str() else {
+            continue;
+        };
+        match line["reason"].as_str() {
+            Some("paid") => older += 1,
+            Some("missed")
+                if misses
+                    .get(id)
+                    .is_some_and(|r| r == crate::deal_flow::MISS_NO_MODEL) =>
+            {
+                no_model += 1
+            }
+            Some("missed") => unknown.push(id.to_string()),
+            _ => {}
+        }
+    }
+    let total = older + no_model + unknown.len();
+    if total == 0 {
+        return Finding::new(
+            PAID_DEALS,
+            STATE_PRESENT,
+            "every paid exchange has its deal",
+        );
+    }
+    let why: Vec<String> = [
+        (no_model, "nothing named the one model used"),
+        (unknown.len(), "no reason was kept"),
+        (older, "sealed before 0.1.27, which did not seal every one"),
+    ]
+    .iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, why)| format!("{n}: {why}"))
+    .collect();
+    let detail = format!("paid exchanges with no deal: {total} ({})", why.join("; "));
+    // Only an older version's are expected.
+    let state = if total == older {
+        STATE_PRESENT
+    } else {
+        STATE_MISSING
+    };
+    unknown
+        .into_iter()
+        .fold(Finding::new(PAID_DEALS, state, detail), Finding::with)
+}
+
 /// `doctor`: `{"findings": [...]}`.
 pub async fn handle_doctor(
     args: DoctorArgs,
@@ -1177,7 +1264,9 @@ pub async fn handle_doctor(
                 binding.as_ref(),
                 args.probe,
             )
-            .map(|f| {
+            .map(|mut f| {
+                let key_id = commitment::key_id(responder.signing_key);
+                f.push(paid_deals(responder.ledger_dir, &key_id));
                 // Admission's price rule (#105): the pack, its digest, the
                 // operator's profile digest and values.
                 let price = crate::admission::price::loaded_description();

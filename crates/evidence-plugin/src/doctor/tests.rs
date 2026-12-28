@@ -948,3 +948,28 @@ fn a_probe_that_fails_says_so_in_this_nodes_words() {
         );
     });
 }
+
+/// Mesh-LLM/capsules-plugin#845.
+#[test]
+fn doctor_counts_paid_exchanges_with_no_deal_and_says_why() {
+    let line = |id: &str, reason: &str| serde_json::json!({"exchange_capsule_id": id, "no_deal": true, "reason": reason});
+    let why = [("a".to_string(), crate::deal_flow::MISS_NO_MODEL.to_string())]
+        .into_iter()
+        .collect();
+    // Free and served exchanges are not counted.
+    let none = paid_deals_finding(&[line("f", "no_invoice"), line("s", "served")], &why);
+    assert_eq!(none.detail, "every paid exchange has its deal");
+    let older = paid_deals_finding(&[line("o", "paid")], &why);
+    assert_eq!(older.state, STATE_PRESENT);
+    let found = paid_deals_finding(
+        &[line("a", "missed"), line("b", "missed"), line("o", "paid")],
+        &why,
+    );
+    assert_eq!(found.state, STATE_MISSING);
+    assert_eq!(
+        found.detail,
+        "paid exchanges with no deal: 3 (1: nothing named the one model used; 1: no reason was \
+         kept; 1: sealed before 0.1.27, which did not seal every one)"
+    );
+    assert_eq!(found.records, ["b"]);
+}

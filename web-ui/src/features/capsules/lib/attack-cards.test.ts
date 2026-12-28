@@ -140,10 +140,11 @@ describe('buildAttackCards', () => {
   it('says a held receipt that does not count instead of "none held"', () => {
     const receiptCheck = 'a witness receipt is held, but could not be checked: its key is not fetched yet'
     const held = (witness: 'pending' | 'latest', check: string | null) =>
-      buildAttackCards({ records: 2, covered: 2, witness, rows: [], receiptCheck: check })[0].rows[2].value
-    expect(held('pending', receiptCheck)).toBe(receiptCheck)
-    expect(held('pending', null)).toBe('on · none held yet')
-    expect(held('latest', receiptCheck)).toBe('held')
+      buildAttackCards({ records: 2, covered: 2, witness, rows: [], receiptCheck: check })[0].rows[2]
+    expect(held('pending', receiptCheck)).toMatchObject({ value: 'receipt does not count', note: receiptCheck })
+    expect(held('pending', null).value).toBe('on · none held yet')
+    expect(held('latest', receiptCheck).value).toBe('held')
+    expect(held('latest', receiptCheck).note).toBeUndefined()
   })
 
   it('offers "Turn on a witness" only when the witness is off or unknown', () => {

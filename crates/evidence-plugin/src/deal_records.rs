@@ -57,8 +57,11 @@ pub struct Deal {
 }
 
 /// The baseline's `terms`: the item, and the price only where one is known.
-fn terms(item: &str, invoiced_msat: Option<u64>) -> Value {
-    let mut terms = json!({"item": item});
+fn terms(item: Option<&str>, invoiced_msat: Option<u64>) -> Value {
+    let mut terms = json!({});
+    if let Some(item) = item {
+        terms["item"] = json!(item);
+    }
     if let Some(msat) = invoiced_msat {
         terms["price_minor"] = json!(msat);
         terms["currency"] = json!("BTC");
@@ -126,6 +129,7 @@ impl Deal {
     /// refundable). `invoiced_msat` is the amount invoiced when the deal was
     /// agreed, stated as the price (currency `BTC`, which the profile counts
     /// in millisatoshi); `None` states none, never a guess or a paid sum.
+    #[cfg(test)]
     pub fn baseline(
         &self,
         at: &str,
@@ -134,6 +138,23 @@ impl Deal {
         asked_text: &str,
         model: &str,
         invoiced_msat: Option<u64>,
+    ) -> Result<Encoded, Error> {
+        self.baseline_naming(at, peer, nonce, asked_text, model, invoiced_msat, false)
+    }
+
+    /// [`Self::baseline`], where `asked_only` says `model` is what the request
+    /// asked for and nothing states what answered: the terms then name no
+    /// item (Mesh-LLM/capsules-plugin#845).
+    #[allow(clippy::too_many_arguments)]
+    pub fn baseline_naming(
+        &self,
+        at: &str,
+        peer: &str,
+        nonce: &str,
+        asked_text: &str,
+        model: &str,
+        invoiced_msat: Option<u64>,
+        asked_only: bool,
     ) -> Result<Encoded, Error> {
         let ids = |kinds: &[&str]| -> Result<Value, Error> {
             let mut m = Map::new();
@@ -167,7 +188,7 @@ impl Deal {
                         "verbatim_commitment": commitment,
                         "asked": {"item": asked},
                     },
-                    "terms": terms(item, invoiced_msat),
+                    "terms": terms((!asked_only).then_some(item), invoiced_msat),
                     "recourse": {"rail": RAIL, "refundable": false},
                 },
             });
@@ -515,6 +536,29 @@ mod tests {
             let records: Vec<&[u8]> = built.iter().map(|e| e.payload.as_slice()).collect();
             evidencebook_deal::check_chain(&records)
                 .unwrap_or_else(|err| panic!("settled {settled}: {err}"));
+        }
+    }
+
+    /// Mesh-LLM/capsules-plugin#845: what was asked is never stated as what
+    /// the terms are for, the digest fallback included.
+    #[test]
+    fn an_asked_only_model_is_asked_and_named_by_no_term() {
+        let d = deal();
+        for model in ["org/model", "org/model-2024-12-31-0101"] {
+            let built = d
+                .baseline_naming(
+                    &at(1_790_000_000),
+                    PEER,
+                    &"ab".repeat(32),
+                    "t",
+                    model,
+                    Some(1000),
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("{model}: {e}"));
+            let v: Value = serde_json::from_slice(&built.payload).unwrap();
+            assert!(v.pointer("/body/intent/asked/item").is_some(), "{model}");
+            assert!(v.pointer("/body/terms/item").is_none(), "{model}");
         }
     }
 }
