@@ -1180,32 +1180,66 @@ mod tests {
         assert_eq!(with(beside), OpenAiAdmissionDecision::Deny);
     }
 
-    /// #272: a book that does not read whole refuses no one by this rule, and
-    /// the decision says the disputes row was not read.
+    /// #272, read from a chain on disk at the first decision: five counted
+    /// pairs are a NO; with a torn line beside them the rule refuses no one,
+    /// and the decision says the disputes row was not read.
     #[test]
-    fn a_book_that_does_not_read_whole_refuses_no_one_and_says_so() {
-        let mut policy = policy(None);
-        policy.disputes = disputes::Threshold::parse(Some("on"), None).expect("parses");
-        let (admission, capsules, dir) = admission(policy);
-        std::fs::write(
-            dir.path()
-                .join("ledger")
-                .join(crate::verdict_counts::REQUESTED_FILENAME),
-            "{\"referee\":",
-        )
-        .unwrap();
-        let answer = admission.answer_at(
-            &selected(&remote(STRANGER)),
-            std::time::Instant::now(),
-            chrono::Utc::now(),
-        );
-        assert_eq!(answer.decision, OpenAiAdmissionDecision::Allow);
-        let block = sealed_block(&capsules);
-        assert_eq!(block["source"], "default");
-        assert_eq!(
-            (&block["rows"][3]["row"], &block["rows"][3]["result"]),
-            (&json!("disputes"), &json!("not_read"))
-        );
+    fn the_first_decision_reads_the_chain_and_a_torn_book_refuses_no_one() {
+        let at = chrono::Utc::now().format("%Y-%m-%dT%H:%MZ").to_string();
+        let lines: Vec<String> = (1..=5)
+            .map(|i| {
+                json!({"model_attestation": {"compute_attestation": {"adjudication_issued": {
+                    "verdict": format!("contradicted:{STRANGER}"),
+                    "verdict_capsule_id": format!("v{i}"), "referee_node_id": ALLOWED,
+                    "halves": [format!("a{i}"), format!("b{i}")],
+                    "half_node_ids": [STRANGER, DENIED], "issued_at": at,
+                }}}})
+                .to_string()
+            })
+            .collect();
+        for (requests, decision, result) in [
+            (None, OpenAiAdmissionDecision::Deny, "fail"),
+            (
+                Some("{\"referee\":"),
+                OpenAiAdmissionDecision::Allow,
+                "not_read",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("capsules.jsonl"), lines.join("\n")).unwrap();
+            if let Some(torn) = requests {
+                std::fs::write(
+                    dir.path().join(crate::verdict_counts::REQUESTED_FILENAME),
+                    torn,
+                )
+                .unwrap();
+            }
+            let mut policy = policy(None);
+            policy.disputes = disputes::Threshold::parse(Some("on"), None).expect("parses");
+            let sealed = Arc::new(std::sync::Mutex::new(None));
+            let keep = sealed.clone();
+            let admission = Admission::with_seal(
+                Ok(policy),
+                price::PriceRule::from_profile(None),
+                [1u8; 32],
+                Box::new(move |block| {
+                    *keep.lock().unwrap() = Some(Value::Object(block));
+                    Ok(())
+                }),
+                Arc::new(base::Base::new(dir.path().to_path_buf())),
+            );
+            let answer = admission.answer_at(
+                &selected(&remote(STRANGER)),
+                std::time::Instant::now(),
+                chrono::Utc::now(),
+            );
+            assert_eq!(answer.decision, decision, "{requests:?}");
+            let block = sealed.lock().unwrap().clone().expect("sealed");
+            assert_eq!(
+                (&block["rows"][3]["row"], &block["rows"][3]["result"]),
+                (&json!("disputes"), &json!(result))
+            );
+        }
     }
 
     /// #272: off is today's decision and record; the policy digest changes
