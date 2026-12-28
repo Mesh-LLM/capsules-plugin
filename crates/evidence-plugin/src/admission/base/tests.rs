@@ -1373,6 +1373,7 @@ fn only_the_anchors_registered_receipts_are_counted() {
             receipt("anchor", ReceiptStatus::NoKey),
         ],
         history: None,
+        checkpoint_form: None,
         boundary_anchor: None,
         producer_signature: None,
     };

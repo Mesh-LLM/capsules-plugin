@@ -1586,6 +1586,9 @@ fn verify_response_inner(
                 "records": v.records,
                 "checkpoints": v.checkpoints,
             });
+            if let Some(form) = v.checkpoint_form {
+                out["checkpoint_form"] = json!(form);
+            }
             if let Some(signature) = &v.producer_signature {
                 out["producer_signature"] = json!(signature.token());
                 if let crate::evidence_artifact::ProducerSignature::Verified { key_id } = &signature

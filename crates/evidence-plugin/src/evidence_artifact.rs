@@ -561,6 +561,9 @@ pub struct Checked {
     /// The producer's signature over the record of a plain `record` answer.
     /// `None` for any other answer.
     pub producer_signature: Option<ProducerSignature>,
+    /// Which CLL form a `history_card/2`'s checkpoints are in ([`FORM_CLL_01`]
+    /// or [`FORM_CLL_04`]); `None` for every other answer.
+    pub checkpoint_form: Option<&'static str>,
 }
 
 /// What became of one witness receipt.
@@ -631,6 +634,8 @@ struct Stated {
     cp: DecodedCheckpointCose,
     /// The statement's COSE octets, which a SCRAPI receipt is registered for.
     statement: Vec<u8>,
+    /// Read by [`current_form`]: its `cp` holds no commitment.
+    current_form: bool,
 }
 
 /// What a witness receipt is checked against: one checkpoint the answer is
@@ -650,7 +655,8 @@ impl Stated {
         Receipted {
             digest: self.digest.clone(),
             statement: self.statement.clone(),
-            record: Some(self.cp.to_checkpoint_record().digest()),
+            // As a `/3` checkpoint, a current-form one has no record.
+            record: (!self.current_form).then(|| self.cp.to_checkpoint_record().digest()),
         }
     }
 }
@@ -757,6 +763,7 @@ pub fn check_with(
     let mut held = Vec::new();
     let mut producer_signature = None;
     let mut history = None;
+    let mut checkpoint_form = None;
     // Receipts ride beside the signed envelope of an `inference-service-history/3`
     // History, which the node did not sign (ISH §5.2).
     let mut beside_receipts = false;
@@ -818,7 +825,8 @@ pub fn check_with(
         }
         (Some(t), _) if t == DERIVATION_HISTORY_CARD_2 => {
             let art = artifact_map(&env, Some(t))?;
-            let (served, listed) = card_2_chain(&env, &art, key)?;
+            let (served, listed, form) = card_2_chain(&env, &art, key)?;
+            checkpoint_form = Some(form);
             (served, Vec::new(), listed)
         }
         (None, Subject::CheckpointRange(a, b)) => {
@@ -978,6 +986,7 @@ pub fn check_with(
         held,
         receipts,
         history,
+        checkpoint_form,
         boundary_anchor: listed
             .iter()
             .rev()
@@ -1026,34 +1035,135 @@ fn card_chain(
     check_chain(listed, card)
 }
 
+/// A checkpoint statement in the current CLL form (interop profile §6.2.1),
+/// read from its own octets: `None` for any other form. Nothing
+/// here is verified; [`card_2_chain`] has the card's check verify every
+/// statement under the key this node expects before any of it is used.
+/// The line [`stated`] reads with refuses this form.
+fn current_form(statement: &[u8], key: &VerifyingKey) -> Option<Stated> {
+    use ciborium::value::Value as Cbor;
+    let parts = match ciborium::from_reader::<Cbor, _>(statement).ok()? {
+        Cbor::Tag(18, inner) => inner.into_array().ok()?,
+        _ => return None,
+    };
+    let [Cbor::Bytes(protected), _, Cbor::Bytes(payload), _] = parts.as_slice() else {
+        return None;
+    };
+    let entries = |bytes: &[u8]| {
+        ciborium::from_reader::<Cbor, _>(bytes)
+            .ok()?
+            .into_map()
+            .ok()
+    };
+    let (header, body) = (entries(protected)?, entries(payload)?);
+    let by_int = |map: &[(Cbor, Cbor)], label: i128| {
+        map.iter()
+            .find(|(k, _)| k.as_integer().is_some_and(|k| i128::from(k) == label))
+            .map(|(_, v)| v.clone())
+    };
+    let claim = |name: &str| {
+        body.iter()
+            .find(|(k, _)| k.as_text() == Some(name))
+            .map(|(_, v)| v)
+    };
+    let size = |name: &str| u64::try_from(claim(name)?.as_integer()?).ok();
+    // The current form says what it is in a `kind` claim and names no content
+    // type; this node's line writes the content type.
+    if by_int(&header, 3).is_some() || claim("kind")?.as_text() != Some("cll-checkpoint") {
+        return None;
+    }
+    let claims = by_int(&header, 15)?.into_map().ok()?;
+    // This form may state its time under any offset; the rest of the answer's
+    // checks read UTC.
+    let issued_at = chrono::DateTime::parse_from_rfc3339(claim("issued_at")?.as_text()?)
+        .ok()?
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    Some(Stated {
+        digest: sha256_hex(statement),
+        cp: DecodedCheckpointCose {
+            log_id: by_int(&claims, 1)?.into_text().ok()?,
+            mmr_size: size("log_size")?,
+            prev_size: size("prev_size")?,
+            timestamp: issued_at,
+            key_id: hex::encode(key.as_bytes()),
+            // Read by no check of a history card.
+            root: String::new(),
+            new_peak_hashes: Vec::new(),
+            prev_root: String::new(),
+            prev_peak_hashes: Vec::new(),
+            cadence_seconds: None,
+            consistency_proof: None,
+            cadence_invalid: false,
+        },
+        statement: statement.to_vec(),
+        current_form: true,
+    })
+}
+
+/// The CLL form of a card's checkpoints, told from their own octets.
+pub(crate) const FORM_CLL_01: &str = "cll-01";
+pub(crate) const FORM_CLL_04: &str = "cll-04";
+
 /// A `history_card/2` artifact (ER -03 §8.1.2): the card's own seven checks
-/// (`evidencebook::staple::check_history_card_2`, which reads every checkpoint
-/// under the first one's key), each checkpoint the responder's, and the last
-/// the anchor the card names. Returns the anchor and the listed entries.
+/// (`staple::check_history_card_2`, which reads every checkpoint under the
+/// first one's key), each checkpoint the responder's, and the last the anchor
+/// the card names. A card is in one CLL form, each checked by the release for
+/// it: the current form when every statement is in it, else the -01 form,
+/// whose reader refuses a current-form statement among the others. Returns the anchor, the listed entries and the form.
 fn card_2_chain(
     env: &Envelope,
     art: &Map<String, Value>,
     key: &VerifyingKey,
-) -> Result<(Stated, Vec<Stated>), CheckError> {
+) -> Result<(Stated, Vec<Stated>, &'static str), CheckError> {
     let history = art
         .get("history")
         .and_then(Value::as_array)
         .filter(|h| !h.is_empty() && h.len() <= MAX_ITEMS)
         .ok_or_else(|| CheckError::Answer("the history is malformed".into()))?;
-    let listed = history
+    let octets = history
         .iter()
-        .map(|entry| stated(&hex_member(entry, "checkpoint")?, key))
+        .map(|entry| hex_member(entry, "checkpoint"))
         .collect::<Result<Vec<_>, _>>()?;
-    evidencebook::staple::check_history_card_2(&env.artifact, &env.anchor.digest)
-        .map_err(|e| CheckError::Answer(e.to_string()))?;
+    let current: Option<Vec<Stated>> = octets
+        .iter()
+        .map(|statement| current_form(statement, key))
+        .collect();
+    let (listed, form) = match current {
+        Some(listed) => {
+            // Every statement must verify under `key`, for the one log the
+            // first names.
+            let trusted = evidencebook_v3::substrate::TrustedCheckpointKey {
+                log_id: listed[0].cp.log_id.clone(),
+                public_key: key.as_bytes().to_vec(),
+            };
+            evidencebook_v3::staple::check_history_card_2_with_keys(
+                &env.artifact,
+                &env.anchor.digest,
+                &[trusted],
+            )
+            .map_err(|e| CheckError::Answer(e.to_string()))?;
+            (listed, FORM_CLL_04)
+        }
+        None => {
+            let listed = octets
+                .iter()
+                .map(|statement| stated(statement, key))
+                .collect::<Result<Vec<_>, _>>()?;
+            evidencebook::staple::check_history_card_2(&env.artifact, &env.anchor.digest)
+                .map_err(|e| CheckError::Answer(e.to_string()))?;
+            (listed, FORM_CLL_01)
+        }
+    };
     let last = listed.last().expect("not empty");
     check_names(art, last)?;
     let served = Stated {
         digest: last.digest.clone(),
         cp: last.cp.clone(),
         statement: last.statement.clone(),
+        current_form: last.current_form,
     };
-    Ok((served, listed))
+    Ok((served, listed, form))
 }
 
 /// A `checkpoint_range` answer (ER -03 §8.1.3): one entry per position from
@@ -1171,6 +1281,7 @@ fn stated(statement: &[u8], key: &VerifyingKey) -> Result<Stated, CheckError> {
             digest: sha256_hex(statement),
             cp,
             statement: statement.to_vec(),
+            current_form: false,
         }),
         _ => fail("a checkpoint is not the responder's, or does not verify"),
     }
@@ -1243,6 +1354,7 @@ fn check_chain(
         digest: last.digest.clone(),
         cp: last.cp.clone(),
         statement: last.statement.clone(),
+        current_form: false,
     };
     Ok((served, listed))
 }
@@ -2733,6 +2845,135 @@ mod tests {
             matches!(&err, CheckError::Answer(m) if m.contains("position_missing")),
             "{err:?}"
         );
+    }
+
+    /// The agent-action-capsule vector's card in the current CLL form, with the
+    /// four members a served card adds, and the key its checkpoints are under.
+    fn current_form_card() -> (Value, VerifyingKey) {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/history-card-2-cll04.json"))
+                .unwrap();
+        let key = hex::decode(fixture["log_keys"][0].as_str().unwrap()).unwrap();
+        let key = VerifyingKey::from_bytes(&key.try_into().unwrap()).unwrap();
+        let mut card = fixture["card"].clone();
+        let last = card["history"].as_array().unwrap().last().unwrap();
+        let statement = hex::decode(last["checkpoint"].as_str().unwrap()).unwrap();
+        let stream = current_form(&statement, &key).unwrap().cp.log_id;
+        card["derivation"] = json!("history_card/2");
+        card["anchor"] = fixture["anchor"].clone();
+        card["evidence_stream"] = json!(stream);
+        card["subject"] = json!({"full_history": null});
+        (card, key)
+    }
+
+    /// `card` as a signed answer from a responder whose evidence key is not its
+    /// checkpoint key, checked with `checkpoint_key` as the latter.
+    fn check_card(card: &Value, checkpoint_key: &VerifyingKey) -> Result<Checked, CheckError> {
+        let (_dir, ledger, key, _ids) = producer_ledger(2, &[0, 1]);
+        let (stated, _) = anchors_of(&ledger, &key);
+        let own = json!({"subject": {"full_history": null}, "coverage": {"expected_pin": stated[1]}, "derivation": "history_card/2"});
+        let (_, wire) = ask_ledger(&ledger, &key, &own);
+        let ask = json!({"subject": {"full_history": null}, "coverage": {"expected_pin": card["anchor"]}, "derivation": "history_card/2"});
+        let sent = serde_json::to_vec(&ask).unwrap();
+        let env = envelope_of(&wire);
+        let mut anchor = env.anchor.clone();
+        anchor.digest = card["anchor"].as_str().unwrap().to_string();
+        let parts = EnvelopeParts {
+            subject: env.subject.clone(),
+            derivation: env.derivation.clone(),
+            anchor,
+            artifact: jcs_bytes(card),
+            verification: Vec::new(),
+            issued_at: env.issued_at.clone(),
+        };
+        let signed = envelope::sign(&sent, parts, &key).unwrap();
+        let reply: Value = serde_json::from_slice(&signed.encode(Binding::Json)).unwrap();
+        check_with(
+            &sent,
+            &request::parse_json(&sent).unwrap(),
+            &reply,
+            &key.verifying_key(),
+            Some(checkpoint_key),
+            &|_| None,
+        )
+    }
+
+    /// #824: a card whose checkpoints are in the current CLL form is read, and
+    /// the result says which form it was.
+    #[test]
+    fn a_current_form_history_card_2_is_read() {
+        let (card, key) = current_form_card();
+        let checked = check_card(&card, &key).unwrap();
+        assert_eq!(checked.anchor, card["anchor"].as_str().unwrap());
+        assert_eq!(
+            checked.checkpoints,
+            card["history"].as_array().unwrap().len()
+        );
+        assert_eq!(checked.checkpoint_form, Some(FORM_CLL_04));
+    }
+
+    /// #824: the current form is held to the same rules: the expected key, one
+    /// form per card, and checkpoints that verify.
+    #[test]
+    fn a_current_form_card_under_another_key_mixed_or_forged_is_refused() {
+        let (card, key) = current_form_card();
+        assert!(check_card(&card, &self::key().verifying_key()).is_err());
+
+        let (_dir, ledger, own, _ids) = producer_ledger(2, &[0, 1]);
+        let (stated, _) = anchors_of(&ledger, &own);
+        let ask = json!({"subject": {"full_history": null}, "coverage": {"expected_pin": stated[1]}, "derivation": "history_card/2"});
+        let (checked, wire) = ask_ledger(&ledger, &own, &ask);
+        assert_eq!(checked.unwrap().checkpoint_form, Some(FORM_CLL_01));
+        let old = artifact_json_of(&wire)["history"][0]["checkpoint"].clone();
+        let mut mixed = card.clone();
+        mixed["history"][0]["checkpoint"] = old;
+        assert!(check_card(&mixed, &key).is_err());
+
+        let mut forged = card.clone();
+        let mut last = hex::decode(forged["history"][3]["checkpoint"].as_str().unwrap()).unwrap();
+        *last.last_mut().unwrap() ^= 1;
+        forged["history"][3]["checkpoint"] = json!(hex::encode(last));
+        assert!(check_card(&forged, &key).is_err());
+    }
+
+    /// #824: a current-form time under an offset is read as the UTC instant.
+    #[test]
+    fn a_current_form_time_under_an_offset_is_read_as_utc() {
+        use ciborium::value::Value as Cbor;
+        let octets = |v: &Cbor| {
+            let mut out = Vec::new();
+            ciborium::into_writer(v, &mut out).unwrap();
+            out
+        };
+        let int = |n: i64| Cbor::Integer(n.into());
+        let text = |t: &str| Cbor::Text(t.into());
+        let header = Cbor::Map(vec![(
+            int(15),
+            Cbor::Map(vec![(int(1), text("https://log.example"))]),
+        )]);
+        let body = Cbor::Map(vec![
+            (text("kind"), text("cll-checkpoint")),
+            (text("log_size"), int(1)),
+            (text("prev_size"), int(0)),
+            (text("issued_at"), text("2026-12-27T01:30:00.5+01:30")),
+            (text("commitment"), Cbor::Bytes(vec![0; 32])),
+        ]);
+        let statement = octets(&Cbor::Tag(
+            18,
+            Box::new(Cbor::Array(vec![
+                Cbor::Bytes(octets(&header)),
+                Cbor::Map(Vec::new()),
+                Cbor::Bytes(octets(&body)),
+                Cbor::Bytes(vec![0; 64]),
+            ])),
+        ));
+        let read = current_form(&statement, &key().verifying_key()).unwrap();
+        assert_eq!(read.cp.timestamp, "2026-12-27T00:00:00.500Z");
+        assert_eq!(profile_time(&read.cp.timestamp), "2026-12-27T00:00:00Z");
+    }
+
+    fn artifact_json_of(wire: &Value) -> Value {
+        serde_json::from_slice(&envelope_of(wire).artifact).unwrap()
     }
 
     /// A `checkpoint_range` answer (ER -03 §8.1.3) is one entry per
