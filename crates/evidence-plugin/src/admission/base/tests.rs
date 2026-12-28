@@ -48,13 +48,7 @@ impl Book {
 
 /// A verdict whose time does not read: in the period.
 fn held(adverse: bool) -> HeldVerdict {
-    HeldVerdict {
-        id: "e".repeat(64),
-        referee: "r".to_string(),
-        pair: ["a".to_string(), "b".to_string()],
-        at: None,
-        adverse,
-    }
+    HeldVerdict { at: None, adverse }
 }
 
 fn passing() -> Book {
@@ -386,21 +380,25 @@ fn local_facts_count_settled_exchanges_held_halves_and_adverse_verdicts_in_the_p
         Some(&LocalFacts {
             exchanges: ids(&["ex-paid", "ex-unpaid"]),
             settled: ids(&["ex-paid"]),
+            rulings: ["v-recent", "v-old"]
+                .map(|id| Ruling {
+                    id: id.to_string(),
+                    pair: [format!("{id}-a"), format!("{id}-b")],
+                    at: at(if id == "v-recent" {
+                        "2026-10-20T00:00Z"
+                    } else {
+                        "2026-09-01T00:00Z"
+                    }),
+                    bucket: crate::verdict_counts::CONTRADICTED,
+                })
+                .to_vec(),
             rates: HashMap::new(),
             verdicts: vec![
                 HeldVerdict {
-                    id: "v-recent".to_string(),
-                    referee: "7700000000000000000000000000000000000000000000000000000000000005"
-                        .to_string(),
-                    pair: ["v-recent-a".to_string(), "v-recent-b".to_string()],
                     at: at("2026-10-20T00:00Z"),
                     adverse: true
                 },
                 HeldVerdict {
-                    id: "v-old".to_string(),
-                    referee: "7700000000000000000000000000000000000000000000000000000000000005"
-                        .to_string(),
-                    pair: ["v-old-a".to_string(), "v-old-b".to_string()],
                     at: at("2026-09-01T00:00Z"),
                     adverse: true
                 },

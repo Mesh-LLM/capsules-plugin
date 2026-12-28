@@ -655,13 +655,13 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
             config_setting(ADMISSION_DISPUTES_NO_KEY, config_enum(["off", "on"]))
                 .default_value(&"off")
                 .description(
-                    "On: refuse a peer this node holds at least the number below of contradicted \
-                     referee verdicts about, from the last 30 days. Counts only verdicts from \
-                     referee checks this node asked for or made. Today the referee reaches a \
+                    "On: refuse a peer this node holds contradicted referee verdicts about on at \
+                     least the number below of separate occasions in the last 30 days. Counts \
+                     only referee checks this node asked for or made. Today the referee reaches a \
                      verdict almost only on very short prompts such as a greeting, so a peer with \
                      no verdicts has not been shown to be honest. Needs referee checks to be on.",
                 )
-                .label("Refuse a peer after contradicted verdicts")
+                .label("Refuse a peer after contradicted answers")
                 .category(
                     ADMISSION_CATEGORY_ID,
                     ADMISSION_CATEGORY_LABEL,
@@ -674,10 +674,11 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
             config_setting(ADMISSION_DISPUTES_AT_KEY, config_integer())
                 .default_value(&5)
                 .description(
-                    "How many contradicted verdicts make the refusal above. 5 or more; a lower \
+                    "How many separate occasions make the refusal above: one pair of answers is \
+                     one occasion, however many referees judged it. 5 or more; a lower \
                      number is not accepted, and every peer is then refused until it is fixed.",
                 )
-                .label("Contradicted verdicts needed")
+                .label("Separate occasions needed")
                 .category(
                     ADMISSION_CATEGORY_ID,
                     ADMISSION_CATEGORY_LABEL,
@@ -885,12 +886,12 @@ mod tests {
                 ),
                 row(
                     "Which peers you route to",
-                    "Refuse a peer after contradicted verdicts",
+                    "Refuse a peer after contradicted answers",
                     ADMISSION_DISPUTES_NO_KEY
                 ),
                 row(
                     "Which peers you route to",
-                    "Contradicted verdicts needed",
+                    "Separate occasions needed",
                     ADMISSION_DISPUTES_AT_KEY
                 ),
                 row(

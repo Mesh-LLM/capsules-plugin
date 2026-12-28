@@ -1,18 +1,22 @@
 //! The disputes rule (#272, proposal B): off unless the node owner turns it
-//! on. With it on, a peer this node holds at least `number` contradicted
-//! referee verdicts about, inside [`super::base::DISPUTE_PERIOD_DAYS`], is a
-//! NO, and the decision cites them.
+//! on. With it on, a peer this node holds contradicted referee verdicts about
+//! on at least `number` separate occasions, inside
+//! [`super::base::DISPUTE_PERIOD_DAYS`], is a NO, and the decision cites them.
 //!
-//! The verdicts are the ones [`crate::verdict_counts::fold`] counts (signature
+//! An occasion is one pair of answers, however many referees judged it. A pair
+//! counts when a verdict on it says `contradicted` of the peer and none says
+//! `corroborated`; an `inconclusive` beside it does not cancel it. The
+//! verdicts are the ones [`crate::verdict_counts::rulings`] reads (signature
 //! checked, asked for or issued by this node). Unlike the disputes row, the
-//! rule blocks, so a verdict counts here only when its sealed time reads and
-//! lies inside the period.
+//! rule blocks, so a contradicted verdict counts only when its sealed time
+//! reads and lies inside the period.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
 
-use super::base::{HeldVerdict, DISPUTE_PERIOD_DAYS};
+use super::base::{Ruling, DISPUTE_PERIOD_DAYS};
+use crate::verdict_counts::{CONTRADICTED, CORROBORATED};
 
 pub const ON_SETTING: &str = "CAPSULES_ADMISSION_DISPUTES_NO";
 pub const NUMBER_SETTING: &str = "CAPSULES_ADMISSION_DISPUTES_AT";
@@ -27,15 +31,23 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    /// The rule the two settings give; `None` while it is off, the default. A
-    /// switch that is not `on` or `off`, or with it on a number that is not a
-    /// whole number of at least [`MIN_NUMBER`], is an error.
-    pub fn parse(on: Option<&str>, number: Option<&str>) -> anyhow::Result<Option<Self>> {
+    /// Whether the switch reads `on`; anything but `on`, `off` or unset is an
+    /// error.
+    pub fn switched_on(on: Option<&str>) -> anyhow::Result<bool> {
         match on.map(str::trim).filter(|v| !v.is_empty()) {
-            None => return Ok(None),
-            Some(v) if v.eq_ignore_ascii_case("off") => return Ok(None),
-            Some(v) if v.eq_ignore_ascii_case("on") => {}
+            None => Ok(false),
+            Some(v) if v.eq_ignore_ascii_case("off") => Ok(false),
+            Some(v) if v.eq_ignore_ascii_case("on") => Ok(true),
             Some(v) => anyhow::bail!("{ON_SETTING} must be `on` or `off`, not {v:?}"),
+        }
+    }
+
+    /// The rule the two settings give; `None` while it is off, the default,
+    /// and the number is then not looked at. With it on, a number that is not
+    /// a whole number of at least [`MIN_NUMBER`] is an error.
+    pub fn parse(on: Option<&str>, number: Option<&str>) -> anyhow::Result<Option<Self>> {
+        if !Self::switched_on(on)? {
+            return Ok(None);
         }
         let number = match number.map(str::trim).filter(|v| !v.is_empty()) {
             None => MIN_NUMBER,
@@ -52,18 +64,23 @@ impl Threshold {
         Ok(Some(Self { number }))
     }
 
-    /// The capsule ids of the verdicts that make a NO; `None` below the number.
-    pub fn met<'a>(&self, held: &'a [HeldVerdict], now: DateTime<Utc>) -> Option<Vec<&'a str>> {
+    /// The counted pairs, each as the capsule ids of every verdict held on it;
+    /// `None` below the number.
+    pub fn met<'a>(&self, held: &'a [Ruling], now: DateTime<Utc>) -> Option<Vec<Vec<&'a str>>> {
         let oldest = now - Duration::days(DISPUTE_PERIOD_DAYS);
-        let mut counted = BTreeSet::new();
-        let ids: Vec<&str> = held
-            .iter()
-            .filter(|v| v.adverse && v.at.is_some_and(|at| at >= oldest && at <= now))
-            // What counts once. For once per pair of answers, whichever
-            // referee judged it: `v.pair.clone()`.
-            .filter(|v| counted.insert((v.referee.clone(), v.pair.clone())))
-            .map(|v| v.id.as_str())
+        let mut pairs: BTreeMap<&[String; 2], Vec<&Ruling>> = BTreeMap::new();
+        for ruling in held {
+            pairs.entry(&ruling.pair).or_default().push(ruling);
+        }
+        let counted: Vec<Vec<&str>> = pairs
+            .values()
+            .filter(|on_pair| {
+                on_pair.iter().any(|r| {
+                    r.bucket == CONTRADICTED && r.at.is_some_and(|at| at >= oldest && at <= now)
+                }) && !on_pair.iter().any(|r| r.bucket == CORROBORATED)
+            })
+            .map(|on_pair| on_pair.iter().map(|r| r.id.as_str()).collect())
             .collect();
-        (ids.len() >= self.number).then_some(ids)
+        (counted.len() >= self.number).then_some(counted)
     }
 }

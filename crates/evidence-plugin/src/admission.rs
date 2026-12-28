@@ -216,10 +216,15 @@ impl Policy {
             read(stake::INPUT_SETTING)?.as_deref(),
             read(stake::OUTPUT_SETTING)?.as_deref(),
         )?;
-        policy.disputes = disputes::Threshold::parse(
-            read(disputes::ON_SETTING)?.as_deref(),
-            read(disputes::NUMBER_SETTING)?.as_deref(),
-        )?;
+        // The number is read only with the rule on: off, nothing about it can
+        // change a decision.
+        let on = read(disputes::ON_SETTING)?;
+        if disputes::Threshold::switched_on(on.as_deref())? {
+            policy.disputes = disputes::Threshold::parse(
+                on.as_deref(),
+                read(disputes::NUMBER_SETTING)?.as_deref(),
+            )?;
+        }
         Ok(policy)
     }
 
@@ -595,6 +600,9 @@ impl Admission {
                     .as_ref()
                     .map(|policy| policy.operator(&peer))
                     .unwrap_or_default();
+                if self.policy.as_ref().is_some_and(|p| p.disputes.is_some()) {
+                    self.base.first_read();
+                }
                 let rows = self.base.read(&peer, operator, at, now);
                 let decided = match &self.policy {
                     Some(policy) => policy.verdict_of(&peer, &rows.decision).unwrap_or_else(|| {
@@ -663,15 +671,16 @@ impl Admission {
             self.policy.as_ref().and_then(|policy| policy.disputes),
             &rows,
         ) {
-            if let Some(ids) = rule.met(&rows.verdicts, now) {
+            if let Some(pairs) = rule.met(&rows.rulings, now) {
                 (verdict, source) = (Verdict::No, Source::Disputes);
                 // By commitment, as the card is: a clear id would lead to
                 // the peer the verdict names.
-                let cited: Vec<Value> = ids
+                let cite = |id: &&str| json!({"alg": "SHA-256", "digest": peer_commitment(id, &self.salt)});
+                let cited: Vec<Vec<Value>> = pairs
                     .iter()
-                    .map(|id| json!({"alg": "SHA-256", "digest": peer_commitment(id, &self.salt)}))
+                    .map(|on_pair| on_pair.iter().map(cite).collect())
                     .collect();
-                disputed = Some(json!({"threshold": rule.number, "verdicts": cited}));
+                disputed = Some(json!({"threshold": rule.number, "pairs": cited}));
             }
         }
         let mut block = self.block(peer.as_deref(), verdict, source, rows.as_ref(), event);
@@ -969,9 +978,6 @@ mod tests {
             1,
             1,
             vec![base::HeldVerdict {
-                id: "e".repeat(64),
-                referee: "r".to_string(),
-                pair: ["a".to_string(), "b".to_string()],
                 at: None,
                 adverse: false,
             }],
@@ -1023,9 +1029,6 @@ mod tests {
     fn an_adverse_adjudication_is_sealed_as_a_row_and_never_blocks_on_its_own() {
         let at = std::time::Instant::now();
         let adverse = vec![base::HeldVerdict {
-            id: "e".repeat(64),
-            referee: "r".to_string(),
-            pair: ["a".to_string(), "b".to_string()],
             at: None,
             adverse: true,
         }];
@@ -1055,45 +1058,41 @@ mod tests {
         }
     }
 
-    /// A held `contradicted` verdict, sealed `days` ago.
-    fn contradicted(id: usize, days: i64) -> base::HeldVerdict {
-        base::HeldVerdict {
-            id: format!("{id:064x}"),
-            referee: "r".to_string(),
-            pair: [format!("a{id}"), format!("b{id}")],
+    /// Verdict `n` on pair `pair`, saying `bucket` of the peer, `days` ago.
+    fn ruled(n: usize, pair: usize, bucket: &'static str, days: i64) -> base::Ruling {
+        base::Ruling {
+            id: format!("{n:064x}"),
+            pair: [format!("a{pair}"), format!("b{pair}")],
             at: Some(chrono::Utc::now() - chrono::Duration::days(days)),
-            adverse: true,
+            bucket,
         }
     }
 
-    /// The answer and the sealed block for a peer this node holds `verdicts`
+    /// A contradicted verdict on a pair of its own.
+    fn contradicted(n: usize, days: i64) -> base::Ruling {
+        ruled(n, n, crate::verdict_counts::CONTRADICTED, days)
+    }
+
+    /// The answer and the sealed block for a peer this node holds `rulings`
     /// about, under the disputes setting `number` (`None`: off).
     fn disputed(
         number: Option<&str>,
-        verdicts: Vec<base::HeldVerdict>,
+        rulings: Vec<base::Ruling>,
     ) -> (OpenAiAdmissionDecision, Value) {
         let at = std::time::Instant::now();
         let mut policy = policy(None);
-        policy.disputes = number.map(|n| {
-            disputes::Threshold::parse(Some("on"), Some(n))
-                .expect("parses")
-                .expect("on")
-        });
+        policy.disputes =
+            number.and_then(|n| disputes::Threshold::parse(Some("on"), Some(n)).expect("parses"));
         let (admission, capsules, _dir) = admission(policy);
         all_rows_pass(&admission, STRANGER, at);
-        admission.base.set_facts_for_test(
-            STRANGER,
-            "ab00000000000000000000000000000000000000000000000000000000000006",
-            3,
-            3,
-            verdicts,
-        );
+        admission.base.set_rulings_for_test(STRANGER, rulings);
         let answer = admission.answer_at(&selected(&remote(STRANGER)), at, chrono::Utc::now());
         (answer.decision, sealed_block(&capsules))
     }
 
-    /// #272 (B): with the rule on, the threshold's number of contradicted
-    /// verdicts inside 30 days is a NO that cites them; one fewer is not.
+    /// #272 (B): with the rule on, contradicted verdicts on the threshold's
+    /// number of pairs inside 30 days are a NO that cites them; one fewer is
+    /// not.
     #[test]
     fn enough_contradicted_verdicts_are_a_no_that_cites_them() {
         let held = |n: usize| (1..=n).map(|i| contradicted(i, 1)).collect::<Vec<_>>();
@@ -1111,15 +1110,15 @@ mod tests {
             (&json!("NO"), &json!("disputes"))
         );
         assert_eq!(block["disputes"]["threshold"], 5);
-        let cited = block["disputes"]["verdicts"].as_array().unwrap();
-        assert_eq!(cited.len(), 5);
+        let pairs = block["disputes"]["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 5);
         // Cited by commitment only: no counted id, and so no peer, can be
         // read off the record.
         let sealed = block.to_string();
         for i in 1..=5usize {
             assert!(!sealed.contains(&format!("{i:064x}")), "{sealed}");
         }
-        assert!(cited.iter().all(|c| c["alg"] == "SHA-256"));
+        assert!(pairs.iter().all(|p| p[0]["alg"] == "SHA-256"));
 
         let (decision, _) = disputed(Some("6"), held(5));
         assert_eq!(decision, OpenAiAdmissionDecision::Allow);
@@ -1127,51 +1126,65 @@ mod tests {
         assert_eq!(decision, OpenAiAdmissionDecision::Deny);
     }
 
-    /// #272: only a verdict demonstrably inside the period counts, and only a
-    /// contradicted one.
+    /// #272: one pair is one occasion, however many referees judged it, and
+    /// every verdict on a counted pair is cited.
     #[test]
-    fn old_undated_future_and_unadverse_verdicts_do_not_block() {
-        let four = || (1..=4).map(|i| contradicted(i, 1)).collect::<Vec<_>>();
-        let undated = base::HeldVerdict {
+    fn a_pair_counts_once_whatever_number_of_referees_judged_it() {
+        let both = |pairs: usize| {
+            (1..=pairs)
+                .flat_map(|p| {
+                    [1, 2].map(|r| ruled(p * 10 + r, p, crate::verdict_counts::CONTRADICTED, 1))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            disputed(Some("5"), both(3)).0,
+            OpenAiAdmissionDecision::Allow
+        );
+        let (decision, block) = disputed(Some("5"), both(5));
+        assert_eq!(decision, OpenAiAdmissionDecision::Deny);
+        let pairs = block["disputes"]["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 5);
+        assert!(pairs.iter().all(|p| p.as_array().unwrap().len() == 2));
+    }
+
+    /// #272: a `corroborated` on a pair cancels it, an `inconclusive` does
+    /// not, and only a contradicted verdict demonstrably inside the period
+    /// counts.
+    #[test]
+    fn cancelled_old_undated_and_future_pairs_do_not_block() {
+        use crate::verdict_counts::{CONTRADICTED, CORROBORATED, INCONCLUSIVE};
+        let with = |fifth: Vec<base::Ruling>| {
+            let mut held: Vec<_> = (1..=4).map(|i| contradicted(i, 1)).collect();
+            held.extend(fifth);
+            disputed(Some("5"), held).0
+        };
+        let undated = base::Ruling {
             at: None,
             ..contradicted(9, 1)
         };
-        let cleared = base::HeldVerdict {
-            adverse: false,
-            ..contradicted(9, 1)
-        };
-        for fifth in [contradicted(9, 31), contradicted(9, -1), undated, cleared] {
-            let mut held = four();
-            held.push(fifth.clone());
-            let (decision, _) = disputed(Some("5"), held);
-            assert_eq!(decision, OpenAiAdmissionDecision::Allow, "{fifth:?}");
+        for fifth in [
+            vec![contradicted(9, 31)],
+            vec![contradicted(9, -1)],
+            vec![undated],
+            vec![ruled(9, 9, INCONCLUSIVE, 1)],
+            vec![ruled(9, 9, CONTRADICTED, 1), ruled(8, 9, CORROBORATED, 1)],
+        ] {
+            assert_eq!(
+                with(fifth.clone()),
+                OpenAiAdmissionDecision::Allow,
+                "{fifth:?}"
+            );
         }
-    }
-
-    /// #272: counted as the Peers page counts, once per referee and pair, so
-    /// two referees on one pair are two.
-    #[test]
-    fn verdicts_count_once_per_referee_and_pair() {
-        let one = contradicted(1, 1);
-        let mut held: Vec<_> = (2..=4).map(|i| contradicted(i, 1)).collect();
-        held.push(one.clone());
-        held.push(one.clone());
-        assert_eq!(
-            disputed(Some("5"), held.clone()).0,
-            OpenAiAdmissionDecision::Allow
-        );
-        held.push(base::HeldVerdict {
-            referee: "other".to_string(),
-            ..one
-        });
-        assert_eq!(disputed(Some("5"), held).0, OpenAiAdmissionDecision::Deny);
+        let beside = vec![ruled(9, 9, CONTRADICTED, 1), ruled(8, 9, INCONCLUSIVE, 1)];
+        assert_eq!(with(beside), OpenAiAdmissionDecision::Deny);
     }
 
     /// #272: off is today's decision and record; the policy digest changes
     /// only when the rule is on; a number below 5 is refused.
     #[test]
     fn the_disputes_rule_is_off_unless_set_and_never_below_five() {
-        let held = (1..=9).map(|i| contradicted(i, 1)).collect();
+        let held = (1..=9).map(|i| contradicted(i, 1)).collect::<Vec<_>>();
         let (decision, block) = disputed(None, held);
         assert_eq!(decision, OpenAiAdmissionDecision::Allow);
         assert_eq!(block["source"], "default");

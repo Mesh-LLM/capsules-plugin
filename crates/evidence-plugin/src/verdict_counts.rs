@@ -134,6 +134,24 @@ fn verdict_block(record: &Value) -> Option<(&Value, &'static str, bool)> {
 /// peer id, given the pairs this node asked about (`requested`, see
 /// [`read_requested`]). Each (referee, pair of halves) counts once.
 pub fn fold(records: &[Value], requested: &HashSet<PairKey>) -> BTreeMap<String, Vec<PeerVerdict>> {
+    read(records, requested, true)
+}
+
+/// [`fold`] with every verdict kept, a referee's later ones on a pair it
+/// already judged included: what the disputes admission rule reads, where a
+/// later `corroborated` cancels.
+pub fn rulings(
+    records: &[Value],
+    requested: &HashSet<PairKey>,
+) -> BTreeMap<String, Vec<PeerVerdict>> {
+    read(records, requested, false)
+}
+
+fn read(
+    records: &[Value],
+    requested: &HashSet<PairKey>,
+    once: bool,
+) -> BTreeMap<String, Vec<PeerVerdict>> {
     let mut seen_pairs: BTreeSet<PairKey> = BTreeSet::new();
     let mut by_peer: BTreeMap<String, Vec<PeerVerdict>> = BTreeMap::new();
     for record in records {
@@ -170,7 +188,7 @@ pub fn fold(records: &[Value], requested: &HashSet<PairKey>) -> BTreeMap<String,
             continue;
         }
         let halves = key.1.clone();
-        if !seen_pairs.insert(key) {
+        if !seen_pairs.insert(key) && once {
             continue;
         }
         for peer in [a, b] {
