@@ -14,6 +14,11 @@ with no signed report yet now shows no amount.
   occasions (pairs of answers) in the last 30 days; the number is a setting, never below 5, and the sealed decision
   cites the verdicts (#272).
 
+### Changed
+
+- The Evidence page and saved receipt pages use the report viewer in npm `@action-state-group/capsule-viewer` 0.49.0
+  (from 0.47.0). The receipt page `capsules receipt` writes is regenerated from it.
+
 ### Fixed
 
 - **`capsules show` states the agreed amount only where it matches a record this node signed (#832).** Otherwise it
