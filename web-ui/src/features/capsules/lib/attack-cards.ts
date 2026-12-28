@@ -40,6 +40,8 @@ export type AttackCardInputs = {
   /** Records an own checkpoint covers; `null` when the node reports no coverage. */
   covered: number | null
   witness: WitnessState
+  /** `receiptCheckLine`: a witness receipt held that does not count. */
+  receiptCheck?: string | null
   rows: readonly PaneCRow[]
   /** The page's role (#388): a node that only sells reads the swapped-model
    *  card from the seller's side. */
@@ -92,7 +94,11 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-function witnessValue(state: WitnessState): { value: string; tone: AttackTone } {
+function witnessValue(state: WitnessState, receiptCheck: string | null): { value: string; tone: AttackTone } {
+  if (receiptCheck && state === 'earlier') {
+    return { value: `held up to an earlier checkpoint · ${receiptCheck}`, tone: 'warn' }
+  }
+  if (receiptCheck && state !== 'latest') return { value: receiptCheck, tone: 'warn' }
   switch (state) {
     case 'latest':
       return { value: 'held', tone: 'good' }
@@ -143,7 +149,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
   // The badge and the first two rows count only what this node asked for; say so beside the third row, which does not.
   const checkedBadge = `your checks: ${checked === 0 ? 'none yet' : checkedLine}`
 
-  const witnessRow = witnessValue(witness)
+  const witnessRow = witnessValue(witness, input.receiptCheck ?? null)
   const rewrote: AttackCard = {
     id: 'rewrote',
     title: 'Rewrote the record',

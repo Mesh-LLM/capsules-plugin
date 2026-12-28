@@ -33,9 +33,19 @@ export type HeroCounts = {
   /** The latest witnessed checkpoint's time (`latestWitnessed`), as
    *  recorded; `null` when none is reported. */
   witnessedAt?: string | null
+  /** `receiptCheckLine`: a receipt held that does not count. */
+  receiptCheck?: string | null
 }
 
-function witnessPhrase(state: WitnessState, witnessedAt: string | null): string {
+function witnessPhrase(state: WitnessState, witnessedAt: string | null, receiptCheck: string | null): string {
+  // With no checkpoint held and checked, a receipt that is held is said,
+  // never "no checkpoint held".
+  if (receiptCheck && state !== 'latest' && state !== 'earlier') return receiptCheck
+  const phrase = witnessStands(state, witnessedAt)
+  return receiptCheck && state === 'earlier' ? `${phrase} · ${receiptCheck}` : phrase
+}
+
+function witnessStands(state: WitnessState, witnessedAt: string | null): string {
   switch (state) {
     // Sherlock2's ruling on #411: up to the latest checkpoint a witness
     // holds, by its time, so the header and each row's line agree.
@@ -63,7 +73,7 @@ export function heroStatusLine(counts: HeroCounts): string {
     plural(counts.records, 'record'),
     `${counts.confirmed} saved as confirmed`,
     plural(counts.disagreements, 'disagreement'),
-    witnessPhrase(counts.witness, counts.witnessedAt ?? null)
+    witnessPhrase(counts.witness, counts.witnessedAt ?? null, counts.receiptCheck ?? null)
   ].join(' · ')
 }
 

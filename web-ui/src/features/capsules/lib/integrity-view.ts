@@ -97,6 +97,31 @@ export function witnessName(url: unknown): string {
   return rest.split('/')[0].split('@').pop() ?? rest
 }
 
+/** What is said of a witness receipt that is held and does not count, from a
+ *  `witness_status` row's `receipt_check`; the two cases have their own words.
+ *  `null` when the row has none. */
+function receiptCheckSentence(row: JsonRecord): string | null {
+  const check = row.receipt_check as { kind?: unknown; reason?: unknown } | null | undefined
+  if (!check || typeof check.reason !== 'string') return null
+  const what = check.kind === 'failed' ? 'did not pass the check' : 'could not be checked'
+  return `a witness receipt is held, but ${what}: ${check.reason}`
+}
+
+/** The one such line for the node: a receipt that did not pass the check is
+ *  said before one that could not be checked. Where an earlier checkpoint is
+ *  held and checked, only a receipt on the latest one is said: an older one
+ *  says nothing about where the latest stands. */
+export function receiptCheckLine(card: JsonRecord | null | undefined): string | null {
+  const rows = Array.isArray(card?.witness_status) ? (card.witness_status as unknown[]) : []
+  const earlier = checkpointRegistration(card).witnessState === 'earlier'
+  const held = rows
+    .filter((row): row is JsonRecord => !!row && typeof row === 'object')
+    .filter((row) => !earlier || (row.receipt_check as { latest?: unknown } | null | undefined)?.latest === true)
+  const failed = (row: JsonRecord) => (row.receipt_check as { kind?: unknown } | null | undefined)?.kind === 'failed'
+  const worst = [...held.filter(failed), ...held].find((row) => receiptCheckSentence(row) !== null)
+  return worst ? receiptCheckSentence(worst) : null
+}
+
 export function checkpointRegistration(card: JsonRecord | null | undefined): CheckpointRegistration {
   const checkpointCount = typeof card?.checkpoint_count === 'number' ? card.checkpoint_count : null
   const witnesses = checkedWitnesses(card)
@@ -193,7 +218,12 @@ export function buildSetupSteps(
       key: 'checkpoints',
       title: 'Have an outside witness hold your checkpoints',
       done: held,
-      status: witnessPill[registration.witnessState],
+      status:
+        registration.witnessState === 'latest'
+          ? witnessPill.latest
+          : registration.witnessState === 'earlier'
+            ? [witnessPill.earlier, receiptCheckLine(card)].filter(Boolean).join(' · ')
+            : (receiptCheckLine(card) ?? witnessPill[registration.witnessState]),
       tone: held ? 'good' : registration.witnessState === 'unknown' ? 'muted' : 'pending',
       body: held
         ? null
@@ -267,7 +297,9 @@ function nonProducerWitnessCount(witnesses: readonly unknown[]): number {
 
 /** The registration copy for a latest checkpoint no witness holds: why, by
  *  the same fact the hero line reads. */
-function unwitnessedSummary(state: WitnessState): string {
+function unwitnessedSummary(state: WitnessState, receipt: string | null): string {
+  if (receipt && state === 'earlier') return `Latest checkpoint: ${receipt} · an earlier one is held by a witness`
+  if (receipt) return `Checkpointed locally · ${receipt}`
   switch (state) {
     case 'earlier':
       return 'Latest checkpoint not held by a witness yet · an earlier one is'
@@ -295,7 +327,7 @@ export function buildRegistrationCopy(card: JsonRecord | null | undefined): Regi
   // fact rung 1 renders (D1).
   if (!registration.registered) {
     return {
-      witnessSummary: unwitnessedSummary(registration.witnessState),
+      witnessSummary: unwitnessedSummary(registration.witnessState, receiptCheckLine(card)),
       registeredNoLaterThan: timestamp ? `checkpointed no later than ${timestamp}` : null
     }
   }
@@ -328,7 +360,10 @@ export function coveredRecordCount(card: JsonRecord | null | undefined): number 
  *  node's count; `newer` -- a witness holds a checkpoint, but this record is
  *  newer than it; `none` -- no witness holds any checkpoint from this node.
  *  `at` is the witnessed checkpoint's time, as recorded. */
-export type WitnessCoverage = { kind: 'covered'; at: string } | { kind: 'newer'; at: string } | { kind: 'none' }
+export type WitnessCoverage =
+  | { kind: 'covered'; at: string }
+  | { kind: 'newer'; at: string; receipt?: string }
+  | { kind: 'none'; receipt?: string }
 
 /** The latest checkpoint a witness holds: its time and how many RECORDS it
  *  covers (`latest_witnessed`), or null when no witness holds one or the
@@ -354,22 +389,26 @@ export function witnessCoverageByRecord(
   if (!card) return coverage
   const state = checkpointRegistration(card).witnessState
   if (state === 'pending') {
-    ledgerOrderIds.forEach((id) => coverage.set(id, { kind: 'none' }))
+    const receipt = receiptCheckLine(card)
+    ledgerOrderIds.forEach((id) => coverage.set(id, receipt ? { kind: 'none', receipt } : { kind: 'none' }))
     return coverage
   }
   const witnessed = state === 'latest' || state === 'earlier' ? latestWitnessed(card) : null
   if (!witnessed) return coverage
-  ledgerOrderIds.forEach((id, index) =>
-    coverage.set(id, { kind: index < witnessed.records ? 'covered' : 'newer', at: witnessed.at })
-  )
+  const receipt = state === 'earlier' ? receiptCheckLine(card) : null
+  ledgerOrderIds.forEach((id, index) => {
+    if (index < witnessed.records) coverage.set(id, { kind: 'covered', at: witnessed.at })
+    else coverage.set(id, receipt ? { kind: 'newer', at: witnessed.at, receipt } : { kind: 'newer', at: witnessed.at })
+  })
   return coverage
 }
 
 /** The one line a record's witness coverage reads as, on its chip and in
  *  its checks panel alike, the time in the viewer's zone, named. */
 export function witnessCoverageLine(coverage: WitnessCoverage): string {
-  if (coverage.kind === 'none') return WITNESS_CHIP_LINE.none
-  return WITNESS_CHIP_LINE[coverage.kind](formatExchangeTimestamp(coverage.at))
+  if (coverage.kind === 'none') return coverage.receipt ?? WITNESS_CHIP_LINE.none
+  const line = WITNESS_CHIP_LINE[coverage.kind](formatExchangeTimestamp(coverage.at))
+  return coverage.kind === 'newer' && coverage.receipt ? `${line} · ${coverage.receipt}` : line
 }
 
 /** The strip's heading: how many records are sealed and how many checkpoints
@@ -555,6 +594,11 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
           : row.key_source === 'pinned_on_first_contact'
             ? WITNESS_KEY_PINNED
             : null
+      const receipt = receiptCheckSentence(row)
+      // The receipt's own line, after what the last contact found when that
+      // says something else.
+      const reason = (row.receipt_check as { reason?: unknown } | null | undefined)?.reason
+      const said = [problem === reason ? null : problem, receipt].filter(Boolean).join(' · ') || null
       const checkedText = `${checked} checkpoint${checked === 1 ? '' : 's'} held, receipt${checked === 1 ? '' : 's'} checked`
       switch (row.state) {
         case 'latest':
@@ -565,7 +609,7 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
             url,
             key,
             status: 'holds an earlier checkpoint',
-            detail: [checkedText, when ? `latest held ${when}` : null, problem].filter(Boolean).join(' · '),
+            detail: [checkedText, when ? `latest held ${when}` : null, said].filter(Boolean).join(' · '),
             tone: 'good' as const
           }
         case 'unchecked':
@@ -573,8 +617,8 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
             name,
             url,
             key,
-            status: `${held} receipt${held === 1 ? '' : 's'} not checked`,
-            detail: problem,
+            status: `${held} receipt${held === 1 ? '' : 's'} ${receipt ? 'held, none passed' : 'not checked'}`,
+            detail: said,
             tone: 'bad' as const
           }
         case 'removed':
@@ -583,7 +627,7 @@ export function witnessRows(card: JsonRecord | null | undefined): WitnessRow[] {
             url,
             key,
             status: 'no longer in your settings',
-            detail: checked > 0 ? checkedText : null,
+            detail: [checked > 0 ? checkedText : null, said].filter(Boolean).join(' · ') || null,
             tone: 'muted' as const
           }
         default:

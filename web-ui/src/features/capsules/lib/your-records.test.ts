@@ -444,3 +444,19 @@ describe('recordKeyFacts (#695)', () => {
     expect(recordKeyFacts([])).toEqual([])
   })
 })
+
+describe('the header with a witness receipt that does not count', () => {
+  const receiptCheck = 'a witness receipt is held, but did not pass the check: bad signature'
+  const last = (witness: HeroCounts['witness'], check: string | null) =>
+    heroStatusLine({ records: 2, confirmed: 1, disagreements: 0, witness, receiptCheck: check }).split(' · ')[3]
+
+  it('says it where it said no checkpoint is held, and only there', () => {
+    expect(last('pending', receiptCheck)).toBe(receiptCheck)
+    expect(last('off', receiptCheck)).toBe(receiptCheck)
+    expect(last('pending', null)).toBe('no checkpoint held by a witness yet (witness on)')
+    expect(last('latest', receiptCheck)).toBe('also held by a witness you don’t run')
+    expect(
+      heroStatusLine({ records: 2, confirmed: 1, disagreements: 0, witness: 'earlier', receiptCheck })
+    ).toContain(`earlier checkpoint · ${receiptCheck}`)
+  })
+})

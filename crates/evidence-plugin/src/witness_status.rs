@@ -202,16 +202,20 @@ pub(crate) fn check_scrapi_receipt(
             "the receipt is for a different statement than this checkpoint".into(),
         );
     }
+    // Before the form check, which calls an unknown format malformed.
+    if unknown_alg(receipt, &SCRAPI_ALGS) {
+        return Check::Unchecked(UNKNOWN_FORMAT.into());
+    }
     // Bytes that are no receipt are refused with or without a key, as for a
     // CLL receipt.
     if evidence_request::receipt::check_form(receipt).is_err() {
         return Check::Failed("the receipt is malformed".into());
     }
-    let Some(raw) = key_hex
-        .and_then(|k| hex::decode(k).ok())
-        .filter(|k| k.len() == 32)
-    else {
+    let Some(key_hex) = key_hex else {
         return Check::NoKey;
+    };
+    let Some(raw) = hex::decode(key_hex).ok().filter(|k| k.len() == 32) else {
+        return Check::Unchecked(UNREADABLE_KEY.into());
     };
     let mut der = vec![
         0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
@@ -696,8 +700,59 @@ pub enum Check {
     Checked,
     /// Not checked yet: no key pinned for this witness.
     NoKey,
+    /// Could not be checked at all, with why: a signature format this plugin
+    /// does not know, or a pinned key it cannot read.
+    Unchecked(String),
     /// Checked and refused, with the reason.
     Failed(String),
+}
+
+/// Why a receipt in a format this plugin does not know could not be checked.
+pub(crate) const UNKNOWN_FORMAT: &str =
+    "this plugin does not know the witness's signature format. Update the plugin.";
+
+/// A key is held for the witness and is no Ed25519 key.
+const UNREADABLE_KEY: &str = "the witness key this node holds cannot be read";
+
+/// The COSE `alg` values a receipt's check reads: a CLL witness receipt's
+/// (the verifier's own list) and a SCRAPI one's (Ed25519 under either code).
+const CLL_ALGS: [i128; 5] = [-8, -19, -7, -49, -50];
+const SCRAPI_ALGS: [i128; 2] = [-8, -19];
+
+/// Whether `receipt` is a COSE_Sign1 whose protected `alg` is none of
+/// `known`. Bytes that are no COSE_Sign1 are not: they are a bad receipt.
+fn unknown_alg(receipt: &[u8], known: &[i128]) -> bool {
+    use ciborium::value::Value as Cbor;
+    let read = || {
+        let mut item = ciborium::from_reader::<Cbor, _>(receipt).ok()?;
+        if let Cbor::Tag(18, inner) = item {
+            item = *inner;
+        }
+        let parts = item.into_array().ok()?;
+        let [Cbor::Bytes(protected), _, _, Cbor::Bytes(_)] = parts.as_slice() else {
+            return None;
+        };
+        let header = ciborium::from_reader::<Cbor, _>(protected.as_slice())
+            .ok()?
+            .into_map()
+            .ok()?;
+        let alg = header
+            .iter()
+            .find(|(k, _)| k.as_integer().is_some_and(|k| i128::from(k) == 1))?;
+        alg.1.as_integer().map(i128::from)
+    };
+    read().is_some_and(|alg| !known.contains(&alg))
+}
+
+/// What is said of a receipt that is held and does not count: the two cases,
+/// each in its own words.
+pub(crate) fn receipt_sentence(failed: bool, reason: &str) -> String {
+    let what = if failed {
+        "did not pass the check"
+    } else {
+        "could not be checked"
+    };
+    format!("a witness receipt is held, but {what}: {reason}")
 }
 
 fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
@@ -717,8 +772,11 @@ fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
     if receipt.get("entry_hash").and_then(Value::as_str) != Some(expected.as_str()) {
         return Check::Failed("the receipt is for a different entry than this checkpoint".into());
     }
-    let Some(pem) = key_hex.and_then(ed25519_pem) else {
+    let Some(key_hex) = key_hex else {
         return Check::NoKey;
+    };
+    let Some(pem) = ed25519_pem(key_hex) else {
+        return Check::Unchecked(UNREADABLE_KEY.into());
     };
     let Some(bytes) = receipt
         .get("receipt_b64")
@@ -730,6 +788,9 @@ fn check_receipt(cp: &Value, receipt: &Value, key_hex: Option<&str>) -> Check {
     let Ok(leaf) = hex::decode(&expected) else {
         return Check::Failed("the entry is not hex".into());
     };
+    if unknown_alg(&bytes, &CLL_ALGS) {
+        return Check::Unchecked(UNKNOWN_FORMAT.into());
+    }
     let result = scitt_cose_receipt::verify_receipt(&bytes, &leaf, &pem);
     if result.ok {
         Check::Checked
@@ -843,9 +904,16 @@ pub fn annotate(
         latest_checked: Option<(Value, Value)>,
         holds_latest: bool,
         problem: Option<String>,
+        /// Receipts on the latest checkpoint: whether one checks, and the
+        /// worst of those that do not, as (failed, reason).
+        latest_passes: bool,
+        latest_unpassed: Option<(bool, String)>,
+        newest_unpassed: Option<(bool, String)>,
     }
     let mut tally: HashMap<String, Tally> = HashMap::new();
     let last = checkpoints.len().saturating_sub(1);
+    // The lines that are the latest checkpoint, by what a receipt is for.
+    let latest_signed = checkpoints.last().and_then(crate::doctor::signing_body);
     for (index, cp) in checkpoints.iter_mut().enumerate() {
         let snapshot = cp.clone();
         let Some(receipts) = cp.get_mut("witnesses").and_then(Value::as_array_mut) else {
@@ -866,13 +934,15 @@ pub fn annotate(
             let check = match (key, &pinned_error) {
                 // An unreadable pin is a mismatch, never "no key yet".
                 (None, Some(_)) => {
-                    Check::Failed("the pinned witness keys file cannot be read".into())
+                    Check::Unchecked("the pinned witness keys file cannot be read".into())
                 }
                 (key, _) => check_receipt(&snapshot, receipt, key),
             };
             let scrapi = is_scrapi(&url);
             let t = tally.entry(url).or_default();
             t.held += 1;
+            let on_latest =
+                latest_signed.is_some() && crate::doctor::signing_body(&snapshot) == latest_signed;
             match &check {
                 Check::Checked => {
                     t.checked += 1;
@@ -894,12 +964,30 @@ pub fn annotate(
                     t.problem = Some(why.into());
                     receipt["checked"] = json!(false);
                     receipt["check"] = json!(why);
+                    receipt["check_kind"] = json!("unchecked");
+                }
+                Check::Unchecked(why) => {
+                    t.problem = Some(why.clone());
+                    receipt["checked"] = json!(false);
+                    receipt["check"] = json!(why);
+                    receipt["check_kind"] = json!("unchecked");
                 }
                 Check::Failed(why) => {
                     t.problem = Some(why.clone());
                     receipt["checked"] = json!(false);
                     receipt["check"] = json!(why);
+                    receipt["check_kind"] = json!("failed");
                 }
+            }
+            if check == Check::Checked {
+                t.latest_passes |= on_latest;
+            } else {
+                let failed = matches!(check, Check::Failed(_));
+                let why = receipt["check"].as_str().unwrap_or_default().to_string();
+                if on_latest && t.latest_unpassed.as_ref().is_none_or(|(f, _)| failed >= *f) {
+                    t.latest_unpassed = Some((failed, why.clone()));
+                }
+                t.newest_unpassed = Some((failed, why));
             }
         }
     }
@@ -921,7 +1009,23 @@ pub fn annotate(
             } else {
                 "pending"
             };
+            // What is held and does not count: the latest checkpoint's, else,
+            // with nothing from this witness checking, its newest.
+            // Whether it speaks of the latest checkpoint or an older one.
+            let on_latest = t.latest_unpassed.is_some();
+            let receipt_check = if t.latest_passes {
+                None
+            } else {
+                t.latest_unpassed
+                    .clone()
+                    .or_else(|| t.newest_unpassed.clone().filter(|_| t.checked == 0))
+            };
             json!({
+                "receipt_check": receipt_check.map(|(failed, reason)| json!({
+                    "kind": if failed { "failed" } else { "unchecked" },
+                    "reason": reason,
+                    "latest": on_latest,
+                })),
                 "name": witness_name(url),
                 "url": display_url(url),
                 "configured": is_configured,
@@ -974,6 +1078,7 @@ pub fn annotate(
             "held_count": 0,
             "checked_count": 0,
             "latest_checked": Value::Null,
+            "receipt_check": Value::Null,
             "key_source": "configured",
             "problem": "a public key is configured for this URL, but it is not in the witness list",
             "last_contact": Value::Null,
@@ -1117,6 +1222,100 @@ mod tests {
                 Check::Checked,
                 "alg {alg}"
             );
+        }
+    }
+
+    /// `receipt` (base64) with its protected `alg` replaced by `alg`.
+    fn with_alg(receipt: &str, alg: i64) -> String {
+        use ciborium::value::Value as Cbor;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let bytes = b64.decode(receipt).unwrap();
+        let mut item: Cbor = ciborium::from_reader(bytes.as_slice()).unwrap();
+        let Cbor::Tag(18, inner) = &mut item else {
+            panic!("a tagged COSE_Sign1")
+        };
+        let Cbor::Array(parts) = inner.as_mut() else {
+            panic!("four parts")
+        };
+        let Cbor::Bytes(protected) = &mut parts[0] else {
+            panic!("protected bytes")
+        };
+        let mut header: Cbor = ciborium::from_reader(protected.as_slice()).unwrap();
+        for (k, v) in header.as_map_mut().unwrap() {
+            if k.as_integer() == Some(1.into()) {
+                *v = Cbor::Integer(alg.into());
+            }
+        }
+        protected.clear();
+        ciborium::into_writer(&header, &mut *protected).unwrap();
+        let mut out = Vec::new();
+        ciborium::into_writer(&item, &mut out).unwrap();
+        b64.encode(out)
+    }
+
+    /// An unknown format could not be checked, a wrong key or signature did
+    /// not pass, and a witness with no receipt has neither said of it.
+    #[test]
+    fn a_held_receipt_says_whether_it_could_be_checked() {
+        let cp = fixture::held_line();
+        let receipt = cp["witnesses"][0].clone();
+        let mut unknown = receipt.clone();
+        unknown["receipt_b64"] = json!(with_alg(receipt["receipt_b64"].as_str().unwrap(), -65000));
+        assert_eq!(
+            check_receipt(&cp, &unknown, Some(fixture::PUBKEY_HEX)),
+            Check::Unchecked(UNKNOWN_FORMAT.into())
+        );
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(unknown["receipt_b64"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            check_scrapi_receipt(b"s", &hex::encode(Sha256::digest(b"s")), &bytes, None),
+            Check::Unchecked(UNKNOWN_FORMAT.into())
+        );
+        let other = hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes());
+        assert!(matches!(
+            check_receipt(&cp, &receipt, Some(&other)),
+            Check::Failed(_)
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = receipt["ts_url"].as_str().unwrap().to_string();
+        let row = |receipts: &[&Value], key: &str, url_of: &str| {
+            let mut line = fixture::held_line();
+            line["witnesses"] = json!(receipts);
+            // A written line carries it, and the signing body is read with it.
+            line["signature"] = json!("");
+            let keys = BTreeMap::from([(url.clone(), key.to_string())]);
+            let rows = annotate(&mut [line], &[url_of.to_string()], &keys, dir.path());
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["url"] == json!(display_url(&normalize_url(url_of))))
+                .unwrap()["receipt_check"]
+                .clone()
+        };
+        assert_eq!(
+            row(&[&unknown], fixture::PUBKEY_HEX, &url),
+            json!({"kind": "unchecked", "reason": UNKNOWN_FORMAT, "latest": true})
+        );
+        assert_eq!(row(&[&receipt], &other, &url)["kind"], json!("failed"));
+        assert_eq!(row(&[&receipt], fixture::PUBKEY_HEX, &url), Value::Null);
+        assert_eq!(row(&[], fixture::PUBKEY_HEX, &url), Value::Null);
+        assert_eq!(
+            row(&[&receipt], fixture::PUBKEY_HEX, "https://none.example"),
+            Value::Null
+        );
+        // A failure outranks "could not be checked", whichever comes first; a
+        // receipt that checks clears both.
+        for bad in ["zz", "ab"] {
+            assert_eq!(
+                check_receipt(&cp, &receipt, Some(bad)),
+                Check::Unchecked(UNREADABLE_KEY.into())
+            );
+        }
+        for receipts in [[&unknown, &receipt], [&receipt, &unknown]] {
+            assert_eq!(row(&receipts, &other, &url)["kind"], json!("failed"));
+            assert_eq!(row(&receipts, fixture::PUBKEY_HEX, &url), Value::Null);
         }
     }
 
