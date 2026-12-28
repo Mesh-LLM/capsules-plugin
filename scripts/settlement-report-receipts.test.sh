@@ -38,10 +38,19 @@ for i in 1 2 3; do
   printf '{"capsule_id":"%064d","timestamp":"2026-11-01T00:00:0%dZ"}\n' "$i" "$i"
 done >"$work/chain.jsonl"
 
+# The script's own checks of what report.sh needs: stand-ins for the Python
+# modules, and for jq where there is none, so the test installs nothing.
+mkdir -p "$work/py" "$work/py-missing"
+touch "$work/py/yaml.py" "$work/py/rfc8785.py"
+export PYTHONPATH="$work/py"
+command -v jq >/dev/null || { printf '#!/bin/sh\n' >"$work/bin/jq"; chmod +x "$work/bin/jq"; }
+export PATH="$PATH:$work/bin"
+
 # capsulectl: just enough for the publish loop and the final check.
 cat >"$work/bin/capsulectl" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
+  "--version ") cat "$(dirname "$0")/../version" 2>/dev/null || true ;;
   "key show-public") echo '{"public_key":"abc123"}' ;;
   "profile list") echo '{"profiles":["settlement"]}' ;;
   "store init") echo '{}' ;;
@@ -104,6 +113,29 @@ with open(sys.argv[1], "w") as f:
     f.write(json.dumps({"exchange_capsule_id": sys.argv[3], "receipt": json.dumps({"bundle": "text"})}) + "\n")
     f.write(json.dumps({"exchange_capsule_id": sys.argv[4], "not_closed": True}) + "\n")
 EOF
+
+# 0. What the run needs is checked before anything is written (#840).
+refused() { # what the message must say
+  if run --with-receipts; then fail "the run went on without: $1"; fi
+  grep -q "$1" "$work/run.log" || { cat "$work/run.log"; fail "the refusal does not say: $1"; }
+  [ ! -e "$work/report" ] || fail "the refusal ($1) left a report folder"
+}
+echo 'capsulectl v0.1.26 (commit 0000000)' >"$work/version"
+refused "update it to v0.1.27 or later"
+rm "$work/version"
+for module in yaml rfc8785; do
+  echo 'raise ImportError' >"$work/py-missing/$module.py"
+  PYTHONPATH="$work/py-missing:$work/py" refused "the Python module $module is missing"
+  rm "$work/py-missing/$module.py"
+done
+mkdir "$work/nojq"
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  for tool in "$dir"/*; do
+    [ "${tool##*/}" = jq ] || [ ! -x "$tool" ] || ln -s "$tool" "$work/nojq/${tool##*/}" 2>/dev/null || true
+  done
+done
+PATH="$work/nojq" refused "jq is not installed"
 
 # 1. Off by default: nothing is asked of the node and report.sh gets no file.
 run || { cat "$work/run.log"; fail "the default run did not seal a page"; }
