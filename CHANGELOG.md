@@ -26,6 +26,8 @@ with no signed report yet now shows no amount.
 - The Evidence page shows this node's signing key, as the saved History page names it.
 - "Two signed records, one per side" is said only of completed requests to or from another node, and the "other side's
   record" step leaves out requests this node alone served, and failed ones (#826).
+- A peer's `history_card/2` whose checkpoints are in the current CLL form is read instead of refused, and the answer
+  says which form it was, `checkpoint_form` `cll-04` or `cll-01` (#824). What this node serves is unchanged.
 
 ## 0.1.31
 
