@@ -70,6 +70,7 @@ use crate::capsule_evidence::CapsuleState;
 use crate::producer::capsule::peer_commitment;
 
 pub mod base;
+pub mod disputes;
 pub mod price;
 pub mod stake;
 #[cfg(test)]
@@ -157,6 +158,9 @@ pub enum Source {
     /// The price is above the operator's stake threshold and this node holds
     /// neither a settled exchange with the peer nor its corroboration.
     StakeThreshold,
+    /// This node holds enough contradicted verdicts about the peer (#272),
+    /// with the node owner's disputes rule on.
+    Disputes,
 }
 
 impl Source {
@@ -170,6 +174,7 @@ impl Source {
             Self::PriceRule => "price_rule",
             Self::UnreadableProfile => "unreadable_profile",
             Self::StakeThreshold => "stake_threshold",
+            Self::Disputes => "disputes",
         }
     }
 }
@@ -182,6 +187,8 @@ pub struct Policy {
     default: Verdict,
     /// The stake threshold; `None` when unset, the shipped state.
     stake: Option<stake::Threshold>,
+    /// The disputes rule; `None` while off, the shipped state.
+    disputes: Option<disputes::Threshold>,
 }
 
 impl Policy {
@@ -209,6 +216,15 @@ impl Policy {
             read(stake::INPUT_SETTING)?.as_deref(),
             read(stake::OUTPUT_SETTING)?.as_deref(),
         )?;
+        // The number is read only with the rule on: off, nothing about it can
+        // change a decision.
+        let on = read(disputes::ON_SETTING)?;
+        if disputes::Threshold::switched_on(on.as_deref())? {
+            policy.disputes = disputes::Threshold::parse(
+                on.as_deref(),
+                read(disputes::NUMBER_SETTING)?.as_deref(),
+            )?;
+        }
         Ok(policy)
     }
 
@@ -228,6 +244,7 @@ impl Policy {
             deny: node_ids(DENY_SETTING, deny)?,
             default,
             stake: None,
+            disputes: None,
         })
     }
 
@@ -322,6 +339,9 @@ impl Policy {
         // Only when set, so a node without it cites the digest it always did.
         if let Some(stake) = &self.stake {
             policy["stake_threshold"] = stake.value();
+        }
+        if let Some(disputes) = &self.disputes {
+            policy["disputes_no_at"] = json!(disputes.number);
         }
         crate::capsule_evidence::digest_json(&policy).expect("the policy is plain JSON")
     }
@@ -580,6 +600,9 @@ impl Admission {
                     .as_ref()
                     .map(|policy| policy.operator(&peer))
                     .unwrap_or_default();
+                if self.policy.as_ref().is_some_and(|p| p.disputes.is_some()) {
+                    self.base.first_read();
+                }
                 let rows = self.base.read(&peer, operator, at, now);
                 let decided = match &self.policy {
                     Some(policy) => policy.verdict_of(&peer, &rows.decision).unwrap_or_else(|| {
@@ -641,6 +664,25 @@ impl Admission {
                 "above": above,
             }));
         }
+        // The disputes rule, last: only on a peer everything else admits.
+        let mut disputed = None;
+        if let (Verdict::Go, Some(rule), Some(rows)) = (
+            verdict,
+            self.policy.as_ref().and_then(|policy| policy.disputes),
+            &rows,
+        ) {
+            if let Some(pairs) = rule.met(&rows.rulings, now) {
+                (verdict, source) = (Verdict::No, Source::Disputes);
+                // By commitment, as the card is: a clear id would lead to
+                // the peer the verdict names.
+                let cite = |id: &&str| json!({"alg": "SHA-256", "digest": peer_commitment(id, &self.salt)});
+                let cited: Vec<Vec<Value>> = pairs
+                    .iter()
+                    .map(|on_pair| on_pair.iter().map(cite).collect())
+                    .collect();
+                disputed = Some(json!({"threshold": rule.number, "pairs": cited}));
+            }
+        }
         let mut block = self.block(peer.as_deref(), verdict, source, rows.as_ref(), event);
         if let Some(Value::Array(reads)) = block.get_mut("reads") {
             // The price pack is cited as read only when it ran.
@@ -662,6 +704,9 @@ impl Admission {
         }
         if let Some(staked) = staked {
             block.insert("stake".into(), staked);
+        }
+        if let Some(disputed) = disputed {
+            block.insert("disputes".into(), disputed);
         }
         if let Err(error) = (self.seal)(block) {
             tracing::error!(%error, reason = SEAL_FAILED, "could not seal an admission decision; answering NO");
@@ -1011,6 +1056,215 @@ mod tests {
                 json!({"row": "disputes", "result": "fail", "effect": "none", "count": 1, "denominator": 1})
             );
         }
+    }
+
+    /// Verdict `n` on pair `pair`, saying `bucket` of the peer, `days` ago.
+    fn ruled(n: usize, pair: usize, bucket: &'static str, days: i64) -> base::Ruling {
+        base::Ruling {
+            id: format!("{n:064x}"),
+            pair: [format!("a{pair}"), format!("b{pair}")],
+            at: Some(chrono::Utc::now() - chrono::Duration::days(days)),
+            bucket,
+        }
+    }
+
+    /// A contradicted verdict on a pair of its own.
+    fn contradicted(n: usize, days: i64) -> base::Ruling {
+        ruled(n, n, crate::verdict_counts::CONTRADICTED, days)
+    }
+
+    /// The answer and the sealed block for a peer this node holds `rulings`
+    /// about, under the disputes setting `number` (`None`: off).
+    fn disputed(
+        number: Option<&str>,
+        rulings: Vec<base::Ruling>,
+    ) -> (OpenAiAdmissionDecision, Value) {
+        let at = std::time::Instant::now();
+        let mut policy = policy(None);
+        policy.disputes =
+            number.and_then(|n| disputes::Threshold::parse(Some("on"), Some(n)).expect("parses"));
+        let (admission, capsules, _dir) = admission(policy);
+        all_rows_pass(&admission, STRANGER, at);
+        admission.base.set_rulings_for_test(STRANGER, rulings);
+        let answer = admission.answer_at(&selected(&remote(STRANGER)), at, chrono::Utc::now());
+        (answer.decision, sealed_block(&capsules))
+    }
+
+    /// #272 (B): with the rule on, contradicted verdicts on the threshold's
+    /// number of pairs inside 30 days are a NO that cites them; one fewer is
+    /// not.
+    #[test]
+    fn enough_contradicted_verdicts_are_a_no_that_cites_them() {
+        let held = |n: usize| (1..=n).map(|i| contradicted(i, 1)).collect::<Vec<_>>();
+        let (decision, block) = disputed(Some("5"), held(4));
+        assert_eq!(
+            (decision, block["source"].as_str()),
+            (OpenAiAdmissionDecision::Allow, Some("default"))
+        );
+        assert!(block.get("disputes").is_none());
+
+        let (decision, block) = disputed(Some("5"), held(5));
+        assert_eq!(decision, OpenAiAdmissionDecision::Deny);
+        assert_eq!(
+            (&block["verdict"], &block["source"]),
+            (&json!("NO"), &json!("disputes"))
+        );
+        assert_eq!(block["disputes"]["threshold"], 5);
+        let pairs = block["disputes"]["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 5);
+        // Cited by commitment only: no counted id, and so no peer, can be
+        // read off the record.
+        let sealed = block.to_string();
+        for i in 1..=5usize {
+            assert!(!sealed.contains(&format!("{i:064x}")), "{sealed}");
+        }
+        assert!(pairs.iter().all(|p| p[0]["alg"] == "SHA-256"));
+
+        let (decision, _) = disputed(Some("6"), held(5));
+        assert_eq!(decision, OpenAiAdmissionDecision::Allow);
+        let (decision, _) = disputed(Some("6"), held(6));
+        assert_eq!(decision, OpenAiAdmissionDecision::Deny);
+    }
+
+    /// #272: one pair is one occasion, however many referees judged it, and
+    /// every verdict on a counted pair is cited.
+    #[test]
+    fn a_pair_counts_once_whatever_number_of_referees_judged_it() {
+        let both = |pairs: usize| {
+            (1..=pairs)
+                .flat_map(|p| {
+                    [1, 2].map(|r| ruled(p * 10 + r, p, crate::verdict_counts::CONTRADICTED, 1))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            disputed(Some("5"), both(3)).0,
+            OpenAiAdmissionDecision::Allow
+        );
+        let (decision, block) = disputed(Some("5"), both(5));
+        assert_eq!(decision, OpenAiAdmissionDecision::Deny);
+        let pairs = block["disputes"]["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 5);
+        assert!(pairs.iter().all(|p| p.as_array().unwrap().len() == 2));
+    }
+
+    /// #272: a `corroborated` on a pair cancels it, an `inconclusive` does
+    /// not, and only a contradicted verdict demonstrably inside the period
+    /// counts.
+    #[test]
+    fn cancelled_old_undated_and_future_pairs_do_not_block() {
+        use crate::verdict_counts::{CONTRADICTED, CORROBORATED, INCONCLUSIVE};
+        let with = |fifth: Vec<base::Ruling>| {
+            let mut held: Vec<_> = (1..=4).map(|i| contradicted(i, 1)).collect();
+            held.extend(fifth);
+            disputed(Some("5"), held).0
+        };
+        let undated = base::Ruling {
+            at: None,
+            ..contradicted(9, 1)
+        };
+        for fifth in [
+            vec![contradicted(9, 31)],
+            vec![contradicted(9, -1)],
+            vec![undated],
+            vec![ruled(9, 9, INCONCLUSIVE, 1)],
+            vec![ruled(9, 9, CONTRADICTED, 1), ruled(8, 9, CORROBORATED, 1)],
+        ] {
+            assert_eq!(
+                with(fifth.clone()),
+                OpenAiAdmissionDecision::Allow,
+                "{fifth:?}"
+            );
+        }
+        let beside = vec![ruled(9, 9, CONTRADICTED, 1), ruled(8, 9, INCONCLUSIVE, 1)];
+        assert_eq!(with(beside), OpenAiAdmissionDecision::Deny);
+    }
+
+    /// #272, read from a chain on disk at the first decision: five counted
+    /// pairs are a NO; with a torn line beside them the rule refuses no one,
+    /// and the decision says the disputes row was not read.
+    #[test]
+    fn the_first_decision_reads_the_chain_and_a_torn_book_refuses_no_one() {
+        let at = chrono::Utc::now().format("%Y-%m-%dT%H:%MZ").to_string();
+        let lines: Vec<String> = (1..=5)
+            .map(|i| {
+                json!({"model_attestation": {"compute_attestation": {"adjudication_issued": {
+                    "verdict": format!("contradicted:{STRANGER}"),
+                    "verdict_capsule_id": format!("v{i}"), "referee_node_id": ALLOWED,
+                    "halves": [format!("a{i}"), format!("b{i}")],
+                    "half_node_ids": [STRANGER, DENIED], "issued_at": at,
+                }}}})
+                .to_string()
+            })
+            .collect();
+        for (requests, decision, result) in [
+            (None, OpenAiAdmissionDecision::Deny, "fail"),
+            (
+                Some("{\"referee\":"),
+                OpenAiAdmissionDecision::Allow,
+                "not_read",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("capsules.jsonl"), lines.join("\n")).unwrap();
+            if let Some(torn) = requests {
+                std::fs::write(
+                    dir.path().join(crate::verdict_counts::REQUESTED_FILENAME),
+                    torn,
+                )
+                .unwrap();
+            }
+            let mut policy = policy(None);
+            policy.disputes = disputes::Threshold::parse(Some("on"), None).expect("parses");
+            let sealed = Arc::new(std::sync::Mutex::new(None));
+            let keep = sealed.clone();
+            let admission = Admission::with_seal(
+                Ok(policy),
+                price::PriceRule::from_profile(None),
+                [1u8; 32],
+                Box::new(move |block| {
+                    *keep.lock().unwrap() = Some(Value::Object(block));
+                    Ok(())
+                }),
+                Arc::new(base::Base::new(dir.path().to_path_buf())),
+            );
+            let answer = admission.answer_at(
+                &selected(&remote(STRANGER)),
+                std::time::Instant::now(),
+                chrono::Utc::now(),
+            );
+            assert_eq!(answer.decision, decision, "{requests:?}");
+            let block = sealed.lock().unwrap().clone().expect("sealed");
+            assert_eq!(
+                (&block["rows"][3]["row"], &block["rows"][3]["result"]),
+                (&json!("disputes"), &json!(result))
+            );
+        }
+    }
+
+    /// #272: off is today's decision and record; the policy digest changes
+    /// only when the rule is on; a number below 5 is refused.
+    #[test]
+    fn the_disputes_rule_is_off_unless_set_and_never_below_five() {
+        let held = (1..=9).map(|i| contradicted(i, 1)).collect::<Vec<_>>();
+        let (decision, block) = disputed(None, held);
+        assert_eq!(decision, OpenAiAdmissionDecision::Allow);
+        assert_eq!(block["source"], "default");
+        assert!(block.get("disputes").is_none());
+
+        let parse = |on: Option<&str>, n: Option<&str>| disputes::Threshold::parse(on, n);
+        assert!(parse(None, None).unwrap().is_none());
+        assert!(parse(Some("off"), Some("9")).unwrap().is_none());
+        assert_eq!(parse(Some("on"), None).unwrap().unwrap().number, 5);
+        assert!(parse(Some("on"), Some("4")).is_err());
+        assert!(parse(Some("on"), Some("many")).is_err());
+        assert!(parse(Some("maybe"), None).is_err());
+
+        let salt = [1u8; 32];
+        let off = policy(None);
+        let mut on = policy(None);
+        on.disputes = parse(Some("on"), None).unwrap();
+        assert_ne!(off.digest(&salt), on.digest(&salt));
     }
 
     /// The base pack decides #55's lists exactly as `Policy::decide` does,

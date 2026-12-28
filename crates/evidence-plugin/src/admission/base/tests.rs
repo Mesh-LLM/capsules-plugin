@@ -380,6 +380,18 @@ fn local_facts_count_settled_exchanges_held_halves_and_adverse_verdicts_in_the_p
         Some(&LocalFacts {
             exchanges: ids(&["ex-paid", "ex-unpaid"]),
             settled: ids(&["ex-paid"]),
+            rulings: ["v-recent", "v-old"]
+                .map(|id| Ruling {
+                    id: id.to_string(),
+                    pair: [format!("{id}-a"), format!("{id}-b")],
+                    at: at(if id == "v-recent" {
+                        "2026-10-20T00:00Z"
+                    } else {
+                        "2026-09-01T00:00Z"
+                    }),
+                    bucket: crate::verdict_counts::CONTRADICTED,
+                })
+                .to_vec(),
             rates: HashMap::new(),
             verdicts: vec![
                 HeldVerdict {

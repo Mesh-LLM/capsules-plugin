@@ -73,6 +73,9 @@ pub const SPLIT_MARGIN_THRESHOLD_KEY: &str = "split_margin_threshold";
 /// `admission_allow`); the plugin builds a `policy-profile/v0` from them.
 pub const ADMISSION_ALLOW_KEY: &str = "admission_allow";
 pub const ADMISSION_DEFAULT_KEY: &str = "admission_default";
+/// The disputes rule (#272, `crate::admission::disputes`), off as shipped.
+pub const ADMISSION_DISPUTES_NO_KEY: &str = "admission_disputes_no";
+pub const ADMISSION_DISPUTES_AT_KEY: &str = "admission_disputes_at";
 /// The stake threshold (#565, `crate::admission::stake`), unset as shipped.
 pub const ADMISSION_SETTLED_ABOVE_INPUT_KEY: &str =
     "admission_settled_above_input_msat_per_million";
@@ -649,6 +652,42 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
             18,
         ))
         .setting(
+            config_setting(ADMISSION_DISPUTES_NO_KEY, config_enum(["off", "on"]))
+                .default_value(&"off")
+                .description(
+                    "On: refuse a peer this node holds contradicted referee verdicts about on at \
+                     least the number below of separate occasions in the last 30 days. Counts \
+                     only referee checks this node asked for or made. Today the referee reaches a \
+                     verdict almost only on very short prompts such as a greeting, so a peer with \
+                     no verdicts has not been shown to be honest. Needs referee checks to be on.",
+                )
+                .label("Refuse a peer after contradicted answers")
+                .category(
+                    ADMISSION_CATEGORY_ID,
+                    ADMISSION_CATEGORY_LABEL,
+                    ADMISSION_CATEGORY_SUMMARY,
+                    4,
+                )
+                .order(19),
+        )
+        .setting(
+            config_setting(ADMISSION_DISPUTES_AT_KEY, config_integer())
+                .default_value(&5)
+                .description(
+                    "How many separate occasions make the refusal above: one pair of answers is \
+                     one occasion, however many referees judged it. 5 or more; a lower \
+                     number is not accepted, and every peer is then refused until it is fixed.",
+                )
+                .label("Separate occasions needed")
+                .category(
+                    ADMISSION_CATEGORY_ID,
+                    ADMISSION_CATEGORY_LABEL,
+                    ADMISSION_CATEGORY_SUMMARY,
+                    4,
+                )
+                .order(20),
+        )
+        .setting(
             config_setting(SETTLEMENT_REPORT_DIR_KEY, config_path())
                 .description(
                     "The folder scripts/settlement-report.sh keeps your reporting book and \
@@ -663,7 +702,7 @@ pub fn share_policy_config_schema(plugin_id: &str) -> ManifestEntry {
                     REPORTS_CATEGORY_SUMMARY,
                     5,
                 )
-                .order(19),
+                .order(21),
         )
         .into()
 }
@@ -730,6 +769,8 @@ mod tests {
                 ADMISSION_DEFAULT_KEY,
                 ADMISSION_SETTLED_ABOVE_INPUT_KEY,
                 ADMISSION_SETTLED_ABOVE_OUTPUT_KEY,
+                ADMISSION_DISPUTES_NO_KEY,
+                ADMISSION_DISPUTES_AT_KEY,
                 SETTLEMENT_REPORT_DIR_KEY,
             ]
         );
@@ -842,6 +883,16 @@ mod tests {
                     "Which peers you route to",
                     "Settled history above this output price",
                     ADMISSION_SETTLED_ABOVE_OUTPUT_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Refuse a peer after contradicted answers",
+                    ADMISSION_DISPUTES_NO_KEY
+                ),
+                row(
+                    "Which peers you route to",
+                    "Separate occasions needed",
+                    ADMISSION_DISPUTES_AT_KEY
                 ),
                 row(
                     "Reports",
@@ -982,6 +1033,12 @@ mod tests {
             (ADMISSION_DEFAULT_KEY, Some("\"go\""), v(&["go", "no"])),
             (ADMISSION_SETTLED_ABOVE_INPUT_KEY, None, v(&[])),
             (ADMISSION_SETTLED_ABOVE_OUTPUT_KEY, None, v(&[])),
+            (
+                ADMISSION_DISPUTES_NO_KEY,
+                Some("\"off\""),
+                v(&["off", "on"]),
+            ),
+            (ADMISSION_DISPUTES_AT_KEY, Some("5"), v(&[])),
             (SETTLEMENT_REPORT_DIR_KEY, None, v(&[])),
         ];
         let expected: Vec<_> = expected
@@ -1042,7 +1099,7 @@ mod tests {
             );
             checked += 1;
         }
-        assert_eq!(checked, 11, "the eleven choice settings were checked");
+        assert_eq!(checked, 12, "the twelve choice settings were checked");
     }
 
     #[test]

@@ -471,6 +471,52 @@
         }
       },
       {
+        "key": "admission_disputes_no",
+        "value_schema": {
+          "kind": "enum",
+          "enum_values": [
+            "off",
+            "on"
+          ],
+          "allow_additional_properties": false
+        },
+        "required": false,
+        "default_json": "\"off\"",
+        "apply_mode": "static_on_load",
+        "restart_scope": "none",
+        "visibility": "user",
+        "description": "On: refuse a peer this node holds contradicted referee verdicts about on at least the number below of separate occasions in the last 30 days. Counts only referee checks this node asked for or made. Today the referee reaches a verdict almost only on very short prompts such as a greeting, so a peer with no verdicts has not been shown to be honest. Needs referee checks to be on.",
+        "presentation": {
+          "label": "Refuse a peer after contradicted answers",
+          "category_id": "admission",
+          "category_label": "Which peers you route to",
+          "category_summary": "Before this node sends a request to a mesh peer it decides go or no from these. Each decision is sealed in this node's capsule record. A sealed decision names a peer only by a salted fingerprint, never by its node id. To refuse a peer, block it in mesh-llm's peer blocks. Takes effect when mesh-llm is restarted.",
+          "category_order": 4,
+          "setting_order": 19
+        }
+      },
+      {
+        "key": "admission_disputes_at",
+        "value_schema": {
+          "kind": "integer",
+          "allow_additional_properties": false
+        },
+        "required": false,
+        "default_json": "5",
+        "apply_mode": "static_on_load",
+        "restart_scope": "none",
+        "visibility": "user",
+        "description": "How many separate occasions make the refusal above: one pair of answers is one occasion, however many referees judged it. 5 or more; a lower number is not accepted, and every peer is then refused until it is fixed.",
+        "presentation": {
+          "label": "Separate occasions needed",
+          "category_id": "admission",
+          "category_label": "Which peers you route to",
+          "category_summary": "Before this node sends a request to a mesh peer it decides go or no from these. Each decision is sealed in this node's capsule record. A sealed decision names a peer only by a salted fingerprint, never by its node id. To refuse a peer, block it in mesh-llm's peer blocks. Takes effect when mesh-llm is restarted.",
+          "category_order": 4,
+          "setting_order": 20
+        }
+      },
+      {
         "key": "settlement_report_dir",
         "value_schema": {
           "kind": "path",
@@ -487,7 +533,7 @@
           "category_label": "Reports",
           "category_summary": "Where the Evidence page finds the reports you make from this node's records. Nothing here is sent anywhere.",
           "category_order": 5,
-          "setting_order": 19
+          "setting_order": 21
         }
       }
     ]

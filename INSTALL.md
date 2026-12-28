@@ -446,8 +446,23 @@ NO. They record:
   `unknown_witness` (receipts came with the card, none verified) or `unwitnessed`. Only `witnessed`
   passes, and no label changes a decision.
 
-A row that fails stays a record; to refuse such a peer, block it in mesh-llm's peer blocks. The thresholds
-are placeholders, fixed in this version.
+A row that fails stays a record; to refuse such a peer, block it in mesh-llm's peer blocks. The rows'
+thresholds are placeholders, fixed in this version.
+
+**Refusing a peer after contradicted answers** is off as shipped. With `admission_disputes_no = "on"`,
+a peer gets NO when this node holds contradicted referee verdicts about it on at least
+`admission_disputes_at` separate occasions (default 5, not below 5) in the last 30 days. One pair of
+answers is one occasion, however many referees judged it. A pair counts when a verdict on it says
+`contradicted` of the peer and none says `corroborated`; only referee checks this node asked for or
+made are counted, and only where the verdict's time reads. The sealed decision cites every verdict of
+each counted pair by a salted commitment. The Peers page's "Swapped the model" column reads only the
+checks you asked for, so a peer refused on verdicts this node signed as referee can show "Not tested"
+there.
+While this node cannot read its own record whole (a torn line in it, or in the list of referee checks it
+asked for), the rule refuses no one, and the decision's disputes row reads `not_read`: a verdict it
+cannot read may be the one that cancels a pair. Today the referee reaches a verdict
+almost only on very short prompts such as a greeting, so a peer with no verdicts has not been shown to
+be honest.
 
 The lists and these rows are decided by capsule-engine's admission evaluator under the base pack
 the plugin ships, `asg/mesh_admission_base/1.0.0`, owned by

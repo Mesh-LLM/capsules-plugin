@@ -55,6 +55,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -263,6 +264,18 @@ pub struct HeldVerdict {
     pub adverse: bool,
 }
 
+/// One verdict about a peer as the disputes rule reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ruling {
+    /// The sealed verdict's capsule id.
+    pub id: String,
+    /// The two judged halves' ids, sorted.
+    pub pair: [String; 2],
+    pub at: Option<DateTime<Utc>>,
+    /// Its bucket for this peer ([`crate::verdict_counts::BUCKETS`]).
+    pub bucket: &'static str,
+}
+
 /// This node's own book with one peer, as its records name the peer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalFacts {
@@ -273,6 +286,8 @@ pub struct LocalFacts {
     pub settled: BTreeSet<String>,
     /// Every verdict about the peer, of any kind.
     pub verdicts: Vec<HeldVerdict>,
+    /// Every counted verdict, a pair's several included.
+    pub rulings: Vec<Ruling>,
     /// By model: the input and output msat per million tokens this node, as
     /// payer, last accepted from the peer.
     pub rates: HashMap<String, (u64, u64)>,
@@ -302,9 +317,13 @@ pub struct Read {
     /// [`LocalFacts::rates`] from the same facts the local rows read, so the
     /// stake threshold never pairs an old row with a newer price.
     pub rates: HashMap<String, (u64, u64)>,
+    /// [`LocalFacts::rulings`] from those facts, for the disputes rule.
+    pub rulings: Vec<Ruling>,
 }
 
 pub struct Base {
+    /// A read of the chain has finished, whatever it found.
+    scanned: AtomicBool,
     ledger_dir: PathBuf,
     cards: Mutex<HashMap<String, CardEntry>>,
     /// `None` until a refresh read the chain whole: the local rows are then
@@ -323,6 +342,7 @@ pub struct Base {
 impl Base {
     pub fn new(ledger_dir: PathBuf) -> Self {
         Self {
+            scanned: AtomicBool::new(false),
             ledger_dir,
             cards: Mutex::default(),
             facts: RwLock::new(None),
@@ -381,7 +401,7 @@ impl Base {
         let key = key.map(str::to_ascii_lowercase);
         self.have_facts();
         let (card, card_input) = self.card(peer, key.as_deref(), at);
-        let (own, rates) = self
+        let (own, rates, rulings) = self
             .facts
             .read()
             .expect("the facts lock is never poisoned")
@@ -396,9 +416,12 @@ impl Base {
                 (
                     own_history(book, held, now),
                     book.map(|book| book.rates.clone()).unwrap_or_default(),
+                    book.map(|book| book.rulings.clone()).unwrap_or_default(),
                 )
             })
-            .map_or_else(Default::default, |(own, rates)| (Some(own), rates));
+            .map_or_else(Default::default, |(own, rates, rulings)| {
+                (Some(own), rates, rulings)
+            });
         let mut inputs = engine::Inputs::at(timestamp(now));
         inputs.amount = DEAL_AMOUNT.into();
         inputs.currency = DEAL_CURRENCY.into();
@@ -418,6 +441,7 @@ impl Base {
             card,
             decision,
             rates,
+            rulings,
         }
     }
 
@@ -527,6 +551,19 @@ impl Base {
     /// Set `peer`'s book: `settled` settled exchanges of
     /// `max(settled, held_halves)`, `held_halves` of them with a half held
     /// under `key`, and `verdicts`.
+    /// The disputes rule's verdicts about `peer`, after
+    /// [`Base::set_facts_for_test`].
+    #[cfg(test)]
+    pub fn set_rulings_for_test(&self, peer: &str, rulings: Vec<Ruling>) {
+        let mut all = self
+            .facts
+            .write()
+            .expect("the facts lock is never poisoned");
+        let all = all.get_or_insert_with(Facts::default);
+        all.by_peer.entry(peer.to_string()).or_default().rulings = rulings;
+        self.scanned.store(true, Ordering::Release);
+    }
+
     #[cfg(test)]
     pub fn set_facts_for_test(
         &self,
@@ -548,6 +585,7 @@ impl Base {
                 exchanges: ids(settled.max(held_halves)),
                 settled: ids(settled),
                 verdicts,
+                rulings: Vec::new(),
                 rates: HashMap::new(),
             },
         );
@@ -575,6 +613,14 @@ impl Base {
     /// sealed (after the seal's own wait) as if nothing were known. What is
     /// left is the gap every start has had, between the periodic scan's
     /// spawn and its first result.
+    /// For a rule that blocks: read the chain now if no read has finished,
+    /// so the first decision after a start does not pass for want of one.
+    pub fn first_read(&self) {
+        if !self.scanned.load(Ordering::Acquire) {
+            self.refresh();
+        }
+    }
+
     fn have_facts(&self) {
         if let Some(capsules) = &self.capsules {
             let _ = capsules.wait_ready();
@@ -608,6 +654,7 @@ impl Base {
             .facts
             .write()
             .expect("the facts lock is never poisoned") = facts;
+        self.scanned.store(true, Ordering::Release);
     }
 
     /// `peer` (a node id) joined the mesh: ask for its card now, in the
@@ -1254,10 +1301,23 @@ impl ChainScan {
                 };
             }
         }
-        let verdicts = crate::verdict_counts::fold(
-            records,
-            &crate::verdict_counts::read_requested(ledger_dir),
-        );
+        let requested = crate::verdict_counts::read_requested(ledger_dir);
+        for (peer, rulings) in crate::verdict_counts::rulings(records, &requested) {
+            facts
+                .by_peer
+                .entry(peer.to_ascii_lowercase())
+                .or_default()
+                .rulings = rulings
+                .into_iter()
+                .map(|v| Ruling {
+                    at: v.recorded_at.as_deref().and_then(parse_minute),
+                    id: v.verdict_capsule_id,
+                    pair: v.pair,
+                    bucket: v.bucket,
+                })
+                .collect();
+        }
+        let verdicts = crate::verdict_counts::fold(records, &requested);
         for (peer, verdicts) in verdicts {
             facts
                 .by_peer
