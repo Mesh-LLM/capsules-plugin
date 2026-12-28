@@ -844,7 +844,7 @@ impl Deals {
             };
             // The price of a baseline whose state was not saved after it, or
             // was saved before the price was kept.
-            if record_type == deal::TYPE_BASELINE {
+            if record_type == deal::TYPE_BASELINE && entry.price_msat.is_none() {
                 entry.price_msat = v
                     .pointer("/payload/body/terms/price_minor")
                     .and_then(Value::as_u64);
