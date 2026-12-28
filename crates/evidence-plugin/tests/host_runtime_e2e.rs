@@ -61,6 +61,8 @@ fn chain_lines(data_dir: &std::path::Path) -> String {
 }
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a host that lost one of its ports is started again.
+const PORT_ATTEMPTS: usize = 5;
 
 struct RealHost {
     child: Child,
@@ -71,7 +73,22 @@ struct RealHost {
 }
 
 impl RealHost {
+    /// The host binds its ports itself, after they were picked here, so
+    /// another process can take one in between: start again on new ports, on
+    /// that error only.
     async fn spawn() -> Self {
+        for _ in 1..PORT_ATTEMPTS {
+            if let Ok(host) = Self::spawn_once().await {
+                return host;
+            }
+        }
+        Self::spawn_once().await.unwrap_or_else(|log| {
+            panic!("no free port in {PORT_ATTEMPTS} starts. Host log:\n{log}")
+        })
+    }
+
+    /// One start; `Err` is the log of a host that found a port taken.
+    async fn spawn_once() -> Result<Self, String> {
         let host_bin = std::env::var("MESH_LLM_HOST_BIN").expect(
             "MESH_LLM_HOST_BIN must point to a real `mesh-llm` binary \
              (built from mesh-llm's own workspace: `cargo build -p mesh-llm --bin mesh-llm`). \
@@ -159,8 +176,8 @@ args = []
             home_dir,
             capsule_data_dir,
         };
-        host.wait_for_plugin_model("allowed-test-model").await;
-        host
+        host.wait_for_plugin_model("allowed-test-model").await?;
+        Ok(host)
     }
 
     fn capsule_data_dir(&self) -> &std::path::Path {
@@ -172,7 +189,7 @@ args = []
     /// declared model — proves the real Initialize handshake, the real HTTP
     /// health probe, and the real routing table are all live, not just that
     /// the process started.
-    async fn wait_for_plugin_model(&self, model: &str) {
+    async fn wait_for_plugin_model(&self, model: &str) -> Result<(), String> {
         install_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(2))
@@ -180,10 +197,20 @@ args = []
             .unwrap();
         let url = format!("http://127.0.0.1:{}/v1/models", self.api_port);
         let deadline = tokio::time::Instant::now() + STARTUP_TIMEOUT;
+        let log = || {
+            std::fs::read_to_string(self.home_dir.join("run.log"))
+                .unwrap_or_else(|e| format!("<could not read run.log: {e}>"))
+        };
+        let port_taken = |log: &str| log.to_ascii_lowercase().contains("address already in use");
         loop {
+            // Read before the answer is trusted: whoever holds a taken port
+            // may be another test's host, serving the same model.
+            let seen = log();
+            if port_taken(&seen) {
+                return Err(seen);
+            }
             if tokio::time::Instant::now() > deadline {
-                let log = std::fs::read_to_string(self.home_dir.join("run.log"))
-                    .unwrap_or_else(|e| format!("<could not read run.log: {e}>"));
+                let log = log();
                 panic!(
                     "real host never advertised '{model}' via /v1/models within {STARTUP_TIMEOUT:?}. \
                      Host log:\n{log}"
@@ -191,8 +218,8 @@ args = []
             }
             if let Ok(resp) = client.get(&url).send().await {
                 if let Ok(body) = resp.text().await {
-                    if body.contains(model) {
-                        return;
+                    if body.contains(model) && !port_taken(&log()) {
+                        return Ok(());
                     }
                 }
             }
@@ -281,10 +308,22 @@ fn nonce() -> String {
     )
 }
 
+/// A free port no other test of this run was given: the system may hand a
+/// just-released port out again before its host has bound it.
 fn pick_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .map(|l| l.local_addr().unwrap().port())
-        .expect("bind ephemeral port")
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    let mut given = GIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .map(|l| l.local_addr().unwrap().port())
+            .expect("bind ephemeral port");
+        if !given.contains(&port) {
+            given.push(port);
+            return port;
+        }
+    }
 }
 
 /// (A) Deny, dispatched by the real host's real routing table — not a direct
@@ -528,7 +567,7 @@ async fn allowed_exchange_emits_a_signed_chained_ledgered_capsule_and_publishes_
 }
 
 /// `doctor` and `join` (Mesh-LLM/capsules-plugin#53) through the real
-/// host's console route: a fresh node lists all thirteen findings (after the
+/// host's console route: a fresh node lists all fourteen findings (after the
 /// inactive price rule on a host that sends no prices, #392), names its
 /// checkpoint missing, matches no probe yet, and is not joined. Neither call
 /// seals a record.
@@ -560,9 +599,10 @@ async fn doctor_and_join_answer_through_the_real_hosts_console() {
         assert_eq!(checks[0], "price_rule", "{doctor:#}");
         checks[1..].to_vec()
     };
-    assert_eq!(checks.len(), 13, "{doctor:#}");
+    assert_eq!(checks.len(), 14, "{doctor:#}");
     assert_eq!(checks[0], "self_attested");
     assert_eq!(checks[12], "probe_history_card");
+    assert_eq!(checks[13], "paid_deals");
     let state = |check: &str| {
         findings
             .iter()
@@ -572,6 +612,8 @@ async fn doctor_and_join_answer_through_the_real_hosts_console() {
     };
     assert_eq!(state("checkpoint"), "missing");
     assert_eq!(state("probe_checkpoints"), "NOT_CHECKED");
+    // A fresh node has paid for nothing.
+    assert_eq!(state("paid_deals"), "present", "{doctor:#}");
     assert!(
         findings.iter().all(|f| f.get("score").is_none()),
         "a list, never a score"

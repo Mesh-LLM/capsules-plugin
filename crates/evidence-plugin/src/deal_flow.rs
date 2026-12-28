@@ -57,6 +57,26 @@ pub const OPEN_AFTER: i64 = 15 * 60;
 const MAX_DEALS: usize = if cfg!(test) { 8 } else { 1024 };
 
 const STATE_FILE: &str = "deals.json";
+/// Paid or free, the exchange records no deal could be made for, one
+/// `{"exchange_capsule_id", "reason"}` line each. `doctor` reads it.
+const MISS_FILE: &str = "deal-misses.jsonl";
+/// Nothing named the one model the exchange used.
+pub const MISS_NO_MODEL: &str = "no_model";
+
+/// The kept reasons, by exchange capsule id; empty when there are none.
+pub fn misses(ledger_dir: &Path) -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(ledger_dir.join(MISS_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| {
+            Some((
+                line["exchange_capsule_id"].as_str()?.to_string(),
+                line["reason"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
 const SECRET_FILE: &str = "deal-store-secret";
 /// One line per sealed Capsule: the payload it commits, in the order sealed.
 pub const PAYLOADS_FILE: &str = "deal-payloads.jsonl";
@@ -120,6 +140,9 @@ struct Entry {
     exchange_capsule_id: Option<String>,
     request_digest: Option<String>,
     model: Option<String>,
+    /// `model` is what the request asked for; nothing stated what answered.
+    #[serde(default)]
+    asked_only: bool,
     /// Capsule ids of this node's settlement legs for the exchange.
     terms_legs: Vec<String>,
     /// Payment hashes of the invoices seen, noted before their terms leg is
@@ -234,6 +257,7 @@ struct OwnedExchange {
     peer: String,
     request_digest: String,
     model: String,
+    asked_only: bool,
 }
 
 impl OwnedExchange {
@@ -243,6 +267,7 @@ impl OwnedExchange {
             peer: sealed.peer.to_string(),
             request_digest: sealed.request_digest.to_string(),
             model: sealed.model.to_string(),
+            asked_only: false,
         }
     }
 
@@ -251,6 +276,7 @@ impl OwnedExchange {
         e.peer = Some(self.peer.clone());
         e.request_digest = Some(self.request_digest.clone());
         e.model = Some(self.model.clone());
+        e.asked_only = self.asked_only;
     }
 }
 
@@ -275,6 +301,26 @@ impl Deals {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keep why the exchange record `exchange_capsule_id` gets no deal.
+    pub fn note_miss(&self, exchange_capsule_id: &str, reason: &str) {
+        use std::io::Write;
+        let _inner = self.lock();
+        let line = serde_json::json!({
+            "exchange_capsule_id": exchange_capsule_id,
+            "reason": reason,
+        });
+        let written = std::fs::create_dir_all(&self.dir).and_then(|()| {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(MISS_FILE))?;
+            writeln!(file, "{line}")
+        });
+        if let Err(error) = written {
+            tracing::warn!(%error, "the reason a deal was not made was not kept");
+        }
     }
 
     /// The node that served the exchange record `exchange_capsule_id`, as the
@@ -357,7 +403,32 @@ impl Deals {
         sealed: &SealedExchange,
         now: i64,
     ) {
-        let owned = OwnedExchange::of(sealed);
+        self.on_exchange_owned(sealer, exchange_id, OwnedExchange::of(sealed), now);
+    }
+
+    /// [`Self::on_exchange`] where nothing stated what answered: `sealed.model`
+    /// is only what the request asked for, and the deal says so.
+    pub fn on_exchange_asked_only(
+        &self,
+        sealer: &dyn Sealer,
+        exchange_id: &str,
+        sealed: &SealedExchange,
+        now: i64,
+    ) {
+        let owned = OwnedExchange {
+            asked_only: true,
+            ..OwnedExchange::of(sealed)
+        };
+        self.on_exchange_owned(sealer, exchange_id, owned, now);
+    }
+
+    fn on_exchange_owned(
+        &self,
+        sealer: &dyn Sealer,
+        exchange_id: &str,
+        owned: OwnedExchange,
+        now: i64,
+    ) {
         {
             let mut inner = self.lock();
             inner.recent.retain(|(id, _)| id != exchange_id);
@@ -576,13 +647,14 @@ impl Deals {
                 && entry.billed_msat > 0)
                 .then_some(entry.billed_msat);
             let Ok(enc) = d
-                .baseline(
+                .baseline_naming(
                     &records::at(now),
                     &peer,
                     &entry.nonce,
                     &asked,
                     &model,
                     invoiced,
+                    entry.asked_only,
                 )
                 .inspect_err(|error| tracing::warn!(%error, "deal baseline not built"))
             else {
@@ -1016,8 +1088,13 @@ fn report_body(
 ) -> serde_json::Map<String, Value> {
     let model = entry.model.as_deref().unwrap_or("a model");
     let in_sats = entry.in_sats();
+    let unstated = if entry.asked_only {
+        " Which model answered was not stated."
+    } else {
+        ""
+    };
     let mut did = vec![json!({
-        "text": format!("Asked a mesh node for {model}."),
+        "text": format!("Asked a mesh node for {model}.{unstated}"),
         "steps": [exchange_capsule_id],
     })];
     if !entry.terms_legs.is_empty() {

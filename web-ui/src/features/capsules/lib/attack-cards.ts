@@ -94,11 +94,15 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-function witnessValue(state: WitnessState, receiptCheck: string | null): { value: string; tone: AttackTone } {
+function witnessValue(
+  state: WitnessState,
+  receiptCheck: string | null
+): { value: string; tone: AttackTone; note?: string } {
+  // The sentence goes under the row: beside the label it breaks into ragged lines.
   if (receiptCheck && state === 'earlier') {
-    return { value: `held up to an earlier checkpoint · ${receiptCheck}`, tone: 'warn' }
+    return { value: 'held up to an earlier checkpoint', tone: 'warn', note: receiptCheck }
   }
-  if (receiptCheck && state !== 'latest') return { value: receiptCheck, tone: 'warn' }
+  if (receiptCheck && state !== 'latest') return { value: 'receipt does not count', tone: 'warn', note: receiptCheck }
   switch (state) {
     case 'latest':
       return { value: 'held', tone: 'good' }
@@ -175,7 +179,7 @@ export function buildAttackCards(input: AttackCardInputs): readonly AttackCard[]
         value: covered === null ? 'not reported' : `${covered}/${records}`,
         tone: covered === null ? 'muted' : covered === records ? 'good' : 'muted'
       },
-      { label: 'Held by an outside witness', value: witnessRow.value, tone: witnessRow.tone }
+      { label: 'Held by an outside witness', ...witnessRow }
     ],
     action: witness === 'off' || witness === 'unknown' ? { label: 'Turn on a witness', target: 'integrity' } : null
   }

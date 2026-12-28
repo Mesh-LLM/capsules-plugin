@@ -74,13 +74,18 @@ pub fn local_gguf_ref(weights_digest: &str) -> Option<String> {
 /// changed is read as changed.
 async fn fetch() -> Option<Value> {
     static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
+    fetch_backing_off(&crate::peer_keys::announced::console_url(), &FAILED).await
+}
+
+/// [`fetch`] from the console at `base`, `FAILED` holding when a read last failed.
+async fn fetch_backing_off(base: &str, failed: &Mutex<Option<Instant>>) -> Option<Value> {
     let backing_off = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() < BACK_OFF);
-    if backing_off(&FAILED.lock().unwrap_or_else(PoisonError::into_inner)) {
+    if backing_off(&failed.lock().unwrap_or_else(PoisonError::into_inner)) {
         return None;
     }
-    let status = fetch_from(&crate::peer_keys::announced::console_url()).await;
+    let status = fetch_from(base).await;
     if status.is_none() {
-        *FAILED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
     status
 }
@@ -105,6 +110,19 @@ pub async fn own_model_now() -> Option<String> {
 /// [`peer_model`], read from the host now.
 pub async fn peer_model_now(peer_id: &str) -> Option<String> {
     peer_model(&fetch().await?, peer_id)
+}
+
+/// [`peer_model_now`] with no back-off after another read's failure, for a
+/// lookup nothing waits on (the payer's deal): one failed read would cost the
+/// deals of every exchange in the half minute after it
+/// (Mesh-LLM/capsules-plugin#845).
+pub async fn peer_model_unhindered(peer_id: &str) -> Option<String> {
+    peer_model_from(&crate::peer_keys::announced::console_url(), peer_id).await
+}
+
+/// [`peer_model_unhindered`] from the console at `base`.
+async fn peer_model_from(base: &str, peer_id: &str) -> Option<String> {
+    peer_model(&fetch_from(base).await?, peer_id)
 }
 
 #[cfg(test)]
@@ -205,5 +223,46 @@ mod tests {
         assert_eq!(own_model(&status()), None);
         assert_eq!(own_model(&json!({"serving_models": ["a", "b"]})), None);
         assert_eq!(own_model(&json!({})), None);
+    }
+
+    /// A console that drops its first connection, then answers [`status`].
+    async fn flaky_console() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0; 2048]).await;
+                    let body = status().to_string();
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        base
+    }
+
+    /// Mesh-LLM/capsules-plugin#845.
+    #[tokio::test]
+    async fn after_a_failed_read_the_deal_lookups_read_again_and_the_ordered_ones_wait() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let base = flaky_console().await;
+        let failed = Mutex::new(None);
+        assert!(fetch_backing_off(&base, &failed).await.is_none());
+        assert!(fetch_backing_off(&base, &failed).await.is_none());
+        let (a, b, c) = tokio::join!(
+            peer_model_from(&base, SHOCKLEY),
+            peer_model_from(&base, SHOCKLEY),
+            peer_model_from(&base, SHOCKLEY),
+        );
+        for model in [a, b, c] {
+            assert_eq!(model.as_deref(), Some(MODEL));
+        }
     }
 }

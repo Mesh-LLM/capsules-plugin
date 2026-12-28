@@ -929,6 +929,13 @@ fn stated_model(envelope: &OpenAiExchangeEnvelope) -> Option<String> {
         })
 }
 
+/// The model the request asked for, when it is a model's name: not a routing
+/// name, not unstated, and with no control character (it is printed).
+fn asked_model(requested: &str) -> Option<String> {
+    (!matches!(requested, "" | "auto" | "unknown") && !requested.chars().any(char::is_control))
+        .then(|| requested.to_string())
+}
+
 /// The models a served exchange may cite a session for, tried in order: the
 /// one its event names; otherwise the host's id for the weights it states it
 /// served (a local GGUF, even on a node serving several models), then the
@@ -1085,8 +1092,10 @@ async fn settlement_legs_on_exchange(
 /// The payer's deal ([`deal_flow`]) learns the exchange's own record is
 /// sealed: its id, the serving peer, the request digest and the model (the
 /// event's, else the one `status_model` gives for the peer from the host's
-/// status, which names one only when the peer serves exactly one). A free
-/// exchange has no invoice and gets no deal.
+/// status, which names one only when the peer serves exactly one), else the
+/// one the request asked for ([`asked_model`]). With none of these no deal is
+/// made and the reason is kept for `doctor`. A free exchange has no invoice
+/// and gets no deal.
 fn deal_on_exchange<F>(
     capsules: &Arc<CapsuleState>,
     envelope: &OpenAiExchangeEnvelope,
@@ -1117,31 +1126,41 @@ where
         .serving_provenance
         .as_ref()
         .and_then(|p| p.model_canonical_ref.clone());
+    let asked = asked_model(&envelope.model);
     let capsules = capsules.clone();
     // Off the caller: reading the status is an HTTP request to the host, and
     // the caller is the ordered channel handler.
     Some(tokio::spawn(async move {
-        let Some(model) =
-            agreement_model(stated, true, async { true }, status_model(peer.clone())).await
-        else {
+        let served =
+            agreement_model(stated, true, async { true }, status_model(peer.clone())).await;
+        let asked_only = served.is_none();
+        let Some(model) = served.or(asked) else {
             tracing::info!(
                 %peer,
-                "no deal for this exchange: neither its event nor the host status names one model"
+                "no deal for this exchange: its event, the host status and the request name no one model"
             );
+            capsules
+                .deals()
+                .note_miss(&capsule_id, deal_flow::MISS_NO_MODEL);
             return;
         };
         let _ = tokio::task::spawn_blocking(move || {
-            capsules.deals().on_exchange(
-                &*capsules,
-                &exchange_id,
-                &deal_flow::SealedExchange {
-                    capsule_id: &capsule_id,
-                    peer: &peer,
-                    request_digest: &digest,
-                    model: &model,
-                },
-                chrono::Utc::now().timestamp(),
-            );
+            let sealed = deal_flow::SealedExchange {
+                capsule_id: &capsule_id,
+                peer: &peer,
+                request_digest: &digest,
+                model: &model,
+            };
+            let now = chrono::Utc::now().timestamp();
+            if asked_only {
+                capsules
+                    .deals()
+                    .on_exchange_asked_only(&*capsules, &exchange_id, &sealed, now);
+            } else {
+                capsules
+                    .deals()
+                    .on_exchange(&*capsules, &exchange_id, &sealed, now);
+            }
         })
         .await;
     }))
@@ -2885,7 +2904,7 @@ async fn main() -> anyhow::Result<()> {
                     print_due_payment_lines(capsules.ledger_dir().to_path_buf()).await;
                     if let Some((envelope, capsule_json)) = observed {
                         deal_on_exchange(&capsules, &envelope, &capsule_json, |peer| async move {
-                            host_status::peer_model_now(&peer).await
+                            host_status::peer_model_unhindered(&peer).await
                         });
                         // Seam A1: push this node's own just-sealed capsule
                         // to the counterparty at completion, when one is
@@ -4171,13 +4190,23 @@ mod payer_deal_tests {
     /// Whether any deal record was sealed, and the model the deal holds, for
     /// a peer the host status lists as serving `serving`.
     async fn deal_sealed(serving: &[&str]) -> (bool, Option<String>) {
+        let (sealed, model, _) = deal_asking("auto", serving).await;
+        (sealed, model)
+    }
+
+    /// [`deal_sealed`] for a request that asked for `requested`, and why no
+    /// deal was made, where that was kept.
+    async fn deal_asking(
+        requested: &str,
+        serving: &[&str],
+    ) -> (bool, Option<String>, Option<String>) {
         let status = json!({"peers": [{"id": &PEER[..10], "serving_models": serving}]});
         let dir = tempfile::tempdir().unwrap();
         let capsules = Arc::new(CapsuleState::open(dir.path(), "deal-test").unwrap());
         let envelope: OpenAiExchangeEnvelope = serde_json::from_value(json!({
             "dispatch_path": "remote_mesh",
             "phase": "terminal",
-            "model": "auto",
+            "model": requested,
             "status": 200,
             "exchange_id": "ex-deal",
             "serving_provenance": {"served_by_node_id": PEER, "model_canonical_ref": null},
@@ -4204,7 +4233,42 @@ mod payer_deal_tests {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let model = saved["ex-deal"]["model"].as_str().map(String::from);
-        (sealed, model)
+        // A model only asked for is marked so; one the status names is not.
+        if sealed {
+            assert_eq!(
+                saved["ex-deal"]["asked_only"] == json!(true),
+                model.as_deref() == Some(requested),
+            );
+            let key = commitment::key_id(capsules.signing_key());
+            let found = doctor::paid_deals(capsules.ledger_dir(), &key);
+            assert_eq!(
+                found.detail, "every paid exchange has its deal",
+                "{found:?}"
+            );
+            // Found with no checkpoint over the deal.
+            let dealt = doctor::dealt_exchanges(capsules.ledger_dir(), &key).unwrap();
+            assert!(dealt.contains(&"e".repeat(64)), "{dealt:?}");
+        }
+        let missed = deal_flow::misses(capsules.ledger_dir()).remove(&"e".repeat(64));
+        (sealed, model, missed)
+    }
+
+    /// Mesh-LLM/capsules-plugin#845: the status could not be read, or does not
+    /// name one model.
+    #[tokio::test]
+    async fn the_deal_takes_the_asked_model_when_the_status_names_none() {
+        let asked = "org/model".to_string();
+        assert_eq!(
+            deal_asking(&asked, &[]).await,
+            (true, Some(asked.clone()), None)
+        );
+        for routing_or_no_name in ["auto", "unknown", "", "a\nb"] {
+            assert_eq!(
+                deal_asking(routing_or_no_name, &[]).await,
+                (false, None, Some(deal_flow::MISS_NO_MODEL.to_string())),
+                "{routing_or_no_name:?}"
+            );
+        }
     }
 
     /// A local GGUF names no `canonical_ref`; the status lists it by its

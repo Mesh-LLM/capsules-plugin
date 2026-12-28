@@ -51,7 +51,8 @@ options:
                       an existing file is never overwritten)
   --bundle            receipt: write the receipt bundle's JSON instead of the page
                       (default receipt-bundle.json)
-  --port N            doctor: the local node's console port (default 3131)
+  --port N            doctor: the local node's console port (default: from
+                      CAPSULES_HOST_CONSOLE_URL or MESH_LLM_CONSOLE_URL, else 3131)
 
 examples:
   capsules list
@@ -307,7 +308,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
                     return fail(
                         options.json,
                         "not_found",
-                        &format!("{id} is not found on this node"),
+                        &not_found_text(id),
                         EXIT_NOT_FOUND,
                     )
                 }
@@ -886,6 +887,11 @@ fn ids_of(row: &Value) -> Vec<String> {
     // A half that may be another request's does not name this one.
     if row["half_unproven"] != true {
         push(row.pointer("/theirs/capsule_id"));
+        // The other node's own exchange id: a reply's `X-Exchange-Id` is the
+        // serving node's, which this node's record does not hold.
+        push(row.pointer(
+            "/theirs/record/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/exchange_id",
+        ));
     }
     push(poc(row).and_then(|p| p.get("client_nonce")));
     push(poc(row).and_then(|p| p.pointer("/serving_provenance/exchange_id")));
@@ -954,6 +960,21 @@ fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
         }
         Found::Nothing if id.len() >= 6 => pick(&|i| i.starts_with(id)),
         found => found,
+    }
+}
+
+/// An id no row answers to. One shaped like the host's exchange ids may be the
+/// serving node's, which this node holds only with that node's record.
+fn not_found_text(id: &str) -> String {
+    let text = format!("{id} is not found on this node");
+    let exchange_id = id.len() == 36 && id.matches('-').count() == 4;
+    if exchange_id {
+        format!(
+            "{text}. A reply's X-Exchange-Id is the serving node's own id: it is found here once \
+             that node's record of the request has arrived"
+        )
+    } else {
+        text
     }
 }
 
@@ -1287,7 +1308,53 @@ pub fn finding_text(finding: &Value) -> String {
     )
 }
 
+/// The console `doctor` asks: `--port` on this machine, else the address the
+/// plugin itself uses. `mesh-llm plugins call` takes only a port, so an
+/// address a port cannot state is refused, never asked at another one.
+fn doctor_console(port: Option<u16>, configured: &str) -> Result<(u16, String), String> {
+    if let Some(port) = port {
+        return Ok((port, format!("http://127.0.0.1:{port}")));
+    }
+    let Ok(mut url) = reqwest::Url::parse(configured.trim()) else {
+        return Err("the console address set for this node does not parse; give --port".into());
+    };
+    let plain = url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path() == "/";
+    // The parser drops a written `:80`, which is still a stated port.
+    let port = url.port().or_else(|| {
+        configured
+            .trim()
+            .trim_end_matches('/')
+            .ends_with(":80")
+            .then_some(80)
+    });
+    match port {
+        Some(port) if plain => Ok((port, configured.trim().trim_end_matches('/').to_string())),
+        _ => {
+            // Named without what could hold a secret.
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            Err(format!(
+                "doctor can ask only http://127.0.0.1:PORT or http://localhost:PORT, and the \
+                 console address set for this node is {url}; give --port"
+            ))
+        }
+    }
+}
+
 fn doctor(options: &Options) -> i32 {
+    let configured = crate::peer_keys::announced::console_url();
+    let (port, console) = match doctor_console(options.port, &configured) {
+        Ok(chosen) => chosen,
+        Err(why) => return fail(options.json, "failed", &why, EXIT_FAILED),
+    };
     let output = std::process::Command::new("mesh-llm")
         .args([
             "plugins",
@@ -1297,12 +1364,7 @@ fn doctor(options: &Options) -> i32 {
             "--input",
             "{}",
         ])
-        .args(
-            options
-                .port
-                .iter()
-                .flat_map(|port| ["--port".to_string(), port.to_string()]),
-        )
+        .args(["--port".to_string(), port.to_string()])
         .stdin(std::process::Stdio::null())
         .output();
     let output = match output {
@@ -1312,7 +1374,7 @@ fn doctor(options: &Options) -> i32 {
                 options.json,
                 "failed",
                 &format!(
-                    "the running node did not answer doctor (--port takes the node's console port, default 3131): {}",
+                    "the node at {console} did not answer doctor (--port takes its console port): {}",
                     String::from_utf8_lossy(&output.stderr).trim()
                 ),
                 EXIT_FAILED,
@@ -1328,18 +1390,20 @@ fn doctor(options: &Options) -> i32 {
         }
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    if options.json {
-        print!("{text}");
-        return 0;
-    }
-    let Ok(body) = serde_json::from_str::<Value>(&text) else {
+    let Ok(mut body) = serde_json::from_str::<Value>(&text) else {
         return fail(
-            false,
+            options.json,
             "failed",
             "the node's doctor answer was not JSON",
             EXIT_FAILED,
         );
     };
+    if options.json {
+        body["console"] = json!(console);
+        println!("{body}");
+        return 0;
+    }
+    println!("asked the node at {console}");
     let findings = body
         .get("findings")
         .and_then(Value::as_array)
@@ -1847,6 +1911,21 @@ mod tests {
         );
     }
 
+    /// Mesh-LLM/capsules-plugin#843.
+    #[test]
+    fn the_serving_nodes_exchange_id_finds_the_request_once_its_record_is_here() {
+        let theirs = "fb6f8aa9-1033-86d5-bf9d-e45821722c30";
+        let mut row = payer_row();
+        assert!(find_row(&[row.clone()], theirs).is_none());
+        assert!(not_found_text(theirs).contains("serving node"));
+        assert!(!not_found_text("c6eaad59").contains("serving node"));
+        row["theirs"] = json!({"record": {"model_attestation": {"compute_attestation": {
+            "x-mesh-poc-v1": {"serving_provenance": {"exchange_id": theirs}}}}}});
+        assert!(find_row(&[row.clone()], theirs).is_some());
+        row["half_unproven"] = json!(true);
+        assert!(find_row(&[row], theirs).is_none());
+    }
+
     #[test]
     fn agreement_not_judged_reads_not_checked_and_summary_shows_a_cap_not_passed() {
         let mut row = payer_row();
@@ -2241,6 +2320,30 @@ mod tests {
         let mut terms = provider_row();
         terms["provider_settlement"]["state"] = json!("terms_only");
         assert!(receipt_target(&terms).is_err());
+    }
+
+    #[test]
+    fn doctor_asks_the_console_the_plugin_uses_or_says_why_not() {
+        let chosen = |port, url: &str| doctor_console(port, url);
+        assert_eq!(
+            chosen(None, "http://127.0.0.1:4140"),
+            Ok((4140, "http://127.0.0.1:4140".into()))
+        );
+        assert_eq!(chosen(None, "http://localhost:4140/").unwrap().0, 4140);
+        assert_eq!(chosen(None, "http://127.0.0.1:80/").unwrap().0, 80);
+        assert_eq!(chosen(Some(3199), "https://elsewhere").unwrap().0, 3199);
+        for refused in [
+            "https://127.0.0.1:4140",
+            "http://10.0.0.2:4140",
+            "http://127.0.0.1:4140/api",
+            "http://127.0.0.1",
+            "not a url",
+        ] {
+            assert!(chosen(None, refused).is_err(), "{refused}");
+        }
+        let why = chosen(None, "http://me:s3cret@10.0.0.2:4140/?t=k3y#f").unwrap_err();
+        assert!(why.contains("http://10.0.0.2:4140/"), "{why}");
+        assert!(!why.contains("s3cret") && !why.contains("k3y"), "{why}");
     }
 
     #[test]
