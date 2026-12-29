@@ -4904,7 +4904,7 @@ mod failed_exchange_tests {
                 .unwrap();
         }
 
-        let (rows, unlisted) = terminal::rows_of(node.capsules.ledger_dir()).unwrap();
+        let (rows, unlisted, _) = terminal::rows_of(node.capsules.ledger_dir()).unwrap();
         assert_eq!(unlisted.len(), 1);
         assert_eq!(unlisted[0]["exchange_ids"], json!(["ex-skipped"]));
         let summary = terminal::summarise(&rows, &unlisted, None);
@@ -4924,7 +4924,7 @@ mod failed_exchange_tests {
         event["exchange_id"] = json!("ex-skipped");
         event["requested_by_node_id"] = json!(ASKER);
         node.observe(&event).await;
-        let (rows, unlisted) = terminal::rows_of(node.capsules.ledger_dir()).unwrap();
+        let (rows, unlisted, _) = terminal::rows_of(node.capsules.ledger_dir()).unwrap();
         assert!(unlisted.is_empty(), "{unlisted:?}");
         let summary = terminal::summarise(&rows, &unlisted, None);
         assert_eq!(summary["earned_msat"], json!(1000));

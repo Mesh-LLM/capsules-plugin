@@ -62,3 +62,20 @@ describe('what else the summary says', () => {
 // The facts each case above drew, pinned as markup before the pane moves to a
 // viewer module (#733): the module must reproduce it unchanged.
 afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())
+
+describe('a payment no request is known for (ln-payments-plugin#71)', () => {
+  const now = new Date('2026-12-29T18:00:00Z')
+  const paid = { ticket_id: 't', peer_id: '284a8bb62c0491b1', amount_msat: 1000, payment_hash: 'h1' }
+
+  it('says so and counts it as paid today, once per payment', () => {
+    render(<MoneySummary rows={[]} unmatched={[{ ...paid, settled_at_ms: now.getTime() }]} now={now} />)
+    expect(screen.getByText(/paid to 284a8bb62c at .*; no request on this device matches it\./)).toBeInTheDocument()
+    expect(screen.getByText('Paid today:')).toBeInTheDocument()
+  })
+
+  it('counts no period for one with no time', () => {
+    render(<MoneySummary rows={[]} unmatched={[paid]} now={now} />)
+    expect(screen.getByText(/at an unknown time/)).toBeInTheDocument()
+    expect(screen.queryByText('Paid today:')).not.toBeInTheDocument()
+  })
+})

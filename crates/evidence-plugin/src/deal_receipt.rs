@@ -2425,6 +2425,8 @@ pub(crate) mod tests {
             cache_discount_percent: None,
             target_peer_id: None,
             attempt: None,
+            ticket_id: None,
+            settled_at_ms: None,
         }
     }
 

@@ -1123,6 +1123,8 @@ pub struct SettlementObservation<'a> {
     /// `event_ref` covers them.
     pub target_peer_id: Option<&'a str>,
     pub attempt: Option<u64>,
+    pub ticket_id: Option<&'a str>,
+    pub settled_at_ms: Option<u64>,
 }
 
 /// Seal a SETTLEMENT record: this payer node's own signed, chained record that
@@ -1212,6 +1214,12 @@ pub fn seal_settlement_record(
     }
     if let Some(attempt) = ev.attempt {
         observation.insert("attempt".into(), json!(attempt));
+    }
+    if let Some(ticket) = ev.ticket_id {
+        observation.insert("ticket_id".into(), json!(ticket));
+    }
+    if let Some(at) = ev.settled_at_ms {
+        observation.insert("settled_at_ms".into(), json!(at));
     }
 
     // The same local-record path as every other record with no served
@@ -4010,6 +4018,8 @@ mod tests {
             cache_discount_percent: None,
             target_peer_id: None,
             attempt: None,
+            ticket_id: None,
+            settled_at_ms: None,
         }
     }
 

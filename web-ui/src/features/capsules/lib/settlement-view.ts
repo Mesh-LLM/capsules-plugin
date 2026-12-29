@@ -6,7 +6,7 @@
 import { dealingSay } from '@action-state-group/capsule-viewer/dealing-wording'
 import type {
   PaneCRow,
-  PayerBook,
+  PayerBook, UnmatchedPayment,
   PaymentsPresence,
   PeerSettlementCounts,
   SettlementEntry
@@ -130,14 +130,20 @@ export function walletReceivedMsat(book: PayerBook): number {
 export function walletPaymentsTimed(
   book: PayerBook,
   side: 'paid' | 'received'
-): { key: string; at: string | null; msat: number }[] {
+): { key: string; at: string | null; msat: number; hash: string | null }[] {
   return book.entries.flatMap((entry, index) => {
     if (entry.source !== 'wallet_reported' || !entry.phase.endsWith('_settlement_observed')) return []
     const msat =
       side === 'received' && typeof entry.credited_msat === 'number' ? entry.credited_msat : entry.amount_msat
     if (typeof msat !== 'number') return []
-    return [{ key: entry.capsule_id ?? entry.payment_hash ?? `entry:${index}`, at: entry.timestamp, msat }]
+    return [{ key: entry.capsule_id ?? entry.payment_hash ?? `entry:${index}`, at: entry.timestamp, msat, hash: entry.payment_hash ?? null }]
   })
+}
+
+/** A payment this node made that no request is known for, in one sentence. */
+export function unmatchedPaymentText(payment: UnmatchedPayment, when: string | null): string {
+  const at = when === null ? 'at an unknown time' : `at ${when}`
+  return `${msatText(payment.amount_msat)} paid to ${payment.peer_id.slice(0, 10)} ${at}; no request on this device matches it.`
 }
 
 /** The total this node's wallet paid in one book (#389). */

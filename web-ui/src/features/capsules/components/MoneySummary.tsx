@@ -4,9 +4,10 @@
 import { moneyTotals } from '@action-state-group/capsule-viewer/panes'
 import { ViewerTree, styled, type PaneViews } from '@/features/capsules/components/ViewerTree'
 import type { ExchangeLedgerRow } from '@/features/capsules/lib/exchange-ledger'
-import type { PayerBook } from '@/features/capsules/api/sidecarTypes'
+import type { PayerBook, UnmatchedPayment } from '@/features/capsules/api/sidecarTypes'
 import { amountText, overCapNotices, periodTotals } from '@/features/capsules/lib/amounts'
-import { unlistedReceivedText } from '@/features/capsules/lib/settlement-view'
+import { formatExchangeTimestamp } from '@/features/capsules/lib/local-time'
+import { unlistedReceivedText, unmatchedPaymentText } from '@/features/capsules/lib/settlement-view'
 
 const MONEY_VIEWS: PaneViews = {
   money: styled('flex flex-col gap-1'),
@@ -24,14 +25,17 @@ const MONEY_VIEWS: PaneViews = {
 export function MoneySummary({
   rows,
   unlisted,
+  unmatched = [],
   now = new Date()
 }: {
   rows: readonly ExchangeLedgerRow[]
   /** The money received that no row lists (`settlement_provider_unlisted`). */
   unlisted?: readonly PayerBook[]
+  /** Payments made that no request is known for (`settlement_unmatched`). */
+  unmatched?: readonly UnmatchedPayment[]
   now?: Date
 }) {
-  const totals = periodTotals(rows, now, undefined, unlisted)
+  const totals = periodTotals(rows, now, undefined, unlisted, unmatched)
   const lines: [string, number][] = [
     ['Paid today', totals.spentToday],
     ['Paid this week', totals.spentWeek],
@@ -53,6 +57,16 @@ export function MoneySummary({
         })}
         views={MONEY_VIEWS}
       />
+      {unmatched.map((payment) => (
+        <p className="text-xs text-foreground" data-money-unmatched="true" key={payment.payment_hash}>
+          {unmatchedPaymentText(
+            payment,
+            typeof payment.settled_at_ms === 'number'
+              ? formatExchangeTimestamp(new Date(payment.settled_at_ms).toISOString())
+              : null
+          )}
+        </p>
+      ))}
       {shown.length > 0 && (
         <p className="text-xs text-fg-dim" data-money-scope>
           Counts only payments the host reported, not a wallet balance.

@@ -2,7 +2,7 @@
 // with sats beside it (#424),
 // as the row's own wallet reported it, and the page's spent and earned totals
 // for today and this week. Pure, so the rules are tested without the page.
-import type { PaneCRow, PayerBook } from '@/features/capsules/api/sidecarTypes'
+import type { PaneCRow, PayerBook, UnmatchedPayment } from '@/features/capsules/api/sidecarTypes'
 import { localDayKey } from '@/features/capsules/lib/local-time'
 import { overCapText, spendPassedCap } from '@/features/capsules/lib/agreement-view'
 import {
@@ -75,7 +75,8 @@ export function periodTotals(
   rows: readonly { raw: PaneCRow }[],
   now: Date,
   timeZone?: string,
-  unlisted: readonly PayerBook[] = []
+  unlisted: readonly PayerBook[] = [],
+  unmatched: readonly UnmatchedPayment[] = []
 ): PeriodTotals {
   const today = localDayKey(now, timeZone)
   const weekStart = weekStartKey(today)
@@ -95,6 +96,7 @@ export function periodTotals(
       if (key === today) totals.earnedToday += msat
     }
   }
+  const paidHashes = new Set<string>()
   for (const row of rows) {
     const sides: ['settlement' | 'provider_settlement', 'paid' | 'received'][] = [
       ['settlement', 'paid'],
@@ -110,6 +112,7 @@ export function periodTotals(
         const key = dayOf(payment.at)
         if (key === null) continue
         counted.add(once)
+        if (side === 'paid' && payment.hash) paidHashes.add(payment.hash)
         add(side, payment.msat, key)
       }
     }
@@ -122,6 +125,13 @@ export function periodTotals(
       add('received', payment.msat, key)
       totals.unlistedWeek += payment.msat
     }
+  }
+  // Paid for no known request; one a row already shows is not counted again,
+  // and one with no time falls in no period.
+  for (const payment of unmatched) {
+    if (paidHashes.has(payment.payment_hash) || typeof payment.settled_at_ms !== 'number') continue
+    const key = dayOf(new Date(payment.settled_at_ms).toISOString())
+    if (key !== null) add('paid', payment.amount_msat, key)
   }
   return totals
 }

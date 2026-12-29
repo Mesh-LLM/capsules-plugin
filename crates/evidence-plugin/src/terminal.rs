@@ -201,9 +201,13 @@ fn data_dir_of(options: &Options) -> Result<PathBuf, String> {
     }
 }
 
+/// Rows, the provider books no row carries, and the payments made that no
+/// request is known for.
+pub(crate) type Books = (Vec<Value>, Vec<Value>, Vec<Value>);
+
 /// The Exchanges pane's rows, and the provider books of the money no row
 /// carries, read from the ledger without the writer lock.
-pub(crate) fn rows_of(ledger_dir: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+pub(crate) fn rows_of(ledger_dir: &Path) -> Result<Books, String> {
     // The panes read an unreadable ledger as an empty one; a person asking
     // what was paid must be told instead.
     crate::chain_store::chain_text(ledger_dir).map_err(|e| {
@@ -223,6 +227,7 @@ pub(crate) fn rows_of(ledger_dir: &Path) -> Result<(Vec<Value>, Vec<Value>), Str
     };
     let mut rows = list("rows");
     let unlisted = list("settlement_provider_unlisted");
+    let unmatched = list("settlement_unmatched");
     // The pane embeds this node's own record only on a paired row: read the
     // others by their capsule id, so a one-sided request still has its model,
     // tokens and client nonce.
@@ -246,7 +251,7 @@ pub(crate) fn rows_of(ledger_dir: &Path) -> Result<(Vec<Value>, Vec<Value>), Str
             mine.insert("record".into(), record);
         }
     }
-    Ok((rows, unlisted))
+    Ok((rows, unlisted, unmatched))
 }
 
 fn ledger_command(command: &str, options: &Options) -> i32 {
@@ -259,7 +264,7 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
         let message = format!("no ledger at {}; pass --data-dir", ledger_dir.display());
         return fail(options.json, "failed", &message, EXIT_FAILED);
     }
-    let (rows, unlisted) = match rows_of(&ledger_dir) {
+    let (rows, unlisted, unmatched) = match rows_of(&ledger_dir) {
         Ok(read) => read,
         Err(message) => return fail(options.json, "failed", &message, EXIT_FAILED),
     };
@@ -277,7 +282,8 @@ fn ledger_command(command: &str, options: &Options) -> i32 {
             0
         }
         "summary" => {
-            let summary = summarise(&rows, &unlisted, options.since.as_deref());
+            let mut summary = summarise(&rows, &unlisted, options.since.as_deref());
+            add_unmatched(&mut summary, &rows, &unmatched, options.since.as_deref());
             if options.json {
                 println!("{summary}");
             } else {
@@ -690,6 +696,52 @@ fn table(lines: &[Line]) -> String {
     out
 }
 
+/// Add what this node paid that no request is known for (from `since` on, UTC
+/// days) to a summary's spend: once per payment hash, never one a row's book
+/// already holds. A payment with no settlement time counts only for all time.
+pub fn add_unmatched(
+    summary: &mut Value,
+    rows: &[Value],
+    unmatched: &[Value],
+    since: Option<&str>,
+) {
+    let on_rows: std::collections::HashSet<&str> = rows
+        .iter()
+        .filter_map(|row| row.get("settlement"))
+        .flat_map(entries)
+        // One dated before `since` is not in this period's spend.
+        .filter(|entry| {
+            since.is_none_or(|day| {
+                entry
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.get(..10) >= Some(day))
+            })
+        })
+        .filter_map(|entry| entry.get("payment_hash")?.as_str())
+        .collect();
+    let msat: u64 = unmatched
+        .iter()
+        .filter(|p| {
+            p["payment_hash"]
+                .as_str()
+                .is_some_and(|h| !on_rows.contains(h))
+        })
+        .filter(|p| {
+            since.is_none_or(|day| {
+                p["settled_at_ms"]
+                    .as_i64()
+                    .and_then(chrono::DateTime::from_timestamp_millis)
+                    .is_some_and(|at| at.format("%Y-%m-%d").to_string().as_str() >= day)
+            })
+        })
+        .filter_map(|p| p["amount_msat"].as_u64())
+        .sum();
+    let spent = summary["spent_msat"].as_u64().unwrap_or(0);
+    summary["spent_msat"] = json!(spent.saturating_add(msat));
+    summary["paid_no_request_msat"] = json!(msat);
+}
+
 /// Spent and earned over the rows (from `since` on, UTC days), and every
 /// agreement whose own cumulative spend passed its own cap.
 pub fn summarise(rows: &[Value], unlisted: &[Value], since: Option<&str>) -> Value {
@@ -798,6 +850,12 @@ fn summary_text(summary: &Value) -> String {
         amount_text(summary["spent_msat"].as_u64().unwrap_or(0)),
         amount_text(summary["earned_msat"].as_u64().unwrap_or(0)),
     );
+    if let Some(msat) = summary["paid_no_request_msat"].as_u64().filter(|m| *m > 0) {
+        out.push_str(&format!(
+            "Paid includes {} that no request on this device matches.\n",
+            amount_text(msat)
+        ));
+    }
     out.push_str("Counts only payments the host reported, not a wallet balance.\n");
     let unlisted = summary["earned_unlisted_msat"].as_u64().unwrap_or(0);
     if unlisted > 0 {
@@ -2617,5 +2675,36 @@ mod tests {
             lines[0].ends_with("for request ex-held (no shared id)"),
             "{lines:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod unmatched_summary_tests {
+    use super::*;
+
+    #[test]
+    fn a_payment_with_no_request_is_spent_once() {
+        let unmatched = [json!({"payment_hash": "h", "amount_msat": 1000,
+            "settled_at_ms": 1_798_000_000_000_i64})];
+        for (since, spent) in [
+            (None, 1000),
+            (Some("2026-01-01"), 1000),
+            (Some("2030-01-01"), 0),
+        ] {
+            let mut summary = summarise(&[], &[], since);
+            add_unmatched(&mut summary, &[], &unmatched, since);
+            assert_eq!(summary["spent_msat"], json!(spent), "{since:?}");
+        }
+        let row = json!({"settlement": {"entries": [{"payment_hash": "h", "source": "wallet_reported",
+            "phase": "input_settlement_observed", "amount_msat": 7}]}});
+        let mut summary = json!({"spent_msat": 7});
+        add_unmatched(&mut summary, std::slice::from_ref(&row), &unmatched, None);
+        assert_eq!(summary["spent_msat"], json!(7));
+        // A row's entry dated before `since` does not hide the payment.
+        let mut early = row.clone();
+        early["settlement"]["entries"][0]["timestamp"] = json!("2025-01-01T00:00:00Z");
+        let mut summary = json!({"spent_msat": 0});
+        add_unmatched(&mut summary, &[early], &unmatched, Some("2026-01-01"));
+        assert_eq!(summary["spent_msat"], json!(1000));
     }
 }

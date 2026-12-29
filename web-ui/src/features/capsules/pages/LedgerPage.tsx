@@ -832,7 +832,11 @@ function ExchangesSection({
   if (!query.data || query.data.row_count === 0) {
     return (
       <div className="flex flex-col gap-2">
-        <MoneySummary rows={[]} unlisted={query.data?.settlement_provider_unlisted} />
+        <MoneySummary
+          rows={[]}
+          unlisted={query.data?.settlement_provider_unlisted}
+          unmatched={query.data?.settlement_unmatched}
+        />
         <EmptyState
           description="Once you ask another node for an answer, or serve one to a peer, each request appears here as a two-sided record — your sealed record and theirs, as they send it."
           hint={
@@ -887,7 +891,11 @@ function ExchangesSection({
 
   return (
     <div className="flex flex-col gap-2">
-      <MoneySummary rows={allRows} unlisted={query.data?.settlement_provider_unlisted} />
+      <MoneySummary
+        rows={allRows}
+        unlisted={query.data?.settlement_provider_unlisted}
+        unmatched={query.data?.settlement_unmatched}
+      />
       {/* L3.1 — Exchanges section headline */}
       <p className="text-sm text-fg-dim">
         {EXCHANGES_INTRO}

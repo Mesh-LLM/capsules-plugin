@@ -1,5 +1,41 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`a payment no request is known for (ln-payments-plugin#71) > counts no period for one with no time 1`] = `
+"body
+ div
+  p class="text-xs text-foreground" data-money-unmatched="true"
+   "1,000 msat paid to 284a8bb62c at an unknown time; no request on this device matches it.""
+`;
+
+exports[`a payment no request is known for (ln-payments-plugin#71) > says so and counts it as paid today, once per payment 1`] = `
+"body
+ div
+  div class="flex flex-col gap-1" data-testid="money-summary"
+   p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground"
+    span class="tabular-nums" data-money-total="Paid today"
+     span class="text-fg-dim"
+      "Paid today"
+      ": "
+     span class="font-semibold"
+      "1,000 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "1 sat"
+    span class="tabular-nums" data-money-total="Paid this week"
+     span class="text-fg-dim"
+      "Paid this week"
+      ": "
+     span class="font-semibold"
+      "1,000 msat"
+      span class="font-normal text-fg-faint"
+       " · "
+       "1 sat"
+  p class="text-xs text-foreground" data-money-unmatched="true"
+   "1,000 msat paid to 284a8bb62c at Dec 29, 6:00 PM UTC; no request on this device matches it."
+  p class="text-xs text-fg-dim" data-money-scope="true"
+   "Counts only payments the host reported, not a wallet balance.""
+`;
+
 exports[`what else the summary says > a cap notice with no total in the period 1`] = `
 "body
  div
