@@ -24,6 +24,9 @@
   1,500 msat (1.5 sat) accounted, the paid line reads "1000 msat", not "1 sat". This holds for a deal begun on
   this version; reports already signed keep their text, and a deal still open at the upgrade can still mix the two
   (#837).
+- The receipt pages draw with capsule-viewer 0.51.0 (was 0.49.0): a receipt that does not carry its steps'
+  records says they were not checked, not that each is (actionstate#3783), and the list of checks at its top adds
+  what the signature check shows.
 - `scripts/settlement-report.sh` stops at once on a capsulectl older than v0.1.27, or without jq, PyYAML or
   rfc8785, instead of failing after it has published the records (#840).
 

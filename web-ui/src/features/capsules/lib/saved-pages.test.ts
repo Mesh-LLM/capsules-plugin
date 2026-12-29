@@ -344,8 +344,12 @@ describe('the receipt page, opened offline', () => {
     expect(doc.querySelector('#result p.warn')?.textContent).toBe("Receipt: this node's receipt only")
     // The viewer's receipt is drawn under the lines, its L0 region first.
     const top = doc.querySelector('#result .receipt [data-region="L0"]')?.textContent ?? ''
+    // The count, then each check in words (capsule-viewer 0.51.0, which adds the signatures).
     expect(top).toContain(
-      "Checked in this browser by the page's verifier (agent-action-capsule): Linked records were not followed, so this page did not check whether every record another record links to is included, No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified)"
+      "Checked in this browser by the page's verifier (agent-action-capsule): ✓ 3 passed · 2 not checked here."
+    )
+    expect(top).toContain(
+      "Linked records were not followed, so this page did not check whether every record another record links to is included, No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified), The records' signatures verify, against keys supplied with the records: this shows the bytes are unaltered since signing, not who signed them (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
     // Closure depth 0 (#679): the closure walk is not checked, and no line says it passed.
