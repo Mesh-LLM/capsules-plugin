@@ -188,12 +188,15 @@ export const NOT_REFUNDABLE_TEXT = 'The terms mark this payment as not refundabl
 /** What the signed records say about an amount the bill didn't use: the bill
  *  against the amount agreed, and `refundable` where the terms state it. No
  *  record says who holds the rest (capsules-plugin#828), so none is named.
- *  `null` without both figures, or when the bill is not below the agreement. */
+ *  `null` without both figures, or when the bill is not below the agreement.
+ *  Where the row shows what the wallet paid, it is not said to be unknown
+ *  (capsules-plugin#853). */
 function unbilledText(settlement: PayerBook): string | null {
   const billed = settlement.final_accounted_msat
   const agreed = settlement.agreed_msat
   if (typeof billed !== 'number' || typeof agreed !== 'number' || billed >= agreed) return null
-  const said = `Billed ${billed.toLocaleString('en-US')} msat of the ${agreed.toLocaleString('en-US')} msat agreed. This record does not say how much was paid, or what happens to any amount not billed.`
+  const unsaid = walletPayments(settlement).length > 0 ? '' : 'how much was paid, or '
+  const said = `Billed ${billed.toLocaleString('en-US')} msat of the ${agreed.toLocaleString('en-US')} msat agreed. This record does not say ${unsaid}what happens to any amount not billed.`
   return settlement.refundable === false ? `${said} ${NOT_REFUNDABLE_TEXT}` : said
 }
 
