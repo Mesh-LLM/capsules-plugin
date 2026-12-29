@@ -709,6 +709,15 @@ pub fn add_unmatched(
         .iter()
         .filter_map(|row| row.get("settlement"))
         .flat_map(entries)
+        // One dated before `since` is not in this period's spend.
+        .filter(|entry| {
+            since.is_none_or(|day| {
+                entry
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.get(..10) >= Some(day))
+            })
+        })
         .filter_map(|entry| entry.get("payment_hash")?.as_str())
         .collect();
     let msat: u64 = unmatched
@@ -2689,7 +2698,13 @@ mod unmatched_summary_tests {
         let row = json!({"settlement": {"entries": [{"payment_hash": "h", "source": "wallet_reported",
             "phase": "input_settlement_observed", "amount_msat": 7}]}});
         let mut summary = json!({"spent_msat": 7});
-        add_unmatched(&mut summary, &[row], &unmatched, None);
+        add_unmatched(&mut summary, std::slice::from_ref(&row), &unmatched, None);
         assert_eq!(summary["spent_msat"], json!(7));
+        // A row's entry dated before `since` does not hide the payment.
+        let mut early = row.clone();
+        early["settlement"]["entries"][0]["timestamp"] = json!("2025-01-01T00:00:00Z");
+        let mut summary = json!({"spent_msat": 0});
+        add_unmatched(&mut summary, &[early], &unmatched, Some("2026-01-01"));
+        assert_eq!(summary["spent_msat"], json!(1000));
     }
 }
