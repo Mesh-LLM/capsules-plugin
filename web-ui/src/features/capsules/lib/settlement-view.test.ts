@@ -362,8 +362,16 @@ describe('the paid-exchange view: what was charged, who paid, and outcomes the h
     ]
   })
 
-  const said =
-    'Billed 34 msat of the 1,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed.'
+  const said = 'Billed 34 msat of the 1,000 msat agreed. This record does not say what happens to any amount not billed.'
+
+  it('#853: with no wallet payment shown, how much was paid is still said to be unknown', () => {
+    const unpaid = { ...lab(), entries: lab().entries.filter((e) => e.source !== 'wallet_reported') }
+    const view = settlementRowView(unpaid)
+    expect(view?.walletPaid).toBeNull()
+    expect(view?.unbilled).toBe(
+      `Billed 34 msat of the 1,000 msat agreed. This record does not say how much was paid, or what happens to any amount not billed. ${NOT_REFUNDABLE_TEXT}`
+    )
+  })
 
   it('#410, #826: the lab case reads wallet paid, the metered bill, then what the records say of the rest', () => {
     const view = settlementRowView(lab())
