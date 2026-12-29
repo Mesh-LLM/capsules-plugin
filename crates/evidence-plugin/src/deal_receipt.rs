@@ -3057,6 +3057,15 @@ pub(crate) mod tests {
     #[test]
     fn a_receipt_states_the_amount_check_of_its_own_exchange() {
         let (_dir, state, exchange) = real_node();
+        // The provider's observations are not this receipt's to state.
+        for (phase, event) in [(INVOICE, 3), (PAID, 4)] {
+            let mut theirs = paid_obs(phase, event, Some("p"), 10);
+            theirs.observed_by = "provider";
+            state.emit_settlement_record(&theirs).unwrap().unwrap();
+        }
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(bundle["extensions"][BILLED_USAGE_EXTENSION][AMOUNT_CHECK_POINTER].is_null());
         for ev in [
             paid_obs(INVOICE, 1, Some("h"), 10),
             paid_obs(PAID, 2, Some("h"), 11),
