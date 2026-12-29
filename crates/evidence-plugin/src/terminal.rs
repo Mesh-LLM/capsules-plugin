@@ -887,8 +887,9 @@ fn ids_of(row: &Value) -> Vec<String> {
     // A half that may be another request's does not name this one.
     if row["half_unproven"] != true {
         push(row.pointer("/theirs/capsule_id"));
-        // The other node's own exchange id: a reply's `X-Exchange-Id` is the
-        // serving node's, which this node's record does not hold.
+        // The other node's own exchange id. A reply's `X-Exchange-Id` is the
+        // calling node's, so this is how the serving node finds a request by
+        // the id its caller holds (#849).
         push(row.pointer(
             "/theirs/record/model_attestation/compute_attestation/x-mesh-poc-v1/serving_provenance/exchange_id",
         ));
@@ -964,14 +965,14 @@ fn lookup<'a>(rows: &'a [Value], id: &str) -> Found<'a> {
 }
 
 /// An id no row answers to. One shaped like the host's exchange ids may be the
-/// serving node's, which this node holds only with that node's record.
+/// other node's, which this node holds only with that node's record.
 fn not_found_text(id: &str) -> String {
     let text = format!("{id} is not found on this node");
     let exchange_id = id.len() == 36 && id.matches('-').count() == 4;
     if exchange_id {
         format!(
-            "{text}. A reply's X-Exchange-Id is the serving node's own id: it is found here once \
-             that node's record of the request has arrived"
+            "{text}. A reply's X-Exchange-Id is the id on the node your client sent the request to: \
+             another node finds it once that node's record of the request has arrived and is matched to it"
         )
     } else {
         text
@@ -1911,19 +1912,32 @@ mod tests {
         );
     }
 
-    /// Mesh-LLM/capsules-plugin#843.
+    /// Mesh-LLM/capsules-plugin#849, with the ids of the paid run that showed
+    /// it: the reply's header was the calling node's own exchange id, and the
+    /// serving node held that id only in the caller's record.
     #[test]
-    fn the_serving_nodes_exchange_id_finds_the_request_once_its_record_is_here() {
-        let theirs = "fb6f8aa9-1033-86d5-bf9d-e45821722c30";
-        let mut row = payer_row();
-        assert!(find_row(&[row.clone()], theirs).is_none());
-        assert!(not_found_text(theirs).contains("serving node"));
-        assert!(!not_found_text("c6eaad59").contains("serving node"));
-        row["theirs"] = json!({"record": {"model_attestation": {"compute_attestation": {
-            "x-mesh-poc-v1": {"serving_provenance": {"exchange_id": theirs}}}}}});
-        assert!(find_row(&[row.clone()], theirs).is_some());
-        row["half_unproven"] = json!(true);
-        assert!(find_row(&[row], theirs).is_none());
+    fn a_replys_exchange_id_is_the_callers_and_both_nodes_find_the_request_by_it() {
+        let header = "81dc444b-9d05-8dd7-aa20-103e651af27f";
+        let serving = "7bbc79b6-172d-8270-8341-05a801e53e37";
+        let poc = |id: &str| {
+            json!({"model_attestation": {"compute_attestation": {
+                "x-mesh-poc-v1": {"serving_provenance": {"exchange_id": id}}}}})
+        };
+
+        let mut caller = payer_row();
+        assert!(find_row(&[caller.clone()], header).is_none());
+        caller["mine"]["record"] = poc(header);
+        assert!(find_row(&[caller], header).is_some());
+
+        let mut server = payer_row();
+        server["mine"]["record"] = poc(serving);
+        assert!(find_row(&[server.clone()], header).is_none());
+        assert!(not_found_text(header).contains("your client sent the request to"));
+        assert!(!not_found_text("c6eaad59").contains("your client sent the request to"));
+        server["theirs"] = json!({ "record": poc(header) });
+        assert!(find_row(&[server.clone()], header).is_some());
+        server["half_unproven"] = json!(true);
+        assert!(find_row(&[server], header).is_none());
     }
 
     #[test]
