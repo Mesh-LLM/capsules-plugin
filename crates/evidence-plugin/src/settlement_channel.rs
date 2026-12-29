@@ -138,6 +138,9 @@ impl Role {
 pub struct PaymentLifecycleEvent {
     pub exchange_id: String,
     pub event_ref: String,
+    /// Absent only on `unmatched_payment`, which has no accepted terms;
+    /// [`parse_and_check`] requires it on every other phase.
+    #[serde(default)]
     pub terms_digest: String,
     pub phase: Phase,
     pub source: Source,
@@ -361,6 +364,9 @@ pub fn parse_and_check(bytes: &[u8]) -> Result<PaymentLifecycleEvent, Settlement
         }
         return Err(SettlementEventError::EmptyExchangeId);
     }
+    if !unmatched && !object.contains_key("terms_digest") {
+        return Err(SettlementEventError::Impossible("terms_digest is missing"));
+    }
     check_combination(&event)?;
     check_event_ref(object, &event.event_ref)?;
     Ok(event)
@@ -409,7 +415,10 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
             && event.ticket_id.is_some()
             && event.preimage.is_none()
             && event.tokens.is_none()
-            && event.prompt_tokens.is_none();
+            && event.prompt_tokens.is_none()
+            && event.completion_tokens.is_none()
+            && event.cached_tokens.is_none()
+            && event.credited_msat.is_none();
         return if whole {
             Ok(())
         } else {
@@ -1302,7 +1311,7 @@ mod tests {
     #[test]
     fn an_unmatched_payment_names_a_ticket_and_no_exchange() {
         let body = json!({
-            "exchange_id": "", "event_ref": "", "terms_digest": "", "role": "payer",
+            "exchange_id": "", "event_ref": "", "role": "payer", "fee_msat": 0,
             "phase": "unmatched_payment", "source": "wallet_reported", "settlement": "terminal",
             "segment": null, "payment_hash": "ab", "amount_msat": 1000, "tokens": null,
             "target_peer_id": "seller", "ticket_id": "ticket", "settled_at_ms": 5,
@@ -1317,6 +1326,8 @@ mod tests {
             ("exchange_id", json!("exchange")),
             ("ticket_id", Value::Null),
             ("phase", json!("final_accounted")),
+            ("completion_tokens", json!(1)),
+            ("credited_msat", json!(1)),
         ] {
             let mut wrong = body.clone();
             wrong[member] = value;
