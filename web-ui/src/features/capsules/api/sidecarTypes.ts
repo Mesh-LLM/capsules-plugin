@@ -689,6 +689,15 @@ export type RefereeMarginJson = {
   lowered: boolean
 }
 
+export interface UnmatchedPayment {
+  ticket_id: string
+  peer_id: string
+  amount_msat: number
+  payment_hash: string
+  /** Absent or null when the wallet did not say. */
+  settled_at_ms?: number | null
+}
+
 /** `http/ledger/verdict?capsule_id=…`: one signed verdict record, with the
  *  plugin's own check of its signature. */
 export type VerdictRecordJson = {
@@ -731,6 +740,8 @@ export type PaneCListJson = {
   payments?: PaymentsPresence
   /** Exchange ids with settlement records that no row carries. */
   settlement_unjoined?: string[]
+  /** What this node's wallet paid that no request is known for. */
+  settlement_unmatched?: UnmatchedPayment[]
   /** Settlement records with no exchange id at all. */
   settlement_missing_exchange_id?: number
   /** Settlement records this node sealed as the provider of a paid exchange. */

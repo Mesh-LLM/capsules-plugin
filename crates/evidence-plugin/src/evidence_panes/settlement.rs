@@ -99,6 +99,9 @@ pub(super) struct SettlementIndex {
     /// Settlement records carrying no usable `exchange_id`: nothing can join
     /// them, so they are counted rather than dropped.
     missing_exchange_id: usize,
+    /// Payments of this node's wallet that are about no exchange, one per
+    /// payment hash.
+    unmatched: Vec<Value>,
     /// Records this node sealed as the provider of a paid exchange. They are
     /// its own book, never part of a payer book: every one is counted, and
     /// those naming an exchange id are kept by it, to join the row of the
@@ -109,6 +112,10 @@ pub(super) struct SettlementIndex {
 
 impl SettlementIndex {
     pub(super) fn push(&mut self, record: Value) {
+        if block_str(&record, "phase") == Some("unmatched_payment") {
+            self.push_unmatched(&record);
+            return;
+        }
         if block_str(&record, "observed_by") == Some("provider") {
             self.provider_records += 1;
             if let Some(exchange_id) = block_str(&record, "exchange_id").map(str::to_string) {
@@ -133,7 +140,38 @@ impl SettlementIndex {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.by_exchange.is_empty() && self.missing_exchange_id == 0 && self.provider_records == 0
+        self.by_exchange.is_empty()
+            && self.missing_exchange_id == 0
+            && self.provider_records == 0
+            && self.unmatched.is_empty()
+    }
+
+    /// Kept once per payment hash; a later copy only adds a settlement time.
+    fn push_unmatched(&mut self, record: &Value) {
+        let Some(block) = settlement_block(record) else {
+            return;
+        };
+        let entry = json!({
+            "ticket_id": block.get("ticket_id"),
+            "peer_id": block.get("target_peer_id"),
+            "amount_msat": block.get("amount_msat"),
+            "payment_hash": block.get("payment_hash"),
+            "settled_at_ms": block.get("settled_at_ms"),
+        });
+        let known = self
+            .unmatched
+            .iter_mut()
+            .find(|known| known["payment_hash"] == entry["payment_hash"]);
+        match known {
+            Some(known) if known["settled_at_ms"].is_null() => *known = entry,
+            Some(_) => {}
+            None => self.unmatched.push(entry),
+        }
+    }
+
+    /// What this node paid that no request is known for.
+    pub(super) fn unmatched(&self) -> &[Value] {
+        &self.unmatched
     }
 
     pub(super) fn provider_records(&self) -> usize {
@@ -1181,5 +1219,27 @@ mod tests {
         assert_eq!(counts["paid_exchanges"], 2);
         assert_eq!(counts["outcome_not_reported"], 1);
         assert_eq!(counts["no_settlement_seen"], 0);
+    }
+}
+
+#[cfg(test)]
+mod unmatched_tests {
+    use super::*;
+
+    #[test]
+    fn a_payment_is_listed_once_and_takes_its_settlement_time_late() {
+        let record = |at: Value| {
+            json!({"model_attestation": {"compute_attestation": {"x-mesh-settlement-v1": {
+                "phase": "unmatched_payment", "observed_by": "payer", "payment_hash": "ab",
+                "amount_msat": 1000, "ticket_id": "t", "target_peer_id": "s", "settled_at_ms": at,
+            }}}})
+        };
+        let mut index = SettlementIndex::default();
+        index.push(record(Value::Null));
+        index.push(record(json!(5)));
+        index.push(record(Value::Null));
+        assert_eq!(index.unmatched().len(), 1);
+        assert_eq!(index.unmatched()[0]["settled_at_ms"], json!(5));
+        assert_eq!(index.missing_exchange_id(), 0);
     }
 }

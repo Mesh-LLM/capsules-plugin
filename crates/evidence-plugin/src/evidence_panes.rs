@@ -2816,6 +2816,7 @@ fn build_pane_c_list_with_settlements(
         "archived_segments": [],
         "settlement_unjoined": settlements.unjoined(joined_exchange_ids.iter().map(String::as_str)),
         "settlement_missing_exchange_id": settlements.missing_exchange_id(),
+        "settlement_unmatched": settlements.unmatched(),
         "settlement_provider_records": settlements.provider_records(),
         "settlement_provider_unjoined": settlements.provider_unjoined(joined_exchange_ids.iter().map(String::as_str)),
         "settlement_provider_unlisted": settlements.provider_unlisted(joined_exchange_ids.iter().map(String::as_str)),

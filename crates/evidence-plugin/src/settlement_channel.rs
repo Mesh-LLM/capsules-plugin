@@ -54,6 +54,10 @@ pub enum Phase {
     /// Payer side: the token counts the seller's final bill states
     /// (`provider_asserted`), emitted after `final_accounted`.
     BilledUsage,
+    /// Payer side: the wallet's record of a deposit paid for a ticket that no
+    /// request is known to have spent (ln-payments-plugin#71). The only phase
+    /// with no `exchange_id`: it is about no exchange.
+    UnmatchedPayment,
 }
 
 impl Phase {
@@ -67,6 +71,7 @@ impl Phase {
             Phase::FinalAccounted => "final_accounted",
             Phase::Delivered => "delivered",
             Phase::BilledUsage => "billed_usage",
+            Phase::UnmatchedPayment => "unmatched_payment",
         }
     }
 }
@@ -234,6 +239,20 @@ pub struct PaymentLifecycleEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub attempt: Option<u64>,
+    /// On `unmatched_payment` only: the paid ticket, and when the wallet says
+    /// the payment settled (absent when it does not say).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ticket_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub settled_at_ms: Option<u64>,
 }
 
 /// A member that may be absent but, when present, holds a value. The record
@@ -274,6 +293,8 @@ impl PaymentLifecycleEvent {
             cache_discount_percent: self.cache_discount_percent,
             target_peer_id: self.target_peer_id.as_deref(),
             attempt: self.attempt,
+            ticket_id: self.ticket_id.as_deref(),
+            settled_at_ms: self.settled_at_ms,
         }
     }
 }
@@ -331,7 +352,13 @@ pub fn parse_and_check(bytes: &[u8]) -> Result<PaymentLifecycleEvent, Settlement
         ));
     };
     let event = PaymentLifecycleEvent::deserialize(Value::Object(object.clone()))?;
-    if event.exchange_id.is_empty() {
+    let unmatched = event.phase == Phase::UnmatchedPayment;
+    if event.exchange_id.is_empty() != unmatched {
+        if unmatched {
+            return Err(SettlementEventError::Impossible(
+                "an unmatched payment names no exchange",
+            ));
+        }
         return Err(SettlementEventError::EmptyExchangeId);
     }
     check_combination(&event)?;
@@ -366,6 +393,31 @@ pub fn parse_and_check(bytes: &[u8]) -> Result<PaymentLifecycleEvent, Settlement
 ///
 /// An event with no `role` is the payer's.
 fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEventError> {
+    let unmatched = event.phase == Phase::UnmatchedPayment;
+    if !unmatched && (event.ticket_id.is_some() || event.settled_at_ms.is_some()) {
+        return Err(SettlementEventError::Impossible(
+            "a ticket is named on an unmatched payment only",
+        ));
+    }
+    if unmatched {
+        let whole = event.role == Some(Role::Payer)
+            && event.source == Source::WalletReported
+            && event.settlement == Some(Settlement::Terminal)
+            && event.segment.is_none()
+            && event.payment_hash.is_some()
+            && event.target_peer_id.is_some()
+            && event.ticket_id.is_some()
+            && event.preimage.is_none()
+            && event.tokens.is_none()
+            && event.prompt_tokens.is_none();
+        return if whole {
+            Ok(())
+        } else {
+            Err(SettlementEventError::Impossible(
+                "not the unmatched payment the payer's wallet reports",
+            ))
+        };
+    }
     use Phase::*;
     let impossible = |why| Err(SettlementEventError::Impossible(why));
     let role = event.role.unwrap_or(Role::Payer);
@@ -386,6 +438,8 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
         }
         (InputInvoiceIssued | OutputInvoiceIssued, _) => Source::ProviderAsserted,
         (InputSettlementObserved | OutputSettlementObserved, _) => Source::WalletReported,
+        // Checked whole above.
+        (UnmatchedPayment, _) => Source::WalletReported,
     };
     if event.source != expected_source {
         return impossible("source does not match phase");
@@ -422,6 +476,7 @@ fn check_combination(event: &PaymentLifecycleEvent) -> Result<(), SettlementEven
         return impossible("credited_msat is the receiving (provider) wallet's");
     }
     match event.phase {
+        UnmatchedPayment => {}
         TermsAccepted | FinalAccounted | Delivered | BilledUsage => {
             if event.segment.is_some() || event.payment_hash.is_some() {
                 return impossible(
@@ -1241,6 +1296,31 @@ mod tests {
                 parse_and_check(&bytes(&redigest(body))),
                 Err(SettlementEventError::Impossible(_))
             ));
+        }
+    }
+
+    #[test]
+    fn an_unmatched_payment_names_a_ticket_and_no_exchange() {
+        let body = json!({
+            "exchange_id": "", "event_ref": "", "terms_digest": "", "role": "payer",
+            "phase": "unmatched_payment", "source": "wallet_reported", "settlement": "terminal",
+            "segment": null, "payment_hash": "ab", "amount_msat": 1000, "tokens": null,
+            "target_peer_id": "seller", "ticket_id": "ticket", "settled_at_ms": 5,
+        });
+        let signed = |mut body: Value| {
+            body["event_ref"] = json!("");
+            body["event_ref"] = json!(jcs::json_digest(&body).unwrap());
+            serde_json::to_vec(&body).unwrap()
+        };
+        assert!(parse_and_check(&signed(body.clone())).is_ok());
+        for (member, value) in [
+            ("exchange_id", json!("exchange")),
+            ("ticket_id", Value::Null),
+            ("phase", json!("final_accounted")),
+        ] {
+            let mut wrong = body.clone();
+            wrong[member] = value;
+            assert!(parse_and_check(&signed(wrong)).is_err(), "{member}");
         }
     }
 }
