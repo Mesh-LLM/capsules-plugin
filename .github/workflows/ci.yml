@@ -153,7 +153,7 @@ jobs:
 
   # A Windows node keeps its chain on the same shelf, on the plugin's own
   # lock (LockFileEx there), and moves an earlier release's flat ledger onto
-  # it like any other (evidencebook#254 §2.4, §7.3). This runs the import
+  # it like any other (actionstate#254 §2.4, §7.3). This runs the import
   # tests (a fixture import, an import killed and resumed, a mismatch that
   # refuses to start) and the data directory's lock tests on Windows,
   # and the ask book's, whose reply keeping syncs a directory only on unix.
@@ -332,32 +332,32 @@ jobs:
         with:
           repository: action-state-group/actionstate
           ref: main
-          path: .deps/evidencebook
+          path: .deps/actionstate
           persist-credentials: false
 
-      # The report code follows evidencebook main; the wording pack is the one
+      # The report code follows actionstate main; the wording pack is the one
       # settlement-report.sh pins (scripts/check-settlement-pin.sh watches it).
       - name: Use the pinned wording pack
-        run: scripts/use-pinned-pack.sh .deps/evidencebook
+        run: scripts/use-pinned-pack.sh .deps/actionstate
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: .deps/evidencebook/report/go/go.mod
+          go-version-file: .deps/actionstate/report/go/go.mod
           cache: false
 
       - name: Build capsulectl and the capsulectl-book plugin
         run: |
           # A checkout with no commit fails the step (--git-dir: never fall back to this
           # repository's own .git); an empty SHA is never recorded.
-          for repo in capsule-evidence evidencebook; do
+          for repo in capsule-evidence actionstate; do
             sha=$(git --git-dir=".deps/$repo/.git" rev-parse HEAD)
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "$repo: no commit in .deps/$repo"; exit 1; }
-            echo "action-state-group/${repo/#evidencebook/actionstate} main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "action-state-group/$repo main at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/plugins"
           chmod 755 "$RUNNER_TEMP/plugins"
           (cd .deps/capsule-evidence/capsulectl && go build -o "$RUNNER_TEMP/bin/capsulectl" ./cmd/capsulectl)
-          (cd .deps/evidencebook/report/go && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
+          (cd .deps/actionstate/report/go && go build -o "$RUNNER_TEMP/plugins/capsulectl-book" ./cmd/capsulectl-book)
 
       - name: The report, end to end
         run: |
@@ -365,7 +365,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml rfc8785
           PATH="$RUNNER_TEMP/venv/bin:$PATH" SETTLEMENT_REPORT_REQUIRED=1 \
             CAPSULECTL="$RUNNER_TEMP/bin/capsulectl" CAPSULECTL_PLUGIN_ROOTS="$RUNNER_TEMP/plugins" \
-            EVIDENCEBOOK="$GITHUB_WORKSPACE/.deps/evidencebook" \
+            EVIDENCEBOOK="$GITHUB_WORKSPACE/.deps/actionstate" \
             scripts/settlement-report.test.sh
 
   # The release packaging, end to end on a debug build, twice per archive

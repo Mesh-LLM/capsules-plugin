@@ -1129,6 +1129,7 @@ version = "0.1.33"
 dependencies = [
  "actionstate-deal",
  "agent-action-capsule 0.22.0",
+ "agent-action-capsule 0.23.0",
  "anyhow",
  "axum",
  "base64 0.22.1",
