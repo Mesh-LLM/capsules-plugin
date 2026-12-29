@@ -45,6 +45,11 @@
 //! payer's own statement, never a verified seller), and `attempt`. Each kind's
 //! latest record decides, and each is carried once a checkpoint covers it.
 //!
+//! **The amount check** (action-state-group/actionstate#3959).
+//! `extensions["x-mesh-settlement-v1"].amount_check` says whether this node's
+//! own settlement check found each payment's amount equal to its invoice:
+//! `{status, settlements, failed}`, with no amount, hash or method text.
+//!
 //! The route is the owner's own local API, like `history-page`; the share gate
 //! does not apply. The owner may forward the file, but it carries the owner's
 //! own report (audience `keep`), so it reads as the owner's copy, not the
@@ -66,6 +71,7 @@ use serde_json::{json, Map, Value};
 
 use crate::checkpoint_cadence::CheckpointHandle;
 use crate::evidence_log::{self, LedgerIndex, LogView};
+use crate::settlement_adapter::{Kind, Observation, Side};
 
 pub(crate) mod composition;
 
@@ -740,6 +746,7 @@ pub fn bundle(
                 (id.clone(), members)
             })
             .collect();
+        let (billed, accounted, amounts) = settlement_records(index, exchange_capsule_id);
         let build = |billed: Option<&str>, accounted: Option<&str>| {
             let mut ids = deal.ids.clone();
             let mut extensions = Map::new();
@@ -757,6 +764,9 @@ pub fn bundle(
                     settlement.insert(pointer.into(), json!(id));
                 }
             }
+            if let Some(amounts) = &amounts {
+                settlement.insert(AMOUNT_CHECK_POINTER.into(), amounts.clone());
+            }
             if !settlement.is_empty() {
                 extensions.insert(BILLED_USAGE_EXTENSION.into(), Value::Object(settlement));
             }
@@ -771,7 +781,6 @@ pub fn bundle(
                 },
             )
         };
-        let (billed, accounted) = settlement_records(index, exchange_capsule_id);
         // A sealed record that no checkpoint covers yet stays out, and the
         // receipt that was readable keeps what is covered: every candidate
         // set, fullest first, until one is covered.
@@ -814,6 +823,10 @@ pub const BILLED_USAGE_POINTER: &str = "billed_usage";
 /// whose `amount_msat` is the bill (the billed-usage record's amount is 0 by
 /// the payment contract; Mesh-LLM/capsules-plugin#681).
 pub const FINAL_ACCOUNTED_POINTER: &str = "final_accounted";
+/// Where the same extension states this node's own check of its payments'
+/// amounts against their invoices ([`amount_check`];
+/// action-state-group/actionstate#3959). It is unsigned bundle content.
+pub const AMOUNT_CHECK_POINTER: &str = "amount_check";
 
 /// Which of the payer's two settlement records a carried record is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1018,29 +1031,31 @@ fn settlement_eligible(record: &Value, host_id: &str, kind: Carried) -> bool {
 /// records this node sealed for the exchange record `exchange_capsule_id`,
 /// matched by the host exchange id the exchange record names (the id a
 /// settlement record states, never the capsule id). A side is `None` when no
-/// eligible record exists; both are `None` when the exchange names no host id
-/// or when another record of this node binds the same id (the bill could
-/// belong to either). The index also correlates nonces, so each candidate's
+/// eligible record exists. With them, the [`amount_check`] of the payer's
+/// observations of the exchange. All three are `None` when the exchange names
+/// no host id or when another record of this node binds the same id (the bill
+/// could belong to either). The index also correlates nonces, so each candidate's
 /// own `exchange_id` is read back.
 fn settlement_records(
     index: &LedgerIndex,
     exchange_capsule_id: &str,
-) -> (Option<String>, Option<String>) {
+) -> (Option<String>, Option<String>, Option<Value>) {
     let view = index.view().ok();
     let Some(view) = view else {
-        return (None, None);
+        return (None, None, None);
     };
     let read = |leaf: u64| {
         view.record_at(leaf)
             .and_then(|r| crate::producer::jcs::decode_record(&r.body).ok())
     };
     let Some(exchange) = index.leaf_index_of(exchange_capsule_id).and_then(read) else {
-        return (None, None);
+        return (None, None, None);
     };
     let Some(host_id) = crate::evidence_panes::record_exchange_id(&exchange).map(str::to_string)
     else {
-        return (None, None);
+        return (None, None, None);
     };
+    let mut payer: Vec<Observation> = Vec::new();
     // The latest payer-observed record of a phase states the count or the bill
     // (the rule of `payer_book`); when that one may not be carried, no earlier
     // one stands in for it, or the receipt would show a number `capsules show`
@@ -1057,6 +1072,10 @@ fn settlement_records(
                 == Some(host_id.as_str())
                 && block.get("observed_by").and_then(Value::as_str) != Some("provider");
             let phase = block.get("phase").and_then(Value::as_str);
+            payer.extend(
+                Observation::from_lifecycle_record(&record)
+                    .filter(|o| o.side == Side::Payer && o.exchange_id == host_id),
+            );
             if payer_of_this
                 && phase == Some("billed_usage")
                 && block.get("prompt_tokens").is_some_and(Value::is_u64)
@@ -1075,11 +1094,57 @@ fn settlement_records(
         } else if id != exchange_capsule_id
             && crate::evidence_panes::record_exchange_id(&record) == Some(host_id.as_str())
         {
-            return (None, None);
+            return (None, None, None);
         }
     }
     let carried = |latest: Option<(String, bool)>| latest.and_then(|(id, ok)| ok.then_some(id));
-    (carried(billed), carried(accounted))
+    (
+        carried(billed),
+        carried(accounted),
+        amount_check(&host_id, &payer),
+    )
+}
+
+/// The settlement check's `amount` result over the payer's terminal
+/// settlements of one exchange, counted by payment (one payment hash; a
+/// settlement without one counts once per record). A payment fails when any
+/// observation of it fails, in whatever order they were sealed. `FAIL` when a
+/// payment fails, else `PASS` when every one passes, else `NOT_PRESENT`;
+/// `None` with no terminal settlement. No amount, hash or method text.
+fn amount_check(host_id: &str, payer: &[Observation]) -> Option<Value> {
+    let checked: Vec<&Observation> = payer
+        .iter()
+        .filter(|o| o.kind != Kind::Settlement || o.terminal)
+        .collect();
+    let report = crate::settlement_adapter::check_exchange(host_id, &checked);
+    let rows = report["books"][0]["settlements"].as_array()?;
+    // Per payment: (any observation failed, every observation passed).
+    let mut payments: BTreeMap<(&str, usize), (bool, bool)> = BTreeMap::new();
+    for (row, settlement) in rows.iter().enumerate() {
+        let key = match settlement["payment_hash"].as_str() {
+            Some(hash) => (hash, 0),
+            None => ("", row + 1),
+        };
+        let status = settlement["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["detail"]["check"] == "amount")
+            .and_then(|c| c["status"].as_str());
+        let payment = payments.entry(key).or_insert((false, true));
+        payment.0 |= status == Some("FAIL");
+        payment.1 &= status == Some("PASS");
+    }
+    let failed = payments.values().filter(|p| p.0).count();
+    let status = if failed > 0 {
+        "FAIL"
+    } else if payments.values().all(|p| p.1) {
+        "PASS"
+    } else {
+        "NOT_PRESENT"
+    };
+    (!payments.is_empty())
+        .then(|| json!({"status": status, "settlements": payments.len(), "failed": failed}))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2912,6 +2977,107 @@ pub(crate) mod tests {
         let mut record = plain.clone();
         record["references"] = json!([{"capsule_id": "a".repeat(64), "relation": "cites"}]);
         assert!(!eligible(&record, "e-1"));
+    }
+
+    /// A payer's invoice or wallet-reported settlement of `amount` under the
+    /// payment `hash`.
+    fn paid_obs(
+        phase: &'static str,
+        event: u8,
+        hash: Option<&'static str>,
+        amount: u64,
+    ) -> crate::producer::capsule::SettlementObservation<'static> {
+        let mut ev = billed_obs("e-1", 0, 0);
+        ev.event_ref = format!("{event:02x}").repeat(32).leak();
+        ev.phase = phase;
+        ev.source = if phase.ends_with("_invoice_issued") {
+            "provider_asserted"
+        } else {
+            ev.settlement = Some("terminal");
+            "wallet_reported"
+        };
+        ev.segment = Some(0);
+        ev.payment_hash = hash;
+        ev.amount_msat = amount;
+        ev.prompt_tokens = None;
+        ev.completion_tokens = None;
+        ev
+    }
+
+    const INVOICE: &str = "input_invoice_issued";
+    const PAID: &str = "input_settlement_observed";
+
+    /// [`amount_check`] over `seen`, as `(phase, hash, amount)`.
+    fn amounts(events: &[(&'static str, Option<&'static str>, u64)]) -> Option<Value> {
+        let observations: Vec<Observation> = events
+            .iter()
+            .map(|&(phase, hash, amount)| {
+                let source = if phase == PAID {
+                    "wallet_reported"
+                } else {
+                    "seller_stated"
+                };
+                let mut record = seen("e-1", phase, source, "", json!(amount));
+                let block =
+                    &mut record["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"];
+                block["payment_hash"] = json!(hash);
+                block["settlement"] = json!("terminal");
+                Observation::from_lifecycle_record(&record).unwrap()
+            })
+            .collect();
+        amount_check("e-1", &observations)
+    }
+
+    #[test]
+    fn the_amount_check_counts_payments_and_one_bad_observation_fails_its_payment() {
+        let said = |status: &str, settlements: u64, failed: u64| {
+            Some(json!({"status": status, "settlements": settlements, "failed": failed}))
+        };
+        let invoice = (INVOICE, Some("a"), 10);
+        let paid = |amount| (PAID, Some("a"), amount);
+        assert_eq!(amounts(&[invoice, paid(10)]), said("PASS", 1, 0));
+        assert_eq!(amounts(&[invoice, paid(11)]), said("FAIL", 1, 1));
+        assert_eq!(amounts(&[paid(10)]), said("NOT_PRESENT", 1, 0));
+        assert_eq!(amounts(&[invoice]), None, "no settlement");
+        let second = [(INVOICE, Some("b"), 5), (PAID, Some("b"), 6)];
+        assert_eq!(
+            amounts(&[invoice, paid(10), second[0], second[1]]),
+            said("FAIL", 2, 1)
+        );
+        // One payment seen twice, disagreeing: it fails in either order.
+        assert_eq!(amounts(&[invoice, paid(10), paid(11)]), said("FAIL", 1, 1));
+        assert_eq!(amounts(&[invoice, paid(11), paid(10)]), said("FAIL", 1, 1));
+        // Without a payment hash, each record is its own payment.
+        let hashless = (PAID, None, 10);
+        assert_eq!(amounts(&[invoice, hashless, hashless]), said("PASS", 2, 0));
+    }
+
+    /// The bundle states the node's own amount check, and none where the
+    /// host's exchange id names more than one exchange record of this node.
+    #[test]
+    fn a_receipt_states_the_amount_check_of_its_own_exchange() {
+        let (_dir, state, exchange) = real_node();
+        for ev in [
+            paid_obs(INVOICE, 1, Some("h"), 10),
+            paid_obs(PAID, 2, Some("h"), 11),
+        ] {
+            state.emit_settlement_record(&ev).unwrap().unwrap();
+        }
+        cut(&state);
+        let stated = |bundle: &Value| {
+            bundle["extensions"][BILLED_USAGE_EXTENSION][AMOUNT_CHECK_POINTER].clone()
+        };
+        let bundle = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            stated(&bundle),
+            json!({"status": "FAIL", "settlements": 1, "failed": 1})
+        );
+        state
+            .emit_for_exchange(&crate::capsule_evidence::tests::sample_exchange("node-a"))
+            .unwrap();
+        cut(&state);
+        let bundle = built_for(&state, &exchange).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(stated(&bundle), Value::Null);
     }
 
     fn exchange_record(id: &str, role: &str, version: &str, at: &str) -> Value {
