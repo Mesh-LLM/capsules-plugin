@@ -14,8 +14,9 @@
 - `capsules doctor` says how many paid exchanges have no deal, and why (#845).
 - `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked
   (#842).
-- `capsules show` also matches the serving node's exchange id, from that node's record once it is here and matched
-  to the request. Not yet checked on two nodes: that a reply's `X-Exchange-Id` is this id (#843).
+- `capsules show` also matches the other node's exchange id, from that node's record once it is here and matched
+  to the request (#843). A reply's `X-Exchange-Id` is the id on the node the client sent the request to, not on
+  the serving node, so this is how the serving node finds a request by the id the client holds (#849).
 - The "Held by an outside witness" row puts the sentence about a witness receipt that does not count under it,
   not in a ragged column beside its label (#844).
 - When any amount of a deal (invoiced, paid, the bill the payer's node accounted, or the agreed price) is not a
