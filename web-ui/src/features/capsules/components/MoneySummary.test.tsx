@@ -64,7 +64,7 @@ describe('what else the summary says', () => {
 afterEach(() => expect(paneSnapshot(document.body)).toMatchSnapshot())
 
 describe('a payment no request is known for (ln-payments-plugin#71)', () => {
-  const now = new Date()
+  const now = new Date('2026-12-29T18:00:00Z')
   const paid = { ticket_id: 't', peer_id: '284a8bb62c0491b1', amount_msat: 1000, payment_hash: 'h1' }
 
   it('says so and counts it as paid today, once per payment', () => {

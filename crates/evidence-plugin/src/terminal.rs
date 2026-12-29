@@ -2686,7 +2686,8 @@ mod unmatched_summary_tests {
             add_unmatched(&mut summary, &[], &unmatched, since);
             assert_eq!(summary["spent_msat"], json!(spent), "{since:?}");
         }
-        let row = json!({"settlement": {"entries": [{"payment_hash": "h"}]}});
+        let row = json!({"settlement": {"entries": [{"payment_hash": "h", "source": "wallet_reported",
+            "phase": "input_settlement_observed", "amount_msat": 7}]}});
         let mut summary = json!({"spent_msat": 7});
         add_unmatched(&mut summary, &[row], &unmatched, None);
         assert_eq!(summary["spent_msat"], json!(7));
