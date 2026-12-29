@@ -352,6 +352,9 @@ describe('the receipt page, opened offline', () => {
       "Linked records were not followed, so this page did not check whether every record another record links to is included, No record is missing from the period shown: not checked here, Each record is in the log the checkpoint covers (verified), The log's checkpoint verifies (verified), The records' signatures verify, against keys supplied with the records: this shows the bytes are unaltered since signing, not who signed them (verified)"
     )
     expect(text.split("Checked in this browser by the page's verifier").length - 1).toBe(1)
+    // actionstate#3783: the steps' records are not in the file, and no line says each was checked.
+    expect(text).toContain('not carried')
+    expect(text).not.toContain("each step's sealed record is checked")
     // Closure depth 0 (#679): the closure walk is not checked, and no line says it passed.
     expect(text).toContain('✓ 3 passed · 2 not checked here')
     expect(text).toContain('graph closure (not checked)')

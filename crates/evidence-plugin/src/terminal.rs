@@ -972,7 +972,7 @@ fn not_found_text(id: &str) -> String {
     if exchange_id {
         format!(
             "{text}. A reply's X-Exchange-Id is the id on the node your client sent the request to: \
-             another node finds it once that node's record of the request has arrived"
+             another node finds it once that node's record of the request has arrived and is matched to it"
         )
     } else {
         text
