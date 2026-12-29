@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Daily: has evidencebook main reworded the settlement wording pack that
+# Daily: has actionstate main reworded the settlement wording pack that
 # scripts/settlement-report.sh pins? CI uses the pinned pack, so nothing turns
 # red; this opens one issue, or comments on the open one, with what to move.
 name: settlement pin
@@ -33,17 +33,17 @@ jobs:
         with:
           repository: action-state-group/actionstate
           ref: main
-          path: .deps/evidencebook
+          path: .deps/actionstate
           fetch-depth: 0
           persist-credentials: false
 
       - name: Compare the pinned pack with main
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: The settlement wording pin is behind evidencebook
+          TITLE: The settlement wording pin is behind actionstate
         run: |
           status=0
-          scripts/check-settlement-pin.sh .deps/evidencebook > "$RUNNER_TEMP/pin.txt" 2>&1 || status=$?
+          scripts/check-settlement-pin.sh .deps/actionstate > "$RUNNER_TEMP/pin.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/pin.txt"
           # Only a changed pack is reported as one; a read failure just fails.
           if [ "$status" = 1 ]; then
