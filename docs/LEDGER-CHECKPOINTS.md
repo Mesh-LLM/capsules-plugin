@@ -165,7 +165,7 @@ rule for them, from the design note
 | `received-adjudications.jsonl` | a referee's delivered verdict | the verdict's `capsule_id` | `adjudication_received` |
 | `ask-replies/<sha256>` | a reply to this node's own ask | the SHA-256 of its bytes, sealed as `response_digest` | `evidence_response` |
 | `received-split-stage-records.jsonl` | a split's stage record | its `capsule_id`, named by the main record's coordinator receipt | none of its own |
-| `received-deal-halves.jsonl` | a Goose half's checkpoint statement | none; each step is a received record | none of its own |
+| `received-deal-halves.jsonl` | a Goose half's checkpoint statement (written by versions up to 0.1.33; nothing writes it now) | none; each step is a received record | none of its own |
 | `checkpoint-equivocations.jsonl` | the two contradicting checkpoints of one sender | none | none |
 
 `received-capsules.jsonl`, `received-provenance.jsonl`, `received-inclusion.jsonl` and
