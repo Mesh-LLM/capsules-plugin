@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "actionstate-deal"
-version = "0.0.1"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00598481144dc39681166caf804aefcfaed43bef2eea78c75cf4b39e2bfa2a0e"
+checksum = "6f2e44da092ceb801d4b017e3d4ca6f25dcf877e7e8cb048e1e76b0d44ed5e06"
 dependencies = [
  "agent-action-capsule 0.20.0",
  "boon",
