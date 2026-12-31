@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use capsule_evidence_artifact::Store as _;
+use evidencebook_deal::v1::{self, ActGate, ActGateInput, DealStatus, ReceiveProfile, Record};
 use evidencebook_v3::shelf::{
     Cadence, CadenceConfig, ReceiveConfig, Shelf, ShelfBook, ShelfError, Time,
 };
-use evidencebook_deal::v1::{self, ActGate, ActGateInput, DealStatus, ReceiveProfile, Record};
 
 use super::*;
 use crate::capsule_evidence::{CapsuleState, ExchangeRecord};
@@ -67,8 +67,12 @@ fn deal_shelf(
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL")
         .unwrap();
     let artifacts = Arc::new(
-        capsule_evidence_artifact::sqlite::SqliteStore::new(conn, "deal", [key.verifying_key().to_bytes()])
-            .unwrap(),
+        capsule_evidence_artifact::sqlite::SqliteStore::new(
+            conn,
+            "deal",
+            [key.verifying_key().to_bytes()],
+        )
+        .unwrap(),
     );
     artifacts.init().unwrap();
     Shelf::open_sqlite(evidencebook_v3::shelf::ShelfConfig {
