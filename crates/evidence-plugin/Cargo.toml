@@ -217,7 +217,7 @@ evidencebook = { package = "capsule-evidence-store", version = "=0.0.6" }
 # above cannot seal one; the records go into this node's own ledger. Its
 # `shelf` is the node's shelf (`chain_store`).
 evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7", features = ["shelf"] }
-evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
+evidencebook-deal = { package = "actionstate-deal", version = "=0.44.0", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
 # with, so the plugin runs no second one. Its admission evaluator
@@ -269,7 +269,7 @@ webpki-roots = "0.26"
 ryu = "1"
 
 [dev-dependencies]
-# `actionstate-deal` 0.0.1 (and 0.44.0) takes `capsule-evidence-store` 0.0.4, so
+# `actionstate-deal` 0.44.0 takes `capsule-evidence-store` 0.0.4, so
 # a test that drives its journal and deal books opens a shelf of that line, with
 # that line's artifact store. Both go once a release of it takes 0.0.6.
 deal-store = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
