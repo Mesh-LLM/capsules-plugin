@@ -380,6 +380,7 @@ impl Act<'_> {
                 Body::Statement(v1::StatementBody {
                     statements: met(),
                     names: None,
+                    ..Default::default()
                 }),
             ),
         };

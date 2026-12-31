@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use deal_artifact::Store as _;
-use deal_store::shelf::{
+use capsule_evidence_artifact::Store as _;
+use evidencebook_v3::shelf::{
     Cadence, CadenceConfig, ReceiveConfig, Shelf, ShelfBook, ShelfError, Time,
 };
 use evidencebook_deal::v1::{self, ActGate, ActGateInput, DealStatus, ReceiveProfile, Record};
@@ -45,7 +45,7 @@ impl evidencebook_v3::shelf::ReceiveProfile for NoProfile {
 /// The data directory's lock, as the deal shelf asks for it.
 struct Held(PathBuf);
 
-impl deal_store::shelf::HeldLock for Held {
+impl evidencebook_v3::shelf::HeldLock for Held {
     fn held(&self) -> Result<(), String> {
         match crate::data_dir::holds_ledger(&self.0) {
             true => Ok(()),
@@ -67,11 +67,12 @@ fn deal_shelf(
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL")
         .unwrap();
     let artifacts = Arc::new(
-        deal_artifact::sqlite::SqliteStore::new(conn, "deal", [key.verifying_key().to_bytes()])
+        capsule_evidence_artifact::sqlite::SqliteStore::new(conn, "deal", [key.verifying_key().to_bytes()])
             .unwrap(),
     );
     artifacts.init().unwrap();
-    Shelf::open_sqlite(deal_store::shelf::ShelfConfig {
+    Shelf::open_sqlite(evidencebook_v3::shelf::ShelfConfig {
+        trusted_checkpoint_keys: Vec::new(),
         path,
         lock_path: None,
         held_lock: Some(Box::new(Held(data.join("ledger")))),
@@ -87,9 +88,9 @@ fn deal_shelf(
         // it receives, so that log holds no index record besides them.
         authenticated_indexes: Some(Arc::new(|log_id| {
             if log_id.starts_with(BOOK_LOG_PREFIX) {
-                deal_store::shelf::Indexes::None
+                evidencebook_v3::shelf::Indexes::None
             } else {
-                deal_store::shelf::Indexes::Defaults
+                evidencebook_v3::shelf::Indexes::Defaults
             }
         })),
         correlation_members: Vec::new(),
