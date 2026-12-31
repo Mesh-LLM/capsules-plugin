@@ -18,7 +18,6 @@ mod controller_binding;
 mod controller_binding_e2e_setup;
 mod data_dir;
 mod deal_flow;
-mod deal_half_receive;
 mod deal_receipt;
 mod deal_records;
 // Built and proven, not yet called (#450): the wire work is a later change.
@@ -2103,22 +2102,13 @@ fn with_evidence_operations(
             }),
     );
     builder = builder.mcp_item(
-        mcp::tool(deal_half_receive::RECEIVE_DEAL_HALF_OPERATION)
+        mcp::tool(RECEIVE_DEAL_HALF_OPERATION)
             .description(
-                "Receive a Goose node's x-deal-v0 deal half (a goose-deal-half/1 file's text) and \
-                 verify it under the keys the operator admitted for that counterparty in \
-                 CAPSULES_PEER_KEYS (never a host-announced key): its signing key under its name, \
-                 and its checkpoint key under the same name plus \
-                 \"/checkpoint\". Checks every step's Capsule, signature, deal step, chain and \
-                 x-deal-v0 record, and that the half's checkpoint commits exactly those steps. A \
-                 verified half is held as received evidence and each step gets a citing record; a \
-                 refusal names the failed check and keeps nothing.",
+                "No longer checks anything: every call is refused. A current Goose deal is \
+                 x-deal-v1, which writes no half file and is checked by `deal receive`.",
             )
-            .input::<deal_half_receive::ReceiveDealHalfArgs>()
-            .handle({
-                let capsules = capsules_for_delivery.clone();
-                move |args, _context| Box::pin(deal_half_receive::handle(args, capsules.clone()))
-            }),
+            .input::<ReceiveDealHalfArgs>()
+            .handle(|_args, _context| Box::pin(async { Ok(deal_half_refusal()) })),
     );
     builder = builder.mcp_item(
         mcp::tool(doctor::JOIN_OPERATION)
@@ -5433,5 +5423,46 @@ mod listed_model_tests {
         state_listed_model(&mut envelope, Some("e2e-model".into()));
         let provenance = host_provenance_from(envelope.serving_provenance.unwrap());
         assert_eq!(provenance.model_listed_as.as_deref(), Some("e2e-model"));
+    }
+}
+
+/// The tool that checked a Goose node's deal half up to version 0.1.33. The
+/// name stays, so a caller is told why rather than "unknown tool".
+const RECEIVE_DEAL_HALF_OPERATION: &str = "receive_deal_half";
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct ReceiveDealHalfArgs {
+    /// Not read: every call is refused.
+    #[serde(default)]
+    #[allow(dead_code)]
+    half: Option<String>,
+}
+
+fn deal_half_refusal() -> serde_json::Value {
+    serde_json::json!({
+        "ok": false,
+        "status": "refused",
+        "reason": "format_no_longer_checked",
+        "detail": "A goose-deal-half/1 file is no longer checked (plugin version 0.1.33 was the last \
+                   to check it): a current Goose deal is x-deal-v1, which writes no half file and \
+                   is checked by `deal receive`.",
+    })
+}
+
+#[cfg(test)]
+mod deal_half_refusal_tests {
+    #[test]
+    fn a_goose_deal_half_is_refused_with_why_and_what_to_do() {
+        let reply = super::deal_half_refusal();
+        assert_eq!(reply["status"], "refused");
+        let detail = reply["detail"].as_str().unwrap();
+        for part in [
+            "goose-deal-half/1 file is no longer checked",
+            "0.1.33",
+            "x-deal-v1, which writes no half file",
+            "`deal receive`",
+        ] {
+            assert!(detail.contains(part), "{part}: {detail}");
+        }
     }
 }
