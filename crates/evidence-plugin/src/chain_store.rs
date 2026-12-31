@@ -2270,6 +2270,18 @@ mod older_line {
 
     const LOG_ID: &str = "capsules/older-line";
 
+    /// The 0.0.6 shelf's view of the data directory's lock, as v0.1.33 gave
+    /// it: without one that shelf takes a unix file lock of its own.
+    struct Held(PathBuf);
+
+    impl evidencebook::shelf::HeldLock for Held {
+        fn held(&self) -> Result<(), String> {
+            crate::data_dir::holds_ledger(&self.0)
+                .then_some(())
+                .ok_or_else(|| "the data directory's lock is not held".into())
+        }
+    }
+
     /// Seal a record and append it, with either line's `capsule-evidence`.
     macro_rules! append {
         ($line:ident, $ledger:expr, $key:expr, $n:expr) => {{
@@ -2370,7 +2382,7 @@ mod older_line {
             let shelf = evidencebook::shelf::Shelf::open_sqlite(evidencebook::shelf::ShelfConfig {
                 path: path.clone(),
                 lock_path: None,
-                held_lock: None,
+                held_lock: Some(Box::new(Held(ledger_dir.clone()))),
                 lock_timeout: None,
                 random: None,
                 operator: "capsules".into(),
