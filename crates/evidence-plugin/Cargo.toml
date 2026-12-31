@@ -156,7 +156,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-evidence-artifact 0.0.4.
-capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.21" }
+# Pinned exactly: 0.0.23 signs every checkpoint in the draft -04 form, which
+# this plugin's ledger and `/0` answers cannot read.
+capsule-evidence-lib = { package = "capsule-evidence", version = "=0.0.22" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-evidence.
 checkpointed-local-log = { version = "0.14.1", features = ["sqlite"] }
@@ -167,7 +169,7 @@ checkpointed-local-log = { version = "0.14.1", features = ["sqlite"] }
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
 # shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
 # and the shelf both use, so they pass records through one crate.
-capsule-evidence-artifact = { version = "0.0.9", features = ["sqlite"] }
+capsule-evidence-artifact = { version = "0.0.10", features = ["sqlite"] }
 # The shelf's host table beside CLL's and the artifact store's tables (the
 # chain's checkpoint history, `chain_store::ChainLog`) and the readers'
 # connections: the rusqlite both of those build, with its bundled SQLite.
@@ -201,23 +203,21 @@ evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", featu
 # `capsule-evidence-store` itself now (the deprecated `evidencebook` 0.0.27 only
 # re-exported it), named `evidencebook` here so the code's paths stay; 0.0.6
 # is on capsule-evidence-artifact 0.0.8 and checkpointed-local-log 0.13 and
-# opens no shelf here: the ledger's shelf is 0.0.7's (#807). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
+# opens no shelf here: the ledger's shelf is 0.0.8's (#807). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
 # `peer_commitments`) reads a `policy_declined` as policy only with the pinned
 # checkpoint the asker held (evidencebook#1529, #1559). 0.0.4 drops the
 # `standard_history/1` derivation and the built-in staple card check
 # (capsule-evidence#1050), which this plugin does not call.
 # The x-deal profiles are their own crate (`actionstate-deal`), named
-# `evidencebook-deal` here so the code's paths stay. It still takes
-# `capsule-evidence-store` 0.0.4, so the lock holds that line and its artifact
-# 0.0.7 beside ours; the plugin calls only its record functions, never a shelf.
-# Its `shelf` feature is off: the node's shelf is 0.0.7's (below), which
-# writes this log in the format it already has.
+# `evidencebook-deal` here so the code's paths stay. It takes
+# `capsule-evidence-store` 0.0.8, the line the node's shelf is on (below); the
+# plugin calls only its record functions, never a shelf of its own.
 evidencebook = { package = "capsule-evidence-store", version = "=0.0.6" }
 # The book of asks for a request naming `evidence-interop/3` (#771): 0.0.6
 # above cannot seal one; the records go into this node's own ledger. Its
 # `shelf` is the node's shelf (`chain_store`).
-evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7", features = ["shelf"] }
-evidencebook-deal = { package = "actionstate-deal", version = "=0.44.0", features = ["shelf"] }
+evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.8", features = ["shelf"] }
+evidencebook-deal = { package = "actionstate-deal", version = "=0.52.2", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
 # with, so the plugin runs no second one. Its admission evaluator
@@ -230,11 +230,11 @@ capsule-engine = "=0.1.0"
 # members and the `same_key` join to `bundle::composed` (Mesh-LLM/capsules-plugin#331);
 # 0.15.0 adds `inference-service-history/1` (action-state-group/agent-action-capsule#671,
 # Mesh-LLM/capsules-plugin#335).
-# The lock holds older lines of this crate beside this one (the pinned deal
-# crate's among them). No value of this crate's types crosses between them.
+# The lock holds another line of this crate beside this one (0.23, the deal
+# crate's and the ledger's). No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
 # The person-signature check (agent-action-capsule#1110): `operator_signature`
-# takes it, from the line capsule-evidence 0.0.21 is on, beside the crate above,
+# takes it, from the line capsule-evidence 0.0.22 is on, beside the crate above,
 # which stays on 0.22 so the bundles this node builds and checks are unchanged.
 # The one value that crosses is a test signer's COSE key, handed to
 # capsule-evidence.
@@ -269,11 +269,6 @@ webpki-roots = "0.26"
 ryu = "1"
 
 [dev-dependencies]
-# `actionstate-deal` 0.44.0 takes `capsule-evidence-store` 0.0.4, so
-# a test that drives its journal and deal books opens a shelf of that line, with
-# that line's artifact store. Both go once a release of it takes 0.0.6.
-deal-store = { package = "capsule-evidence-store", version = "=0.0.4", features = ["shelf"] }
-deal-artifact = { package = "capsule-evidence-artifact", version = "=0.0.7", features = ["sqlite"] }
 # The record-push parity run reads its own golden answers, which hold a record
 # nested at the strict parser's limit inside the answer's own nesting. Only
 # the test's fixture reader lifts the limit (`disable_recursion_limit`); a
