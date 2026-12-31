@@ -200,9 +200,8 @@ evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", featu
 # Pinned exactly: the shelf's file is a cross-language contract. It is
 # `capsule-evidence-store` itself now (the deprecated `evidencebook` 0.0.27 only
 # re-exported it), named `evidencebook` here so the code's paths stay; 0.0.6
-# takes capsule-evidence-artifact ^0.0.8 and checkpointed-local-log 0.13, the
-# lines the ledger uses, so the shelf and the ledger share one artifact store
-# (#464). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
+# is on capsule-evidence-artifact 0.0.8 and checkpointed-local-log 0.13 and
+# opens no shelf here: the ledger's shelf is 0.0.7's (#807). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
 # `peer_commitments`) reads a `policy_declined` as policy only with the pinned
 # checkpoint the asker held (evidencebook#1529, #1559). 0.0.4 drops the
 # `standard_history/1` derivation and the built-in staple card check

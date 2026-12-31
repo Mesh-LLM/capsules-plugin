@@ -2398,13 +2398,35 @@ mod older_line {
                 .unwrap()
                 .expect("a checkpoint over the three records")
         };
+        // The checkpoint history v0.1.33 kept beside the log: its own rows,
+        // the checkpoint's stored octets.
+        {
+            let conn = connect(&path, false).unwrap();
+            history_schema(&conn).unwrap();
+            let stored = LogSqlite::open(&path, LOG_ID)
+                .unwrap()
+                .load_cll()
+                .unwrap()
+                .checkpoint
+                .expect("the older line stored its checkpoint");
+            conn.execute(
+                &format!("INSERT INTO {HISTORY_TABLE}(log_id,size,checkpoint) VALUES(?,?,?)"),
+                params![LOG_ID, stored.size as i64, stored.bytes],
+            )
+            .unwrap();
+        }
         let before = rows(&path);
         let held: Vec<&str> = before
             .iter()
             .filter(|(_, rows)| !rows.is_empty())
             .map(|(table, _)| table.as_str())
             .collect();
-        for table in ["cll_entries", "cll_nodes", "capsule_store_capsules"] {
+        for table in [
+            "cll_entries",
+            "cll_nodes",
+            "capsule_store_capsules",
+            HISTORY_TABLE,
+        ] {
             assert!(held.contains(&table), "{table} is empty: {held:?}");
         }
 
@@ -2438,6 +2460,8 @@ mod older_line {
             )
             .unwrap()
             .expect("a checkpoint over all five records");
+        // Five leaves are 8 nodes.
+        assert_eq!(state.last_checkpoint().unwrap().mmr_size, 8);
 
         // Every row the older line wrote is still there, as it was: entries,
         // nodes and records.
@@ -2451,6 +2475,8 @@ mod older_line {
                 assert!(gone.is_empty(), "{table}: {gone:?}");
             }
         }
-        assert_eq!(&chain_lines(&ledger_dir).unwrap()[..3], &lines_before[..]);
+        let lines_after = chain_lines(&ledger_dir).unwrap();
+        assert_eq!(lines_after.len(), 5);
+        assert_eq!(&lines_after[..3], &lines_before[..]);
     }
 }
