@@ -128,8 +128,14 @@ run || { cat "$work/run.log"; fail "the run after a cut-short one did not seal";
 
 run || { cat "$work/run.log"; fail "a run with nothing new did not seal"; }
 grep -q '"page": *"match"' "$work/report/settlement.json" || fail "the note does not record a match"
-"$CAPSULECTL" verify --bundle "$work/report/settlement-bundle.json" >/dev/null 2>&1 \
-  || fail "the kept bundle does not verify"
+# A capsulectl with capsule-evidence#1599 answers for the whole file: nothing
+# recomputes a report's figures yet (actionstate#4244), so it exits 11 and says
+# that alone was not checked. Every other answer than these two is a failure.
+rc=0
+"$CAPSULECTL" verify --bundle "$work/report/settlement-bundle.json" >"$work/verify.log" 2>&1 || rc=$?
+partial='"reason":"Checked in part: the figures in this report (contract-report/v1) not checked."'
+[ "$rc" = 0 ] || { [ "$rc" = 11 ] && grep -qF "$partial" "$work/verify.log"; } \
+  || { tail -c 2000 "$work/verify.log"; fail "the kept bundle does not verify (exit $rc)"; }
 [ "$(held)" = "$total" ] || fail "a run with nothing new published a record again"
 
 # A pending record that is not in the book (a run killed before its publish
