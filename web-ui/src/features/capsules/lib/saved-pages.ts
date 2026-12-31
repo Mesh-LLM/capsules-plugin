@@ -60,6 +60,12 @@ const HISTORY_SHELL_STYLE = `
 .below{padding:0 16px}.below details>summary{padding:0;margin:0}.save{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem}.save code{white-space:nowrap}
 `
 
+// Styles only the receipt page uses.
+const RECEIPT_SHELL_STYLE = `
+/* The page's own headline and lines sit at the inset of the viewer's title (Mesh-LLM/capsules-plugin#844). Direct children only: the embedded viewer keeps its own. */
+main>:is(h1,h2,p),#result>p{padding-inline:13px}
+`
+
 // The reader's own witnesses: this page trusts no witness the saved bytes name,
 // so a reader who wants the node's witness receipts checked says which witnesses
 // they accept ({"witnesses": [{"name": ..., "keys": [hex DER SubjectPublicKeyInfo]}]}).
@@ -155,7 +161,7 @@ function shellWith(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}${kind === 'history' ? historyViewStyles + HISTORY_SHELL_STYLE : ''}</style>
+<style>${STYLE}${kind === 'history' ? historyViewStyles + HISTORY_SHELL_STYLE : ''}${kind === 'receipt' ? RECEIPT_SHELL_STYLE : ''}</style>
 </head>
 <body data-kind="${kind}" data-json-name="${jsonName}">
 <main>

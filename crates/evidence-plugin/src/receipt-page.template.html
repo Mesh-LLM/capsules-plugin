@@ -13,6 +13,9 @@ p,li{margin:.25rem 0}.muted{color:var(--muted)}.ok{color:var(--ok)}.bad{color:va
 ul{padding-left:1.25rem}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:.25rem .5rem;text-align:left}
 button{font:inherit;padding:.25rem .75rem}code{font-family:ui-monospace,monospace;font-size:.9em;overflow-wrap:anywhere}
 .receipt{margin:1rem 0}
+
+/* The page's own headline and lines sit at the inset of the viewer's title (Mesh-LLM/capsules-plugin#844). Direct children only: the embedded viewer keeps its own. */
+main>:is(h1,h2,p),#result>p{padding-inline:13px}
 </style>
 </head>
 <body data-kind="receipt" data-json-name="{{JSON_NAME}}">
