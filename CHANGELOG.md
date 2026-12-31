@@ -6,15 +6,20 @@
 
 **Nothing to set or migrate on upgrade.**
 
+### Added
+
+- **A payment that no request is known for is shown and counted (Mesh-LLM/ln-payments-plugin#71).** The Requests tab lists its amount, seller and time, and `capsules summary` counts it once; "Paid today" and "Paid this week" count it when it carries a settlement time, as does a `summary --since`. No request is guessed for it. It needs a pay-lightning that sends `unmatched_payment`; no released one does yet (Mesh-LLM/ln-payments-plugin#72).
+- **A check that the operator's passkey signed a standing payment intent, not yet used (Mesh-LLM/capsules-plugin#450).** `person-signature/0` through agent-action-capsule's verifier, with user verification required and the record's signing keys excluded. The plugin enrols no passkey and no page says a signature was checked.
+
 ### Fixed
 
 - A paid exchange whose serving model could not be looked up now gets a deal when the request named a model: the
   deal records that model as the one asked for, and its report says that the answering model was not stated. Where
   the request named none (`auto` included) there is still no deal, and the reason is kept (#845).
 - `capsules doctor` says how many paid exchanges have no deal, and why (#845).
-- `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked
-  (#842).
-- `capsules show` also matches the other node's exchange id, from that node's record once it is here and matched
+- `capsules doctor` asks the console the plugin itself uses, not always port 3131, and says which one it asked.
+  Where that address is not `http://127.0.0.1:PORT` or `http://localhost:PORT`, it asks for `--port` (#842).
+- `capsules show` and `capsules receipt` also match the other node's exchange id, from that node's record once it is here and matched
   to the request (#843). A reply's `X-Exchange-Id` is the id on the node the client sent the request to, not on
   the serving node, so this is how the serving node finds a request by the id the client holds (#849).
 - The "Held by an outside witness" row puts the sentence about a witness receipt that does not count under it,
@@ -29,6 +34,17 @@
   what the signature check shows.
 - `scripts/settlement-report.sh` stops at once on a capsulectl older than v0.1.27, or without jq, PyYAML or
   rfc8785, instead of failing after it has published the records (#840).
+- A row that shows what your wallet paid no longer says, in the next line, that how much was paid is not said (#853).
+
+### Known issues
+
+- With the payments plugin, a request can be paid and answered while your node keeps no payment record of it, and
+  the seller's node then has no receipt for it ("cannot yet name the one payment record"). Seen on the first request
+  to a paid seller outside `buy_peers` after pay-lightning started. The money was sent: check your wallet. The fix
+  belongs to pay-lightning ([ln-payments-plugin#69](https://github.com/Mesh-LLM/ln-payments-plugin/issues/69), #850).
+- A buyer's saved receipt page can say "This receipt does not say how much was paid" on a page that shows what was
+  paid, and lists entries reading "not carried in this receipt (by design)" under "Every record in this receipt".
+  Both texts come from the report viewer and change with a later release of it (#853).
 
 ## 0.1.32
 
