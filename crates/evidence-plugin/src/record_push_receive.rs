@@ -975,7 +975,14 @@ fn verify_bundle_inclusion(
     let leaf_index = count(&bundle["inclusion"]["leaf_index"])?;
     let root: [u8; 32] = hex::decode(&checkpoint.root).ok()?.try_into().ok()?;
     let body_digest: [u8; 32] = hex::decode(capsule_id).ok()?.try_into().ok()?;
-    if !cll::mmr::verify_inclusion(&root, checkpoint.mmr_size, leaf_index, &body_digest, &proof) {
+    if !cll::mmr::verify_inclusion_with_format(
+        cll::mmr::LeafFormat::Cll02,
+        &root,
+        checkpoint.mmr_size,
+        leaf_index,
+        &body_digest,
+        &proof,
+    ) {
         return None;
     }
 

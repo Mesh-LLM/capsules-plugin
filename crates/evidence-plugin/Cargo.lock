@@ -441,6 +441,34 @@ dependencies = [
  "hex",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spki 0.7.3",
+ "thiserror 1.0.69",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "capsule-evidence"
+version = "0.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e243d5333b342de346bc79a5f833dd9d7bb1a8981fe7f008c1bf6c1199eb67b5"
+dependencies = [
+ "agent-action-capsule 0.23.0",
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "capsule-evidence-artifact 0.0.9",
+ "checkpointed-local-log 0.14.1",
+ "chrono",
+ "coset",
+ "ed25519-dalek",
+ "hex",
+ "pkcs8 0.10.2",
+ "rand_core 0.6.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -473,6 +501,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b69e1298f83cd2f04e50a2e1bcdf5ce94fa7f308e16aad848358011d21ec3cc"
 dependencies = [
  "agent-action-capsule 0.22.0",
+ "base64 0.22.1",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "capsule-evidence-artifact"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75eeb8e4d8c5a9ebff33d9936a3942ac407639560d3ea0b98e5010667c9d6fcb"
+dependencies = [
+ "agent-action-capsule 0.23.0",
  "base64 0.22.1",
  "hex",
  "rusqlite",
@@ -535,12 +579,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6651b3a8bb997ee1ef7dae1787408237c47205b76b7772174e06924cf3d957f"
 dependencies = [
  "agent-action-capsule 0.23.0",
+ "base64 0.22.1",
+ "capsule-evidence-artifact 0.0.9",
  "checkpointed-local-log 0.14.1",
  "ciborium",
  "ed25519-dalek",
  "evidence-request 0.13.0",
  "hex",
+ "libc",
  "rand_core 0.6.4",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -662,6 +710,7 @@ dependencies = [
  "flate2",
  "hex",
  "libc",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1134,13 +1183,15 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "capsule-engine",
- "capsule-evidence",
+ "capsule-evidence 0.0.20",
+ "capsule-evidence 0.0.21",
  "capsule-evidence-artifact 0.0.7",
  "capsule-evidence-artifact 0.0.8",
+ "capsule-evidence-artifact 0.0.9",
  "capsule-evidence-store 0.0.4",
  "capsule-evidence-store 0.0.6",
  "capsule-evidence-store 0.0.7",
- "checkpointed-local-log 0.13.0",
+ "checkpointed-local-log 0.14.1",
  "chrono",
  "ciborium",
  "coset",

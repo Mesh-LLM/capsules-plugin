@@ -679,7 +679,8 @@ mod tests {
                 .unwrap()
                 .try_into()
                 .unwrap();
-            assert!(cll::mmr::verify_inclusion(
+            assert!(cll::mmr::verify_inclusion_with_format(
+                cll::mmr::LeafFormat::Cll02,
                 &root_from_peaks(peaks),
                 checkpoint.mmr_size,
                 leaf,

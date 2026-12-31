@@ -31,7 +31,7 @@ use cll::checkpoint::{try_sign_checkpoint_digest, CheckpointRecord};
 use cll::mmr::{
     add_leaf, leaf_count, leaf_hash, peaks, root_from_peaks, Hash, MemoryNodeStore, NodeReader,
 };
-use cll::range_proof::{range_proof, verify_range, RangeProof};
+use cll::range_proof::{range_proof, verify_range_with_format, RangeProof};
 use ed25519_dalek::SigningKey;
 use mesh_llm_plugin::{http, DeclarativePluginBuilder, PluginError};
 use schemars::JsonSchema;
@@ -681,7 +681,15 @@ pub fn check(
         .map(|(i, line)| checker_body_digest(rule, i, line))
         .collect::<Result<Vec<_>, _>>()?;
     let root = hex_hash(&cp.root).ok_or("the checkpoint's root is not a digest")?;
-    if !verify_range(&root, cp.mmr_size, from, to, &digests, &proof) {
+    if !verify_range_with_format(
+        cll::mmr::LeafFormat::Cll02,
+        &root,
+        cp.mmr_size,
+        from,
+        to,
+        &digests,
+        &proof,
+    ) {
         return Err(format!(
             "the copied lines are not leaves {from}..={to} of the checkpointed {file}"
         ));
@@ -768,6 +776,107 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The roots and proofs checkpointed-local-log 0.13.0 gives for eleven
+    /// `cll-02` leaves, the format every ledger of this node is in (#807). The
+    /// expected values were printed by 0.13.0; the line the ledger is on now
+    /// must build the same ones and verify them.
+    #[test]
+    fn a_cll_02_log_keeps_the_roots_and_proofs_0_13_gave() {
+        use cll::mmr::{inclusion_proof, verify_inclusion_with_format, LeafFormat};
+        use cll::range_proof::{range_proof, verify_range_with_format};
+        const ROOT: &str = "374060a12c7d36e5b5f7072e46481c41f0eb9d3f401683a6951b9bc48eb9b575";
+        type Case = (
+            u64,
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static [&'static str],
+        );
+        const INCLUSION: [Case; 3] = [
+            (
+                0,
+                &[
+                    "2963d6308be757cec402f6f7bdeec65be0f6dfa42c365c5c15f1e471718b4bbe",
+                    "84d9b2a65d40262561f8c524bc0112833b82bc7bc507ef207d5d0f677220c59f",
+                    "96086435bf8d6379911a7e9b5626c4fb947727a6ac91bbd97fd7b7d037fd53e0",
+                ],
+                &[],
+                &[
+                    "369c5a3b14b1ed8eb26d956682ce424cf3d138983a03e7aee8429e8a5919be1b",
+                    "98465e6dd6888666b27d87ea6a254477c0ec5c6de1c910bf17ed22b2a3a89c3c",
+                ],
+            ),
+            (
+                4,
+                &[
+                    "531192d903c389ce8fec2fc3e970a3462e33d4935a2e544808d8e23f0b58e807",
+                    "27b78d92d487133f6c19b62bce342fabf438439f8f80be4d9c8a3b48b43cc62e",
+                    "1cf03020a067947dbd9fabdf0f180a175e16cab6f1290d0539bd8ca26ae13391",
+                ],
+                &[],
+                &[
+                    "369c5a3b14b1ed8eb26d956682ce424cf3d138983a03e7aee8429e8a5919be1b",
+                    "98465e6dd6888666b27d87ea6a254477c0ec5c6de1c910bf17ed22b2a3a89c3c",
+                ],
+            ),
+            (
+                10,
+                &[],
+                &[
+                    "a00aed2cee64593df100343e1b886ffc35c8c9bb20ade207c46f825878efbf0d",
+                    "369c5a3b14b1ed8eb26d956682ce424cf3d138983a03e7aee8429e8a5919be1b",
+                ],
+                &[],
+            ),
+        ];
+        const RANGE_3_TO_8: &[&str] = &[
+            "80416a8a7fcd7d61f68049ff03deb98eeaf857ebd47402406634278c98440229",
+            "49863ed377d6d7fbf3fcf7efd7477435a784b0e8231929ee711c36f645ceccf0",
+            "b05effc38dcd52f9fd1293877b85e95697f1251afa23ced94dd2ea7b704a3bab",
+            "98465e6dd6888666b27d87ea6a254477c0ec5c6de1c910bf17ed22b2a3a89c3c",
+        ];
+        let entries: Vec<Hash> = (0..11)
+            .map(|i| Sha256::digest(format!("cll-02 entry {i}")).into())
+            .collect();
+        let mut nodes = MemoryNodeStore::new();
+        for e in &entries {
+            add_leaf(&mut nodes, leaf_hash(e)).unwrap();
+        }
+        let size = nodes.size();
+        assert_eq!(size, 19);
+        let at: Vec<Hash> = peaks(size)
+            .unwrap()
+            .iter()
+            .map(|&p| nodes.node(p))
+            .collect();
+        let root = root_from_peaks(&at);
+        assert_eq!(hex::encode(root), ROOT);
+        for (leaf, witness, left, right) in INCLUSION {
+            let proof = inclusion_proof(&nodes, leaf, size).unwrap();
+            assert_eq!(proof.witness, witness, "{leaf}");
+            assert_eq!(proof.peaks_left, left, "{leaf}");
+            assert_eq!(proof.peaks_right, right, "{leaf}");
+            assert!(verify_inclusion_with_format(
+                LeafFormat::Cll02,
+                &root,
+                size,
+                leaf,
+                &entries[leaf as usize],
+                &proof
+            ));
+        }
+        let range = range_proof(&nodes, 3, 8, size).unwrap();
+        assert_eq!(range.witness, RANGE_3_TO_8);
+        assert!(verify_range_with_format(
+            LeafFormat::Cll02,
+            &root,
+            size,
+            3,
+            8,
+            &entries[3..=8],
+            &range
+        ));
+    }
 
     /// A chain line is read as the producer reads it: an object holding
     /// `serde_json`'s private number marker stays an object, so the tree does
