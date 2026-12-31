@@ -407,6 +407,21 @@ async fn a_destructive_operation_is_refused_without_the_confirmation() {
     host.stop().await;
 }
 
+/// The tool that checked a Goose node's deal half up to 0.1.33 (#862) stays
+/// registered: a caller of the old input is told why, not "unknown tool".
+#[tokio::test]
+async fn a_goose_deal_half_sent_to_the_plugin_is_refused_with_why() {
+    let mut host = Host::spawn(&[]).await;
+    let reply = host
+        .call_tool("receive_deal_half", serde_json::json!({"half": "{}"}))
+        .await;
+    assert_eq!(reply["status"], "refused", "{reply:#}");
+    assert_eq!(reply["reason"], "format_no_longer_checked", "{reply:#}");
+    let detail = reply["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("`deal receive`"), "{reply:#}");
+    host.stop().await;
+}
+
 #[tokio::test]
 async fn a_node_with_the_push_off_sends_nothing_to_peers_idle_or_serving() {
     let mut host = Host::spawn(&[("CAPSULES_SHARE_RECORD_AT_COMPLETION", "off")]).await;
