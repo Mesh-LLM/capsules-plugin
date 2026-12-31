@@ -230,11 +230,11 @@ capsule-engine = "=0.1.0"
 # members and the `same_key` join to `bundle::composed` (Mesh-LLM/capsules-plugin#331);
 # 0.15.0 adds `inference-service-history/1` (action-state-group/agent-action-capsule#671,
 # Mesh-LLM/capsules-plugin#335).
-# The lock holds older lines of this crate beside this one (the pinned deal
-# crate's among them). No value of this crate's types crosses between them.
+# The lock holds another line of this crate beside this one (0.23, the deal
+# crate's and the ledger's). No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
 # The person-signature check (agent-action-capsule#1110): `operator_signature`
-# takes it, from the line capsule-evidence 0.0.21 is on, beside the crate above,
+# takes it, from the line capsule-evidence 0.0.22 is on, beside the crate above,
 # which stays on 0.22 so the bundles this node builds and checks are unchanged.
 # The one value that crosses is a test signer's COSE key, handed to
 # capsule-evidence.
