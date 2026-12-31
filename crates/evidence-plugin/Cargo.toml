@@ -156,15 +156,18 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # `arbitrary_precision` for the whole binary (see `strict_json`). 0.0.13 is on
 # checkpointed-local-log 0.6.0 and agent-action-capsule 0.11.0, the one CLL line
 # the shelf needs (evidencebook#254 §7.4), with capsule-evidence-artifact 0.0.4.
-capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.20" }
+capsule-evidence-lib = { package = "capsule-evidence", version = "0.0.21" }
 # 0.6.1 adds `checkpoint::cut_checkpoint`, which `ledger_checkpoints` cuts with
 # (#368); same 0.6 line as capsule-evidence.
-checkpointed-local-log = { version = "0.13.0", features = ["sqlite"] }
+checkpointed-local-log = { version = "0.14.1", features = ["sqlite"] }
+# The ledger is written and checkpointed on this line alone. 0.13 stays in the
+# binary beside it only to read and answer `evidence-interop/0` and `/1`
+# (`evidencebook` 0.0.6 and `evidence-request` 0.12 below).
 # The chain's records: capsule-evidence's artifact store (SQLite backend), the
 # layer its `Ledger` keeps each line in beside the CLL log, both on the node's
 # shelf, `ledger/shelf.db` (`chain_store`). The version capsule-evidence 0.0.13
 # and the shelf both use, so they pass records through one crate.
-capsule-evidence-artifact = { version = "0.0.8", features = ["sqlite"] }
+capsule-evidence-artifact = { version = "0.0.9", features = ["sqlite"] }
 # The shelf's host table beside CLL's and the artifact store's tables (the
 # chain's checkpoint history, `chain_store::ChainLog`) and the readers'
 # connections: the rusqlite both of those build, with its bundled SQLite.
@@ -197,9 +200,8 @@ evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", featu
 # Pinned exactly: the shelf's file is a cross-language contract. It is
 # `capsule-evidence-store` itself now (the deprecated `evidencebook` 0.0.27 only
 # re-exported it), named `evidencebook` here so the code's paths stay; 0.0.6
-# takes capsule-evidence-artifact ^0.0.8 and checkpointed-local-log 0.13, the
-# lines the ledger uses, so the shelf and the ledger share one artifact store
-# (#464). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
+# is on capsule-evidence-artifact 0.0.8 and checkpointed-local-log 0.13 and
+# opens no shelf here: the ledger's shelf is 0.0.7's (#807). Its `policy_check` (evidencebook#1138, the check of a signed refusal,
 # `peer_commitments`) reads a `policy_declined` as policy only with the pinned
 # checkpoint the asker held (evidencebook#1529, #1559). 0.0.4 drops the
 # `standard_history/1` derivation and the built-in staple card check
@@ -208,11 +210,13 @@ evidence-request-v3 = { package = "evidence-request", version = "=0.13.0", featu
 # `evidencebook-deal` here so the code's paths stay. It still takes
 # `capsule-evidence-store` 0.0.4, so the lock holds that line and its artifact
 # 0.0.7 beside ours; the plugin calls only its record functions, never a shelf.
-evidencebook = { package = "capsule-evidence-store", version = "=0.0.6", features = ["shelf"] }
+# Its `shelf` feature is off: the node's shelf is 0.0.7's (below), which
+# writes this log in the format it already has.
+evidencebook = { package = "capsule-evidence-store", version = "=0.0.6" }
 # The book of asks for a request naming `evidence-interop/3` (#771): 0.0.6
-# above cannot seal one. It reads no shelf, so none of 0.0.7's log formats is
-# opened; the records go into this node's own ledger.
-evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7" }
+# above cannot seal one; the records go into this node's own ledger. Its
+# `shelf` is the node's shelf (`chain_store`).
+evidencebook-v3 = { package = "capsule-evidence-store", version = "=0.0.7", features = ["shelf"] }
 evidencebook-deal = { package = "actionstate-deal", version = "=0.0.1", features = ["shelf"] }
 # Admission's price rule (#105) is decided by the capsule engine's guard with
 # its asg/inference terms pack, the evaluator Muse's Go guard shares vectors
@@ -230,8 +234,10 @@ capsule-engine = "=0.1.0"
 # crate's among them). No value of this crate's types crosses between them.
 agent-action-capsule = { version = "0.22.0", features = ["strict", "inference-history"] }
 # The person-signature check (agent-action-capsule#1110): `operator_signature`
-# alone takes it, from the released line the lock already holds, beside the
-# crate above. No value of its types crosses between them.
+# takes it, from the line capsule-evidence 0.0.21 is on, beside the crate above,
+# which stays on 0.22 so the bundles this node builds and checks are unchanged.
+# The one value that crosses is a test signer's COSE key, handed to
+# capsule-evidence.
 person-capsule = { package = "agent-action-capsule", version = "0.23.0", features = ["person-signature"] }
 # The Evidence Result v0 type and gate (capsules-plugin#732).
 evidence-result = "0.1.0"
@@ -273,6 +279,12 @@ deal-artifact = { package = "capsule-evidence-artifact", version = "=0.0.7", fea
 # the test's fixture reader lifts the limit (`disable_recursion_limit`); a
 # pushed body is still parsed under the default one.
 serde_json = { version = "1", features = ["unbounded_depth"] }
+# The line v0.1.33 wrote the ledger with, so a test can write a ledger as that
+# release did and open it with the line above (#807): capsule-evidence 0.0.20,
+# its artifact store, and the 0.0.6 shelf.
+capsule-evidence-old = { package = "capsule-evidence", version = "=0.0.20", features = ["sqlite"] }
+artifact-old = { package = "capsule-evidence-artifact", version = "=0.0.8", features = ["sqlite"] }
+evidencebook = { package = "capsule-evidence-store", version = "=0.0.6", features = ["shelf"] }
 # Temporary ledger directories in the Evidence route and pane tests.
 tempfile = "3"
 # Decodes the `CallToolResult` a `tools/call` `RpcResponse` carries, in

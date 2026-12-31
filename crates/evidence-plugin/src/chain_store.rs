@@ -478,7 +478,7 @@ pub struct ChainLog {
     /// for a shelf this process does not hold (an archived history read
     /// back), which is opened as it is: no schema, history or shelf rows are
     /// written to it.
-    _shelf: Option<evidencebook::shelf::Shelf>,
+    _shelf: Option<evidencebook_v3::shelf::Shelf>,
 }
 
 impl std::fmt::Debug for ChainLog {
@@ -495,7 +495,7 @@ impl ChainLog {
         path: &Path,
         log: Arc<LogSqlite>,
         log_id: &str,
-        shelf: Option<evidencebook::shelf::Shelf>,
+        shelf: Option<evidencebook_v3::shelf::Shelf>,
     ) -> anyhow::Result<Self> {
         let history = connect(path, false)?;
         // Only the shelf's writer adds to it; an unheld shelf is read as it is.
@@ -670,7 +670,7 @@ pub struct ChainStores {
 /// while this process holds the `DataDirLock` covering the ledger directory.
 struct HeldLedger(PathBuf);
 
-impl evidencebook::shelf::HeldLock for HeldLedger {
+impl evidencebook_v3::shelf::HeldLock for HeldLedger {
     fn held(&self) -> Result<(), String> {
         if crate::data_dir::holds_ledger(&self.0) {
             Ok(())
@@ -720,7 +720,7 @@ impl ChainStores {
         ledger_dir: &Path,
         log_id: &str,
         keys: &[SigningKey],
-        receive: evidencebook::shelf::ReceiveConfig,
+        receive: evidencebook_v3::shelf::ReceiveConfig,
     ) -> anyhow::Result<Self> {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         let open = open.get_or_insert_with(HashMap::new);
@@ -759,7 +759,7 @@ impl ChainStores {
         ledger_dir: &Path,
         log_id: &str,
         keys: &[SigningKey],
-        receive: evidencebook::shelf::ReceiveConfig,
+        receive: evidencebook_v3::shelf::ReceiveConfig,
     ) -> anyhow::Result<Self> {
         fs::create_dir_all(ledger_dir)?;
         let path = ledger_dir.join(SHELF_FILE);
@@ -803,36 +803,37 @@ impl ChainStores {
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("no node key to open the shelf with"))?
                 .clone();
-            let shelf = evidencebook::shelf::Shelf::open_sqlite(evidencebook::shelf::ShelfConfig {
-                path: path.clone(),
-                lock_path: None,
-                held_lock: Some(Box::new(HeldLedger(ledger_dir.to_path_buf()))),
-                lock_timeout: None,
-                random: None,
-                operator: "capsules".into(),
-                developer: String::new(),
-                signer: Arc::new(key.clone()),
-                checkpoint_key: key,
-                trusted_checkpoint_keys: Vec::new(),
-                originals: artifacts.clone(),
-                now: None,
-                // The other side recomputes a deal book's checkpoint from
-                // the records it receives, so that log holds no index
-                // record besides them. Every other book keeps the defaults.
-                authenticated_indexes: Some(Arc::new(|log_id| {
-                    if log_id.starts_with(crate::deal_v1::BOOK_LOG_PREFIX) {
-                        evidencebook::shelf::Indexes::None
-                    } else {
-                        evidencebook::shelf::Indexes::Defaults
-                    }
-                })),
-                // A host log carries no book headers to correlate.
-                correlation_members: Vec::new(),
-                // Nothing is received into the host log; a deal's pushed
-                // records are held beside it.
-                receive,
-            })
-            .map_err(|e| anyhow::anyhow!("shelf {}: {e}", path.display()))?;
+            let shelf =
+                evidencebook_v3::shelf::Shelf::open_sqlite(evidencebook_v3::shelf::ShelfConfig {
+                    path: path.clone(),
+                    lock_path: None,
+                    held_lock: Some(Box::new(HeldLedger(ledger_dir.to_path_buf()))),
+                    lock_timeout: None,
+                    random: None,
+                    operator: "capsules".into(),
+                    developer: String::new(),
+                    signer: Arc::new(key.clone()),
+                    checkpoint_key: key,
+                    trusted_checkpoint_keys: Vec::new(),
+                    originals: artifacts.clone(),
+                    now: None,
+                    // The other side recomputes a deal book's checkpoint from
+                    // the records it receives, so that log holds no index
+                    // record besides them. Every other book keeps the defaults.
+                    authenticated_indexes: Some(Arc::new(|log_id| {
+                        if log_id.starts_with(crate::deal_v1::BOOK_LOG_PREFIX) {
+                            evidencebook_v3::shelf::Indexes::None
+                        } else {
+                            evidencebook_v3::shelf::Indexes::Defaults
+                        }
+                    })),
+                    // A host log carries no book headers to correlate.
+                    correlation_members: Vec::new(),
+                    // Nothing is received into the host log; a deal's pushed
+                    // records are held beside it.
+                    receive,
+                })
+                .map_err(|e| anyhow::anyhow!("shelf {}: {e}", path.display()))?;
             let stores = shelf
                 .host_log(log_id, false)
                 .and_then(|host| host.stores())
@@ -877,7 +878,7 @@ impl ChainStores {
     /// The node's shelf, `None` for one this process does not hold: where
     /// x-deal-v1's journal and deal books go, beside the chain.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn shelf(&self) -> Option<&evidencebook::shelf::Shelf> {
+    pub(crate) fn shelf(&self) -> Option<&evidencebook_v3::shelf::Shelf> {
         self.log._shelf.as_ref()
     }
 
@@ -2259,3 +2260,235 @@ pub(crate) fn test_load(
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// A ledger written with the line v0.1.33 was on, opened and appended to on
+/// this one (#807).
+#[cfg(test)]
+mod older_line {
+    use super::*;
+    use capsule_evidence_old as old;
+
+    const LOG_ID: &str = "capsules/older-line";
+
+    /// The 0.0.6 shelf's view of the data directory's lock, as v0.1.33 gave
+    /// it: without one that shelf takes a unix file lock of its own.
+    struct Held(PathBuf);
+
+    impl evidencebook::shelf::HeldLock for Held {
+        fn held(&self) -> Result<(), String> {
+            crate::data_dir::holds_ledger(&self.0)
+                .then_some(())
+                .ok_or_else(|| "the data directory's lock is not held".into())
+        }
+    }
+
+    /// Seal a record and append it, with either line's `capsule-evidence`.
+    macro_rules! append {
+        ($line:ident, $ledger:expr, $key:expr, $n:expr) => {{
+            let header = $line::capsule::LocalRecordHeader {
+                operator: crate::producer::capsule::LOCAL_RECORD_OPERATOR,
+                developer: crate::producer::capsule::LOCAL_RECORD_DEVELOPER,
+                provider: "mesh-llm",
+                model_id: "m",
+            };
+            let mut blocks = serde_json::Map::new();
+            blocks.insert("older_line".into(), serde_json::json!({ "n": $n }));
+            let chain = $ledger
+                .chain_head()
+                .map(|head| $line::capsule::ChainLink {
+                    parent_capsule_id: head.to_owned(),
+                    relation: "follows".into(),
+                });
+            let capsule = $line::capsule::seal_local_record(
+                &header,
+                format!("mesh-poc/older-line/{}", $n),
+                blocks,
+                None,
+                chain,
+                $key,
+            )
+            .unwrap();
+            let capsule_id = capsule["capsule_id"].as_str().unwrap().to_string();
+            let statement = $line::cose::build_signed_statement(
+                &$line::cose::SignedStatementInput {
+                    payload: &crate::producer::capsule::payload_bytes(&capsule),
+                    issuer: "node",
+                    subject: &capsule_id,
+                    content_type: "application/agent-action-capsule+json",
+                },
+                $key,
+            );
+            $ledger.append(&capsule, &statement).unwrap();
+        }};
+    }
+
+    /// Every stored row of the chain log, its checkpoint history and its
+    /// records, as text.
+    fn rows(path: &Path) -> Vec<(String, Vec<String>)> {
+        let conn = connect(path, false).unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        tables
+            .into_iter()
+            .map(|table| {
+                let mut statement = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+                let columns = statement.column_count();
+                let rows = statement
+                    .query_map([], |r| {
+                        (0..columns)
+                            .map(|i| Ok(format!("{:?}", r.get::<_, rusqlite::types::Value>(i)?)))
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                            .map(|v| v.join("|"))
+                    })
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                (table, rows)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_ledger_of_the_older_line_is_unchanged_by_opening_and_appending() {
+        let dir = crate::data_dir::test_dir::new("older-line-");
+        let ledger_dir = dir.join("ledger");
+        fs::create_dir_all(&ledger_dir).unwrap();
+        let _lock = crate::data_dir::lock(&dir).unwrap();
+        let path = ledger_dir.join(SHELF_FILE);
+        // One of the fixed keys a test's ledger is read under (`keys_beside`).
+        let key = SigningKey::from_bytes(&[3; 32]);
+        let cadence = || old::checkpoint::CheckpointCadenceConfig {
+            cadence_entries: 1,
+            witness_urls: Vec::new(),
+            ..Default::default()
+        };
+
+        // As v0.1.33 wrote it: three records and a checkpoint over them.
+        let old_checkpoint = {
+            let artifacts = Arc::new(
+                artifact_old::sqlite::SqliteStore::new(
+                    connect(&path, true).unwrap(),
+                    NAMESPACE,
+                    vec![key.verifying_key()],
+                )
+                .unwrap(),
+            );
+            artifact_old::Store::init(artifacts.as_ref()).unwrap();
+            let shelf = evidencebook::shelf::Shelf::open_sqlite(evidencebook::shelf::ShelfConfig {
+                path: path.clone(),
+                lock_path: None,
+                held_lock: Some(Box::new(Held(ledger_dir.clone()))),
+                lock_timeout: None,
+                random: None,
+                operator: "capsules".into(),
+                developer: String::new(),
+                signer: Arc::new(key.clone()),
+                checkpoint_key: key.clone(),
+                trusted_checkpoint_keys: Vec::new(),
+                originals: artifacts.clone(),
+                now: None,
+                authenticated_indexes: None,
+                correlation_members: Vec::new(),
+                receive: Default::default(),
+            })
+            .unwrap();
+            let log = shelf.host_log(LOG_ID, false).unwrap().stores().unwrap().log;
+            let (mut ledger, _) = old::ledger::Ledger::open_stores(log.clone(), artifacts).unwrap();
+            for n in 0..3 {
+                append!(old, ledger, &key, n);
+            }
+            let (mut state, _) =
+                old::checkpoint::CheckpointState::load_log(log, LOG_ID, cadence(), &[&key])
+                    .unwrap();
+            state
+                .tick(&key, &old::anchor::AnchorClient::new("http://127.0.0.1:9"))
+                .unwrap()
+                .expect("a checkpoint over the three records")
+        };
+        // The checkpoint history v0.1.33 kept beside the log: its own rows,
+        // the checkpoint's stored octets.
+        {
+            let conn = connect(&path, false).unwrap();
+            history_schema(&conn).unwrap();
+            let stored = LogSqlite::open(&path, LOG_ID)
+                .unwrap()
+                .load_cll()
+                .unwrap()
+                .checkpoint
+                .expect("the older line stored its checkpoint");
+            conn.execute(
+                &format!("INSERT INTO {HISTORY_TABLE}(log_id,size,checkpoint) VALUES(?,?,?)"),
+                params![LOG_ID, stored.size as i64, stored.bytes],
+            )
+            .unwrap();
+        }
+        let before = rows(&path);
+        let held: Vec<&str> = before
+            .iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(table, _)| table.as_str())
+            .collect();
+        for table in [
+            "cll_entries",
+            "cll_nodes",
+            "capsule_store_capsules",
+            HISTORY_TABLE,
+        ] {
+            assert!(held.contains(&table), "{table} is empty: {held:?}");
+        }
+
+        let stores = ChainStores::open(&ledger_dir, LOG_ID, std::slice::from_ref(&key)).unwrap();
+        let lines_before = chain_lines(&ledger_dir).unwrap();
+        assert_eq!(lines_before.len(), 3);
+        let (mut ledger, _) = stores.open_ledger().unwrap();
+        for n in 3..5 {
+            append!(capsule_evidence_lib, ledger, &key, n);
+        }
+        let (mut state, _) = load_checkpoint_state(
+            &stores,
+            LOG_ID,
+            CheckpointCadenceConfig {
+                cadence_entries: 1,
+                witness_urls: Vec::new(),
+                ..Default::default()
+            },
+            std::slice::from_ref(&key),
+        )
+        .unwrap();
+        let loaded = state.last_checkpoint().expect("the older checkpoint");
+        assert_eq!(
+            serde_json::to_value(loaded).unwrap(),
+            serde_json::to_value(&old_checkpoint).unwrap()
+        );
+        state
+            .tick(
+                &key,
+                &capsule_evidence_lib::anchor::AnchorClient::new("http://127.0.0.1:9"),
+            )
+            .unwrap()
+            .expect("a checkpoint over all five records");
+        // Five leaves are 8 nodes.
+        assert_eq!(state.last_checkpoint().unwrap().mmr_size, 8);
+
+        // Every row the older line wrote is still there, as it was: entries,
+        // nodes and records.
+        let after = rows(&path);
+        for (table, old_rows) in &before {
+            let (_, new_rows) = after.iter().find(|(t, _)| t == table).unwrap();
+            let gone: Vec<_> = old_rows.iter().filter(|r| !new_rows.contains(r)).collect();
+            // The log's one state row holds its latest checkpoint and every
+            // node: it grows with the log, and is checked through the reads.
+            if table != "cll_meta" {
+                assert!(gone.is_empty(), "{table}: {gone:?}");
+            }
+        }
+        let lines_after = chain_lines(&ledger_dir).unwrap();
+        assert_eq!(lines_after.len(), 5);
+        assert_eq!(&lines_after[..3], &lines_before[..]);
+    }
+}

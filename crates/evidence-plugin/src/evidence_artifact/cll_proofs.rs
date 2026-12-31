@@ -5,7 +5,10 @@
 //! right]`, both in CBOR. Reading one never trusts its sizes or indices
 //! beyond the profile's integers.
 
-use cll::mmr::{pos_to_leaf_index, root_from_peaks, verify_inclusion, Hash, InclusionProof};
+use cll::mmr::{
+    pos_to_leaf_index, root_from_peaks, verify_inclusion_with_format, Hash, InclusionProof,
+    LeafFormat,
+};
 
 /// The longest inclusion path an MMR of profile size can have.
 const MAX_PATH: usize = 64;
@@ -70,7 +73,14 @@ pub(crate) fn proves(proof: &[u8], leaf: u64, entry: &Hash, size: u64, peaks: &[
         peaks_left: hex(&peaks[..k]),
         peaks_right: hex(&peaks[k + 1..]),
     };
-    verify_inclusion(&root_from_peaks(peaks), size, leaf, entry, &item)
+    verify_inclusion_with_format(
+        LeafFormat::Cll02,
+        &root_from_peaks(peaks),
+        size,
+        leaf,
+        entry,
+        &item,
+    )
 }
 
 /// Whether `proof` (a `cll-consistency-proof` item) proves that the MMR of

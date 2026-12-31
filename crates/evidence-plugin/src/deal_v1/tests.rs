@@ -27,14 +27,14 @@ const NO_PROFILE_READ: &str = "read by the profile the stores were opened with";
 /// A profile for the plugin's shelf that refuses every record, saying so.
 struct NoProfile;
 
-impl evidencebook::shelf::ReceiveProfile for NoProfile {
-    fn read(&self, _: &[u8]) -> Result<evidencebook::shelf::ReceivedRecord, String> {
+impl evidencebook_v3::shelf::ReceiveProfile for NoProfile {
+    fn read(&self, _: &[u8]) -> Result<evidencebook_v3::shelf::ReceivedRecord, String> {
         Err(NO_PROFILE_READ.into())
     }
-    fn admit(&self, _: &evidencebook::shelf::ReceivedRecord) -> Result<bool, String> {
+    fn admit(&self, _: &evidencebook_v3::shelf::ReceivedRecord) -> Result<bool, String> {
         unreachable!()
     }
-    fn answered(&self, _: &evidencebook::shelf::ReceivedRecord) -> Result<bool, String> {
+    fn answered(&self, _: &evidencebook_v3::shelf::ReceivedRecord) -> Result<bool, String> {
         unreachable!()
     }
     fn proof_sender(&self, _: &str, _: &str) -> Result<Option<String>, String> {
@@ -181,7 +181,7 @@ impl Node {
         stores
             .shelf()
             .unwrap()
-            .cadence(evidencebook::shelf::CadenceConfig {
+            .cadence(evidencebook_v3::shelf::CadenceConfig {
                 log_id: CADENCE_LOG.into(),
                 interval: Default::default(),
                 jitter: Default::default(),
@@ -193,7 +193,7 @@ impl Node {
                 status: None,
             })
             .unwrap()
-            .migrate(evidencebook::shelf::Time::now())
+            .migrate(evidencebook_v3::shelf::Time::now())
             .unwrap();
         let state = CapsuleState::open(&data, name).unwrap();
         seal_chain(&state, "before");
@@ -541,9 +541,9 @@ fn one_paid_exchange_both_roles() {
         scope.spawn(|| (0..20).for_each(|n| seal_chain(&payer.state, &format!("c{n}"))));
         for _ in 0..20 {
             journal
-                .append(&evidencebook::shelf::BookEntry::new(
+                .append(&evidencebook_v3::shelf::BookEntry::new(
                     "note",
-                    evidencebook::record::EpistemicType::ObservedEvent,
+                    evidencebook_v3::record::EpistemicType::ObservedEvent,
                 ))
                 .unwrap();
         }
@@ -554,7 +554,7 @@ fn one_paid_exchange_both_roles() {
         &payer.data.join("ledger"),
         "unused",
         &[],
-        evidencebook::shelf::ReceiveConfig {
+        evidencebook_v3::shelf::ReceiveConfig {
             profile: Some(Arc::new(NoProfile)),
             ..Default::default()
         },
@@ -568,9 +568,9 @@ fn one_paid_exchange_both_roles() {
         .open(&format!("{BOOK_LOG_PREFIX}{DEAL}"))
         .unwrap();
     deal_book
-        .append(&evidencebook::shelf::BookEntry::new(
+        .append(&evidencebook_v3::shelf::BookEntry::new(
             "note",
-            evidencebook::record::EpistemicType::ObservedEvent,
+            evidencebook_v3::record::EpistemicType::ObservedEvent,
         ))
         .unwrap();
     for (book, indexed) in [(deal_book, false), (journal, true)] {
@@ -716,7 +716,7 @@ fn the_plugins_shelf_reads_with_the_profile_it_is_opened_with() {
         &ledger,
         "capsules/x-test",
         &crate::chain_store::node_signing_keys(&data.join("keys")),
-        evidencebook::shelf::ReceiveConfig {
+        evidencebook_v3::shelf::ReceiveConfig {
             profile: Some(Arc::new(NoProfile)),
             ..Default::default()
         },
