@@ -12,8 +12,8 @@ importers:
         specifier: 0.24.0
         version: 0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/capsule-viewer':
-        specifier: 0.51.0
-        version: 0.51.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+        specifier: 0.52.2
+        version: 0.52.2(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
       '@action-state-group/cll':
         specifier: 0.12.0
         version: 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
@@ -129,8 +129,8 @@ packages:
       '@action-state-group/cll':
         optional: true
 
-  '@action-state-group/capsule-viewer@0.51.0':
-    resolution: {integrity: sha512-n2rLlijT466/7hzVg8CjwCu/Ad+sk2VM1uadU4sbk12NC7D3S5OYuG9BpP5YqzfgzQvnUWIe5g100l4sBkxpqw==}
+  '@action-state-group/capsule-viewer@0.52.2':
+    resolution: {integrity: sha512-MErMuS2e0Zi5DXpZq9t4bp2xmdXofskiEWOHBz68PYhOTnXmGau97EBGzRMuEf7Q2Z4liDwl8G3j9m8AFlp4CA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1982,7 +1982,7 @@ snapshots:
     optionalDependencies:
       '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
 
-  '@action-state-group/capsule-viewer@0.51.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+  '@action-state-group/capsule-viewer@0.52.2(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@action-state-group/agent-action-capsule': 0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
       '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)

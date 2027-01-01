@@ -2359,11 +2359,15 @@ pub(crate) mod tests {
     /// The limit on polling does not cut short a look already running.
     #[tokio::test]
     async fn a_look_slower_than_the_polling_limit_still_ties() {
-        let started = std::time::Instant::now();
+        // The default gives a running look longer than polling gets.
+        const { assert!(OWN_HALF_LOOK_LIMIT.as_millis() > OWN_HALF_WAIT.as_millis()) };
+        // Its own look limit, far above what a loaded machine takes (#864):
+        // under the default the real look had less than a second.
         let (cited, own) = pushed_after_the_wait(
             "peer-own-half-slow",
             "nonce-slow",
             |_| OwnHalfWait {
+                look_limit: Some(Duration::from_secs(60)),
                 look_delay: OWN_HALF_WAIT + Duration::from_millis(200),
                 ..OwnHalfWait::default()
             },
@@ -2371,11 +2375,6 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(cited["own_half_capsule_id"], own["capsule_id"]);
-        assert!(
-            started.elapsed() < Duration::from_millis(requester_idle_timeout_ms()),
-            "{:?}",
-            started.elapsed()
-        );
     }
 
     /// A look given up is not repeated under the ledger lock: untied, although
