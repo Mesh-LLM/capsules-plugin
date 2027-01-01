@@ -78,8 +78,10 @@ fn a_cll_02_log_holds_both_checkpoint_forms() {
         }
     }
     // Both statements of a size state the one record, under this node's key.
-    // A CLL witness is sent that record's digest and no statement, so its
-    // receipt cannot tell the forms apart (none is minted here).
+    // A CLL witness is sent one signed statement, but its receipt binds that
+    // record's digest, so it cannot tell the forms apart (none is minted here).
+    // Not covered: a SCRAPI witness run with `entries_continuity` refuses the
+    // second form of a size it has already registered.
     let node_key = hex::encode(key.verifying_key().to_bytes());
     for ((record, old), (_, new)) in older[1..].iter().zip(&current) {
         assert_eq!(record.key_id, node_key);
