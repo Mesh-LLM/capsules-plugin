@@ -96,6 +96,12 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.1.1
         version: 6.1.1(vite@8.2.2(@types/node@26.4.1)(jiti@2.7.0))
+      aac-next:
+        specifier: npm:@action-state-group/agent-action-capsule@0.29.0
+        version: '@action-state-group/agent-action-capsule@0.29.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))'
+      cll-next:
+        specifier: npm:@action-state-group/cll@0.18.0
+        version: '@action-state-group/cll@0.18.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)'
       jsdom:
         specifier: 30.0.1
         version: 30.0.1(@noble/hashes@2.4.0)
@@ -129,6 +135,15 @@ packages:
       '@action-state-group/cll':
         optional: true
 
+  '@action-state-group/agent-action-capsule@0.29.0':
+    resolution: {integrity: sha512-d8S/8RDrANCKY0oepyZsW8bNbpmHqedxkwQOmUTXSt9mOVQt8RCh8XvggXw/De+rMoyoyysOsUqb1ptaui8UHQ==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@action-state-group/cll': '>=0.18.0 <0.19.0'
+    peerDependenciesMeta:
+      '@action-state-group/cll':
+        optional: true
+
   '@action-state-group/capsule-viewer@0.51.0':
     resolution: {integrity: sha512-n2rLlijT466/7hzVg8CjwCu/Ad+sk2VM1uadU4sbk12NC7D3S5OYuG9BpP5YqzfgzQvnUWIe5g100l4sBkxpqw==}
     engines: {node: '>=20'}
@@ -136,6 +151,30 @@ packages:
 
   '@action-state-group/cll@0.12.0':
     resolution: {integrity: sha512-D02QLXPGjRtFoc5W1RJSKGqv86wRlxPglV2r4gx6RpGNBXEQXTNB5FyI2gbsqrSBC4qf0gJyWKnviIstu5rYWg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@types/better-sqlite3': ^7.6.13
+      '@types/pg': ^8.23.1
+      better-sqlite3: ^13.0.3
+      fs-ext: ^2.1.1
+      mysql2: ^3.24.3
+      pg: ^8.23.1
+    peerDependenciesMeta:
+      '@types/better-sqlite3':
+        optional: true
+      '@types/pg':
+        optional: true
+      better-sqlite3:
+        optional: true
+      fs-ext:
+        optional: true
+      mysql2:
+        optional: true
+      pg:
+        optional: true
+
+  '@action-state-group/cll@0.18.0':
+    resolution: {integrity: sha512-4BKpTIxUCfgbkERIXJPkbBatVsC6QfCrM4uMDwdPEKR0dXc5thakqHxRsQyzCf38XNAzApTQVuVoDF5xW5AcDw==}
     engines: {node: '>=22'}
     peerDependencies:
       '@types/better-sqlite3': ^7.6.13
@@ -1982,6 +2021,12 @@ snapshots:
     optionalDependencies:
       '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
 
+  '@action-state-group/agent-action-capsule@0.29.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))':
+    dependencies:
+      '@noble/post-quantum': 0.7.1
+    optionalDependencies:
+      '@action-state-group/cll': 0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)
+
   '@action-state-group/capsule-viewer@0.51.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@action-state-group/agent-action-capsule': 0.24.0(@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1))
@@ -1995,6 +2040,20 @@ snapshots:
       - pg
 
   '@action-state-group/cll@0.12.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
+    dependencies:
+      '@noble/curves': 2.4.0
+      '@noble/hashes': 2.4.0
+      '@noble/post-quantum': 0.7.1
+      '@types/node': 26.4.1
+      cborg: 6.1.2
+    optionalDependencies:
+      '@types/pg': 8.23.1
+      better-sqlite3: 13.0.3
+      fs-ext: 2.1.1
+      mysql2: 3.24.3(@types/node@26.4.1)
+      pg: 8.23.1
+
+  '@action-state-group/cll@0.18.0(@types/pg@8.23.1)(better-sqlite3@13.0.3)(fs-ext@2.1.1)(mysql2@3.24.3(@types/node@26.4.1))(pg@8.23.1)':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0

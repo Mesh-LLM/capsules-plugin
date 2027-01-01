@@ -5,6 +5,8 @@ mod agreement_bridge;
 mod ask_book;
 mod blocking_writes;
 mod bundle_answer;
+#[cfg(test)]
+mod checkpoint_forms_proof;
 // Library-shaped: the split-stage verifier, the frame fold and a few record
 // kinds are exercised by their own tests and the split-stage fixtures, not
 // yet by a live path of this binary.

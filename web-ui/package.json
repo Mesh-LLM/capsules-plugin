@@ -48,6 +48,8 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
     "@vitejs/plugin-react": "6.1.1",
+    "aac-next": "npm:@action-state-group/agent-action-capsule@0.29.0",
+    "cll-next": "npm:@action-state-group/cll@0.18.0",
     "jsdom": "30.0.1",
     "lightningcss": "1.33.0",
     "tailwindcss": "4.3.3",
