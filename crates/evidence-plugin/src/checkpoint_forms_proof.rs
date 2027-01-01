@@ -77,8 +77,15 @@ fn a_cll_02_log_holds_both_checkpoint_forms() {
             );
         }
     }
-    // A CLL witness's entry is the record's digest, which both statements
-    // share: its receipt covers both. Only a SCRAPI receipt tells them apart.
+    // Both statements of a size state the one record, under this node's key.
+    // A CLL witness is sent that record's digest and no statement, so its
+    // receipt cannot tell the forms apart (none is minted here).
+    let node_key = hex::encode(key.verifying_key().to_bytes());
+    for ((record, old), (_, new)) in older[1..].iter().zip(&current) {
+        assert_eq!(record.key_id, node_key);
+        assert!(crate::evidence_log::states(old, record));
+        assert!(crate::evidence_log::states(new, record));
+    }
 
     // A SCRAPI receipt binds the statement bytes: each checks its own form only.
     let scrapi = |statement: &[u8]| {
@@ -181,9 +188,7 @@ fn a_cll_02_log_holds_both_checkpoint_forms() {
     if std::env::var_os("UPDATE_CHECKPOINT_FORMS").is_some() {
         std::fs::write(&path, &text).unwrap();
     }
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        text,
-        "stale fixture"
-    );
+    // Compared as JSON: a checkout may change the line ends.
+    let committed: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(committed, fixture, "stale fixture");
 }

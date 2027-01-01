@@ -21,6 +21,7 @@ interface Signed {
 const fixture = JSON.parse(
   readFileSync(path.resolve(process.cwd(), '../crates/evidence-plugin/tests/fixtures/checkpoint-forms.json'), 'utf8')
 ) as {
+  node_key: string
   witness_key: string
   before_upgrade: { size: number; statement: string }
   checkpoints: { size: number; older: Signed; current: Signed }[]
@@ -44,6 +45,15 @@ describe('one cll-02 log in both checkpoint forms, read by cll 0.18.0', () => {
     for (const { current } of fixture.checkpoints) {
       expect(await checkpointOutcome(bytes(current.statement))).toBe('verified')
       expect(await verifyCheckpoint(bytes(current.statement))).toBe(true)
+    }
+  })
+
+  it("is signed by this node's key, in both forms", async () => {
+    for (const statement of older) {
+      expect((await earlierFormCheckpointMetadata(bytes(statement)))?.keyId).toBe(fixture.node_key)
+    }
+    for (const { current } of fixture.checkpoints) {
+      expect((await checkpointMetadata(bytes(current.statement)))?.keyId).toBe(fixture.node_key)
     }
   })
 
